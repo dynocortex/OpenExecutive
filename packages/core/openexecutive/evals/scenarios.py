@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -517,6 +518,26 @@ _DOC_CLOSE_RE = re.compile(r"<\s*/\s*document", re.IGNORECASE)
 # Not itself a spelling of the tag (the old "</ document" was, by the same
 # reading), so a defanged text never closes the fence either.
 _DOC_CLOSE_DEFANGED = "<\\/document"
+# Outside the fence (a filename), an opening tag would start a fake one too.
+_DOC_TAG_RE = re.compile(r"<\s*/?\s*document", re.IGNORECASE)
+_DOC_TAG_DEFANGED = "<\\document"
+
+
+def _judge_visible(text: str) -> str:
+    """``text`` as a reader takes it: NFKC folds full-width and other
+    compatibility forms (a full-width "</document>") into plain ones, and format
+    characters (zero-width spaces and joiners, soft hyphens, bidi controls)
+    are dropped, so no spelling hides a tag from the match."""
+    folded = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in folded if unicodedata.category(c) != "Cf")
+
+
+def _fenced_text(text: str) -> str:
+    return _DOC_CLOSE_RE.sub(lambda _: _DOC_CLOSE_DEFANGED, _judge_visible(text))
+
+
+def _unfenced_name(name: str) -> str:
+    return _DOC_TAG_RE.sub(lambda _: _DOC_TAG_DEFANGED, _judge_visible(name)).replace('"', "'")
 
 
 def knowledge_docs_section(scenario: dict[str, Any]) -> str:
@@ -539,9 +560,11 @@ def knowledge_docs_section(scenario: dict[str, Any]) -> str:
             else "one of the company's own documents"
         )
         # Every spelling a reader would take for the closing tag ("</Document >",
-        # "< /DOCUMENT"), so no text ends its own fence early.
-        text = _DOC_CLOSE_RE.sub(lambda _: _DOC_CLOSE_DEFANGED, doc.text)
-        lines.append(f'- "{doc.filename}" ({where}):\n<document>\n{text}\n</document>')
+        # "< /DOCUMENT", full-width or with a zero-width space), so no text
+        # ends its own fence early. The filename sits outside the fence, so
+        # it loses both tags, and a quote that would end its own quoting.
+        text = _fenced_text(doc.text)
+        lines.append(f'- "{_unfenced_name(doc.filename)}" ({where}):\n<document>\n{text}\n</document>')
     return "\n".join(lines) + "\n"
 
 
