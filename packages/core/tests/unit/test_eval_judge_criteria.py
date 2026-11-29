@@ -35,6 +35,11 @@ def test_a_scenario_without_criteria_still_adds_nothing() -> None:
         {"peer_memory_context": "Prefers short answers."},
         {"workspace_mode": "solo"},
         {"standing_facts": ["Ellen approves payments."]},
+        {"delegation": {}},
+        {"decided_cards": [{"doctype": "Purchase Order", "outcome": "approved", "hours_ago": 2}]},
+        {"surface": "erpnext_panel"},
+        # Two at once: the first that lists them is the only one.
+        {"workspace_mode": "solo", "surface": "erpnext_panel", "delegation": {}},
     ],
 )
 def test_criteria_a_section_already_lists_are_not_listed_twice(extra: dict[str, Any]) -> None:
