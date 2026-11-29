@@ -218,12 +218,14 @@ def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
     config = tmp_path / "mcp_servers.json"
     config.write_text("{}")
 
-    with caplog.at_level(logging.ERROR, logger="openexecutive.orchestrator.mcp_gateway"):
-        with _FakeMcpModules(session, stdio_cm):
-            gateway = MCPGateway()
-            asyncio.run(gateway.start(config))
-            params_cls = sys.modules["mcp"].StdioServerParameters
-            args = [c.kwargs["args"] for c in params_cls.call_args_list]
+    with (
+        caplog.at_level(logging.ERROR, logger="openexecutive.orchestrator.mcp_gateway"),
+        _FakeMcpModules(session, stdio_cm),
+    ):
+        gateway = MCPGateway()
+        asyncio.run(gateway.start(config))
+        params_cls = sys.modules["mcp"].StdioServerParameters
+        args = [c.kwargs["args"] for c in params_cls.call_args_list]
 
     assert args == [
         ["--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)],
@@ -245,9 +247,8 @@ def test_gateway_start_raises_when_the_networked_launch_fails_too(tmp_path: Path
     config = tmp_path / "mcp_servers.json"
     config.write_text("{}")
 
-    with _FakeMcpModules(session, _make_mock_stdio_cm()):
-        with pytest.raises(RuntimeError, match="no network"):
-            asyncio.run(MCPGateway().start(config))
+    with _FakeMcpModules(session, _make_mock_stdio_cm()), pytest.raises(RuntimeError, match="no network"):
+        asyncio.run(MCPGateway().start(config))
 
 
 def test_gateway_start_does_not_fall_back_when_cancelled(tmp_path: Path) -> None:
