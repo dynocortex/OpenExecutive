@@ -81,44 +81,9 @@ RUN pip install uv
 # if this step succeeded: `|| true` keeps the build green if GitHub is briefly
 # unreachable, and such an image fetches the commit — and needs network — on
 # its first gateway start. `uv` itself (installed above) is not pinned.
-RUN uvx --exclude-newer 2026-11-25T00:00:00Z \
+RUN uvx --exclude-newer 2026-11-10T00:00:00Z \
         --from git+https://github.com/dynocortex/extensible-mcp@9ddd6d9cf667688e6fa9ae9832dd5b838761bd25 extensible-mcp --help \
     || true
-
-# The gateway's env is resolved by uvx under the cutoff, not from uv.lock, so
-# Dependabot never sees it. Print what the pre-warm installed, and fail the
-# build if a package with a fixed advisory is below its fix: authlib (JWS),
-# certifi (distrusted roots), pyjwt, pillow, dnspython. Only the pre-warm has
-# used uv's cache at this point, so every env in it is the gateway's. A
-# pre-warm that fell through to `|| true` leaves no env, says so here, and
-# checks nothing.
-RUN python - <<'PY'
-import pathlib, sys
-from pip._vendor.packaging.version import Version
-floors = {"authlib": "1.9.1", "certifi": "2026.10.18", "pyjwt": "2.15.0",
-          "pillow": "13.0.0", "dnspython": "2.9.2"}
-# Exactly the fastembed the model bake below uses: another one may not load
-# the baked cache offline.
-exact = {"fastembed": "0.9.1"}
-envs = list(pathlib.Path("/root/.cache/uv/archive-v0").glob("*/lib/python3*/site-packages"))
-if not envs:
-    print("gateway env: not pre-warmed; nothing to check")
-    sys.exit(0)
-low = []
-for env in envs:
-    for dist in sorted(env.glob("*.dist-info")):
-        name, _, version = dist.name[: -len(".dist-info")].partition("-")
-        key = name.lower().replace("_", "-")
-        if key in floors:
-            print(f"gateway env: {key} {version}")
-            if Version(version) < Version(floors[key]):
-                low.append(f"{key} {version} < {floors[key]}")
-        if key in exact:
-            print(f"gateway env: {key} {version}")
-            if Version(version) != Version(exact[key]):
-                low.append(f"{key} {version} != {exact[key]}")
-sys.exit("gateway env off its floors or pins: " + ", ".join(low) if low else 0)
-PY
 
 COPY packages/core/pyproject.toml packages/core/uv.lock ./
 # Install exactly what uv.lock pins, straight from the lock. `uv sync` honours
@@ -183,7 +148,7 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 ENV FASTEMBED_CACHE_PATH=/opt/fastembed-cache
 RUN uv venv --no-cache --python /usr/local/bin/python /tmp/fastembed-bake \
     && uv pip install --no-cache --python /tmp/fastembed-bake/bin/python \
-        --exclude-newer 2026-11-25T00:00:00Z "fastembed==0.9.1" \
+        --exclude-newer 2026-11-10T00:00:00Z "fastembed==0.9.1" \
     && /tmp/fastembed-bake/bin/python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')" \
     && rm -rf /tmp/fastembed-bake
 
@@ -274,6 +239,15 @@ RUN uv pip install --system --no-deps .
 # decoded with it. Fail the build if anything above left the system env on an
 # older one, as the fastembed bake once did (12.3.0).
 RUN python -c "import sys, PIL; v = PIL.__version__; print('system pillow', v); sys.exit(0 if int(v.split('.')[0]) >= 13 else 'system pillow ' + v + ' is below 13')"
+
+# The gateway's env is resolved by uvx under the cutoff, not from uv.lock, so
+# Dependabot never sees it. docker/check-gateway-env.py prints what the
+# pre-warm installed and fails the build when a package is below the release
+# that fixed an advisory against it, when fastembed isn't the baked version, or
+# when one it checks is missing. A pre-warm that fell through to `|| true`
+# leaves no gateway env; the script says so and checks nothing.
+COPY docker/check-gateway-env.py /tmp/check-gateway-env.py
+RUN python /tmp/check-gateway-env.py && rm /tmp/check-gateway-env.py
 
 # openapi.json, next to the UI's two (the embed-outputs stage above): the same
 # scripts/export-openapi.py `make embed-outputs` runs, from /tmp so nothing it
