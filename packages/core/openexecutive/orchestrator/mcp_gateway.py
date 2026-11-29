@@ -4345,10 +4345,11 @@ class MCPGateway:
             miss = _closed_before_handshake(exc)
             if miss:
                 logger.error(
-                    "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s). "
-                    "Falling back to resolving it from PyPI under the cutoff: this start "
-                    "needs the network and runs an env the image build did not check. "
-                    "Rebuild the image so its pre-warm completes.",
+                    "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s): it "
+                    "exited before the handshake, a cache miss or a crash at startup (its "
+                    "stderr above says which). Falling back to resolving it from PyPI under "
+                    "the cutoff: this start needs the network and runs an env the image "
+                    "build did not check. On a miss, rebuild the image so its pre-warm completes.",
                     type(exc).__name__, str(exc)[:200],
                 )
             else:
