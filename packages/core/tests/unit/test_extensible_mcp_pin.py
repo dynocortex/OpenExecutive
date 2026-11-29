@@ -105,7 +105,7 @@ def test_dockerfile_bakes_the_model_with_the_runtime_fastembed() -> None:
         (v for v, published in _FASTEMBED_RELEASES.items() if published < cutoff),
         key=lambda v: _FASTEMBED_RELEASES[v],
     )
-    bakes = FASTEMBED_BAKE.findall(DOCKERFILE.read_text(encoding="utf-8"))
+    bakes = FASTEMBED_BAKE.findall(_dockerfile_joined())
     assert bakes == [f"=={runtime}"], (
         f"docker/Dockerfile bakes the tool-search model with fastembed{bakes} but the gateway "
         f"runs fastembed {runtime}; a cache baked by another version may not load offline, and "
