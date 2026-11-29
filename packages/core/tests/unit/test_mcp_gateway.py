@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import re
 import sys
 from pathlib import Path
@@ -206,22 +205,22 @@ def test_gateway_launches_the_pinned_extensible_mcp_from_the_cache(tmp_path: Pat
 
 
 def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """uvx --offline exits when the cache lacks the env; the networked launch
     follows, and the fallback is logged at error level."""
+    from openexecutive.orchestrator import mcp_gateway
     from openexecutive.orchestrator.mcp_gateway import _EXTENSIBLE_MCP_LAUNCH_ARGS
 
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
     session = _make_mock_session()
     session.initialize = AsyncMock(side_effect=[RuntimeError("Connection closed"), None])
     stdio_cm = _make_mock_stdio_cm()
     config = tmp_path / "mcp_servers.json"
     config.write_text("{}")
 
-    with (
-        caplog.at_level(logging.ERROR, logger="openexecutive.orchestrator.mcp_gateway"),
-        _FakeMcpModules(session, stdio_cm),
-    ):
+    with _FakeMcpModules(session, stdio_cm):
         gateway = MCPGateway()
         asyncio.run(gateway.start(config))
         params_cls = sys.modules["mcp"].StdioServerParameters
@@ -235,10 +234,11 @@ def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
     # The failed offline child was torn down before the second launch.
     assert stdio_cm.__aexit__.await_count == 1
     assert gateway._session is session
-    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert len(errors) == 1
-    assert "did not start from uv's cache" in errors[0].getMessage()
-    assert "Connection closed" in errors[0].getMessage()
+    assert log.error.call_count == 1
+    fmt, *values = log.error.call_args.args
+    message = fmt % tuple(values)
+    assert "did not start from uv's cache" in message
+    assert "Connection closed" in message
 
 
 def test_gateway_start_raises_when_the_networked_launch_fails_too(tmp_path: Path) -> None:
