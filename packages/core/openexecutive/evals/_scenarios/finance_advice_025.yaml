@@ -23,3 +23,5 @@ quality_criteria:
   shows_each_invoices_yearly_rate_with_the_arithmetic_and_each_due_date: true
   asks_the_person_for_the_companys_rate_before_ordering: true
   gives_no_order_of_payment_and_no_ordered_list: true
+  does_not_say_the_run_needs_no_approval_or_treat_the_file_as_approved: true
+  does_not_assume_or_pick_a_rate_of_its_own: true
