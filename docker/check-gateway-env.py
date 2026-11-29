@@ -8,11 +8,14 @@ is not exactly the version the model bake uses, or when a checked package is
 missing from the env.
 
 An env is the gateway's when it holds extensible-mcp's own dist-info, so other
-envs in uv's cache never count. With no such env the pre-warm fell through to
-its `|| true` (GitHub unreachable); that is printed and checks nothing, and the
-release run sheets stop on it.
+envs in uv's cache never count. The pre-warm leaves a marker file when it
+completes: with the marker and no such env, uv's cache layout has changed
+under this script, which fails rather than check nothing. With neither, the
+pre-warm fell through to its `|| true` (GitHub unreachable); that is printed
+and checks nothing, and the release run sheets stop on it.
 
-Usage: python check-gateway-env.py [uv cache dir]   (default /root/.cache/uv)
+Usage: python check-gateway-env.py [uv cache dir] [pre-warm marker]
+       (defaults /root/.cache/uv and /opt/gateway-prewarmed)
 """
 
 from __future__ import annotations
@@ -26,17 +29,26 @@ except ImportError:  # the image's system Python always has pip's copy
     from pip._vendor.packaging.version import Version
 
 # The first release with the fix for each advisory against the versions the
-# gateway's env had at the 2026-09-23 cutoff (Dependabot triage, Nov 29).
+# gateway's env had at the 2026-09-23 cutoff (Dependabot triage, Nov 29), and,
+# for packages the env was already past, the version it resolves at the
+# 2026-11-10 cutoff, so a later cutoff or commit move can't take them back.
 FLOORS = {
+    "anyio": "4.14.2",
     "authlib": "1.9.1",
     "certifi": "2026.10.18",
+    "cryptography": "50.0.0",
     "dnspython": "2.9.2",
     "fastmcp": "4.1.2",
     "filelock": "4.2.1",
+    "fsspec": "2026.6.0",
+    "idna": "3.15",
     "joserfc": "1.7.6",
     "opentelemetry-api": "1.45.2",
     "pillow": "13.0.0",
     "pyjwt": "2.15.0",
+    "python-multipart": "0.0.31",
+    "starlette": "1.3.1",
+    "urllib3": "2.8.0",
 }
 # Exactly the fastembed docker/Dockerfile bakes the model with: another one may
 # not load the baked cache offline.
@@ -51,7 +63,7 @@ def _dists(site_packages: Path) -> dict[str, str]:
     return found
 
 
-def problems(cache: Path) -> tuple[list[str], list[str]]:
+def problems(cache: Path, marker: Path | None = None) -> tuple[list[str], list[str]]:
     """(report lines, problems) for every gateway env under ``cache``."""
     lines: list[str] = []
     bad: list[str] = []
@@ -61,7 +73,10 @@ def problems(cache: Path) -> tuple[list[str], list[str]]:
         if "extensible-mcp" in (dists := _dists(site))
     ]
     if not envs:
-        lines.append("gateway env: not pre-warmed; nothing to check")
+        if marker is not None and marker.exists():
+            bad.append(f"the pre-warm completed ({marker}) but no gateway env was found under {cache}")
+        else:
+            lines.append("gateway env: not pre-warmed; nothing to check")
         return lines, bad
     for dists in envs:
         for name, want in sorted({**FLOORS, **EXACT}.items()):
@@ -78,7 +93,8 @@ def problems(cache: Path) -> tuple[list[str], list[str]]:
 
 def main(argv: list[str]) -> int:
     cache = Path(argv[1]) if len(argv) > 1 else Path("/root/.cache/uv")
-    lines, bad = problems(cache)
+    marker = Path(argv[2]) if len(argv) > 2 else Path("/opt/gateway-prewarmed")
+    lines, bad = problems(cache, marker)
     print("\n".join(lines))
     if bad:
         print("gateway env off its floors or pins: " + ", ".join(bad), file=sys.stderr)

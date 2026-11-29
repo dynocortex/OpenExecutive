@@ -157,7 +157,21 @@ def _check_script():
 
 
 def test_dockerfile_runs_the_gateway_env_check() -> None:
-    assert "RUN python /tmp/check-gateway-env.py" in DOCKERFILE.read_text(encoding="utf-8")
+    """The whole RUN line, so a `|| true` or a commented-out check fails here."""
+    runs = [line.split() for line in _dockerfile_joined().splitlines() if "check-gateway-env.py" in line]
+    assert ["RUN", "python", "/tmp/check-gateway-env.py", "/root/.cache/uv", "/opt/gateway-prewarmed",
+            "&&", "rm", "/tmp/check-gateway-env.py"] in runs, runs
+
+
+def test_dockerfile_prewarm_leaves_its_marker_only_on_success() -> None:
+    prewarm = [line for line in _dockerfile_joined().splitlines() if line.startswith("RUN (uvx ")]
+    assert len(prewarm) == 1, prewarm
+    assert prewarm[0].split()[-5:] == ["&&", "touch", "/opt/gateway-prewarmed)", "||", "true"], prewarm[0]
+
+
+def test_dockerfile_resolves_workspace_mcp_under_the_gateway_cutoff() -> None:
+    installs = [line for line in _dockerfile_joined().splitlines() if '"workspace-mcp==' in line]
+    assert len(installs) == 1 and f"--exclude-newer {_cutoff()} " in installs[0], installs
 
 
 def test_gateway_env_check_holds_fastembed_to_the_baked_version() -> None:
@@ -169,18 +183,27 @@ def test_gateway_env_check_holds_fastembed_to_the_baked_version() -> None:
 
 # The first release of each package with the fix for an advisory against the
 # version the gateway's env had at the 2026-09-23 cutoff (Dependabot triage and
-# the in-repo review, Nov 29). The cutoff must come after every one, and
-# docker/check-gateway-env.py's floors must name each.
+# the in-repo review, Nov 29), and, for the packages that env was already past,
+# their version at the 2026-11-10 cutoff (security_reviewer, Nov 29). The cutoff
+# must come after every one, and docker/check-gateway-env.py's floors must name
+# each.
 _SECURITY_FIXES = {
+    "anyio": ("4.14.2", "2026-07-12T20:29:05Z"),
     "authlib": ("1.9.1", "2026-10-14T14:17:50Z"),
     "certifi": ("2026.10.18", "2026-10-18T16:21:06Z"),
+    "cryptography": ("50.0.0", "2026-07-31T14:23:33Z"),
     "dnspython": ("2.9.2", "2026-11-03T23:56:52Z"),
     "fastmcp": ("4.1.2", "2026-10-20T14:01:33Z"),
     "filelock": ("4.2.1", "2026-10-17T16:48:12Z"),
+    "fsspec": ("2026.6.0", "2026-06-16T01:57:26Z"),
+    "idna": ("3.15", "2026-05-12T22:45:55Z"),
     "joserfc": ("1.7.6", "2026-10-18T23:12:17Z"),
     "opentelemetry-api": ("1.45.2", "2026-10-29T17:29:06Z"),
     "pillow": ("13.0.0", "2026-10-16T22:15:24Z"),
     "pyjwt": ("2.15.0", "2026-09-23T16:55:59Z"),
+    "python-multipart": ("0.0.31", "2026-06-04T08:27:47Z"),
+    "starlette": ("1.3.1", "2026-06-12T09:23:10Z"),
+    "urllib3": ("2.8.0", "2026-09-15T19:29:34Z"),
 }
 
 
@@ -215,7 +238,13 @@ def _good() -> dict[str, str]:
 
 def test_gateway_env_check_passes_a_good_env(tmp_path: Path) -> None:
     _env(tmp_path, _good())
-    assert _check_script().main(["x", str(tmp_path)]) == 0
+    assert _check_script().main(["x", str(tmp_path), str(tmp_path / "marker")]) == 0
+
+
+def test_gateway_env_check_folds_the_case_of_dist_info_names(tmp_path: Path) -> None:
+    versions = {k: v for k, v in _good().items() if k not in ("authlib", "pyjwt")}
+    _env(tmp_path, {**versions, "Authlib": "1.6.9", "PyJWT": "2.15.1"})
+    assert _check_script().problems(tmp_path)[1] == ["authlib 1.6.9 < 1.9.1"]
 
 
 @pytest.mark.parametrize(
@@ -246,5 +275,16 @@ def test_gateway_env_check_ignores_other_envs(tmp_path: Path) -> None:
 
 def test_gateway_env_check_reports_a_missing_prewarm(tmp_path: Path) -> None:
     _env(tmp_path, {"certifi": "2020.1.1"}, gateway=False)
-    lines, bad = _check_script().problems(tmp_path)
+    lines, bad = _check_script().problems(tmp_path, tmp_path / "no-marker")
     assert bad == [] and lines == ["gateway env: not pre-warmed; nothing to check"]
+
+
+def test_gateway_env_check_fails_a_completed_prewarm_it_cannot_find(tmp_path: Path) -> None:
+    """uv moved its envs: the pre-warm ran, so finding none must not pass."""
+    marker = tmp_path / "gateway-prewarmed"
+    marker.touch()
+    site = tmp_path / "environments-v2" / "gw" / "lib" / "python3.11" / "site-packages"
+    site.mkdir(parents=True)
+    (site / "extensible_mcp-0.1.0.dist-info").mkdir()
+    (site / "certifi-2026.7.22.dist-info").mkdir()
+    assert _check_script().main(["x", str(tmp_path), str(marker)]) == 1

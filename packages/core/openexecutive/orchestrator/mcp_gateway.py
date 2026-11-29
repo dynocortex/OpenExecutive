@@ -72,6 +72,13 @@ _EXTENSIBLE_MCP_LAUNCH_ARGS = (
     _EXTENSIBLE_MCP_GIT,
     _EXTENSIBLE_MCP_CMD,
 )
+# The same launch from uv's cache alone: the env the image's pre-warm built and
+# its build checked (docker/check-gateway-env.py). Without --offline, uvx
+# revalidates its PyPI index entries once they are ten minutes old, so a start
+# with no network failed, and a networked one could resolve an env the build
+# never saw. start() tries this first and falls back to the networked launch
+# only when it fails, saying so in an error-level log line.
+_EXTENSIBLE_MCP_OFFLINE_ARGS = ("--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS)
 
 # Env vars forwarded into the extensible-mcp subprocess. The MCP stdio client
 # (mcp.client.stdio) does NOT pass our environment through: when
@@ -4302,13 +4309,35 @@ class MCPGateway:
         return True
 
     async def start(self, config_path: Path) -> None:
+        """Start extensible-mcp from uv's cache, or resolve it if the cache can't.
+
+        The cached env is the one the image built and checked. A miss means
+        the image's pre-warm is missing or stale (or this is a dev machine
+        with a cold cache): the networked launch then needs PyPI and may run
+        an env no build checked, so it is logged at error level."""
+        try:
+            await self._start_with(config_path, _EXTENSIBLE_MCP_OFFLINE_ARGS)
+            return
+        except Exception as exc:  # noqa: BLE001 - any failure falls back; cancellation does not
+            await _close_parts(self._session, self._stdio_cm)
+            self._session = self._stdio_cm = None
+            logger.error(
+                "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s). "
+                "Falling back to resolving it from PyPI under the cutoff: this start "
+                "needs the network and runs an env the image build did not check. "
+                "Rebuild the image so its pre-warm completes.",
+                type(exc).__name__, str(exc)[:200],
+            )
+        await self._start_with(config_path, _EXTENSIBLE_MCP_LAUNCH_ARGS)
+
+    async def _start_with(self, config_path: Path, launch_args: tuple[str, ...]) -> None:
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
         forwarded_env = {k: os.environ[k] for k in _FORWARDED_ENV_VARS if k in os.environ}
         params = StdioServerParameters(
             command=_UVX_CMD,
-            args=[*_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config_path)],
+            args=[*launch_args, "--config", str(config_path)],
             env=forwarded_env or None,
         )
         self._config_path = config_path

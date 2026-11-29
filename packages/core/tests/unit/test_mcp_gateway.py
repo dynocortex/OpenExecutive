@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -184,9 +185,10 @@ def test_gateway_forwards_ms365_env(
     assert "MS365_MCP_TENANT_ID" not in env
 
 
-def test_gateway_launches_the_pinned_extensible_mcp(tmp_path: Path) -> None:
-    """start() must use the shared launch args, so the pin and cutoff the Dockerfile
-    pre-warms are what actually runs."""
+def test_gateway_launches_the_pinned_extensible_mcp_from_the_cache(tmp_path: Path) -> None:
+    """A cache hit runs exactly the pre-warmed env: the shared launch args (the pin
+    and cutoff the Dockerfile pre-warms and checks) under --offline, and nothing
+    else is launched."""
     from openexecutive.orchestrator.mcp_gateway import _EXTENSIBLE_MCP_LAUNCH_ARGS
 
     session = _make_mock_session()
@@ -196,10 +198,69 @@ def test_gateway_launches_the_pinned_extensible_mcp(tmp_path: Path) -> None:
     with _FakeMcpModules(session, _make_mock_stdio_cm()):
         asyncio.run(MCPGateway().start(config))
         params_cls = sys.modules["mcp"].StdioServerParameters
-        kwargs = params_cls.call_args.kwargs
+        calls = [c.kwargs for c in params_cls.call_args_list]
 
-    assert kwargs["command"] == "uvx"
-    assert kwargs["args"] == [*_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)]
+    assert [c["command"] for c in calls] == ["uvx"]
+    assert calls[0]["args"] == ["--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)]
+    session.initialize.assert_awaited_once()
+
+
+def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """uvx --offline exits when the cache lacks the env; the networked launch
+    follows, and the fallback is logged at error level."""
+    from openexecutive.orchestrator.mcp_gateway import _EXTENSIBLE_MCP_LAUNCH_ARGS
+
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=[RuntimeError("Connection closed"), None])
+    stdio_cm = _make_mock_stdio_cm()
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with caplog.at_level(logging.ERROR, logger="openexecutive.orchestrator.mcp_gateway"):
+        with _FakeMcpModules(session, stdio_cm):
+            gateway = MCPGateway()
+            asyncio.run(gateway.start(config))
+            params_cls = sys.modules["mcp"].StdioServerParameters
+            args = [c.kwargs["args"] for c in params_cls.call_args_list]
+
+    assert args == [
+        ["--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)],
+        [*_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)],
+    ]
+    assert session.initialize.await_count == 2
+    # The failed offline child was torn down before the second launch.
+    assert stdio_cm.__aexit__.await_count == 1
+    assert gateway._session is session
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "did not start from uv's cache" in errors[0].getMessage()
+    assert "Connection closed" in errors[0].getMessage()
+
+
+def test_gateway_start_raises_when_the_networked_launch_fails_too(tmp_path: Path) -> None:
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=[RuntimeError("offline miss"), RuntimeError("no network")])
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, _make_mock_stdio_cm()):
+        with pytest.raises(RuntimeError, match="no network"):
+            asyncio.run(MCPGateway().start(config))
+
+
+def test_gateway_start_does_not_fall_back_when_cancelled(tmp_path: Path) -> None:
+    """A start timeout cancels the start: it must not launch a second child."""
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=asyncio.CancelledError())
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, _make_mock_stdio_cm()):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(MCPGateway().start(config))
+        assert sys.modules["mcp"].StdioServerParameters.call_count == 1
 
 
 def test_gateway_env_none_when_no_cache_config(
