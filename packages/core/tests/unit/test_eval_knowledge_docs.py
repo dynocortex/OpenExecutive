@@ -315,7 +315,8 @@ def test_a_filename_outside_the_fence_opens_or_closes_nothing(filename: str) -> 
     assert not re.search(r"<\s*/?\s*document", visible, flags=re.IGNORECASE)
     # Its own quotes are the only ones, so it can't end its quoting early.
     assert entry.count('"') == 2
-    assert section.count("<document>") == 1 and section.count("</document>") == 1
+    # The fence's own two lines are the only tags (the header names the tag in prose).
+    assert section.count("\n<document>\n") == 1 and section.count("\n</document>") == 1
 
 
 def test_the_shipped_retrieval_scenarios_load() -> None:
