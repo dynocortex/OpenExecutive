@@ -205,6 +205,35 @@ def test_a_bad_document_list_leaves_no_override_set() -> None:
     assert retriever.store_override.get() is None
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"knowledge_docs": [{"source": "email"}]},
+        {"decided_cards": [{"doctype": "Purchase Order", "outcome": "lost", "hours_ago": 1}]},
+    ],
+)
+def test_a_malformed_block_raises_before_any_override_is_set(bad: dict[str, Any]) -> None:
+    from openexecutive.integrations.erpnext_drafts import decided_cards_override
+    from openexecutive.prompts.advice_policy import advice_policy_override
+    from openexecutive.utils.product_name import product_name_override
+
+    scenario = {"id": "k", "query": "q", "product_name": "Leaked", "advice_policy": "explain", **bad}
+
+    async def turn() -> tuple[Any, ...]:
+        # Awaited in this task, not run as one: asyncio.run's own copy of the
+        # context would hide a value left set.
+        with pytest.raises(ValueError):
+            await runner_module.run_chat_turn(_Executive(), scenario)
+        return (
+            product_name_override.get(),
+            advice_policy_override.get(),
+            decided_cards_override.get(),
+            retriever.store_override.get(),
+        )
+
+    assert asyncio.run(turn()) == (None, None, None, None)
+
+
 def test_without_the_override_a_given_store_is_used_as_before() -> None:
     install = _Install()
     out = retriever.retrieve(query="Put this week's payment run in order", store=install)

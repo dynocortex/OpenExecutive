@@ -773,14 +773,17 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     # bad list leaves none of them set.
     docs = scenario_knowledge_docs(scenario)
     fixed = FixedStore(docs) if docs else None
+    # The draft cards its conversation left, as the turn's note is told
+    # them: never written to the ledger, and forgotten once the turn is done.
+    # Parsed here for the same reason: a malformed block raises before any
+    # override below is set.
+    decided = scenario_decided_cards(scenario)
     # The scenario's own product name (OE_PRODUCT_NAME) and advice policy
     # (ADVICE_POLICY), for this turn only (scenarios run side by side), set
     # before anything below builds a prompt part from them.
     name_token = product_name_override.set(scenario.get("product_name"))
     policy_token = advice_policy_override.set(scenario.get("advice_policy"))
-    # The draft cards its conversation left, as the turn's note is told
-    # them: never written to the ledger, and forgotten once the turn is done.
-    cards_token = decided_cards_override.set(scenario_decided_cards(scenario))
+    cards_token = decided_cards_override.set(decided)
     store_token = retriever.store_override.set(fixed)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
