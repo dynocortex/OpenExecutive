@@ -249,9 +249,12 @@ def _panel_section(scenario: dict[str, Any]) -> str:
 def chat_judge_context(scenario: dict[str, Any], drafts: list[dict[str, Any]] | None = None) -> str:
     """The scenario-specific sections of a chat judge's prompt (peer memory,
     solo, Act as me with its ``drafts``, standing facts, decided cards, the
-    panel), each only when the scenario has it; "" for any other scenario.
+    panel, the documents its retrieval returned), each only when the
+    scenario has it; "" for any other scenario.
     The repo's ``evals/run_evals.py`` puts the same into its own judge's
     prompt, so both runners judge a scenario against the same criteria."""
+    from openexecutive.evals.scenarios import knowledge_docs_section
+
     return (
         _peer_memory_section(scenario)
         + _solo_section(scenario)
@@ -259,6 +262,7 @@ def chat_judge_context(scenario: dict[str, Any], drafts: list[dict[str, Any]] | 
         + _standing_facts_section(scenario)
         + _decided_cards_section(scenario)
         + _panel_section(scenario)
+        + knowledge_docs_section(scenario)
     )
 
 

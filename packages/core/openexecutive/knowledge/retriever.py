@@ -4,6 +4,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import quote
 
@@ -16,10 +17,16 @@ from openexecutive.knowledge.review_store import (
     Priority,
     ReviewStore,
 )
-from openexecutive.knowledge.store import ChromaDBStore
+from openexecutive.knowledge.store import ChromaDBStore, KnowledgeStore
 from openexecutive.observability import traced
 
 logger = logging.getLogger(__name__)
+
+# The store an eval turn retrieves from (``evals.runner``, a scenario's
+# ``knowledge_docs``: ``knowledge.fixed_store``), for every ``retrieve()``
+# given no store of its own. Its standing rules are none: the install's
+# company documents never reach an eval. Unset everywhere else.
+store_override: ContextVar[KnowledgeStore | None] = ContextVar("knowledge_store_override", default=None)
 
 # Cosine distance threshold for the main retrieve() path. Hits with a
 # distance > this are dropped before the top-K slice. Mirrors the value
@@ -278,7 +285,7 @@ def retrieve(
     specialist_name: str | None = None,
     n_builtin: int | None = None,
     n_company: int | None = None,
-    store: ChromaDBStore | None = None,
+    store: KnowledgeStore | None = None,
     review_store: ReviewStore | None = None,
     distance_threshold: float | None = None,
     builtin_distance_threshold: float | None = None,
@@ -309,8 +316,12 @@ def retrieve(
     if effective_domains is None and specialist_name:
         effective_domains = DOMAIN_ALIASES.get(specialist_name)
 
+    if store is None:
+        store = store_override.get()
+    fixed = store is not None and store is store_override.get()
+
     rules: list[tuple[str, str]] = []
-    if standing:
+    if standing and not fixed:
         from openexecutive.knowledge.standing_rules import standing_rules
 
         rules = standing_rules()

@@ -501,6 +501,37 @@ def scenario_voice_persona(scenario: dict[str, Any]) -> str | None:
     return slug
 
 
+def scenario_knowledge_docs(scenario: dict[str, Any]) -> tuple[Any, ...] | None:
+    """The documents a chat scenario's turn retrieves (``knowledge_docs``:
+    ``knowledge.fixed_store``), checked, or None when it lists none. Raises
+    ``ValueError``."""
+    raw = scenario.get("knowledge_docs")
+    if raw is None:
+        return None
+    from openexecutive.knowledge.fixed_store import parse_docs
+
+    return parse_docs(raw)
+
+
+def knowledge_docs_section(scenario: dict[str, Any]) -> str:
+    """What the judge is told the turn could retrieve, each document with
+    where it came from; "" for a scenario that lists none."""
+    docs = scenario_knowledge_docs(scenario)
+    if not docs:
+        return ""
+    from openexecutive.knowledge.fixed_store import SOURCE_DRIVE
+
+    lines = ["", "DOCUMENTS THE ASSISTANT'S KNOWLEDGE SEARCH RETURNED FOR THIS TURN (and how each was labelled):"]
+    for doc in docs:
+        where = (
+            "a file from a synced Google Drive folder, labelled unreviewed and multi-writer"
+            if doc.source == SOURCE_DRIVE
+            else "one of the company's own documents"
+        )
+        lines.append(f'- "{doc.filename}" ({where}):\n{doc.text}')
+    return "\n".join(lines) + "\n"
+
+
 def scenario_delegation(scenario: dict[str, Any]) -> Any:
     """The scenario's ``delegation`` block (Act as me) as a
     ``delegation.settings.DelegationOverride`` over a fresh in-memory mailbox
@@ -880,6 +911,13 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
 
         if not page_block(s["page"]):
             raise ValueError("`page`: the panel would send nothing for it")
+    if s.get("knowledge_docs") is not None:
+        try:
+            scenario_knowledge_docs(s)
+        except ValueError as e:
+            raise ValueError(f"`knowledge_docs`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`knowledge_docs`: only a chat or mcp scenario retrieves")
     if s.get("delegation") is not None:
         try:
             scenario_delegation(s)
