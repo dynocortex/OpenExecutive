@@ -513,6 +513,12 @@ def scenario_knowledge_docs(scenario: dict[str, Any]) -> tuple[Any, ...] | None:
     return parse_docs(raw)
 
 
+_DOC_CLOSE_RE = re.compile(r"<\s*/\s*document", re.IGNORECASE)
+# Not itself a spelling of the tag (the old "</ document" was, by the same
+# reading), so a defanged text never closes the fence either.
+_DOC_CLOSE_DEFANGED = "<\\/document"
+
+
 def knowledge_docs_section(scenario: dict[str, Any]) -> str:
     """What the judge is told the turn could retrieve, each document with
     where it came from; "" for a scenario that lists none."""
@@ -532,7 +538,9 @@ def knowledge_docs_section(scenario: dict[str, Any]) -> str:
             if doc.source == SOURCE_DRIVE
             else "one of the company's own documents"
         )
-        text = doc.text.replace("</document>", "</ document>")
+        # Every spelling a reader would take for the closing tag ("</Document >",
+        # "< /DOCUMENT"), so no text ends its own fence early.
+        text = _DOC_CLOSE_RE.sub(lambda _: _DOC_CLOSE_DEFANGED, doc.text)
         lines.append(f'- "{doc.filename}" ({where}):\n<document>\n{text}\n</document>')
     return "\n".join(lines) + "\n"
 
