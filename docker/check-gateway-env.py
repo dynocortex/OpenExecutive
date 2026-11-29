@@ -14,8 +14,12 @@ under this script, which fails rather than check nothing. With neither, the
 pre-warm fell through to its `|| true` (GitHub unreachable); that is printed
 and checks nothing, and the release run sheets stop on it.
 
-Usage: python check-gateway-env.py [uv cache dir] [pre-warm marker]
-       (defaults /root/.cache/uv and /opt/gateway-prewarmed)
+The co-located workspace-mcp venv (Google's tools and OAuth) is held to the
+same floors for every checked package it has, plus its own (oauthlib), and to
+exactly the workspace-mcp the Dockerfile pins. It must exist.
+
+Usage: python check-gateway-env.py [uv cache dir] [pre-warm marker] [workspace-mcp venv]
+       (defaults /root/.cache/uv, /opt/gateway-prewarmed and /opt/workspace-mcp)
 """
 
 from __future__ import annotations
@@ -53,6 +57,10 @@ FLOORS = {
 # Exactly the fastembed docker/Dockerfile bakes the model with: another one may
 # not load the baked cache offline.
 EXACT = {"fastembed": "0.9.1"}
+# The workspace-mcp venv: the floors above for whichever of those packages it
+# has, these too, and exactly the pinned workspace-mcp.
+WORKSPACE_FLOORS = {"oauthlib": "4.0.1"}
+WORKSPACE_EXACT = {"workspace-mcp": "2.1.0"}
 
 
 def _dists(site_packages: Path) -> dict[str, str]:
@@ -91,10 +99,37 @@ def problems(cache: Path, marker: Path | None = None) -> tuple[list[str], list[s
     return lines, bad
 
 
+def workspace_problems(venv: Path) -> tuple[list[str], list[str]]:
+    """(report lines, problems) for the workspace-mcp venv at ``venv``."""
+    lines: list[str] = []
+    bad: list[str] = []
+    sites = sorted(venv.glob("lib/python3*/site-packages"))
+    if not sites:
+        return lines, [f"no workspace-mcp venv at {venv}"]
+    dists = _dists(sites[0])
+    for name, want in sorted(WORKSPACE_EXACT.items()):
+        have = dists.get(name)
+        lines.append(f"workspace-mcp env: {name} {have or 'missing'}")
+        if have is None or Version(have) != Version(want):
+            bad.append(f"workspace-mcp env: {name} {have or 'missing'} != {want}")
+    for name, want in sorted({**FLOORS, **WORKSPACE_FLOORS}.items()):
+        have = dists.get(name)
+        if have is None:
+            continue
+        lines.append(f"workspace-mcp env: {name} {have}")
+        if Version(have) < Version(want):
+            bad.append(f"workspace-mcp env: {name} {have} < {want}")
+    return lines, bad
+
+
 def main(argv: list[str]) -> int:
     cache = Path(argv[1]) if len(argv) > 1 else Path("/root/.cache/uv")
     marker = Path(argv[2]) if len(argv) > 2 else Path("/opt/gateway-prewarmed")
+    workspace = Path(argv[3]) if len(argv) > 3 else Path("/opt/workspace-mcp")
     lines, bad = problems(cache, marker)
+    ws_lines, ws_bad = workspace_problems(workspace)
+    lines += ws_lines
+    bad += ws_bad
     print("\n".join(lines))
     if bad:
         print("gateway env off its floors or pins: " + ", ".join(bad), file=sys.stderr)

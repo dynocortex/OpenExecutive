@@ -77,7 +77,7 @@ _EXTENSIBLE_MCP_LAUNCH_ARGS = (
 # revalidates its PyPI index entries once they are ten minutes old, so a start
 # with no network failed, and a networked one could resolve an env the build
 # never saw. start() tries this first and falls back to the networked launch
-# only when it fails, saying so in an error-level log line.
+# only on a cache miss, saying so in an error-level log line.
 _EXTENSIBLE_MCP_OFFLINE_ARGS = ("--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS)
 
 # Env vars forwarded into the extensible-mcp subprocess. The MCP stdio client
@@ -4198,6 +4198,22 @@ def _closed_connection(exc: BaseException) -> bool:
     return isinstance(exc, (anyio.ClosedResourceError, anyio.BrokenResourceError))
 
 
+# mcp.types.CONNECTION_CLOSED: the MCP client's error when the server's end of
+# the stdio pipe closes before it answers (a unit test keeps the two equal).
+# Read off the exception rather than imported, so start() never has to import
+# from mcp outside _start_with.
+_MCP_CONNECTION_CLOSED = -32000
+
+
+def _closed_before_handshake(exc: BaseException) -> bool:
+    """The child's end closed before ``initialize`` was answered: what the MCP
+    client raises when ``uvx --offline`` exits on a cache miss."""
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_closed_before_handshake(e) for e in exc.exceptions)
+    error = getattr(exc, "error", None)
+    return type(exc).__name__ == "McpError" and getattr(error, "code", None) == _MCP_CONNECTION_CLOSED
+
+
 async def _close_parts(session: Any, stdio_cm: Any) -> None:
     """Tear down a dead session and its stdio pipes. Never raises."""
     for part in (session, stdio_cm):
@@ -4314,19 +4330,36 @@ class MCPGateway:
         The cached env is the one the image built and checked. A miss means
         the image's pre-warm is missing or stale (or this is a dev machine
         with a cold cache): the networked launch then needs PyPI and may run
-        an env no build checked, so it is logged at error level."""
+        an env no build checked, so it is logged at error level.
+
+        Only a miss falls back: the offline child closing the connection
+        before the handshake, which is how `uvx --offline` exits when the
+        cache can't serve the launch. A child that is up and fails some other
+        way is torn down and its error raised, as before the offline launch
+        existed. Each case is logged before the teardown, so a start timeout
+        during it still leaves the cause in the log."""
         try:
             await self._start_with(config_path, _EXTENSIBLE_MCP_OFFLINE_ARGS)
             return
-        except Exception as exc:  # noqa: BLE001 - any failure falls back; cancellation does not
+        except Exception as exc:  # noqa: BLE001 - sorted below; cancellation is not caught
+            miss = _closed_before_handshake(exc)
+            if miss:
+                logger.error(
+                    "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s). "
+                    "Falling back to resolving it from PyPI under the cutoff: this start "
+                    "needs the network and runs an env the image build did not check. "
+                    "Rebuild the image so its pre-warm completes.",
+                    type(exc).__name__, str(exc)[:200],
+                )
+            else:
+                logger.error(
+                    "MCPGateway: extensible-mcp from uv's cache failed to start (%s: %s). "
+                    "Not a cache miss, so it is not retried from PyPI.",
+                    type(exc).__name__, str(exc)[:200],
+                )
             await self._abandon_start()
-            logger.error(
-                "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s). "
-                "Falling back to resolving it from PyPI under the cutoff: this start "
-                "needs the network and runs an env the image build did not check. "
-                "Rebuild the image so its pre-warm completes.",
-                type(exc).__name__, str(exc)[:200],
-            )
+            if not miss:
+                raise
         await self._start_with(config_path, _EXTENSIBLE_MCP_LAUNCH_ARGS)
 
     async def _abandon_start(self) -> None:
