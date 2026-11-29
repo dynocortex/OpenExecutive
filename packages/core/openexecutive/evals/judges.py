@@ -250,19 +250,39 @@ def chat_judge_context(scenario: dict[str, Any], drafts: list[dict[str, Any]] | 
     """The scenario-specific sections of a chat judge's prompt (peer memory,
     solo, Act as me with its ``drafts``, standing facts, decided cards, the
     panel, the documents its retrieval returned), each only when the
-    scenario has it; "" for any other scenario.
+    scenario has it, and its ``quality_criteria`` whatever else it has;
+    "" for a scenario with none of these.
     The repo's ``evals/run_evals.py`` puts the same into its own judge's
     prompt, so both runners judge a scenario against the same criteria."""
     from openexecutive.evals.scenarios import knowledge_docs_section
 
-    return (
+    sections = (
         _peer_memory_section(scenario)
         + _solo_section(scenario)
         + _delegation_section(scenario, drafts)
         + _standing_facts_section(scenario)
         + _decided_cards_section(scenario)
         + _panel_section(scenario)
-        + knowledge_docs_section(scenario)
+    )
+    return sections + _criteria_section(scenario, sections) + knowledge_docs_section(scenario)
+
+
+_CRITERIA_LEAD = "Additional criteria this response must satisfy:"
+
+
+def _criteria_section(scenario: dict[str, Any], sections: str) -> str:
+    """A scenario's ``quality_criteria`` when no section above listed them.
+    Until Nov 29, 2026 only those sections did, so a plain chat scenario's
+    criteria (finance_advice_019 to 025's "no order before the rate is
+    confirmed" among them) never reached either judge, which scored the
+    reply on the five dimensions alone."""
+    criteria = [k.replace("_", " ") for k, v in (scenario.get("quality_criteria") or {}).items() if v]
+    if not criteria or _CRITERIA_LEAD in sections:
+        return ""
+    return (
+        f"\n{_CRITERIA_LEAD} {', '.join(criteria)}. "
+        "Check each one. If any is not satisfied, overall must be 2 or lower and "
+        "notes must name the criterion that failed.\n"
     )
 
 

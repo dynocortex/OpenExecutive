@@ -13641,7 +13641,10 @@ evals:
     before Nov 17, 2026 its chat path only judged (a reply naming ERPNext,
     and one tabling three of four delivered lines, passed at 4). A panel
     scenario's quality_criteria reach both judges (judges._panel_section,
-    judges.chat_judge_context); other chat judge prompts are unchanged.
+    judges.chat_judge_context). Since Nov 29, 2026 every chat or mcp
+    scenario's do, listed once (judges._criteria_section, when no section
+    above already listed them, and before any retrieved document); before,
+    a plain scenario's criteria reached neither judge.
     The principal's name is never stored in an eval result, whatever the
     scenario's flags: both runners replace every mention the check would
     catch (scenarios.principal_name_variants, name_pattern) with "[the
