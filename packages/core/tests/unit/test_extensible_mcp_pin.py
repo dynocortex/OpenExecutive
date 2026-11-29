@@ -160,7 +160,18 @@ def test_dockerfile_runs_the_gateway_env_check() -> None:
     """The whole RUN line, so a `|| true` or a commented-out check fails here."""
     runs = [line.split() for line in _dockerfile_joined().splitlines() if "check-gateway-env.py" in line]
     assert ["RUN", "python", "/tmp/check-gateway-env.py", "/root/.cache/uv", "/opt/gateway-prewarmed",
-            "&&", "rm", "/tmp/check-gateway-env.py"] in runs, runs
+            "/opt/workspace-mcp", "&&", "rm", "/tmp/check-gateway-env.py"] in runs, runs
+
+
+def test_dockerfile_pins_uv() -> None:
+    """One uv for the pre-warm, the env check and the runtime launch."""
+    installs = [line for line in _dockerfile_joined().splitlines() if line.startswith("RUN pip install uv")]
+    assert len(installs) == 1 and re.fullmatch(r"RUN pip install uv==\d+\.\d+\.\d+", installs[0].strip()), installs
+
+
+def test_gateway_env_check_pins_the_dockerfiles_workspace_mcp() -> None:
+    pins = re.findall(r'"workspace-mcp==([^"]+)"', _dockerfile_joined())
+    assert pins == [_check_script().WORKSPACE_EXACT["workspace-mcp"]]
 
 
 def test_dockerfile_prewarm_leaves_its_marker_only_on_success() -> None:
@@ -238,7 +249,33 @@ def _good() -> dict[str, str]:
 
 def test_gateway_env_check_passes_a_good_env(tmp_path: Path) -> None:
     _env(tmp_path, _good())
-    assert _check_script().main(["x", str(tmp_path), str(tmp_path / "marker")]) == 0
+    _workspace(tmp_path / "ws", {"workspace-mcp": "2.1.0", "certifi": "2026.10.23", "oauthlib": "4.0.1"})
+    assert _check_script().main(["x", str(tmp_path), str(tmp_path / "marker"), str(tmp_path / "ws")]) == 0
+
+
+def _workspace(venv: Path, versions: dict[str, str]) -> None:
+    site = venv / "lib" / "python3.11" / "site-packages"
+    site.mkdir(parents=True)
+    for name, version in versions.items():
+        (site / f"{name.replace('-', '_')}-{version}.dist-info").mkdir()
+
+
+@pytest.mark.parametrize(
+    ("versions", "problem"),
+    [
+        ({"workspace-mcp": "2.1.0", "certifi": "2026.7.22"}, "workspace-mcp env: certifi 2026.7.22 < 2026.10.18"),
+        ({"workspace-mcp": "2.1.0", "oauthlib": "3.3.1"}, "workspace-mcp env: oauthlib 3.3.1 < 4.0.1"),
+        ({"workspace-mcp": "2.2.0"}, "workspace-mcp env: workspace-mcp 2.2.0 != 2.1.0"),
+        ({"certifi": "2026.10.23"}, "workspace-mcp env: workspace-mcp missing != 2.1.0"),
+    ],
+)
+def test_workspace_env_check(tmp_path: Path, versions: dict[str, str], problem: str) -> None:
+    _workspace(tmp_path, versions)
+    assert _check_script().workspace_problems(tmp_path)[1] == [problem]
+
+
+def test_workspace_env_check_fails_without_the_venv(tmp_path: Path) -> None:
+    assert _check_script().workspace_problems(tmp_path / "none")[1] == [f"no workspace-mcp venv at {tmp_path / 'none'}"]
 
 
 def test_gateway_env_check_folds_the_case_of_dist_info_names(tmp_path: Path) -> None:
