@@ -96,7 +96,10 @@ RUN python - <<'PY'
 import pathlib, sys
 from pip._vendor.packaging.version import Version
 floors = {"authlib": "1.9.1", "certifi": "2026.10.18", "pyjwt": "2.15.0",
-          "pillow": "13.0.0", "dnspython": "2.9.2", "fastembed": "0.9.1"}
+          "pillow": "13.0.0", "dnspython": "2.9.2"}
+# Exactly the fastembed the model bake below uses: another one may not load
+# the baked cache offline.
+exact = {"fastembed": "0.9.1"}
 envs = list(pathlib.Path("/root/.cache/uv/archive-v0").glob("*/lib/python3*/site-packages"))
 if not envs:
     print("gateway env: not pre-warmed; nothing to check")
@@ -110,7 +113,11 @@ for env in envs:
             print(f"gateway env: {key} {version}")
             if Version(version) < Version(floors[key]):
                 low.append(f"{key} {version} < {floors[key]}")
-sys.exit("gateway env below its security floors: " + ", ".join(low) if low else 0)
+        if key in exact:
+            print(f"gateway env: {key} {version}")
+            if Version(version) != Version(exact[key]):
+                low.append(f"{key} {version} != {exact[key]}")
+sys.exit("gateway env off its floors or pins: " + ", ".join(low) if low else 0)
 PY
 
 COPY packages/core/pyproject.toml packages/core/uv.lock ./

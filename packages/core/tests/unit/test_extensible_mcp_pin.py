@@ -136,8 +136,21 @@ def test_dockerfile_bakes_fastembed_outside_the_system_env() -> None:
 
 
 def test_dockerfile_fails_the_build_on_an_old_system_pillow() -> None:
+    checks = [
+        line
+        for line in _dockerfile_joined().splitlines()
+        if line.startswith("RUN python -c ") and "PIL.__version__" in line
+    ]
+    assert len(checks) == 1, checks
+    assert "sys.exit(0 if int(v.split('.')[0]) >= 13 else" in checks[0], checks[0]
+
+
+def test_dockerfile_holds_the_gateway_env_to_the_baked_fastembed() -> None:
+    bakes = FASTEMBED_BAKE.findall(_dockerfile_joined())
     text = DOCKERFILE.read_text(encoding="utf-8")
-    assert "PIL.__version__" in text and ">= 13" in text
+    assert len(bakes) == 1 and f'exact = {{"fastembed": "{bakes[0][2:]}"}}' in text, (
+        f"the gateway env check must require exactly the baked fastembed{bakes}"
+    )
 
 
 # The first release of each package with the fix for an advisory against the
