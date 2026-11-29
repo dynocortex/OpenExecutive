@@ -4319,8 +4319,7 @@ class MCPGateway:
             await self._start_with(config_path, _EXTENSIBLE_MCP_OFFLINE_ARGS)
             return
         except Exception as exc:  # noqa: BLE001 - any failure falls back; cancellation does not
-            await _close_parts(self._session, self._stdio_cm)
-            self._session = self._stdio_cm = None
+            await self._abandon_start()
             logger.error(
                 "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s). "
                 "Falling back to resolving it from PyPI under the cutoff: this start "
@@ -4329,6 +4328,19 @@ class MCPGateway:
                 type(exc).__name__, str(exc)[:200],
             )
         await self._start_with(config_path, _EXTENSIBLE_MCP_LAUNCH_ARGS)
+
+    async def _abandon_start(self) -> None:
+        """Tear down a start that failed, from the task that made it.
+
+        Not ``_close_parts``: its ``wait_for`` runs each exit in a new task
+        before Python 3.12, and the stdio client's anyio cancel scope then
+        cancels the task it was entered in — this one, so the fallback never
+        ran. The caller's start timeout still bounds these exits."""
+        for part in (self._session, self._stdio_cm):
+            if part is not None:
+                with contextlib.suppress(Exception):
+                    await part.__aexit__(None, None, None)
+        self._session = self._stdio_cm = None
 
     async def _start_with(self, config_path: Path, launch_args: tuple[str, ...]) -> None:
         from mcp import ClientSession, StdioServerParameters
