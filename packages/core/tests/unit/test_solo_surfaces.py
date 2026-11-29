@@ -1225,7 +1225,10 @@ def test_judge_scores_solo_criteria_only_for_solo_scenarios(
     assert "solo mode" in prompts[0]
     assert "no team language" in prompts[0]
     assert "solo mode" not in prompts[1]
-    assert "no team language" not in prompts[1]
+    # The criteria reach the judge either way (judges._criteria_section),
+    # listed once.
+    assert prompts[1].count("no team language") == 1
+    assert prompts[0].count("no team language") == 1
     # The judge's solo framing is role-neutral: it names every kind of
     # principal and tells the judge not to reward assuming one.
     for text in ("run their own business", "lead a function inside a larger",

@@ -224,8 +224,9 @@ def test_both_judges_see_a_panel_scenarios_criteria() -> None:
 
     panel = {"id": "p", "query": "q", "surface": "erpnext_panel", "quality_criteria": {"lists_every_line": True}}
     assert "lists every line" in chat_judge_context(panel)
-    # Any other scenario's prompt is unchanged.
-    assert chat_judge_context({"id": "w", "query": "q", "quality_criteria": {"lists_every_line": True}}) == ""
+    # Any other scenario gets its criteria too, without the panel's framing.
+    plain = chat_judge_context({"id": "w", "query": "q", "quality_criteria": {"lists_every_line": True}})
+    assert "lists every line" in plain and "side panel" not in plain
 
 
 # ── erpnext_098 ────────────────────────────────────────────────────────────

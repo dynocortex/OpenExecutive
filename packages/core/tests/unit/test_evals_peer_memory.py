@@ -102,8 +102,10 @@ def test_judge_prompt_shows_the_block_and_true_criteria_only_when_present(
     assert "Additional criteria this response must satisfy: uses table, concise" in prompts[0]
     assert "overall must be 2 or lower" in prompts[0]
     assert "verbose" not in prompts[0]
-    # No peer memory: the judge prompt is exactly what it was before.
-    assert "BACKGROUND" not in prompts[1] and "Additional criteria" not in prompts[1]
+    assert prompts[0].count("Additional criteria") == 1
+    # No peer memory: no block, and the criteria are still listed.
+    assert "BACKGROUND" not in prompts[1]
+    assert "Additional criteria this response must satisfy: uses table." in prompts[1]
 
 
 def test_peer_memory_scenario_ships_and_loads_as_chat() -> None:
