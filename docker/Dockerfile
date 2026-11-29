@@ -81,9 +81,37 @@ RUN pip install uv
 # if this step succeeded: `|| true` keeps the build green if GitHub is briefly
 # unreachable, and such an image fetches the commit — and needs network — on
 # its first gateway start. `uv` itself (installed above) is not pinned.
-RUN uvx --exclude-newer 2026-09-23T00:00:00Z \
+RUN uvx --exclude-newer 2026-11-25T00:00:00Z \
         --from git+https://github.com/dynocortex/extensible-mcp@9ddd6d9cf667688e6fa9ae9832dd5b838761bd25 extensible-mcp --help \
     || true
+
+# The gateway's env is resolved by uvx under the cutoff, not from uv.lock, so
+# Dependabot never sees it. Print what the pre-warm installed, and fail the
+# build if a package with a fixed advisory is below its fix: authlib (JWS),
+# certifi (distrusted roots), pyjwt, pillow, dnspython. Only the pre-warm has
+# used uv's cache at this point, so every env in it is the gateway's. A
+# pre-warm that fell through to `|| true` leaves no env, says so here, and
+# checks nothing.
+RUN python - <<'PY'
+import pathlib, sys
+from pip._vendor.packaging.version import Version
+floors = {"authlib": "1.9.1", "certifi": "2026.10.18", "pyjwt": "2.15.0",
+          "pillow": "13.0.0", "dnspython": "2.9.2", "fastembed": "0.9.1"}
+envs = list(pathlib.Path("/root/.cache/uv/archive-v0").glob("*/lib/python3*/site-packages"))
+if not envs:
+    print("gateway env: not pre-warmed; nothing to check")
+    sys.exit(0)
+low = []
+for env in envs:
+    for dist in sorted(env.glob("*.dist-info")):
+        name, _, version = dist.name[: -len(".dist-info")].partition("-")
+        key = name.lower().replace("_", "-")
+        if key in floors:
+            print(f"gateway env: {key} {version}")
+            if Version(version) < Version(floors[key]):
+                low.append(f"{key} {version} < {floors[key]}")
+sys.exit("gateway env below its security floors: " + ", ".join(low) if low else 0)
+PY
 
 COPY packages/core/pyproject.toml packages/core/uv.lock ./
 # Install exactly what uv.lock pins, straight from the lock. `uv sync` honours
@@ -105,9 +133,9 @@ COPY packages/core/pyproject.toml packages/core/uv.lock ./
 # the system interpreter's prefix, so the packages land in system
 # site-packages exactly as before: the model bakes below and the runtime CMD
 # rely on that.
-# (The fastembed install further down is a separate resolution into
-# the same env; today it moves nothing because the locked versions already
-# satisfy its constraints.)
+# Nothing later installs third-party packages into this env: the fastembed
+# bake below runs in a throwaway venv, and a check after the project install
+# fails the build if pillow ends below 13.
 RUN UV_PROJECT_ENVIRONMENT=/usr/local \
     uv sync --locked --no-dev --no-install-project --inexact
 
@@ -129,7 +157,10 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 # "sentence-transformers/all-MiniLM-L6-v2" to the ONNX repo
 # Qdrant/all-MiniLM-L6-v2-onnx and downloads it on every cold start unless its
 # cache is already populated. fastembed lives only in the runtime uvx tool env
-# (not the system env), so install it here purely to warm the cache.
+# (not the system env), so install it here purely to warm the cache, in a
+# throwaway venv (no uv cache, removed after): installed into the system env,
+# fastembed 0.8.1's `pillow<13` once took the API's pillow from uv.lock's
+# 13.0.0 down to 12.3.0.
 # fastembed's define_cache_dir() reads FASTEMBED_CACHE_PATH; baking with the same
 # value orchestrator/mcp_gateway.py forwards to the subprocess at runtime lets it
 # load the model from disk (offline, see HF_HUB_OFFLINE below) instead of the
@@ -140,10 +171,14 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 # cache baked by fastembed 0.9.0 can't be loaded offline by 0.8.1, so when
 # 0.9.0 shipped the gateway hung at startup, timed out, and the
 # deployment came up with no MCP tools (Google included). Bump this together
-# with the cutoff.
+# with the cutoff, which the bake also uses, so its huggingface_hub (the cache
+# layout) is the one the gateway resolves too.
 ENV FASTEMBED_CACHE_PATH=/opt/fastembed-cache
-RUN uv pip install --system "fastembed==0.8.1" \
-    && python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')"
+RUN uv venv --no-cache --python /usr/local/bin/python /tmp/fastembed-bake \
+    && uv pip install --no-cache --python /tmp/fastembed-bake/bin/python \
+        --exclude-newer 2026-11-25T00:00:00Z "fastembed==0.9.1" \
+    && /tmp/fastembed-bake/bin/python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')" \
+    && rm -rf /tmp/fastembed-bake
 
 # Bake the ONNX model Chroma embeds company documents and queries with
 # (knowledge/store.py, Chroma's ONNXMiniLM_L6_V2, ~80 MB). Chroma keeps it
@@ -227,6 +262,11 @@ COPY fixtures/ ./fixtures/
 # Dependencies were already installed in the earlier layer, so --no-deps
 # keeps this fast and cache-friendly.
 RUN uv pip install --system --no-deps .
+
+# uv.lock pins pillow 13, and the documents the knowledge pipeline reads are
+# decoded with it. Fail the build if anything above left the system env on an
+# older one, as the fastembed bake once did (12.3.0).
+RUN python -c "import sys, PIL; v = PIL.__version__; print('system pillow', v); sys.exit(0 if int(v.split('.')[0]) >= 13 else 'system pillow ' + v + ' is below 13')"
 
 # openapi.json, next to the UI's two (the embed-outputs stage above): the same
 # scripts/export-openapi.py `make embed-outputs` runs, from /tmp so nothing it

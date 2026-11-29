@@ -92,8 +92,10 @@ def test_dockerfile_prewarm_matches_the_gateway_launch() -> None:
 _FASTEMBED_RELEASES = {
     "0.8.1": _FASTEMBED_0_8_1_PUBLISHED,
     "0.9.0": "2026-10-07T16:38:49Z",
+    "0.9.1": "2026-10-24T18:23:45Z",
 }
-FASTEMBED_BAKE = re.compile(r'uv pip install --system "fastembed([^"]*)"')
+FASTEMBED_BAKE = re.compile(r'uv pip install [^"\n]*"fastembed([^"]*)"')
+BAKE_CUTOFF = re.compile(r'uv pip install [^"\n]*--exclude-newer (\S+) "fastembed')
 
 
 def test_dockerfile_bakes_the_model_with_the_runtime_fastembed() -> None:
@@ -109,3 +111,55 @@ def test_dockerfile_bakes_the_model_with_the_runtime_fastembed() -> None:
         f"runs fastembed {runtime}; a cache baked by another version may not load offline, and "
         "then the gateway times out at startup with no MCP tools"
     )
+
+
+def _dockerfile_joined() -> str:
+    return DOCKERFILE.read_text(encoding="utf-8").replace("\\\n", " ")
+
+
+def test_dockerfile_bakes_with_the_gateway_cutoff() -> None:
+    """The bake's other packages (huggingface_hub sets the cache layout) match the gateway's."""
+    args = mcp_gateway._EXTENSIBLE_MCP_LAUNCH_ARGS
+    cutoff = args[args.index("--exclude-newer") + 1]
+    assert BAKE_CUTOFF.findall(_dockerfile_joined()) == [cutoff]
+
+
+def test_dockerfile_bakes_fastembed_outside_the_system_env() -> None:
+    """Installed into /usr/local, fastembed 0.8.1's pillow<13 downgraded uv.lock's pillow."""
+    bakes = [
+        line
+        for line in _dockerfile_joined().splitlines()
+        if FASTEMBED_BAKE.search(line)
+    ]
+    assert bakes and all("--system" not in line for line in bakes), bakes
+    assert all("--python /tmp/fastembed-bake/bin/python" in line for line in bakes), bakes
+
+
+def test_dockerfile_fails_the_build_on_an_old_system_pillow() -> None:
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert "PIL.__version__" in text and ">= 13" in text
+
+
+# The first release of each package with the fix for an advisory against the
+# version the gateway's env had (Dependabot triage, Nov 29). The cutoff must
+# come after every one, and docker/Dockerfile's floors must name each.
+_SECURITY_FIXES = {
+    "authlib": ("1.9.1", "2026-10-14T14:17:50Z"),
+    "certifi": ("2026.10.18", "2026-10-18T16:21:06Z"),
+    "pyjwt": ("2.15.0", "2026-09-23T16:55:59Z"),
+    "pillow": ("13.0.0", "2026-10-16T22:15:24Z"),
+    "dnspython": ("2.9.2", "2026-11-03T23:56:52Z"),
+}
+
+
+def test_cutoff_admits_every_security_fix() -> None:
+    args = mcp_gateway._EXTENSIBLE_MCP_LAUNCH_ARGS
+    cutoff = args[args.index("--exclude-newer") + 1]
+    early = {name: fix for name, (fix, published) in _SECURITY_FIXES.items() if published >= cutoff}
+    assert not early, f"cutoff {cutoff} resolves the gateway's env without these fixes: {early}"
+
+
+def test_dockerfile_checks_the_gateway_env_floors() -> None:
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    for name, (fix, _published) in _SECURITY_FIXES.items():
+        assert f'"{name}": "{fix}"' in text, f"docker/Dockerfile's gateway env check lacks {name} {fix}"

@@ -49,6 +49,11 @@ _UVX_CMD = "uvx"
 # pads MiniLM batches to a fixed 128 tokens but truncates at 256, so any batch
 # mixing shorter and 129-256-token texts fails to stack, and the Google
 # Workspace tool index is such a batch — the gateway died building it.
+# It must also admit the security fixes the gateway's env needs: authlib
+# 1.9.1, pyjwt 2.15.0, pillow 13.0.0, certifi 2026.10.18 (the emSign roots
+# distrusted) and dnspython 2.9.2. docker/Dockerfile checks them in the
+# pre-warmed env. 2026-11-25 also brings fastembed 0.9.1, the first that
+# allows pillow 13, so the Dockerfile's model bake moved with it.
 # The project's fork of SenteLabsAI/extensible-mcp, dynocortex/extensible-mcp,
 # at that repository's 6862ebd2 plus one change only: the client a URL server
 # with a bearer token is reached through gets the MCP SDK's own HTTP timeouts
@@ -56,7 +61,7 @@ _UVX_CMD = "uvx"
 # slower ERPNext read. Offered upstream; pin back to SenteLabsAI once it is
 # merged.
 _EXTENSIBLE_MCP_REV = "9ddd6d9cf667688e6fa9ae9832dd5b838761bd25"
-_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-09-23T00:00:00Z"
+_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-25T00:00:00Z"
 _EXTENSIBLE_MCP_GIT = f"git+https://github.com/dynocortex/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
 _EXTENSIBLE_MCP_CMD = "extensible-mcp"
 # Everything after `uvx` up to the command, shared with docker/Dockerfile's pre-warm.
