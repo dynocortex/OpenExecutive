@@ -4,11 +4,6 @@
 // fix, never a silent fallback. Unset, nothing is read.
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { brandIcon } = await import("@/lib/brandIcon.server");
-  try {
-    brandIcon();
-  } catch (err) {
-    console.error(`[brand icon] ${err instanceof Error ? err.message : String(err)}; not starting`);
-    process.exit(1);
-  }
+  const { checkBrandIconOrExit } = await import("@/lib/brandIcon.server");
+  checkBrandIconOrExit();
 }

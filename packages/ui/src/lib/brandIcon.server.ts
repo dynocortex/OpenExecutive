@@ -45,6 +45,17 @@ export function brandIcon(): BrandIcon | null {
   return loaded;
 }
 
+/** At startup (src/instrumentation.ts, Node.js only): read the icon, and
+ * stop the server, saying why, when it can't be used. */
+export function checkBrandIconOrExit(): void {
+  try {
+    brandIcon();
+  } catch (err) {
+    console.error(`[brand icon] ${err instanceof Error ? err.message : String(err)}; not starting`);
+    process.exit(1);
+  }
+}
+
 /** What /icon.svg serves. */
 export function iconSvg(): string {
   return brandIcon()?.svg ?? DEFAULT_ICON_SVG;
