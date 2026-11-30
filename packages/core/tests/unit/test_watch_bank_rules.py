@@ -899,3 +899,30 @@ def test_a_timeout_stops_the_run(job_on: WatchJob, erp: FakeErpnext, team: Simpl
     outcome = _run(job_on)
     assert outcome.proposal_refused == {"timeout": 1}
     assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 1
+
+
+def test_an_answer_at_a_place_already_recorded_is_not_recorded(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0020", 42), _proposed("OE-RULE-0021", 42)])
+    outcome = _run(job_on)
+    assert (outcome.proposed, outcome.proposal_refused) == (1, {"seal-place-taken": 1})
+    assert set(drafts.recorded_seals()) == {"rule:OE-RULE-0020:propose"}
+
+
+def test_nothing_is_proposed_while_the_chain_reads_shorter(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    """Kept at 41, then a read of 30: its notice goes out, and no proposal is
+    written, since its row would land behind the head kept."""
+    erp.replies.extend([_evidence(FEE)])
+    erp.replies.append(_proposed("OE-RULE-0022", 42))
+    _run(job_on)
+    erp.calls.clear()
+    erp.replies.clear()
+    erp.replies.extend([_evidence(FEE, head={"index": 30, "row_hash": "c" * 64})])
+    outcome = _run(job_on, "2026-11-17")
+    assert outcome.proposal_refused == {"chain-shorter": 1}
+    assert PROPOSE_RULE_TOOL not in [name for name, _sent in erp.calls]

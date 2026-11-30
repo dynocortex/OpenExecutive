@@ -1227,7 +1227,6 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
 # --------------------------------------------------------------------------- #
 
 _SEAL_RE = re.compile(r"[0-9a-f]{64}")
-_PROPOSAL_NAME_RE = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,140}")
 
 
 async def _propose_all(
@@ -1251,6 +1250,11 @@ async def _propose_all(
         read = _known_proposals(job, settings)
         if read is None:
             outcome.proposal_refused["seal-unchecked"] = 1
+            return _proposal_notice(job, day, outcome.proposed, outcome.proposal_refused)
+        if read.shorter:
+            # The chain is behind the head kept (its notice is out): a new
+            # row would land at or before it and couldn't be recorded.
+            outcome.proposal_refused["chain-shorter"] = 1
             return _proposal_notice(job, day, outcome.proposed, outcome.proposal_refused)
         known = read
     for spec in specs:
@@ -1280,6 +1284,8 @@ class _Known:
     names: set[str]
     places: set[int]
     head: int
+    # The chain read shorter than the head kept (held pending, below it).
+    shorter: bool = False
 
 
 def _known_proposals(job: registry.WatchJob, settings: Mapping[str, Any]) -> _Known | None:
@@ -1312,10 +1318,11 @@ def _known_proposals(job: registry.WatchJob, settings: Mapping[str, Any]) -> _Kn
         company = settings.get("company")
         state = get_chain_state(job.id, company) if isinstance(company, str) and company else None
         head = max(state.index, state.pending_index or 0) if state is not None else 0
+        shorter = state is not None and state.pending_index is not None and state.pending_index < state.index
     except Exception:
         logger.warning("watch: job %s couldn't read what it holds of the chain; nothing proposed", job.id)
         return None
-    return _Known(names=names, places=places, head=head)
+    return _Known(names=names, places=places, head=head, shorter=shorter)
 
 
 async def _propose(job: registry.WatchJob, day: str, spec: registry.ProposalSpec, known: _Known) -> str:
