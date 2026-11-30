@@ -135,7 +135,7 @@ def _own_copy_teammate(alert: Alert, request: Request) -> int | None:
     return caller if isinstance(caller, int) and not isinstance(caller, bool) else None
 
 
-def _caller_person_id(request: Request) -> int | None:
+def _audit_person_id(request: Request) -> int | None:
     """Who the caller is, for an audit row; None when it can't be told."""
     try:
         from openexecutive.api.routes.chat import _resolve_caller_person_id
@@ -285,7 +285,7 @@ def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
         "alert_snoozed" if until else "alert_unsnoozed",
         f"Snoozed alert {alert_id} until {until}" if until else f"Unsnoozed alert {alert_id}",
         actor="user",
-        details={"alert_id": alert_id, "until": until, "person_id": _caller_person_id(request)},
+        details={"alert_id": alert_id, "until": until, "person_id": _audit_person_id(request)},
     )
     updated = store.get_alert(alert_id)
     if updated is None:
@@ -778,7 +778,7 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
         "alert_reopened",
         f"Reopened alert {alert_id}: {prior} → unread",
         actor="user",
-        details={"alert_id": alert_id, "from_status": prior, "person_id": _caller_person_id(request)},
+        details={"alert_id": alert_id, "from_status": prior, "person_id": _audit_person_id(request)},
     )
     updated = store.get_alert(alert_id)
     if updated is None:

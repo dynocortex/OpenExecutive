@@ -510,7 +510,8 @@ def _less_own_snoozes(alerts: list[Any], person_id: Any, now: datetime) -> list[
         return alerts
 
     def hidden(alert: Any) -> bool:
-        state = states.get(getattr(alert, "id", None))
+        alert_id = getattr(alert, "id", None)
+        state = states.get(alert_id) if isinstance(alert_id, int) else None
         if not state:
             return False
         until = parse_aware(state.get("snoozed_until"))
