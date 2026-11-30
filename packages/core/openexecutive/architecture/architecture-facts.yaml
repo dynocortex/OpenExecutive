@@ -8650,8 +8650,11 @@ auth:
         JWT expired. /signin bounces a visitor onward only when
         `sessionStillAllowed` agrees, or a refused session would loop.
     Pages' security headers (packages/ui/src/middleware.ts, lib/csp.ts):
-    every request but Next's static files and the favicon runs the
-    middleware, /signin and Auth.js's routes included (they skip only the
+    every request but Next's static files, the favicon and exactly
+    /icon.svg (app/icon.svg, which signed-out pages link too; next.config.ts
+    gives it its own policy: default-src 'none'; frame-ancestors 'none';
+    sandbox, and nosniff) runs the middleware, /signin and Auth.js's routes
+    included (they skip only the
     session check, SESSION_FREE_PATH in lib/middlewarePaths.ts). Every page
     gets Content-Security-Policy script-src 'self' 'nonce-…'
     'strict-dynamic' (+ 'unsafe-eval' on the dev server only), object-src

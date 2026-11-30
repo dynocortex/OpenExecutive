@@ -15,6 +15,23 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.resolve(__dirname),
   // mermaid v11 is ESM-only; Next.js webpack needs to transpile it
   transpilePackages: ["mermaid"],
+  // The app's icon reaches signed-out visitors without the middleware (its
+  // matcher skips /icon.svg), so it gets no page policy there. Opened as a
+  // document it may run nothing, load nothing and be framed by no one: the
+  // policy the backend proxy gives non-page content. A tab icon is an image,
+  // which a response policy doesn't touch. Applied before the middleware
+  // step, so it also covers a public/icon.svg (scripts/middleware-matcher.test.mjs).
+  async headers() {
+    return [
+      {
+        source: "/icon.svg",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; frame-ancestors 'none'; sandbox" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+        ],
+      },
+    ];
+  },
   // Old addresses, kept with their query (`?embed=1` above all): lib/pageAliases.ts.
   async redirects() {
     return PAGE_ALIASES.map((alias) => ({ ...alias, permanent: false }));
