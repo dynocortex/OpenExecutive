@@ -376,6 +376,7 @@ def _schedule(event: dict[str, Any]) -> None:
     from openexecutive.prompts.connected_systems import in_product_reply
 
     ref = f"erpnext:{event['kind']}:{event['key']}"
+    credit = event["kind"] in CREDIT_KINDS
     # One a month per rule and document (oe_connector resends at most
     # monthly), so a document can raise again after its alert is dismissed;
     # dedup_hint still keeps one open alert per document.
@@ -411,18 +412,12 @@ def _schedule(event: dict[str, Any]) -> None:
                 ),
                 # A credit card's words are code's and ERPNext's, never
                 # triage's: its title (shape-checked) and ERPNext's text.
-                **(
-                    {
-                        # Made inert as quoted text is (links masked,
-                        # Markdown and Slack's <url|text> stripped): a
-                        # customer names itself, and this reaches a DM.
-                        "fixed_headline": plain_text(event["title"]),
-                        "fixed_body": in_product_reply(plain_text(event["text"] or event["title"])),
-                        "fixed_action": in_product_reply(CREDIT_ACTION),
-                    }
-                    if event["kind"] in CREDIT_KINDS
-                    else {}
-                ),
+                # Made inert as quoted text is (links masked, Markdown and
+                # Slack's <url|text> stripped): a customer names itself, and
+                # this reaches a DM.
+                fixed_headline=plain_text(event["title"]) if credit else "",
+                fixed_body=in_product_reply(plain_text(event["text"] or event["title"])) if credit else "",
+                fixed_action=in_product_reply(CREDIT_ACTION) if credit else "",
                 # A draft order's save is a card each, but a message to each
                 # reader at most once a day per customer.
                 push_once_a_day=_credit_near_save_prefix(event),
