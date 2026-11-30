@@ -309,15 +309,17 @@ def _credit_near_shape(key: str, title: str) -> bool:
 
 
 # What makes a customer's own words inert in a card and a chat message:
-# links masked; Slack's <url|text> and <!channel>, and @-mentions, broken.
-# Brackets, underscores and the rest stay, so figures read as sent.
+# links masked; Slack's <url|text> and <!channel>, a Markdown link's "](",
+# and @-mentions broken. Brackets, underscores and the rest stay, and < and
+# > read as ‹ ›, so figures read as sent.
 _LINKISH = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _MENTION = re.compile(r"(?<![\w.])@(?=\w)")
 
 
 def _inert(text: str) -> str:
     text = _LINKISH.sub("(link removed)", text)
-    text = _MENTION.sub("", text.replace("<", " ").replace(">", " ").replace("|", " "))
+    text = text.replace("<", "‹").replace(">", "›").replace("|", " ").replace("](", "] (")
+    text = _MENTION.sub("", text)
     return " ".join(text.split())
 
 
@@ -338,7 +340,8 @@ def _credit_card(event: dict[str, Any]) -> Any:
         body=in_product_reply(_inert(event["text"]) or headline),
         action=in_product_reply(CREDIT_ACTION),
         severity=AlertSeverity.HIGH if kind == "credit_hold" else AlertSeverity.MEDIUM,
-        topic_tags=["finance", "credit", kind],
+        # Most specific first: "Mute this topic" mutes the first tag.
+        topic_tags=[kind, "credit", "finance"],
     )
 
 

@@ -260,6 +260,30 @@ def test_a_customers_markup_never_reaches_the_card_or_message(
         assert "evil.example" not in text and "<" not in text and "|" not in text
 
 
+@pytest.mark.parametrize("text", [
+    "Acme [Review in ERPNext](//evil.example/login) owes 4,100.00 EUR.",
+    "Acme [Review](mailto:x@evil.example) owes 4,100.00 EUR.",
+])
+def test_a_markdown_link_in_its_text_is_broken(text: str) -> None:
+    from openexecutive.integrations.erpnext_events import _inert
+
+    assert "](" not in _inert(text) and "4,100.00 EUR" in _inert(text)
+
+
+def test_figures_and_comparisons_read_as_sent() -> None:
+    from openexecutive.integrations.erpnext_events import _inert
+
+    assert _inert("balance (1,200.00); overdue > 90 days; ACC_SINV_1") == "balance (1,200.00); overdue › 90 days; ACC_SINV_1"
+
+
+def test_mute_this_topic_on_a_credit_card_mutes_only_its_kind() -> None:
+    from openexecutive.alerts.lifecycle import mute_pattern_for
+
+    card = erpnext_events._credit_card({**DAILY, "kind": "credit_near_limit"})
+    alert = SimpleNamespace(topic_tags=card.topic_tags, dedup_key="private:erpnext:credit_near_limit:x", source="erpnext")
+    assert mute_pattern_for(alert) == "credit_near_limit"
+
+
 def test_triage_never_runs_on_a_credit_card(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     """Triage reads the customer's own name: it has no say on whether the
     card is raised, nor on its severity or tags."""
@@ -268,7 +292,7 @@ def test_triage_never_runs_on_a_credit_card(roster: SimpleNamespace, monkeypatch
     assert alert.severity == "medium" and "credit_near_limit" in alert.topic_tags
 
 
-@pytest.mark.parametrize(("mute", "kept"), [("credit", False), ("finance", False), ("shipping", True)])
+@pytest.mark.parametrize(("mute", "kept"), [("credit_near_limit", False), ("credit", False), ("finance", False), ("credit_hold", True), ("shipping", True)])
 def test_a_mute_on_its_own_tags_drops_a_credit_card(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
 ) -> None:
@@ -280,7 +304,7 @@ def test_a_mute_on_its_own_tags_drops_a_credit_card(
 def test_a_text_inert_to_nothing_falls_back_to_codes_words(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    event = {"kind": "credit_hold", "key": "Aurora:SO-0002", "title": "<>", "text": "<|>"}
+    event = {"kind": "credit_hold", "key": "Aurora:SO-0002", "title": "|", "text": " || "}
     [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
     assert alert.headline == alert.body == "An order is over its customer's credit limit"
 

@@ -11250,8 +11250,8 @@ integrations:
     credit_hold and credit_near_limit cards are written wholly by code
     (AlertEvent.card, a CodeCard from erpnext_events._credit_card): no
     triage call; ERPNext's title and text made inert (_inert), CREDIT_ACTION,
-    severity high (hold) / medium (warning), tags finance, credit and the
-    kind; pipeline._code_card_decision drops it only on a mute of its tags.
+    severity high (hold) / medium (warning), tags the kind, credit and
+    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute of its tags.
     erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
