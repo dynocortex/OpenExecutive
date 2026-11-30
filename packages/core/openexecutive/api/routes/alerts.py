@@ -11,7 +11,13 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from openexecutive.alerts import approvals, lifecycle, store
-from openexecutive.alerts.models import ARTIFACT_SOURCE, Alert, is_private_alert, visible_alert
+from openexecutive.alerts.models import (
+    ARTIFACT_SOURCE,
+    Alert,
+    is_private_alert,
+    is_readers_only,
+    visible_alert,
+)
 
 # The standalone alerts UI (panel, live toast stream, mute/severity settings,
 # feedback) was removed — those items now surface only through the briefing
@@ -31,6 +37,16 @@ def _visible_alert(alert_id: int, request: Request) -> Alert:
     keep (``today._card_for_caller``), so its existence is not revealed
     either."""
     existing = store.get_alert(alert_id)
+    if existing is not None and is_readers_only(existing):
+        # A reader group's copy (alerts.readers): its readers' alone, each
+        # as their own copy, and never the principal's, who has their own
+        # card for the situation.
+        reader = _reader_of(existing, request)
+        if reader is None or not visible_alert(existing, _caller_viewer(request)):
+            raise HTTPException(status_code=404, detail="Alert not found")
+        from openexecutive.alerts.readers import own_copy
+
+        return own_copy(existing, reader, store.reader_states(reader, [alert_id]).get(alert_id, {}))
     if (
         existing is None
         or (is_private_alert(existing) and not _caller_is_principal(request))
@@ -83,6 +99,13 @@ def _clearable_alert(alert_id: int, request: Request) -> tuple[Alert, int | None
     existing = store.get_alert(alert_id)
     if existing is None or not visible_alert(existing, _caller_viewer(request)):
         raise HTTPException(status_code=404, detail="Alert not found")
+    if is_readers_only(existing):
+        # A reader group's copy: each of its readers clears their own copy
+        # only; nobody else, the principal included, reaches it.
+        group_reader = _reader_of(existing, request)
+        if group_reader is None:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        return existing, group_reader
     reader: int | None = None
     if is_private_alert(existing) and not _caller_is_principal(request):
         from openexecutive.api.routes.chat import _resolve_caller_person_id
@@ -96,6 +119,20 @@ def _clearable_alert(alert_id: int, request: Request) -> tuple[Alert, int | None
     if not _on_callers_home(existing, request):
         raise HTTPException(status_code=404, detail="Alert not found")
     return existing, reader
+
+
+def _reader_of(alert: Alert, request: Request) -> int | None:
+    """The caller, when they read ``alert`` as one of its reader group
+    (``alerts.readers.is_reader``); else None. Fails closed."""
+    from openexecutive.alerts.readers import is_reader
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.warning("alerts: caller lookup failed — the reader's copy stays hidden", exc_info=True)
+        return None
+    return caller if isinstance(caller, int) and is_reader(alert, caller) else None
 
 
 def _caller_viewer(request: Request) -> object:
@@ -421,6 +458,10 @@ async def approve_alert(
     from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE
 
     alert = _visible_alert(alert_id, request)
+    if is_readers_only(alert):
+        # A reader's copy is theirs to know and ask about; the principal's
+        # own card is the one acted on.
+        raise HTTPException(status_code=409, detail="Nothing to approve: it's for you to know.")
     approver = _caller_person_id(request)
     if not _caller_is_principal(request) and (
         approver is None or approver != alert.routed_to_person_id
@@ -552,6 +593,8 @@ async def answer_alert(
     from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE
 
     alert = _visible_alert(alert_id, request)
+    if is_readers_only(alert):
+        raise HTTPException(status_code=409, detail="Nothing to answer: it's for you to know.")
     answerer = _caller_person_id(request)
     if not _caller_is_principal(request) and (
         answerer is None or answerer != alert.routed_to_person_id

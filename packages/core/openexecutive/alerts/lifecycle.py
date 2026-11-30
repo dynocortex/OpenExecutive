@@ -29,7 +29,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from openexecutive.alerts.models import Alert, visible_alert
+from openexecutive.alerts.models import Alert, is_readers_only, visible_alert
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +169,11 @@ def list_live_alerts(
     Newest first, like ``store.list_alerts``. This is the read every
     user-facing surface shares; the sweep merely persists what this view
     already hides, so the two can never disagree.
+
+    A reader group's own copy of an ERPNext alert (``models.READERS_ONLY_TAG``)
+    is never in it: it is its readers' alone, read for each of them by
+    ``alerts.readers.reader_copies``, and the principal has their own card for
+    the same situation.
     """
     from openexecutive.alerts.store import list_alerts
 
@@ -177,12 +182,17 @@ def list_live_alerts(
     # Over-fetch: the page is newest-first, but snoozed rows and (between
     # sweeps) freshly-expired rows are interleaved with live ones, so a
     # `limit`-sized page could come back short.
-    rows = list_alerts(status="unread", limit=max(limit * 3, limit + 50), db_path=db_path)
+    # Reader groups' copies are left out in SQL, so they never crowd real
+    # cards off the page.
+    rows = list_alerts(
+        status="unread", limit=max(limit * 3, limit + 50), db_path=db_path, exclude_reader_copies=True,
+    )
     live = [
         a for a in rows
         if not is_expired(a, now, monitoring_days=monitoring_days, action_days=action_days)
         and not _is_snoozed(a, now)
         and visible_alert(a, viewer)
+        and not is_readers_only(a)
     ]
     return live[:limit]
 
@@ -211,8 +221,11 @@ def expire_stale_alerts(
         ]
         if not expired_ids:
             return 0
+        # Reader groups' copies age out too (they are left out of every
+        # other bulk change).
         changed = bulk_set_status(
-            EXPIRED_STATUS, alert_ids=expired_ids, only_status="unread", db_path=db_path
+            EXPIRED_STATUS, alert_ids=expired_ids, only_status="unread", include_reader_copies=True,
+            db_path=db_path,
         )
         count = len(changed)
     except Exception:
