@@ -194,6 +194,9 @@ def _shown(people: list[Person], request: Request) -> list[Person]:
 class PeopleViewer(BaseModel):
     person_id: int | None
     is_principal: bool
+    # A demo person (api.demo_gate.caller_is_demo): the UI offers them no
+    # Share. True when the roster can't be read.
+    is_demo: bool
 
 
 # --------------------------------------------------------------------------- #
@@ -249,12 +252,15 @@ def _resolves_to_no_one(request: Request) -> bool:
 @router.get("/people/me", response_model=PeopleViewer)
 def people_viewer(request: Request) -> PeopleViewer:
     """Who the caller is on the roster, so the UI can offer contacts (the
-    principal's alone) only to the principal."""
+    principal's alone) only to the principal, and Share to no demo person
+    (``PUT /sessions/{id}/shares`` refuses them)."""
+    from openexecutive.api.demo_gate import caller_is_demo
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     return PeopleViewer(
         person_id=_resolve_caller_person_id(request),
         is_principal=caller_is_principal(request),
+        is_demo=caller_is_demo(request),
     )
 
 

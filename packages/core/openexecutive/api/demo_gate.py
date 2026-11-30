@@ -76,6 +76,28 @@ def _person(email: str) -> Any:
     return find_person_by_email(email)
 
 
+def _is_demo_entry(person: Any) -> bool:
+    """A roster entry the gate refuses: a demo person who isn't the principal."""
+    return person is not None and bool(getattr(person, "demo", False)) and not getattr(person, "is_principal", False)
+
+
+def caller_is_demo(request: Request) -> bool:
+    """Whether this gate classes the caller as a demo person: a signed-in
+    email on a demo entry that is not the principal's. For what the UI
+    offers (``GET /people/me``), never instead of a route's own check. A
+    roster that can't be read answers yes, so nothing is offered on a guess."""
+    from openexecutive.api.caller import caller
+
+    email = caller(request).email
+    if not email:
+        return False
+    try:
+        return _is_demo_entry(_person(email))
+    except Exception:
+        logger.warning("demo gate: roster lookup failed — classed as a demo person", exc_info=True)
+        return True
+
+
 async def demo_write_gate(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -95,7 +117,7 @@ async def demo_write_gate(
     except Exception:
         logger.warning("demo gate: roster lookup failed — refusing the write", exc_info=True)
         return JSONResponse({"detail": _ROSTER_UNREADABLE}, status_code=503)
-    if person is None or not getattr(person, "demo", False) or getattr(person, "is_principal", False):
+    if not _is_demo_entry(person):
         return await call_next(request)
     if demo_may_write(path, person.id):
         return await call_next(request)
@@ -122,7 +144,7 @@ def refuse_demo_reader(request: Request) -> None:
     except Exception:
         logger.warning("demo gate: roster lookup failed — refusing the read", exc_info=True)
         raise HTTPException(status_code=503, detail=_ROSTER_UNREADABLE) from None
-    if person is None or not getattr(person, "demo", False) or getattr(person, "is_principal", False):
+    if not _is_demo_entry(person):
         return
     logger.info("demo gate: refused %s %r for person %s", request.method, _route_path(request), person.id)
     raise HTTPException(status_code=403, detail=DEMO_REFUSED)
