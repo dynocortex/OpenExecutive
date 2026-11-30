@@ -1309,9 +1309,14 @@ docker compose exec -T api openexecutive draft-seals > seals.json
 bench --site <site> oe-connector-verify-drafts --expect seals.json
 ```
 
-`draft-seals` reads the API's ledger only and prints row hashes and their places
-in the chain. It exits 1 when the ledger holds no seals, so a wrong or empty
-ledger never passes.
+`draft-seals` reads the API's ledger and its private `watch_proposal` audit rows,
+and prints row hashes and their places in the chain: each draft card's, and each
+rule a watch job proposed (keyed `rule:<name>:propose`, the proposal's name in
+ERPNext). It exits 1 when there are no seals, so a wrong or empty ledger never
+passes. Listing a rule's proposal lets `--expect` excuse that rule's decision rows
+made in the desk (enable, dismiss, stale, withdraw) without a seal of their own;
+one after the last recorded row is not compared, so check the chain's tail too.
+A proposal that timed out but was written stays flagged until someone looks.
 
 ### Stopping ERPNext access
 

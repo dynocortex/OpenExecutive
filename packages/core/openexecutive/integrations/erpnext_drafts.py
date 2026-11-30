@@ -2506,9 +2506,11 @@ async def dismissed(instance: Any) -> None:
 
 # A watch job's proposed rule as oe_connector keys its "OE Draft" row
 # (rule_proposals.py: "rule:<name>:<step>"; draft_chain.LOCAL_ONLY_KEY takes
-# the name as [^:]+), so a name with a colon could never be one.
-_PROPOSED_RULE_NAME_RE = re.compile(r"[^:\x00-\x1f\x7f-\x9f]{1,140}")
-# The most audit rows one page reads (audit.logger caps a page at 1000).
+# the name as [^:]+). An "OE Proposed Rule" is named by Frappe's hash, so a
+# name of anything else is not one.
+_PROPOSED_RULE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,139}")
+# The audit rows one page reads; the loop stops on an empty page, so a
+# smaller cap in the logger only means more pages.
 _PROPOSAL_PAGE = 1000
 
 
@@ -2519,7 +2521,14 @@ def _proposal_seals() -> dict[str, dict[str, Any]]:
     (watch.runner._audit_proposal keeps each seal there, as a card keeps its
     own). Only a proposal that answered (outcome "proposed") with a name and
     a seal; one that timed out may or may not be in the log, and says so in
-    its own row."""
+    its own row (if it was written, --expect flags it until an operator
+    looks: it fails closed).
+
+    The first seal recorded for a name is the one exported: an
+    "OE Proposed Rule" is never renamed or proposed twice, so a later row
+    with the same name and another seal is never honest (an answer from
+    ERPNext re-anchoring a row rewritten since), and is logged, never
+    taken."""
     from openexecutive.audit.logger import get_audit_logger
 
     seals: dict[str, dict[str, Any]] = {}
@@ -2529,6 +2538,8 @@ def _proposal_seals() -> dict[str, dict[str, Any]]:
         rows = audit.query(
             event_type="watch_proposal", limit=_PROPOSAL_PAGE, offset=offset, include_private=True, all_owners=True,
         )
+        if not rows:
+            return seals
         for row in rows:
             details = row.details if isinstance(row.details, dict) else {}
             name, seal, place = details.get("name"), details.get("row_hash"), details.get("chain_index")
@@ -2538,14 +2549,18 @@ def _proposal_seals() -> dict[str, dict[str, Any]]:
                 and isinstance(seal, str) and _FINGERPRINT_RE.fullmatch(seal)
             ):
                 key = f"rule:{name}:propose"
-                if key not in seals:  # newest first: the latest record of it
-                    seals[key] = {
-                        "row_hash": seal,
-                        "chain_index": place if isinstance(place, int) and not isinstance(place, bool) else 0,
-                    }
-        if len(rows) < _PROPOSAL_PAGE:
-            return seals
-        offset += _PROPOSAL_PAGE
+                sealed = {
+                    "row_hash": seal,
+                    "chain_index": place if isinstance(place, int) and not isinstance(place, bool) else 0,
+                }
+                before = seals.get(key)
+                if before is not None and before != sealed:
+                    logger.warning(
+                        "draft seals: proposal %s was recorded with two seals; the first is kept", name,
+                    )
+                # Rows come newest first, so the last one read is the first recorded.
+                seals[key] = sealed
+        offset += len(rows)
 
 
 def recorded_seals() -> dict[str, dict[str, Any]]:

@@ -767,25 +767,30 @@ def test_only_a_sealed_proposal_that_answered_is_listed(monkeypatch: pytest.Monk
     from openexecutive.integrations import erpnext_drafts as drafts
 
     rows = [
-        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "d" * 64, "chain_index": 50}),
+        # Newest first: a later row re-anchoring a rule already recorded.
         Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "e" * 64, "chain_index": 9}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "d" * 64, "chain_index": 50}),
         Row(details={"outcome": "unknown", "name": "", }),  # timed out: may or may not be in the log
         Row(details={"outcome": "proposed", "name": "OE-RULE-0004"}),  # no seal
         Row(details={"outcome": "proposed", "name": "OE:RULE", "row_hash": "d" * 64, "chain_index": 51}),
+        Row(details={"outcome": "proposed", "name": "rule x", "row_hash": "d" * 64, "chain_index": 53}),
         Row(details={"outcome": "proposed", "name": "OE-RULE-0005", "row_hash": "D" * 64, "chain_index": 52}),
         Row(details={"outcome": "proposed", "name": "OE-RULE-0006", "row_hash": "d" * 64, "chain_index": True}),
         Row(details="not a dict"),
     ]
 
     class Audit:
+        """Pages of two, as a logger with a smaller cap would answer."""
+
         def query(self, **kw: Any) -> list[Any]:
             assert kw["event_type"] == "watch_proposal" and kw["include_private"] is True
-            return rows if kw.get("offset", 0) == 0 else []
+            offset = kw.get("offset", 0)
+            return rows[offset:offset + 2]
 
     monkeypatch.setattr("openexecutive.audit.logger.get_audit_logger", lambda: Audit())
     monkeypatch.setattr("openexecutive.memory.decision_ledger.list_instances", lambda *_a, **_k: [])
     assert drafts.recorded_seals() == {
-        # Newest first: the latest record of a proposal wins.
+        # The first recorded seal is kept; the later, different one is not.
         "rule:OE-RULE-0003:propose": {"row_hash": "d" * 64, "chain_index": 50},
         "rule:OE-RULE-0006:propose": {"row_hash": "d" * 64, "chain_index": 0},
     }
