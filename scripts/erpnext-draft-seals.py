@@ -12,8 +12,10 @@ it consistently; compared with these records, it can. On the ERPNext site:
 In the Docker image, `openexecutive draft-seals` does the same
 (`docker compose exec -T api openexecutive draft-seals > seals.json`).
 
-The output is {card key: {"row_hash", "chain_index"}}, read from this
-install's decision ledger (``integrations.erpnext_drafts.recorded_seals``).
+The output is {key: {"row_hash", "chain_index"}}: each draft card's key, read
+from this install's decision ledger, and each rule a watch job proposed, as
+oe_connector keys it ("rule:<name>:propose"), read from its private
+watch_proposal audit rows (``integrations.erpnext_drafts.recorded_seals``).
 """
 
 from __future__ import annotations

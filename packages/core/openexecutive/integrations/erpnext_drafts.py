@@ -2504,11 +2504,74 @@ async def dismissed(instance: Any) -> None:
     })
 
 
+# A watch job's proposed rule as oe_connector keys its "OE Draft" row
+# (rule_proposals.py: "rule:<name>:<step>"; draft_chain.LOCAL_ONLY_KEY takes
+# the name as [^:]+). An "OE Proposed Rule" is named by Frappe's hash, so a
+# name of anything else is not one.
+_PROPOSED_RULE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,139}")
+# The audit rows one page reads; the loop stops on an empty page, so a
+# smaller cap in the logger only means more pages.
+_PROPOSAL_PAGE = 1000
+
+
+def _proposal_seals() -> dict[str, dict[str, Any]]:
+    """Every rule a watch job proposed in ERPNext that oe_connector sealed,
+    as its "OE Draft" log should hold it: {"rule:<name>:propose":
+    {"row_hash", "chain_index"}}, from the job's ``watch_proposal`` audit rows
+    (watch.runner._audit_proposal keeps each seal there, as a card keeps its
+    own). Only a proposal that answered (outcome "proposed") with a name and
+    a seal; one that timed out may or may not be in the log, and says so in
+    its own row (if it was written, --expect flags it until an operator
+    looks: it fails closed).
+
+    The first seal recorded for a name is the one exported: an
+    "OE Proposed Rule" is never renamed or proposed twice, so a later row
+    with the same name and another seal is never honest (an answer from
+    ERPNext re-anchoring a row rewritten since), and is logged, never
+    taken."""
+    from openexecutive.audit.logger import get_audit_logger
+
+    seals: dict[str, dict[str, Any]] = {}
+    audit = get_audit_logger()
+    offset = 0
+    while True:
+        rows = audit.query(
+            event_type="watch_proposal", limit=_PROPOSAL_PAGE, offset=offset, include_private=True, all_owners=True,
+        )
+        if not rows:
+            return seals
+        for row in rows:
+            details = row.details if isinstance(row.details, dict) else {}
+            name, seal, place = details.get("name"), details.get("row_hash"), details.get("chain_index")
+            if (
+                details.get("outcome") == "proposed"
+                and isinstance(name, str) and _PROPOSED_RULE_NAME_RE.fullmatch(name)
+                and isinstance(seal, str) and _FINGERPRINT_RE.fullmatch(seal)
+            ):
+                key = f"rule:{name}:propose"
+                sealed = {
+                    "row_hash": seal,
+                    "chain_index": place if isinstance(place, int) and not isinstance(place, bool) else 0,
+                }
+                before = seals.get(key)
+                if before is not None and before != sealed:
+                    logger.warning(
+                        "draft seals: proposal %s was recorded with two seals; the first is kept", name,
+                    )
+                # Rows come newest first, so the last one read is the first recorded.
+                seals[key] = sealed
+        offset += len(rows)
+
+
 def recorded_seals() -> dict[str, dict[str, Any]]:
-    """Every draft made from a card, as oe_connector's "OE Draft" log should
-    hold it: {card key: {"row_hash", "chain_index"}}. The JSON
-    ``oe-connector-verify-drafts --expect`` compares with the log, so rows
-    removed or rewritten there show (``scripts/erpnext-draft-seals.py``)."""
+    """Every row this install had oe_connector seal in its "OE Draft" log, as
+    the log should hold it: {key: {"row_hash", "chain_index"}}. A draft made
+    from a card is keyed by the card's key; a rule a watch job proposed
+    (bank rules) by oe_connector's own "rule:<name>:propose", which is also
+    what lets ``oe-connector-verify-drafts --expect`` excuse the rule's
+    decision rows made in the desk (enable, dismiss, stale, withdraw). The
+    JSON it compares with the log, so rows removed or rewritten there show
+    (``scripts/erpnext-draft-seals.py``)."""
     from openexecutive.memory.decision_ledger import list_instances
 
     seals: dict[str, dict[str, Any]] = {}
@@ -2520,4 +2583,6 @@ def recorded_seals() -> dict[str, dict[str, Any]]:
         seal, place = created.get("row_hash"), created.get("chain_index")
         if isinstance(seal, str) and _FINGERPRINT_RE.fullmatch(seal) and isinstance(card.idempotency_key, str):
             seals[card.idempotency_key] = {"row_hash": seal, "chain_index": place if isinstance(place, int) else 0}
+    for key, sealed in _proposal_seals().items():
+        seals.setdefault(key, sealed)
     return seals
