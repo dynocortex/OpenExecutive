@@ -237,7 +237,11 @@ async def evaluate_and_dispatch(
     # initiatives triage was shown) supports.
     decision = _ground_decision(decision, event, initiatives)
     if event.fixed_action:
-        decision = decision.model_copy(update={"suggested_action": event.fixed_action})
+        decision = decision.model_copy(update={
+            "headline": event.fixed_headline or decision.headline,
+            "body": event.fixed_body or decision.body,
+            "suggested_action": event.fixed_action,
+        })
     if event.raised_by:
         decision = _label_team_raised(decision, event.raised_by)
 
@@ -381,13 +385,27 @@ async def evaluate_and_dispatch(
         broadcast_integration=decision.broadcast_integration,
     )
     if event.private and named and event.push_once_a_day:
-        named = [
-            p for p in named
-            if not store.named_earlier_today(event.source, event.push_once_a_day, p, alert_id, db_path=path)
-        ]
-    if event.private and named:
+        await _push_once_a_day(alert, named, event.push_once_a_day, path)
+    elif event.private and named:
         await dispatcher.push_to_named(alert, named)
     return decision, alert_id
+
+
+async def _push_once_a_day(alert: Alert, named: list[int], key: str, path: Path | None) -> None:
+    """Each named person is messaged about ``key`` at most once a day: the
+    day's slot is claimed before the message (so of cards raised at once
+    only one tells) and given back when nothing was sent (quiet hours, a
+    failed delivery), so a later card that day can still tell them."""
+    for person_id in named:
+        day = store.claim_named_message(key, person_id, alert.id, db_path=path)
+        if day is None:
+            continue
+        sent = 0
+        try:
+            sent = await dispatcher.push_to_named(alert, [person_id])
+        finally:
+            if not sent:
+                store.release_named_message(key, person_id, day, db_path=path)
 
 
 def schedule_chat_message_evaluation(

@@ -7,6 +7,7 @@ alone; no evidence, nothing suggested."""
 from __future__ import annotations
 
 import json
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,7 +123,8 @@ def _decision(action: str = "Raise their limit to 80,000 now.") -> Any:
     from openexecutive.alerts.models import AlertChannel, AlertSeverity, TriageDecision
 
     return TriageDecision(
-        alert=True, severity=AlertSeverity.HIGH, headline="h", body="b", suggested_action=action,
+        alert=True, severity=AlertSeverity.HIGH, headline="Raise Harbor's limit",
+        body="Raise the limit to 80,000 and release the order.", suggested_action=action,
         channels=[AlertChannel.PERSISTED], topic_tags=["finance"], dedup_key="k",
     )
 
@@ -132,7 +134,10 @@ def _save(order: str) -> dict[str, Any]:
     return {**SAVE, "key": f"{key}:{order}", "title": f"With {order}, Harbor Electric Co-op would be at 91% of its credit limit"}
 
 
-def _through_the_pipeline(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any]]) -> tuple[list[Any], list[list[int]]]:
+def _through_the_pipeline(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any]],
+    triaged: str = "Raise their limit to 80,000 now.", quiet: frozenset[int] = frozenset(),
+) -> tuple[list[Any], list[list[int]]]:
     """Each event as the route schedules it, through the real pipeline with
     triage stubbed (it suggests advice) and the DM push recorded."""
     import asyncio
@@ -140,7 +145,7 @@ def _through_the_pipeline(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPat
     from openexecutive.alerts import dispatcher, pipeline
 
     async def triage(self: Any, event: Any, **_: Any) -> Any:
-        return _decision()
+        return _decision(triaged)
 
     async def dispatch_all(*_a: Any, **_k: Any) -> None:
         return None
@@ -148,6 +153,8 @@ def _through_the_pipeline(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPat
     pushed: list[list[int]] = []
 
     async def push(alert: Any, ids: list[int]) -> int:
+        if any(i in quiet for i in ids):
+            return 0
         pushed.append(list(ids))
         return len(ids)
 
@@ -158,6 +165,7 @@ def _through_the_pipeline(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(pipeline, "_ground_decision", lambda d, *_a: d)
     monkeypatch.setattr("openexecutive.alerts.pipeline.schedule_evaluation", scheduled.append)
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *_a, **_k: None)
+    monkeypatch.setattr(pipeline, "_recent_event_ts", deque(maxlen=pipeline._RATE_LIMIT_PER_MIN))
     for raw in events:
         [parsed] = erpnext_events.parse_events({"events": [{**raw, "for_users": ["sara@co.com", "ben@co.com"]}]})
         erpnext_events._schedule(parsed)
@@ -174,7 +182,7 @@ def test_a_burst_of_saves_is_a_card_each_and_one_message_per_reader(
     orders = [f"SAL-ORD-2026-0004{i}" for i in range(1, 6)]
     alerts, pushed = _through_the_pipeline(roster, monkeypatch, [_save(o) for o in orders])
     assert len({a.id for a in alerts}) == 5
-    assert pushed == [[roster.sara, roster.ben]]
+    assert pushed == [[roster.sara], [roster.ben]]
 
 
 def test_another_customers_save_and_the_daily_warning_still_message(
@@ -184,7 +192,38 @@ def test_another_customers_save_and_the_daily_warning_still_message(
     _, pushed = _through_the_pipeline(
         roster, monkeypatch, [_save("SAL-ORD-2026-00041"), _save("SAL-ORD-2026-00042"), other, DAILY],
     )
-    assert pushed == [[roster.sara, roster.ben]] * 3
+    assert pushed == [[roster.sara], [roster.ben], [roster.sara], [roster.ben], [roster.sara, roster.ben]]
+
+
+def test_a_daily_warning_first_doesnt_silence_the_days_saves(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, pushed = _through_the_pipeline(roster, monkeypatch, [DAILY, _save("SAL-ORD-2026-00041")])
+    assert pushed == [[roster.sara, roster.ben], [roster.sara], [roster.ben]]
+
+
+def test_a_message_not_sent_leaves_the_day_to_the_next_save(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sara is in her quiet hours at the first save: nothing reached her, so
+    the next save that day still tells her (and not Ben twice)."""
+    first = _save("SAL-ORD-2026-00041")
+    _, pushed = _through_the_pipeline(roster, monkeypatch, [first], quiet=frozenset({roster.sara}))
+    assert pushed == [[roster.ben]]
+    _, later = _through_the_pipeline(roster, monkeypatch, [_save("SAL-ORD-2026-00042")])
+    assert later == [[roster.sara]]
+
+
+def test_yesterdays_message_doesnt_count_today(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = "credit_near_limit:save:" + SAVE["key"].rsplit(":", 1)[0]
+    with alert_store._get_conn(roster.db) as conn:
+        for person in (roster.sara, roster.ben):
+            conn.execute(
+                "INSERT INTO named_message_claims (key, person_id, day, alert_id) VALUES (?, ?, '2000-01-01', 1)",
+                (key, person),
+            )
+    _, pushed = _through_the_pipeline(roster, monkeypatch, [_save("SAL-ORD-2026-00041")])
+    assert pushed == [[roster.sara], [roster.ben]]
 
 
 @pytest.mark.parametrize("kind", ["credit_near_limit", "credit_hold"])
@@ -199,7 +238,9 @@ def test_a_credit_card_carries_codes_action_line_never_triages(
     }
     [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
     assert alert.suggested_action == erpnext_events.CREDIT_ACTION
-    assert "Raise" not in alert.suggested_action
+    # Headline and body too: the title and ERPNext's own text, not triage's.
+    assert (alert.headline, alert.body) == (event["title"], event["text"])
+    assert "Raise" not in f"{alert.headline} {alert.body} {alert.suggested_action}"
 
 
 def test_other_kinds_keep_triages_action(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -172,12 +172,16 @@ class AlertEvent(BaseModel):
     # set only by the ERPNext event route from the event's own list.
     named_person_ids: list[int] = Field(default_factory=list)
     # With ``named_person_ids``: a key under which each named person gets at
-    # most one message a day (UTC); later cards under it that day wait on
-    # their Home with no message. Set only by the ERPNext event route.
+    # most one message a day (UTC; ``store.claim_named_message``); later
+    # cards under it that day wait on their Home with no message. Set only by
+    # the ERPNext event route.
     push_once_a_day: str = ""
-    # The card's action line, written by code: when set, it replaces
-    # whatever triage suggested, so no model-written advice reaches the card
-    # or the message. Set only by the ERPNext event route.
+    # The card's words, written by code: when ``fixed_action`` is set, the
+    # headline, body and action line are these, never triage's, so no
+    # model-written advice reaches the card or the message. Set only by the
+    # ERPNext event route.
+    fixed_headline: str = ""
+    fixed_body: str = ""
     fixed_action: str = ""
     # Set only by the create_alert tool on a team member's chat turn: who
     # raised it, for its "Raised by <name>" label. Such an alert keeps a

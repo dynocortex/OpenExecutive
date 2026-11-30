@@ -11244,9 +11244,12 @@ integrations:
     be at N% ..." (_credit_near_shape), else dropped; a title over 200
     (EXACT_TITLE_KINDS) is dropped, not cut; no NAMED_KINDS event keeps
     evidence. Save-time cards message each reader once a day per customer
-    (AlertEvent.push_once_a_day, store.named_earlier_today); credit_hold and
-    credit_near_limit carry CREDIT_ACTION, code's line, in place of triage's
-    suggested_action (AlertEvent.fixed_action).
+    (AlertEvent.push_once_a_day: store.claim_named_message claims the day in
+    named_message_claims before the message, release_named_message gives it
+    back when nothing was sent; the daily warning messages on its own);
+    credit_hold and credit_near_limit cards carry code's and ERPNext's words
+    (title, ERPNext's text, CREDIT_ACTION), never triage's headline, body or
+    suggested_action (AlertEvent.fixed_headline / fixed_body / fixed_action).
     erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive

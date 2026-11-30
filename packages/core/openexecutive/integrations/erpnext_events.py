@@ -309,15 +309,15 @@ def _credit_near_shape(key: str, title: str) -> bool:
 
 
 def _credit_near_save_prefix(event: dict[str, Any]) -> str:
-    """The dedup-key prefix all of one customer's save-time near-limit cards
-    share (``private:`` and the event's ref, up to its hash), or "" for any
-    other event."""
+    """The key one customer's save-time near-limit cards share for their
+    once-a-day message (its hash), or "" for any other event, the daily
+    check's included: that one messages on its own."""
     if event["kind"] != "credit_near_limit":
         return ""
     keyed = _CREDIT_NEAR_KEY_RE.fullmatch(event["key"])
     if keyed is None or not keyed.group("order"):
         return ""
-    return f"private:erpnext:credit_near_limit:{event['key'][: keyed.start('order')]}"
+    return f"credit_near_limit:save:{event['key'][: keyed.start('order') - 1]}"
 
 
 def _for_users(value: Any) -> list[str]:
@@ -408,7 +408,17 @@ def _schedule(event: dict[str, Any]) -> None:
                 named_person_ids=(
                     event["named_ids"] if "named_ids" in event else named_person_ids(event.get("for_users") or [])
                 ),
-                fixed_action=in_product_reply(CREDIT_ACTION) if event["kind"] in CREDIT_KINDS else "",
+                # A credit card's words are code's and ERPNext's, never
+                # triage's: its title (shape-checked) and ERPNext's text.
+                **(
+                    {
+                        "fixed_headline": event["title"],
+                        "fixed_body": in_product_reply(event["text"] or event["title"]),
+                        "fixed_action": in_product_reply(CREDIT_ACTION),
+                    }
+                    if event["kind"] in CREDIT_KINDS
+                    else {}
+                ),
                 # A draft order's save is a card each, but a message to each
                 # reader at most once a day per customer.
                 push_once_a_day=_credit_near_save_prefix(event),
