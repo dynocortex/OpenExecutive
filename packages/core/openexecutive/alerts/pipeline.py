@@ -397,6 +397,8 @@ async def _push_once_a_day(alert: Alert, named: list[int], key: str, path: Path 
     day's slot is claimed before the message (so of cards raised at once
     only one tells) and given back when nothing was sent (quiet hours, a
     failed delivery), so a later card that day can still tell them."""
+    if alert.id is None:
+        return
     for person_id in named:
         day = store.claim_named_message(key, person_id, alert.id, db_path=path)
         if day is None:
