@@ -151,8 +151,9 @@ def test_a_reviewer_who_isnt_an_active_teammate_gets_nothing(board: dict[str, An
     for change in ({"active": False}, {"kind": "contact"}):
         person = people_store.get_person(board["ellen"])
         assert person is not None
+        changed = person.model_copy(update=change)
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(people_store, "get_person", lambda _pid, _p=person.model_copy(update=change): _p)
+            mp.setattr(people_store, "get_person", lambda _pid, _p=changed: _p)
             assert cards.reviewer_notice_ids([store_alert], board["ellen"]) == set(), change
     assert cards.reviewer_notice_ids([], board["ellen"]) == set()
     assert cards.reviewer_notice_ids([object()], None) == set()
