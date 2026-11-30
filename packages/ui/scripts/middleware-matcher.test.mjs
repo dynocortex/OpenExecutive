@@ -17,7 +17,7 @@
 // itself can't be imported here (`@/` aliases, next-auth), and Next only reads
 // a literal matcher anyway, so the literal is read from the source.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { SESSION_FREE_PATH } from "../src/lib/middlewarePaths.ts";
@@ -37,9 +37,35 @@ const runsMiddleware = (pathname) => matcher(pathname, { headers: {}, cookies: {
 const gated = (pathname) => runsMiddleware(pathname) && !SESSION_FREE_PATH.test(pathname);
 
 test("static assets skip the middleware", () => {
-  for (const path of ["/favicon.ico", "/_next/static/chunks/main.js", "/_next/image"]) {
+  // The app's icon too: every page links it, the sign-in page included, so a
+  // signed-out tab gets it rather than a redirect to /signin.
+  for (const path of ["/favicon.ico", "/icon.svg", "/_next/static/chunks/main.js", "/_next/image"]) {
     assert.equal(runsMiddleware(path), false, path);
   }
+});
+
+test("the icon the matcher skips is a static file, and the only one in app/", () => {
+  // Next serves app/icon.svg as is at /icon.svg; a route handler or page
+  // there would be code the matcher lets run with no session check.
+  const app = new URL("../src/app/", import.meta.url);
+  assert.ok(statSync(new URL("icon.svg", app)).isFile(), "app/icon.svg is a file");
+  const icons = readdirSync(app).filter((name) => /^(?:icon|favicon|apple-icon)(?:\.[^/]*)?$/.test(name));
+  assert.deepEqual(icons, ["icon.svg"]);
+  // public/ would be served first, in place of the reviewed file.
+  assert.equal(existsSync(new URL("../public/icon.svg", import.meta.url)), false, "public/icon.svg");
+});
+
+test("the icon goes out with a policy that runs and loads nothing", () => {
+  // Skipping the middleware skips the pages' policy; next.config.ts gives
+  // the icon its own, so even an SVG that carried script could run none.
+  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
+  const entry = config.match(/source:\s*"\/icon\.svg",\s*headers:\s*\[([\s\S]*?)\]/);
+  assert.ok(entry, "next.config.ts headers() entry for /icon.svg");
+  assert.match(
+    entry[1],
+    /key:\s*"Content-Security-Policy",\s*value:\s*"default-src 'none'; frame-ancestors 'none'; sandbox"/,
+  );
+  assert.match(entry[1], /key:\s*"X-Content-Type-Options",\s*value:\s*"nosniff"/);
 });
 
 test("Auth.js routes and the sign-in page need no session but still get the middleware", () => {
@@ -71,6 +97,12 @@ test("a path that only starts with an excluded entry is still gated", () => {
     "/favicon.icoX",
     "/faviconXico",
     "/favicon.ico/x",
+    "/icon.svgX",
+    "/iconXsvg",
+    "/icon.svg/x",
+    "/icon",
+    "/icons/icon.svg",
+    "/settings/icon.svg",
     "/signin-help",
     "/signin/done",
     // The way back needs the session it just got.
