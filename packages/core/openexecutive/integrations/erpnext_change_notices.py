@@ -42,7 +42,7 @@ import re
 import sqlite3
 import time
 from collections import Counter, deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -72,6 +72,13 @@ MAX_NOTICES = 50
 MAX_BODY_BYTES = 128 * 1024
 # For the site (one site signs for this install; a key rotation's two keys
 # share the room): its own room, apart from the alerts' (the owner's L1 Q1 a).
+#
+# Both this room (``_room``) and the jti ledger (``_ledger``) are per
+# process, as the alerts route's are: with more than one worker
+# (``--workers`` > 1) each has its own, so the limits multiply and a replay
+# could reach a second worker (the repeats table still drops it). More
+# than one worker needs a shared store for both first; the API runs one
+# (docs/deployment.md, "Single instance only").
 POSTS_PER_MINUTE = 60
 POSTS_PER_HOUR = 2000
 RETRY_AFTER_OFF_S = 900
@@ -153,7 +160,7 @@ class Subscriber:
 
     name: str
     takes: Callable[[], frozenset[tuple[str, str]]]
-    handle: Callable[[Sequence[Notice], datetime], Mapping[str, int]]
+    handle: Callable[[Sequence[Notice], datetime], Awaitable[Mapping[str, int]]]
 
 
 def switch_on() -> bool:
@@ -328,7 +335,7 @@ def _job_wakes() -> frozenset[tuple[str, str]]:
     return frozenset(pair for job in registry.JOBS.values() for pair in job.wakes)
 
 
-def _wake_jobs(notices: Sequence[Notice], now: datetime) -> Mapping[str, int]:
+async def _wake_jobs(notices: Sequence[Notice], now: datetime) -> Mapping[str, int]:
     """Each job declaring one of the batch's ``(DocType, event)`` pairs
     (``WatchJob.wakes``) woken once for the batch, whichever documents it
     names: the job runs its own listed reads. Counts by outcome code."""
@@ -338,14 +345,14 @@ def _wake_jobs(notices: Sequence[Notice], now: datetime) -> Mapping[str, int]:
     pairs = {(n.doctype, e) for n in notices for e in n.events}
     for job in list(registry.JOBS.values()):
         if pairs & job.wakes:
-            outcomes[runner.start_on_notice(job, now)] += 1
+            outcomes[await runner.start_on_notice(job, now)] += 1
     return outcomes
 
 
 SUBSCRIBERS: tuple[Subscriber, ...] = (Subscriber("watch_jobs", _job_wakes, _wake_jobs),)
 
 
-def dispatch(notices: Sequence[Notice], now: datetime) -> dict[str, dict[str, int]]:
+async def dispatch(notices: Sequence[Notice], now: datetime) -> dict[str, dict[str, int]]:
     """Hand each subscriber the notices it takes, with only those events.
     One that raises is logged by name and counted ``failed``; the batch
     stands, since every job's slot still catches up."""
@@ -359,7 +366,7 @@ def dispatch(notices: Sequence[Notice], now: datetime) -> dict[str, dict[str, in
                 if events:
                     mine.append(replace(notice, events=events))
             if mine:
-                done[subscriber.name] = dict(subscriber.handle(mine, now))
+                done[subscriber.name] = dict(await subscriber.handle(mine, now))
         except Exception:
             logger.exception("erpnext change notices: subscriber %s failed", subscriber.name)
             done[subscriber.name] = {"failed": 1}
@@ -463,7 +470,7 @@ async def erpnext_change_notices(request: Request) -> JSONResponse:
         return _error(503, "unavailable", "Couldn't record the notices; send them again.", retry_after=RETRY_AFTER_STORE_S)
     # The clock again after the store's wait: quiet hours and the day are
     # judged on the time the jobs are woken.
-    subscribers = dispatch(fresh, datetime.now(UTC)) if fresh else {}
+    subscribers = await dispatch(fresh, datetime.now(UTC)) if fresh else {}
     from openexecutive.audit import log_event as audit_log
 
     audit_log(

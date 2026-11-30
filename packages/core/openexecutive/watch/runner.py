@@ -695,13 +695,16 @@ def _start(job: registry.WatchJob, day: str, slot: str) -> None:
     _tasks[job.id] = task
 
 
-def start_on_notice(job: registry.WatchJob, now: datetime) -> str:
+async def start_on_notice(job: registry.WatchJob, now: datetime) -> str:
     """Start one run of ``job`` now because ERPNext said a document of a
     kind it declares (``WatchJob.wakes``) changed: "started", or why not as
     a code (``RunNowRefused``'s, or "unavailable"). Never raises; a run
     started writes one ``watch_job_run_notice`` audit row, codes only (a
-    refusal is counted on the batch's ``integration_inbound`` row). Call it
-    on the event loop.
+    refusal is counted on the batch's ``integration_inbound`` row). Its
+    claim and its audit row are written on a worker thread, so a busy
+    database never stalls the loop; only the task's start runs on it. Two
+    wakes racing for one job meet in ``claim_now``'s transaction, and the
+    second is ``already_running``.
 
     As ``start_now`` in all but who asks: unattended, so it is held as a
     slot is, by the master switch, with ``SCHEDULER_ENABLED`` off, inside
@@ -728,9 +731,9 @@ def start_on_notice(job: registry.WatchJob, now: datetime) -> str:
         if local.weekday() not in job.weekdays or not runs_today(job, local.date()):
             raise RunNowRefused("not_today")
         day, slot = local.date().isoformat(), NOTICE_PREFIX + local.strftime("%H:%M:%S")
-        claim_now(
-            job.id, day, slot, now, prefix=NOTICE_PREFIX, cap=NOTICE_RUNS_CAP_DAY, cap_code="notice_cap",
-            gap=NOTICE_GAP,
+        await asyncio.to_thread(
+            claim_now, job.id, day, slot, now, prefix=NOTICE_PREFIX, cap=NOTICE_RUNS_CAP_DAY,
+            cap_code="notice_cap", gap=NOTICE_GAP,
         )
         _start(job, day, slot)
         outcome = "started"
@@ -744,7 +747,8 @@ def start_on_notice(job: registry.WatchJob, now: datetime) -> str:
         # notices can't bury the audit log in refusals.
         return outcome
     try:
-        log_event(
+        await asyncio.to_thread(
+            log_event,
             "watch_job_run_notice",
             f"Watch job {job.id} woken by a change in ERPNext",
             actor="erpnext_change_notices",

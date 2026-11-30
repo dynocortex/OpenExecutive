@@ -60,7 +60,7 @@ def site(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
     monkeypatch.setattr(notices, "_recent", notices.deque())
     handed: list[list[Notice]] = []
 
-    def handle(batch: Any, _now: datetime) -> dict[str, int]:
+    async def handle(batch: Any, _now: datetime) -> dict[str, int]:
         handed.append(list(batch))
         return {"started": len(batch)}
 
@@ -359,7 +359,7 @@ def wakeable(example: WatchJob, monkeypatch: pytest.MonkeyPatch) -> WatchJob:  #
 
 def _wake(job: WatchJob, now: datetime = NOW) -> str:
     async def go() -> str:
-        outcome = runner.start_on_notice(job, now)
+        outcome = await runner.start_on_notice(job, now)
         task = runner._tasks.get(job.id)
         if outcome == "started" and task is not None:
             await task
@@ -384,18 +384,24 @@ def test_the_subscriber_wakes_only_the_jobs_that_declare_the_notice(
     wakeable: WatchJob, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started: list[str] = []
-    monkeypatch.setattr(runner, "start_on_notice", lambda job, _now: started.append(job.id) or "started")
+    async def start(job: WatchJob, _now: datetime) -> str:
+        started.append(job.id)
+        return "started"
+
+    monkeypatch.setattr(runner, "start_on_notice", start)
     pi = notices.parse_notice(INSERT)
     bank = notices.parse_notice(BANK)
     assert pi is not None and bank is not None
     # Two notices for one job: each job woken once.
-    assert notices._wake_jobs([pi, dataclasses.replace(pi, name="ACC-PINV-2026-00413")], NOW) == {"started": 2}
+    assert asyncio.run(notices._wake_jobs([pi, dataclasses.replace(pi, name="ACC-PINV-2026-00413")], NOW)) == {
+        "started": 2,
+    }
     assert sorted(started) == ["example", "invoice-capture"]
     started.clear()
     # A status alone wakes nobody here; a bank line wakes bank matching only.
-    notices.dispatch([dataclasses.replace(pi, events=("status",))], NOW)
+    asyncio.run(notices.dispatch([dataclasses.replace(pi, events=("status",))], NOW))
     assert started == []
-    notices.dispatch([bank], NOW)
+    asyncio.run(notices.dispatch([bank], NOW))
     assert started == ["bank-matching"]
 
 
