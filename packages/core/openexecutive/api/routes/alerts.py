@@ -24,44 +24,41 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _visible_alert(alert_id: int, request: Request, *, reviewer_notice: bool = False) -> Alert:
+def _visible_alert(alert_id: int, request: Request) -> Alert:
     """The alert, or 404 — also for one private to the principal when the
     caller is someone else, and for a drafted artifact that isn't the
-    caller's, so its existence is not revealed either. ``reviewer_notice``
-    (clearing a card: ack, snooze, reopen) also lets through a watch job's
-    notice left for the caller as its reviewer, which is on their Home
-    (``watch.cards.reviewer_notice_ids``)."""
+    caller's, so its existence is not revealed either."""
     existing = store.get_alert(alert_id)
     if (
         existing is None
-        or (
-            is_private_alert(existing) and not _caller_is_principal(request)
-            and not (reviewer_notice and _reviewer_notice_for_caller(existing, request))
-        )
+        or (is_private_alert(existing) and not _caller_is_principal(request))
         or not visible_alert(existing, _caller_viewer(request))
     ):
         raise HTTPException(status_code=404, detail="Alert not found")
     return existing
 
 
-def _own_copy_reader(alert: Alert, request: Request) -> int | None:
-    """The caller, when ``alert`` is a watch job's notice they read as its
-    reviewer (only they get past ``_visible_alert`` with one that's private
-    and not the principal's): their ack, snooze and reopen change their own
-    copy (``store.set_reader_state``), never the row the principal reads."""
-    if not is_private_alert(alert) or _caller_is_principal(request):
-        return None
-    from openexecutive.api.routes.chat import _resolve_caller_person_id
-
-    caller = _resolve_caller_person_id(request)
-    return caller if isinstance(caller, int) and _reviewer_notice_for_caller(alert, request) else None
-
-
-def _reviewer_notice_for_caller(alert: Alert, request: Request) -> bool:
+def _clearable_alert(alert_id: int, request: Request) -> tuple[Alert, int | None]:
+    """For ack, snooze and reopen: the alert as ``_visible_alert`` opens it,
+    and who clears it on their own copy. That is the caller when the alert
+    is a watch job's notice they read as its reviewer
+    (``watch.cards.reviewer_notice_ids``): their clearing changes only their
+    own copy (``store.set_reader_state``), never the row the principal and
+    the job's runner read. Decided once, here: a private alert that isn't
+    the principal's and isn't one of theirs is a 404, never the shared row's
+    path, whatever a read in between does."""
+    existing = store.get_alert(alert_id)
+    if existing is None or not visible_alert(existing, _caller_viewer(request)):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if not is_private_alert(existing) or _caller_is_principal(request):
+        return existing, None
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.watch.cards import reviewer_notice_ids
 
-    return alert.id in reviewer_notice_ids([alert], _resolve_caller_person_id(request))
+    caller = _resolve_caller_person_id(request)
+    if isinstance(caller, int) and not isinstance(caller, bool) and existing.id in reviewer_notice_ids([existing], caller):
+        return existing, caller
+    raise HTTPException(status_code=404, detail="Alert not found")
 
 
 def _caller_viewer(request: Request) -> object:
@@ -127,8 +124,7 @@ class AckBody(BaseModel):
 
 @router.post("/alerts/{alert_id}/ack", response_model=Alert)
 def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
-    existing = _visible_alert(alert_id, request, reviewer_notice=True)
-    reader = _own_copy_reader(existing, request)
+    existing, reader = _clearable_alert(alert_id, request)
     if reader is not None:
         # A job's reviewer: their own copy only. Dismiss is all their Home
         # offers, and it can be undone (reopen).
@@ -136,7 +132,8 @@ def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
             raise HTTPException(status_code=403, detail="Dismiss this notice instead; that can be undone.")
         store.set_reader_state(alert_id, reader, dismissed=True)
         _audit_own_copy("alert_dismissed_own_copy", f"Dismissed their copy of alert {alert_id}", alert_id, reader)
-        return existing.model_copy(update={"status": "dismissed"})
+        own = store.reader_states(reader, [alert_id]).get(alert_id, {})
+        return existing.model_copy(update={"status": "dismissed", "snoozed_until": own.get("snoozed_until")})
     if existing.source == "roster_request":
         # Answered at /people/requests/{id}: acking the card alone would
         # leave the request (and its sender) waiting with nothing to show it.
@@ -185,14 +182,13 @@ class SnoozeBody(BaseModel):
 def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
     """Hide a card from the live queue until ``until``; it comes back on its
     own then. ``until: null`` brings it back now."""
-    existing = _visible_alert(alert_id, request, reviewer_notice=True)
+    existing, reader = _clearable_alert(alert_id, request)
     _refuse_demo_caller(request, existing)
     if existing.source == "roster_request":
         raise HTTPException(
             status_code=409,
             detail="Answer this one from its card: add them, say who they are, or ignore them.",
         )
-    reader = _own_copy_reader(existing, request)
     until: str | None = None
     if body.until is not None:
         when = body.until if body.until.tzinfo else body.until.replace(tzinfo=UTC)
@@ -676,9 +672,8 @@ def bulk_ack_alerts(body: BulkAckBody, request: Request) -> BulkAckResponse:
 @router.post("/alerts/{alert_id}/reopen", response_model=Alert)
 def reopen_alert(alert_id: int, request: Request) -> Alert:
     """Undo for a close / dismiss / expiry: back to ``unread``, verdict cleared."""
-    existing = _visible_alert(alert_id, request, reviewer_notice=True)
+    existing, reader = _clearable_alert(alert_id, request)
     _refuse_demo_caller(request, existing)
-    reader = _own_copy_reader(existing, request)
     if reader is not None:
         # A job's reviewer: back to unread on their own copy only, when they
         # dismissed it; the row's own status (the principal's) stays.

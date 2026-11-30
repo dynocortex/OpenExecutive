@@ -287,3 +287,60 @@ def test_a_settings_read_that_fails_shows_nothing(board: dict[str, Any], monkeyp
 
     monkeypatch.setattr(watch_settings, "get_row", broken)
     assert notice not in _home(board, ELLEN)
+
+
+def test_a_read_that_fails_while_she_clears_it_leaves_the_shared_row_alone(
+    board: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Who clears on their own copy is decided once; a failed read there is
+    a 404, never the shared row's path."""
+    client = board["client"]
+    notice = _notice(board["db"], board["ellen"])
+    before = _row(notice)
+
+    def locked(_job: str, **_kw: Any) -> Any:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(watch_settings, "get_row", locked)
+    until = (datetime.now(UTC) + timedelta(days=20)).isoformat()
+    for path, body in (
+        (f"/alerts/{notice}/ack", {"status": "read"}),
+        (f"/alerts/{notice}/ack", {"status": "dismissed"}),
+        (f"/alerts/{notice}/snooze", {"until": until}),
+        (f"/alerts/{notice}/reopen", {}),
+    ):
+        r = client.post(path, json=body, headers={"x-caller-email": ELLEN})
+        assert r.status_code == 404, (path, body, r.text)
+    assert _row(notice) == before
+    assert alert_store.reader_states(board["ellen"], [notice]) == {}
+
+
+def test_a_notice_the_job_rewrites_comes_back_after_her_dismiss(board: dict[str, Any]) -> None:
+    client = board["client"]
+    notice = _notice(board["db"], board["ellen"])
+    assert client.post(f"/alerts/{notice}/ack", json={"status": "dismissed"},
+                       headers={"x-caller-email": ELLEN}).status_code == 200
+    assert notice not in _home(board, ELLEN)
+    assert alert_store.rewrite_open_alert(
+        notice, headline="Collections: SINV-1, now 50 days", body="Later.", routed_to_person_id=board["ellen"],
+    )
+    assert notice in _home(board, ELLEN)
+
+
+def test_the_principals_ack_leaves_hers_too(board: dict[str, Any]) -> None:
+    notice = _notice(board["db"], board["ellen"])
+    assert board["client"].post(f"/alerts/{notice}/ack", json={"status": "ack"},
+                                headers={"x-caller-email": PAT}).status_code == 200
+    assert notice in _home(board, ELLEN)
+
+
+def test_a_newer_notice_the_principal_got_hides_her_older_one(board: dict[str, Any]) -> None:
+    notice = _notice(board["db"], board["ellen"])
+    with alert_store._get_conn() as conn:
+        conn.execute(
+            "INSERT INTO alerts (source, external_id, severity, headline, body, topic_tags, dedup_key, "
+            "routed_to_person_id, needs, status, created_at) SELECT source, external_id || ':pat', severity, "
+            "headline, body, topic_tags, dedup_key, ?, needs, 'unread', created_at FROM alerts WHERE id = ?",
+            (board["pat"], notice),
+        )
+    assert notice not in _home(board, ELLEN)

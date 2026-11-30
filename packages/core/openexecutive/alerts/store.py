@@ -690,6 +690,14 @@ def rewrite_open_alert(
             "WHERE id = ? AND status IN ('unread', 'read')",
             (headline[:200], body, routed_to_person_id, alert_id),
         )
+        if cursor.rowcount > 0:
+            # What it says changed, so it is news again for a reader who
+            # dismissed their own copy (a watch notice's reviewer).
+            conn.execute(_READER_STATE_DDL)
+            conn.execute(
+                "UPDATE alert_reader_state SET dismissed_at = NULL, updated_at = ? WHERE alert_id = ?",
+                (datetime.now(UTC).isoformat(), alert_id),
+            )
         return cursor.rowcount > 0
 
 

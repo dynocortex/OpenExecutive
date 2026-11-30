@@ -12508,7 +12508,10 @@ watch:
     drafts and signed callers on as route requires; any read failing names
     nothing; create_alert can't use the source, RESERVED_SOURCES), and
     alerts' ack (dismissed only, 403 otherwise), snooze and reopen open it
-    for them (_visible_alert's reviewer_notice). Those three change their
+    for them (alerts._clearable_alert, which decides once who clears on
+    their own copy: a failed read is a 404, never the shared row's path).
+    A runner rewrite of a notice (store.rewrite_open_alert) clears readers'
+    own dismissals, since what it says changed. Those three change their
     own copy only, a row in alert_reader_state (alert_id, person_id,
     dismissed_at, snoozed_until; store.set_reader_state), never the shared
     row the principal and the runner read; their Home reads their copies
