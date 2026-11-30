@@ -8651,10 +8651,12 @@ auth:
         `sessionStillAllowed` agrees, or a refused session would loop.
     Pages' security headers (packages/ui/src/middleware.ts, lib/csp.ts):
     every request but Next's static files, the favicon and exactly
-    /icon.svg (app/icon.svg, which signed-out pages link too; next.config.ts
-    gives it its own policy: default-src 'none'; frame-ancestors 'none';
-    sandbox, and nosniff) runs the middleware, /signin and Auth.js's routes
-    included (they skip only the
+    /icon.svg (app/icon.svg/route.ts, which signed-out pages link too; it
+    takes no input and serves OE_BRAND_ICON_PATH's SVG, checked at startup
+    by lib/brandIcon.ts's allowlist in src/instrumentation.ts, which stops the
+    UI on a bad file, or Open Executive's own mark; next.config.ts gives it
+    its own policy: default-src 'none'; frame-ancestors 'none'; sandbox, and
+    nosniff) runs the middleware, /signin and Auth.js's routes included (they skip only the
     session check, SESSION_FREE_PATH in lib/middlewarePaths.ts). Every page
     gets Content-Security-Policy script-src 'self' 'nonce-…'
     'strict-dynamic' (+ 'unsafe-eval' on the dev server only), object-src

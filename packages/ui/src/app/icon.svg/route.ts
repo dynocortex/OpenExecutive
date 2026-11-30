@@ -4,7 +4,7 @@ import { iconSvg } from "@/lib/brandIcon.server";
 // startup) or Open Executive's own mark. Every page links it, the sign-in
 // page included, so it is served with no session (src/middleware.ts's
 // matcher skips exactly /icon.svg) and with next.config.ts's policy. It
-// takes no input: the same bytes for every request.
+// takes no input: the same bytes every time.
 export const dynamic = "force-dynamic";
 
 export function GET(): Response {
