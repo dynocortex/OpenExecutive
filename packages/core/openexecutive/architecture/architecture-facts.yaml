@@ -12501,10 +12501,17 @@ watch:
     now and not its configurer, active, team, not demo, with teammates'
     drafts and signed callers on as route requires; any read failing names
     nothing; create_alert can't use the source, RESERVED_SOURCES), and
-    alerts' ack (dismissed only: "read" would hide it from the principal
-    for good, 403), snooze and reopen open it for them (_visible_alert's
-    reviewer_notice); approve, answer and the chat-app message don't change
-    (the message still goes to the principal).
+    alerts' ack (dismissed only, 403 otherwise), snooze and reopen open it
+    for them (_visible_alert's reviewer_notice). Those three change their
+    own copy only, a row in alert_reader_state (alert_id, person_id,
+    dismissed_at, snoozed_until; store.set_reader_state), never the shared
+    row the principal and the runner read; their Home reads their copies
+    with watch.cards.reviewer_notices (newest per finding still open:
+    unread, read or dismissed by the principal, not resolved or past TTL,
+    the principal's snooze ignored), so the principal's dismiss and snooze
+    never change theirs either (the owner's L6 Q5 a). Approve, answer and
+    the chat-app message don't change (the message still goes to the
+    principal).
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
     delegation.verified.caller_refusal(caller, principal email) is None
     (409 caller_signing_required, 403 not_yours); PUT records the configurer
