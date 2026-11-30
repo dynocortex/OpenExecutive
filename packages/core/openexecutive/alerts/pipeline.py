@@ -13,8 +13,8 @@ from openexecutive.alerts.lifecycle import TTL_EXEMPT_SOURCES
 from openexecutive.alerts.models import (
     Alert,
     AlertChannel,
-    CodeCard,
     AlertEvent,
+    CodeCard,
     TriageDecision,
     is_private_alert,
     is_run_tag,
