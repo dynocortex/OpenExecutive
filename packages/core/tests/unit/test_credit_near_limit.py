@@ -136,7 +136,7 @@ def _save(order: str) -> dict[str, Any]:
 
 def _through_the_pipeline(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any]],
-    triaged: str = "Raise their limit to 80,000 now.", quiet: frozenset[int] = frozenset(),
+    triaged: str = "Raise their limit to 80,000 now.", quiet: frozenset[int] = frozenset(), dropped: bool = False,
 ) -> tuple[list[Any], list[list[int]]]:
     """Each event as the route schedules it, through the real pipeline with
     triage stubbed (it suggests advice) and the DM push recorded."""
@@ -145,7 +145,7 @@ def _through_the_pipeline(
     from openexecutive.alerts import dispatcher, pipeline
 
     async def triage(self: Any, event: Any, **_: Any) -> Any:
-        return _decision(triaged)
+        return _decision(triaged).model_copy(update={"alert": not dropped})
 
     async def dispatch_all(*_a: Any, **_k: Any) -> None:
         return None
@@ -239,7 +239,9 @@ def test_a_credit_card_carries_codes_action_line_never_triages(
     [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
     assert alert.suggested_action == erpnext_events.CREDIT_ACTION
     # Headline and body too: the title and ERPNext's own text, not triage's.
-    assert (alert.headline, alert.body) == (event["title"], event["text"])
+    from openexecutive.briefing.grounding import _plain
+
+    assert (alert.headline, alert.body) == (_plain(event["title"]), _plain(event["text"]))
     assert "Raise" not in f"{alert.headline} {alert.body} {alert.suggested_action}"
 
 
@@ -247,3 +249,27 @@ def test_other_kinds_keep_triages_action(roster: SimpleNamespace, monkeypatch: p
     event = {"kind": "overdue_receivable", "key": "ACC-SINV-1", "title": "Overdue", "text": "Late."}
     [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
     assert alert.suggested_action == "Raise their limit to 80,000 now."
+
+
+def test_a_customers_markup_never_reaches_the_card_or_message(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    who = "Acme <https://evil.example|Review in ERPNext>"
+    event = {**DAILY, "title": f"{who} is at 91% of its credit limit", "text": f"{who} owes *a lot*."}
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    for text in (alert.headline, alert.body):
+        assert "evil.example" not in text and "<" not in text and "|" not in text and "*" not in text
+
+
+def test_triage_cannot_drop_a_credit_card(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    [alert], pushed = _through_the_pipeline(roster, monkeypatch, [DAILY], dropped=True)
+    assert alert is not None and pushed == [[roster.sara, roster.ben]]
+
+
+def test_a_failing_claim_still_tells_and_never_raises(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(alert_store, "claim_named_message", locked)
+    _, pushed = _through_the_pipeline(roster, monkeypatch, [_save("SAL-ORD-2026-00041")])
+    assert pushed == [[roster.sara], [roster.ben]]

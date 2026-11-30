@@ -227,6 +227,10 @@ async def evaluate_and_dispatch(
             update={"alert": False, "reason_if_suppressed": "muted_post_triage"}
         )
 
+    if event.fixed_action and not decision.alert and decision.reason_if_suppressed != "muted_post_triage":
+        # A card in code's words is raised whatever triage made of it (the
+        # customer names itself in what triage reads); only a mute drops it.
+        decision = decision.model_copy(update={"alert": True})
     if not decision.alert:
         # We still persist a low-severity record so the UI can show "23 events
         # triaged, 1 surfaced" if we ever want it. For now keep it simple:
@@ -400,15 +404,21 @@ async def _push_once_a_day(alert: Alert, named: list[int], key: str, path: Path 
     if alert.id is None:
         return
     for person_id in named:
-        day = store.claim_named_message(key, person_id, alert.id, db_path=path)
+        try:
+            day = store.claim_named_message(key, person_id, alert.id, db_path=path)
+        except Exception:
+            # The day can't be checked: tell them (more than once beats never).
+            logger.exception("alerts.pipeline once-a-day claim failed alert=%s person=%s", alert.id, person_id)
+            await dispatcher.push_to_named(alert, [person_id])
+            continue
         if day is None:
             continue
-        sent = 0
-        try:
-            sent = await dispatcher.push_to_named(alert, [person_id])
-        finally:
-            if not sent:
+        sent = await dispatcher.push_to_named(alert, [person_id])
+        if not sent:
+            try:
                 store.release_named_message(key, person_id, day, db_path=path)
+            except Exception:
+                logger.exception("alerts.pipeline once-a-day release failed alert=%s person=%s", alert.id, person_id)
 
 
 def schedule_chat_message_evaluation(

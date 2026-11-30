@@ -371,6 +371,7 @@ def _schedule(event: dict[str, Any]) -> None:
     from openexecutive.alerts.models import AlertEvent
     from openexecutive.alerts.pipeline import schedule_evaluation
     from openexecutive.audit.context import get_active_session_id, set_turn
+    from openexecutive.briefing.grounding import _plain as plain_text
     from openexecutive.orchestrator.content_trust import wrap_untrusted
     from openexecutive.prompts.connected_systems import in_product_reply
 
@@ -412,8 +413,11 @@ def _schedule(event: dict[str, Any]) -> None:
                 # triage's: its title (shape-checked) and ERPNext's text.
                 **(
                     {
-                        "fixed_headline": event["title"],
-                        "fixed_body": in_product_reply(event["text"] or event["title"]),
+                        # Made inert as quoted text is (links masked,
+                        # Markdown and Slack's <url|text> stripped): a
+                        # customer names itself, and this reaches a DM.
+                        "fixed_headline": plain_text(event["title"]),
+                        "fixed_body": in_product_reply(plain_text(event["text"] or event["title"])),
                         "fixed_action": in_product_reply(CREDIT_ACTION),
                     }
                     if event["kind"] in CREDIT_KINDS
