@@ -104,6 +104,8 @@ KINDS: dict[str, str] = {
 # stays private and reaches only them and the principal
 # (alerts.models.named_people). Any other kind's list is ignored.
 NAMED_KINDS = frozenset({"credit_hold", "credit_near_limit"})
+# Kinds whose title is checked against an exact shape, whole, never cut.
+EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit"})
 MAX_NAMED = 5
 _MAX_USER = 254
 # The alerts pipeline triages 60 events a minute from every source together
@@ -240,6 +242,11 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         if kind == "valuation_jump" and not _VALUATION_KEY_RE.fullmatch(key):
             logger.warning("erpnext events: a valuation_jump event not keyed by its hash was dropped")
             continue
+        if kind in EXACT_TITLE_KINDS and len(_text(raw.get("title"), _MAX_TEXT)) > _MAX_TITLE:
+            # Checked whole: a title cut to fit could match its shape and
+            # say another figure than the one sent.
+            logger.warning("erpnext events: an event with a title too long for its shape was dropped kind=%s", kind)
+            continue
         if kind == "books_health" and not _books_health_shape(key, title):
             logger.warning("erpnext events: a books_health event not in its shape was dropped")
             continue
@@ -252,7 +259,9 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             "kind": kind, "key": key, "title": title, "text": text, "suggest": raw.get("suggest"),
             # The records behind it, if any: checked by erpnext_evidence.remember
             # and never part of the text triage reads.
-            "evidence": raw.get("evidence"),
+            # A kind that names readers carries none: each was checked to
+            # read the alert, not its rows (oe_connector drops it too).
+            "evidence": None if kind in NAMED_KINDS else raw.get("evidence"),
             "for_users": _for_users(raw.get("for_users")) if kind in NAMED_KINDS else [],
         })
     return events

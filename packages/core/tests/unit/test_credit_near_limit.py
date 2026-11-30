@@ -99,3 +99,19 @@ def test_only_its_named_readers_and_the_principal_see_it_and_contacts_never(rost
     assert alert_id not in ids(buyer)
     assert alert_id in ids(roster.principal, principal=True)
     assert alert_id not in [a.id for a in _board_alerts(now, include_private=False, viewer=None)]
+
+
+def test_a_title_too_long_to_check_whole_is_dropped_not_cut(site: SimpleNamespace) -> None:
+    """Cut to 200 characters, a longer title could end in the shape with
+    another percent: "<name ...> is at 5% of its credit limit" taken for a
+    97% warning."""
+    name = "N" * 166 + " is at 5% of its credit limit"
+    event = {**DAILY, "title": f"{name} is at 97% of its credit limit"}
+    assert len(name) < 200 < len(event["title"])
+    assert _post(site, {"events": [event]}).json() == {"accepted": 0}
+
+
+def test_evidence_on_a_named_kind_is_never_kept() -> None:
+    table = {"heading": "Open orders", "currency": "USD", "columns": [], "rows": []}
+    [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "evidence": [table]}]})
+    assert parsed["evidence"] is None
