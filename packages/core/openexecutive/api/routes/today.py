@@ -462,7 +462,6 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         # never for a teammate, and never in the morning brief, the
         # end-of-day digest or the reflection, which all read this default.
         from openexecutive.alerts.models import is_private_alert, named_for
-
         from openexecutive.watch.cards import reviewer_notice_ids
 
         # A private alert that names the viewer (models.named_people, an

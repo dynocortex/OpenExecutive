@@ -12492,7 +12492,14 @@ watch:
     principal (who configures every job and never approves its cards) and a
     demo person. GET carries reviewer_note (REVIEWER_NOTE), Settings' text
     that the reviewer sees the job's notices, figures read as the job's
-    user, and approves its cards.
+    user, and approves its cards. They do on their own Home: a notice is
+    private (private:principal), so today._board_alerts keeps it for a
+    teammate only via watch.cards.reviewer_notice_ids (routed to them, its
+    key private:watch:<registered job>:<24 hex>, they the job's reviewer
+    now, active, team, not demo; any read failing names nothing), and
+    alerts' ack, snooze and reopen open it for them (_visible_alert's
+    reviewer_notice); approve, answer and the chat-app message don't change
+    (the message still goes to the principal).
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
     delegation.verified.caller_refusal(caller, principal email) is None
     (409 caller_signing_required, 403 not_yours); PUT records the configurer
