@@ -12521,13 +12521,15 @@ watch:
     never change theirs either (the owner's L6 Q5 a). Approve and answer
     don't change. The chat-app message: no watch notice goes through the
     dispatcher (stored directly, severity medium), so before L6 Q6 no one
-    was messaged about one. Now the runner tells the reviewer once per
-    notice it leaves for them, and again when it rewrites one because the
-    finding changed (watch.notice_ping): one message, the job's title and
-    "a notice waits on your Home", via message_person(alert_fallback=False)
-    tagged proactive watch_notice, so their quiet hours and digest apply;
-    nothing when reviewer_notice_ids doesn't admit them now or any read
-    fails, and never anyone else.
+    was messaged about one. Now, after a run has stored and marked its
+    notices, each reviewer it left one for (or rewrote one for because the
+    finding changed) gets one message for the run (watch.notice_ping): the
+    job's title, the day and how many notices wait on their Home, via
+    message_person(alert_fallback=False, telegram_groups=False) under a
+    20 s timeout, tagged proactive watch_notice keyed
+    watch_notice:<job>:<day>, so their quiet hours and digest apply and one
+    already held isn't added again; nothing when reviewer_notice_ids
+    doesn't admit them now or any read fails, and never anyone else.
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
     delegation.verified.caller_refusal(caller, principal email) is None
     (409 caller_signing_required, 403 not_yours); PUT records the configurer
