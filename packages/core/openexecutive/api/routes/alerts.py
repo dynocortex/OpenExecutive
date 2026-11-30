@@ -137,6 +137,7 @@ def _own_copy_teammate(alert: Alert, request: Request, *, clears_anything: bool)
     try:
         caller = _resolve_caller_person_id(request)
     except Exception:
+        logger.warning("alerts: caller lookup failed at the own-copy decision — refused", exc_info=True)
         caller = None
     if not isinstance(caller, int) or isinstance(caller, bool):
         # Not the principal, and who they are can't be told now: neither the
