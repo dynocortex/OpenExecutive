@@ -152,8 +152,37 @@ def test_a_card_routed_to_someone_else_on_their_home_is_snoozed_on_their_copy(
     assert r.status_code == 200, r.text
     assert _row(approvers) == before
     assert alerts_store.reader_states(board["teammate"], [approvers])[approvers]["snoozed_until"]
+    # Off their Home only: still on the principal's, whose card it is.
+    assert approvers not in _home(board["teammate"])
+    assert approvers in _home(None)
     assert call(client, True, "teammate", "POST", f"/alerts/{approvers}/snooze", {"until": None}).status_code == 200
     assert _row(approvers) == before
     # The card's own person still snoozes the shared row.
     assert call(client, True, "principal", "POST", f"/alerts/{approvers}/snooze", {"until": _until()}).status_code == 200
     assert _row(approvers)[1] is not None
+
+
+def test_a_caller_who_cant_be_told_changes_nothing(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not the principal, and the roster can't say who they are at the write
+    decision: 404, never the shared row (a locked read between two lookups)."""
+    client = app_client(monkeypatch, signed=True)
+    approvers = alerts_store.insert_alert(
+        source="test", external_id="approvers", severity="medium", headline="Approve it", body="",
+        routed_to_person_id=board["principal"],
+    )
+    assert approvers is not None
+    monkeypatch.setattr("openexecutive.api.routes.alerts._on_callers_home", lambda _alert, _request: True)
+    real = __import__("openexecutive.api.routes.chat", fromlist=["x"])._resolve_caller_person_id
+    calls = {"n": 0}
+
+    def flaky(request: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("database is locked")
+        return real(request)
+
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", flaky)
+    before = _row(approvers)
+    r = call(client, True, "teammate", "POST", f"/alerts/{approvers}/snooze", {"until": _until()})
+    assert r.status_code == 404, r.text
+    assert _row(approvers) == before

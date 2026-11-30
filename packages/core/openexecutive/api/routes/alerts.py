@@ -132,8 +132,17 @@ def _own_copy_teammate(alert: Alert, request: Request, *, clears_anything: bool)
     reviewer path's or a 404 by now."""
     if clears_anything or is_private_alert(alert):
         return None
-    caller = _audit_person_id(request)
-    if caller is None or alert.routed_to_person_id == caller:
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        caller = None
+    if not isinstance(caller, int) or isinstance(caller, bool):
+        # Not the principal, and who they are can't be told now: neither the
+        # shared row nor anyone's copy (no one legitimately gets here unresolved).
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if alert.routed_to_person_id == caller:
         return None
     return caller
 

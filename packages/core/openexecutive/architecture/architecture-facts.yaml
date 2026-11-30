@@ -1241,7 +1241,11 @@ routing:
     nothing of theirs to undo), write their own alert_reader_state row only
     (alerts._own_copy_teammate; Home drops it for them alone,
     today._less_own_snoozes): the shared row stays the principal's (the
-    owner's L6 Q5 a). alert_snoozed / alert_reopened carry person_id.
+    owner's L6 Q5 a). alert_snoozed / alert_reopened carry person_id. A
+    caller who isn't the principal and can't be resolved at that decision
+    is a 404, never the shared row. Known limit: the narrative header and
+    the chat's board context are built from the shared rows, so a card a
+    teammate snoozed on their own copy can still be named there.
     `is_live(alert, now)` is the same predicate for one row;
     `/today`, `briefing.context`, the briefs and the reflection all read it.
     `expire_stale_alerts` (called by the scheduler loop every 15 min and once
