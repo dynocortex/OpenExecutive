@@ -254,9 +254,18 @@ def test_the_principals_dismiss_and_snooze_leave_hers_alone(board: dict[str, Any
     assert post(f"/alerts/{notice}/ack", {"status": "dismissed"}) == 200
     assert notice in _home(board, ELLEN)
     assert alert_store.reader_states(board["ellen"], [notice]) == {}
-    # Dismissed by the principal, the job raises the finding again: she sees
-    # the newest notice for it, once.
-    again = _notice(board["db"], board["ellen"])
+    # The store keeps one notice per finding, so nothing new is raised for it.
+    assert _notice(board["db"], board["ellen"]) is None
+    assert notice in _home(board, ELLEN)
+    # Were there a newer row for the same finding, she'd see that one, once.
+    with alert_store._get_conn() as conn:
+        again = conn.execute(
+            "INSERT INTO alerts (source, external_id, severity, headline, body, topic_tags, dedup_key, "
+            "routed_to_person_id, needs, status, created_at) SELECT source, external_id || ':again', severity, "
+            "headline, body, topic_tags, dedup_key, routed_to_person_id, needs, 'unread', created_at "
+            "FROM alerts WHERE id = ?",
+            (notice,),
+        ).lastrowid
     mine = _home(board, ELLEN)
     assert again in mine and notice not in mine
 
