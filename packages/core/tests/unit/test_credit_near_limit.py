@@ -270,6 +270,42 @@ def test_a_markdown_link_in_its_text_is_broken(text: str) -> None:
     assert "](" not in _inert(text) and "4,100.00 EUR" in _inert(text)
 
 
+@pytest.mark.parametrize(("text", "gone"), [
+    ("Pay at pay-acme.example today", "pay-acme.example"),
+    ("Refunds: acme.example/refund?id=7", "acme.example"),
+    ("See shop.acme.co.uk/a/b", "acme.co.uk"),
+    ("Visit bücher.example now", "bücher.example"),
+    ("Visit пример.рф now", "пример.рф"),
+    ("Visit xn--bcher-kva.example now", "xn--bcher-kva.example"),
+    ("Write to billing@acme.example", "acme.example"),
+])
+def test_a_bare_domain_is_never_left_to_link(text: str, gone: str) -> None:
+    from openexecutive.integrations.erpnext_events import _inert
+
+    out = _inert(text)
+    assert gone not in out and gone.replace(".", "․") in out
+
+
+@pytest.mark.parametrize("text", [
+    "owes 1,200.00 EUR, 91.5% of 50,000.00", "As of 2026-11-30 07:00.", "SO-0001 for Harbor Electric Co-op.",
+])
+def test_figures_and_plain_sentences_are_not_domains(text: str) -> None:
+    from openexecutive.integrations.erpnext_events import _inert
+
+    assert _inert(text) == text
+
+
+def test_a_domain_in_the_customers_name_is_broken_on_the_card(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    who = "Acme pay-acme.example"
+    event = {**DAILY, "title": f"{who} is at 91% of its credit limit", "text": f"{who} owes 45,500.00 EUR."}
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    for text in (alert.headline, alert.body):
+        assert "pay-acme.example" not in text and "pay-acme․example" in text
+    assert "45,500.00 EUR" in alert.body
+
+
 def test_figures_and_comparisons_read_as_sent() -> None:
     from openexecutive.integrations.erpnext_events import _inert
 

@@ -314,10 +314,15 @@ def _credit_near_shape(key: str, title: str) -> bool:
 # > read as ‹ ›, so figures read as sent.
 _LINKISH = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _MENTION = re.compile(r"(?<![\w.])@(?=\w)")
+# A bare domain, with or without a path ("pay-acme.example/refund", an IDN
+# too), which Slack and Telegram link on their own: its dots become "․"
+# (U+2024). The last label is letters only, so a figure ("1,200.00") stays.
+_DOMAINISH = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,24}\b(?:/\S*)?")
 
 
 def _inert(text: str) -> str:
     text = _LINKISH.sub("(link removed)", text)
+    text = _DOMAINISH.sub(lambda m: m.group(0).replace(".", "․"), text)
     text = text.replace("<", "‹").replace(">", "›").replace("|", " ").replace("](", "] (")
     text = _MENTION.sub("", text)
     return " ".join(text.split())
