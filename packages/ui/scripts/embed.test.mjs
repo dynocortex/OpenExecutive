@@ -81,8 +81,9 @@ test("APP_ROUTES is this app's own top-level routes", () => {
   // An old address next.config.ts redirects (lib/pageAliases.ts) is a route
   // too, with no folder of its own.
   const aliases = PAGE_ALIASES.map(({ source }) => source.split("/")[1]);
+  // The tab icon's handler (app/icon.svg/route.ts) is a file, not a page.
   const folders = readdirSync(appDir).filter(
-    (name) => name !== "api" && statSync(new URL(name, appDir)).isDirectory(),
+    (name) => name !== "api" && name !== "icon.svg" && statSync(new URL(name, appDir)).isDirectory(),
   );
   const routes = [...new Set([...folders, ...aliases])].sort();
   assert.deepEqual([...APP_ROUTES].sort(), routes);
