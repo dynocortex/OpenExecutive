@@ -424,6 +424,26 @@ def test_woken_runs_are_capped_and_spaced(wakeable: WatchJob, monkeypatch: pytes
         runner._finish("example", DAY, runner.RunOutcome("done"), [], path=None, slot=f"now@20:0{i}:00")
 
 
+def test_two_wakes_racing_for_one_job_start_one_run(wakeable: WatchJob, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def instant(job: WatchJob, day: str, *, slot: str = "", path: Any = None) -> runner.RunOutcome:
+        await asyncio.sleep(0.05)
+        runner._finish(job.id, day, runner.RunOutcome("done"), [], path=None, slot=slot)
+        return runner.RunOutcome("done")
+
+    monkeypatch.setattr(runner, "run_job", instant)
+
+    async def go() -> list[str]:
+        outcomes = await asyncio.gather(
+            runner.start_on_notice(wakeable, NOW), runner.start_on_notice(wakeable, NOW + timedelta(seconds=1)),
+        )
+        await runner._tasks[wakeable.id]
+        return sorted(outcomes)
+
+    assert asyncio.run(go()) == ["already_running", "started"]
+    [row] = _rows()
+    assert row[1].startswith(runner.NOTICE_PREFIX) and row[2] == "done"
+
+
 def test_a_scheduled_run_doesnt_hold_a_wake_back(wakeable: WatchJob, monkeypatch: pytest.MonkeyPatch) -> None:
     async def instant(job: WatchJob, day: str, *, slot: str = "", path: Any = None) -> runner.RunOutcome:
         runner._finish(job.id, day, runner.RunOutcome("done"), [], path=None, slot=slot)
