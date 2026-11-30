@@ -6562,7 +6562,7 @@ audit:
   turn_id: Set per Executive turn (`f"t-{uuid12}"`) and propagated automatically to retriever / specialist / tool / cache / committee emits via `openexecutive.audit.context` ContextVars. Groups every row in one user-assistant exchange under the same `turn_id`; the session view derives causal edges from this.
   writer: openexecutive.audit.AuditLogger — synchronous SQLite writer; uses WAL + 5s busy_timeout so concurrent webhook/scheduler/poller threads don't see "database is locked".
   failure_mode: All writes swallow exceptions and log a warning — an audit failure must never break a chat turn or tool call. The post-response cache_event emit also `getattr`-guards every usage field so a provider that omits one still produces a row.
-  read_path: openexecutive.api.routes.audit — `GET /audit/logs` (filtered list), `GET /audit/logs/{id}` (un-truncated `full_json` drill-down), `GET /audit/sessions/{session_id}` (full ordered timeline + server-derived graph of nodes/edges for the /audit/session/[id] flow-chart view), and `GET /audit/usage` (cross-session token + cost aggregate — totals plus by-day and by-model breakdowns, summed from cache_event rows in SQL via `AuditLogger.usage_summary()` so it scales past the 1000-row `query()` cap; with `?erpnext=1` also `erpnext`, from `AuditLogger.erpnext_usage()` — what ERPNext work cost per unit, for the pilot report, and for the principal only (`caller_is_principal`; anyone else gets 403, while the plain totals stay as they were for them). Each turn counts once, with all its cache_event rows, under the first kind it belongs to — `draft` (an `erpnext_draft_proposed` row), `panel_question` (session `erpnext:<person>:<conversation>`), `question` (a `tool_invocation` row of kind mcp naming an `erpnext__*` tool) — and two unattended kinds count apart under turn ids of their own, `morning_brief` (`brief-…`, bound around the brief's narrative and grounding in `workflows/morning_brief.py`) and `alert_triage` (`erpnext-alert:<ref>:<month>`, bound in `integrations/erpnext_events._schedule`). Per kind it gives count, calls, token totals, `cost_usd`, the nearest-rank median and 90th percentile of one unit's tokens and cost, `estimated_calls` (rows without a recorded cost, priced on read at today's table) and `unpriced_calls`; `prices_as_of` names the table. Counts and figures only, never a question, answer or ERPNext data; the window bounds the rows that mark a turn as ERPNext's. The scheduled ERP metrics make no model call, so they cost nothing here). For a caller who is not the principal every route leaves out rows private to the principal (see `private_rows`) — the list and its total, the usage totals, a session's timeline (404 when nothing is left) — and a private row's id answers 404 exactly like a missing one.
+  read_path: openexecutive.api.routes.audit — `GET /audit/logs` (filtered list), `GET /audit/logs/{id}` (un-truncated `full_json` drill-down), `GET /audit/sessions/{session_id}` (full ordered timeline + server-derived graph of nodes/edges for the /audit/session/[id] flow-chart view), and `GET /audit/usage` (cross-session token + cost aggregate — totals plus by-day and by-model breakdowns, summed from cache_event rows in SQL via `AuditLogger.usage_summary()` so it scales past the 1000-row `query()` cap; with `?erpnext=1` also `erpnext`, from `AuditLogger.erpnext_usage()` — what ERPNext work cost per unit, for the pilot report, and for the principal only (`caller_is_principal`; anyone else gets 403, while the plain totals stay as they were for them). Each turn counts once, with all its cache_event rows, under the first kind it belongs to — `watch_run_woken` (a watch job's run a change notice woke, a `watch_run` row under turn `watch:<job>:<day>:notice@…`, counted even with no model call), `draft` (an `erpnext_draft_proposed` row), `panel_question` (session `erpnext:<person>:<conversation>`), `question` (a `tool_invocation` row of kind mcp naming an `erpnext__*` tool) — and two unattended kinds count apart under turn ids of their own, `morning_brief` (`brief-…`, bound around the brief's narrative and grounding in `workflows/morning_brief.py`) and `alert_triage` (`erpnext-alert:<ref>:<month>`, bound in `integrations/erpnext_events._schedule`). Per kind it gives count, calls, token totals, `cost_usd`, the nearest-rank median and 90th percentile of one unit's tokens and cost, `estimated_calls` (rows without a recorded cost, priced on read at today's table) and `unpriced_calls`; `prices_as_of` names the table. Counts and figures only, never a question, answer or ERPNext data; the window bounds the rows that mark a turn as ERPNext's. The scheduled ERP metrics make no model call, so they cost nothing here). For a caller who is not the principal every route leaves out rows private to the principal (see `private_rows`) — the list and its total, the usage totals, a session's timeline (404 when nothing is left) — and a private row's id answers 404 exactly like a missing one.
   redaction: openexecutive.audit.redaction strips secrets and bounds detail blobs (`_DETAILS_MAX_LEN`) so a runaway tool input never bloats the index.
   ui_surfaces:
     - /audit — filterable list with optional "Group by session" toggle, clickable session pills, and a per-group mini node-strip with "Open full view →" link
@@ -11170,7 +11170,35 @@ integrations:
     a 429 or failure stops the run. Errors are logged with an explicit
     message: Frappe's log_error without one stores a traceback with every
     frame's locals, which would hold oe_connector_panel_private_key (security
-    review 3a). POST /webhook/erpnext/events
+    review 3a). POST /webhook/erpnext/changes
+    (integrations/erpnext_change_notices.py, L1, exempt from
+    BACKEND_SHARED_SECRET) - ERPNEXT_CHANGE_NOTICES off (default) or no
+    panel keys, the same 503 not_enabled with Retry-After 900 before reading
+    the body; 413 over
+    128 KiB; 401 unless signed by the panel's key for audience
+    "openexecutive-erpnext-changes", sub ""; 429 with Retry-After over 60
+    POSTs a minute or 2,000 an hour (the site's own room); 400 only for an
+    envelope other than one key, notices, a list of at most 50. Each notice is
+    exactly {doctype, name, company, events, status, modified, seq}:
+    doctype in STATUSES (Purchase Invoice, Bank Transaction, Purchase
+    Order), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
+    events sorted unique from EVENTS, status non-null exactly with "status"
+    and from that DocType's list, modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
+    (kept with six digits), seq a positive int; else dropped, logged by
+    DocType only, the batch still 200. record() inserts (doctype, name,
+    modified, event) rows (INSERT OR IGNORE, table erpnext_change_notices,
+    pruned after KEEP_DAYS = 7, at most MAX_ROWS = 100,000 or TableFull, a
+    503) in one BEGIN IMMEDIATE on a worker thread, so only new events
+    reach the SUBSCRIBERS (code only; the first wakes watch jobs); a store
+    error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
+    reads the highest seq kept (seq strictly increasing per site, never
+    reused, gaps normal, from oe_connector's autoincrement sequence), for P-18.
+    200 {accepted, repeats, dropped} after the record; one private
+    integration_inbound row a batch (kind erpnext_changes; counts per
+    DocType, repeats, drops, wake outcomes; no name). Why - notify, then
+    read; a notice never carries data to act on, so a forged or stale one
+    can at most start a job's own listed reads early, within its caps.
+    POST /webhook/erpnext/events
     (integrations/erpnext_events.py, exempt from BACKEND_SHARED_SECRET):
     signed with the panel's site key for audience
     "openexecutive-erpnext-events", sub "" (verify_panel_assertion's
@@ -12600,6 +12628,30 @@ watch:
     Each ask writes a private watch_job_run_now audit row (job, outcome
     code, day, slot, person id). Why - the owner asked that a data fix in
     ERPNext needn't wait a day for the job's next slot.
+    Change notices (L1, integrations/erpnext_change_notices.py) wake a job
+    early - runner.start_on_notice, for each job whose WatchJob.wakes (code,
+    validated against the notices' DOCTYPES and EVENTS) holds one of a
+    batch's (DocType, event) pairs, once a batch - invoice-capture on a
+    Purchase Invoice insert, payment-checks on its submit, bank-matching on
+    a Bank Transaction insert, late-deliveries on a Purchase Order status or
+    update_after_submit. claim_now with prefix "notice@" (its own slots),
+    cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
+    minutes after the job's last notice@ row (too_soon); a scheduled run
+    doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
+    with master_on off (job_off), SCHEDULER_ENABLED off (held), inside
+    ERPNEXT_WATCH_QUIET_HOURS
+    (quiet_hours), on a day outside weekdays/runs_on (not_today), and as
+    start_now (job_off, paused, held, already_running). _run_now_busy
+    covers both prefixes (_UNSCHEDULED), so a fresh woken run holds the
+    slots and a stale one is failed (run_stalled), never retried. Never
+    raises; one private watch_job_run_notice audit row per run started
+    (job, day, slot), refusals counted only on the batch's
+    integration_inbound row (security review, so a flood can't bury the
+    audit log); GET /watch/jobs gives such a
+    last_run as woken with no slot. Why - the owner approved L1 (Nov 30,
+    2026) - a mailed invoice or an imported bank line gets its card in
+    minutes, not at the next slot; a refusal is counted, never queued,
+    since the slot still catches up.
     The web app's Settings page for the system lists the jobs (GET) with
     a Run once now button per job (components/settings/WatchJobsCard.tsx,
     lib/watchJobs.ts), shown only when GET answers 200, i.e. to the

@@ -444,6 +444,11 @@ class WatchJob:
     # subject must match in full, so no ERPNext text can stand in one. "":
     # none, every subject is the title and count.
     subject_pattern: str = ""
+    # The ``(DocType, event)`` change notices from ERPNext that may start it
+    # early (``runner.start_on_notice``, ``integrations.erpnext_change_notices``),
+    # each a DocType its reads are about. A woken run makes its usual listed
+    # reads: the notice chooses nothing. Empty: only its slots wake it.
+    wakes: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self) -> None:
         if not JOB_ID.fullmatch(self.id):
@@ -452,6 +457,12 @@ class WatchJob:
             raise ValueError("a job's title is one short line")
         if not self.reads:
             raise ValueError("a job reads something")
+        if self.wakes:
+            from openexecutive.integrations.erpnext_change_notices import DOCTYPES, EVENTS
+
+            for doctype, event in self.wakes:
+                if doctype not in DOCTYPES or event not in EVENTS:
+                    raise ValueError(f"a job can't be woken by {doctype!r} {event!r}")
         # A withheld tool only by the job that owns it (the gateway's one
         # exception mirrored), any other only from READ_TOOLS.
         from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
