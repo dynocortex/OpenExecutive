@@ -11630,8 +11630,10 @@ integrations:
     erpnext, private (PRIVATE_ALERT_TAG), dedup_key exactly private:<ref>
     (pipeline._make_private), external_id <ref>:<YYYY-MM>; and the model's
     create_alert stores a reserved source (alert_tools.RESERVED_SOURCES:
-    erpnext) as executive_<source>, so neither it nor a workflow can raise
-    an alert that carries a suggestion (security review 4b alerts: an
+    erpnext, and watch, whose notices a job's reviewer reads on their Home,
+    watch.cards.reviewer_notice_ids) as executive_<source>, so neither it
+    nor a workflow can raise an alert that carries a suggestion, passes for
+    a job's notice or coalesces into one (security review 4b alerts: an
     unbound ref let a model-created alert frame the button). prepare
     re-reads the waiting cards after draft_check with no await before
     propose, so two taps at once leave one card. Once per alert (live check of
@@ -12498,7 +12500,27 @@ watch:
     principal (who configures every job and never approves its cards) and a
     demo person. GET carries reviewer_note (REVIEWER_NOTE), Settings' text
     that the reviewer sees the job's notices, figures read as the job's
-    user, and approves its cards.
+    user, and approves its cards. They do on their own Home: a notice is
+    private (private:principal), so today._board_alerts keeps it for a
+    teammate only via watch.cards.reviewer_notice_ids (routed to them, its
+    key private:watch:<registered job>:<24 hex>, they the job's reviewer
+    now and not its configurer, active, team, not demo, with teammates'
+    drafts and signed callers on as route requires; any read failing names
+    nothing; create_alert can't use the source, RESERVED_SOURCES), and
+    alerts' ack (dismissed only, 403 otherwise), snooze and reopen open it
+    for them (alerts._clearable_alert, which decides once who clears on
+    their own copy: a failed read is a 404, never the shared row's path).
+    A runner rewrite of a notice (store.rewrite_open_alert) clears readers'
+    own dismissals, since what it says changed. Those three change their
+    own copy only, a row in alert_reader_state (alert_id, person_id,
+    dismissed_at, snoozed_until; store.set_reader_state), never the shared
+    row the principal and the runner read; their Home reads their copies
+    with watch.cards.reviewer_notices (newest per finding still open:
+    unread, read or dismissed by the principal, not resolved or past TTL,
+    the principal's snooze ignored), so the principal's dismiss and snooze
+    never change theirs either (the owner's L6 Q5 a). Approve, answer and
+    the chat-app message don't change (the message still goes to the
+    principal).
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
     delegation.verified.caller_refusal(caller, principal email) is None
     (409 caller_signing_required, 403 not_yours); PUT records the configurer
