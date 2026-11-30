@@ -72,7 +72,7 @@ def test_at_most_five_readers_and_only_for_this_kind_and_credit_hold() -> None:
     users = [f"u{i}@co.com" for i in range(8)]
     [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "for_users": users}]})
     assert len(parsed["for_users"]) == erpnext_events.MAX_NAMED == 5
-    assert erpnext_events.NAMED_KINDS == {"credit_hold", "credit_near_limit"}
+    assert {"credit_hold", "credit_near_limit"} == erpnext_events.NAMED_KINDS
 
 
 def test_it_opens_no_record() -> None:

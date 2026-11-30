@@ -11231,7 +11231,13 @@ integrations:
     moving well up or down, once a month; key valuation_jump:<24 hex>
     (_VALUATION_KEY_RE, a hash of company, item and warehouse, so no name is
     in the key), else dropped. A dropped event is logged by kind only
-    (repr(kind)[:40]), never its key. erpnext_events.KINDS lists all ten;
+    (repr(kind)[:40]), never its key. credit_near_limit (P-02): NAMED_KINDS
+    with credit_hold (the same readers), no evidence, no suggestion; key
+    credit_near:<24 hex> (_CREDIT_NEAR_KEY_RE, a hash of company and
+    customer) with :<order> on a draft's save, title exactly "<customer>
+    is at N% of its credit limit" or "With <that order>, <customer> would
+    be at N% ..." (_credit_near_shape), else dropped.
+    erpnext_events.KINDS lists all eleven;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
     does not know is skipped yet the request is still accepted, so the event
