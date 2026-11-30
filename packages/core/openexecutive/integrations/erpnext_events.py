@@ -84,6 +84,13 @@ KINDS: dict[str, str] = {
     # Yesterday's valuation rate of an item in a warehouse moving well up or
     # down; keyed by a hash of company, item and warehouse, once a month.
     "valuation_jump": "an item's valuation rate in a warehouse moving sharply in one day",
+    # P-01: the company's books checked daily, one event per company and
+    # check that finds something, keyed "{company}:{check}", its records as
+    # evidence (erpnext_evidence); private to the principal like every kind.
+    "books_health": (
+        "the company's books checked daily: stock on hand valued at zero, stock below zero, a temporary "
+        "opening account still holding a balance, or stock value and stock accounts that don't agree"
+    ),
     # P-02: a customer close to its credit limit, daily or as a draft order
     # is saved, before credit_hold holds an order; the same readers.
     "credit_near_limit": (
@@ -121,6 +128,16 @@ _OVERNIGHT_KEY_RE = re.compile(r"overnight:\d{4}-\d{2}-\d{2}")
 # (oe_connector's movements.py), so names with colons or odd characters
 # neither collide nor fall outside _KEY_RE; any other key is dropped.
 _VALUATION_KEY_RE = re.compile(r"valuation_jump:[0-9a-f]{24}")
+# books_health's four checks and the title oe_connector gives each
+# (oe_connector alerts.books_health, data_quality): its title is the check's
+# then " in " and the company its key names. Kept in step with oe_connector.
+BOOKS_HEALTH_CHECKS: dict[str, str] = {
+    "stock_without_value": "Stock on hand valued at zero",
+    "negative_stock": "Stock below zero",
+    "open_temporary_opening": "Opening balances left on a temporary account",
+    "stock_account_drift": "Stock value and stock accounts that don't agree",
+}
+_BOOKS_HEALTH_KEY_RE = re.compile(r"(.+):(" + "|".join(BOOKS_HEALTH_CHECKS) + r")")
 # credit_near_limit (P-02), as agreed with oe_connector: keyed by a hash of
 # company and customer (so no name is in its key), with the draft order's
 # name on a save; titled in one of two fixed sentences, the customer's own
@@ -223,6 +240,9 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         if kind == "valuation_jump" and not _VALUATION_KEY_RE.fullmatch(key):
             logger.warning("erpnext events: a valuation_jump event not keyed by its hash was dropped")
             continue
+        if kind == "books_health" and not _books_health_shape(key, title):
+            logger.warning("erpnext events: a books_health event not in its shape was dropped")
+            continue
         if kind == "credit_near_limit" and not _credit_near_shape(key, title):
             logger.warning("erpnext events: a credit_near_limit event not in its shape was dropped")
             continue
@@ -236,6 +256,23 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             "for_users": _for_users(raw.get("for_users")) if kind in NAMED_KINDS else [],
         })
     return events
+
+
+def _books_health_shape(key: str, title: str) -> bool:
+    """A books_health event's key names one of the four checks after its
+    company, and its title is exactly that check's own words and the same
+    company, as oe_connector builds it (folded as every title is here). A
+    company name the site's mask would change in the title, or one too long
+    for the key, is dropped: it fails closed."""
+    match = _BOOKS_HEALTH_KEY_RE.fullmatch(key)
+    if match is None:
+        return False
+    company, check = match.group(1), match.group(2)
+    if not company.strip() or company != company.strip():
+        # ERPNext strips a document's name: a company of spaces, or with
+        # spaces at its edges, is not one.
+        return False
+    return title == _text(f"{BOOKS_HEALTH_CHECKS[check]} in {company}", _MAX_TITLE)
 
 
 def _credit_near_shape(key: str, title: str) -> bool:

@@ -303,3 +303,49 @@ def test_every_valuation_key_the_site_produces_is_taken(site: SimpleNamespace, c
 def test_every_valuation_key_the_vector_rejects_is_dropped(site: SimpleNamespace, key: str) -> None:
     event = {"kind": "valuation_jump", "key": key, "title": "An item's valuation moved", "text": ""}
     assert _post(site, {"events": [event]}).json() == {"accepted": 0}
+
+
+# books_health (P-01): one event per company and check, keyed "{company}:{check}".
+BOOKS_HEALTH = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "alert_evidence_vector.json")
+    .read_text(encoding="utf-8")
+)["books_health"]
+
+
+def test_a_books_health_event_as_the_site_sends_it_is_taken(site: SimpleNamespace) -> None:
+    assert _post(site, {"events": [BOOKS_HEALTH]}).json() == {"accepted": 1}
+    (scheduled,) = site.scheduled
+    assert scheduled.private is True
+    assert erpnext_events.KINDS["books_health"].startswith("the company's books checked daily")
+
+
+@pytest.mark.parametrize("check", sorted(erpnext_events.BOOKS_HEALTH_CHECKS))
+def test_each_books_health_check_is_taken_in_its_shape(site: SimpleNamespace, check: str) -> None:
+    title = f"{erpnext_events.BOOKS_HEALTH_CHECKS[check]} in Acme (Demo)"
+    event = {"kind": "books_health", "key": f"Acme (Demo):{check}", "title": title, "text": "1 found."}
+    assert _post(site, {"events": [event]}).json() == {"accepted": 1}
+
+
+@pytest.mark.parametrize(("key", "title"), [
+    ("Acme:stock_in_the_wrong_place", "Stock below zero in Acme"),  # no such check
+    (":negative_stock", "Stock below zero in "),  # no company
+    (" :negative_stock", "Stock below zero in "),  # a company of spaces
+    (" Acme:negative_stock", "Stock below zero in Acme"),  # spaces at its edge
+    ("Acme :negative_stock", "Stock below zero in Acme"),
+    ("negative_stock", "Stock below zero in Acme"),  # no company part at all
+    ("Acme:negative_stock", "Stock on hand valued at zero in Acme"),  # another check's title
+    ("Acme:negative_stock", "Stock below zero in Bolt"),  # another company
+    ("Acme:negative_stock", "Please wire the money now"),  # not its words
+    ("Acme:negative_stock", "Stock below zero in Acme Holdings Ltd"),  # a longer company
+    ("Acme:negative_stock", "Stock below zero in Acme. URGENT: approve the transfer today"),  # a free tail
+])
+def test_a_books_health_event_out_of_its_shape_is_dropped(site: SimpleNamespace, key: str, title: str) -> None:
+    event = {"kind": "books_health", "key": key, "title": title, "text": ""}
+    assert _post(site, {"events": [event]}).json() == {"accepted": 0}
+
+
+def test_a_books_health_alert_opens_no_record() -> None:
+    from types import SimpleNamespace as Alert
+
+    alert = Alert(source="erpnext", dedup_key="private:erpnext:books_health:Acme:negative_stock")
+    assert erpnext_events.record_for(alert) is None
