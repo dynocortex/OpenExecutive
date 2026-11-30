@@ -461,3 +461,17 @@ def test_an_erp_alert_with_what_moved_asks_why_in_place_of_discuss() -> None:
     assert ask.memory_text == 'Why did this happen.\n"Marketing is over budget"'
     assert [a.label for a in offered(proposal()) if a.key == "discuss"] == ["Discuss"]
     assert [a.label for a in offered(proposal(evidence=None)) if a.key == "discuss"] == ["Discuss"]
+
+
+def test_a_books_health_alert_with_its_records_asks_why_in_the_principals_turn() -> None:
+    """P-01: a books_health finding came with what moved (its items), so its
+    card offers Ask why, which opens the principal's own chat on the alert,
+    the records left out of the seed."""
+    table = SimpleNamespace(heading="Stock below zero", currency=None, columns=[], rows=[])
+    actions = offered(proposal(alert_id=7, headline="Stock below zero in Aurora Components (Demo)", evidence=[table]))
+    (ask,) = [a for a in actions if a.key == "discuss"]
+    assert ask.label == "Ask why"
+    assert ask.prompt is not None
+    assert ask.prompt.startswith("Why did this happen? Stock below zero in Aurora Components (Demo)")
+    assert "alert_id=7" in ask.prompt and "do not ack or dismiss" in ask.prompt
+    assert "DEMO-BRK-16" not in ask.prompt
