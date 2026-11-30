@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from datetime import UTC, datetime, time
 from types import SimpleNamespace
 from typing import Any
@@ -725,3 +726,66 @@ def test_a_heads_table_from_before_the_pending_columns_is_brought_up_to_date(tmp
     conn.close()
     state = watch_settings.get_chain_state("bank-rules", "Acme", path=path)
     assert state is not None and (state.index, state.pending_key, state.pending_index) == (41, "", None)
+
+
+
+# oe_connector's own reading of the export (draft_chain.py): a proposed rule's
+# decision row made in the desk is excused only when the export lists the
+# rule's proposal row, and any other row it doesn't list is flagged.
+OE_LOCAL_ONLY_KEY = re.compile(r"rule:([^:]+):(enable|dismiss|stale|withdraw)")
+
+
+def _excused(key: str, expected: dict[str, Any]) -> bool:
+    match = OE_LOCAL_ONLY_KEY.fullmatch(key)
+    return bool(match and f"rule:{match.group(1)}:propose" in expected)
+
+
+def test_the_seals_export_lists_each_proposed_rule_as_oe_connector_keys_it(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0001", 42), _proposed("OE-RULE-0002", 43)])
+    _run(job_on)
+    expected = drafts.recorded_seals()
+    assert expected == {
+        "rule:OE-RULE-0001:propose": {"row_hash": SEAL, "chain_index": 42},
+        "rule:OE-RULE-0002:propose": {"row_hash": SEAL, "chain_index": 43},
+    }
+    # verify-drafts --expect: the proposal rows are listed, and the rule's
+    # decision rows made in the desk are excused; another rule's aren't.
+    for step in ("enable", "dismiss", "stale", "withdraw"):
+        assert _excused(f"rule:OE-RULE-0001:{step}", expected), step
+    assert not _excused("rule:OE-RULE-9999:enable", expected)
+    # As the export script writes it.
+    assert json.loads(json.dumps(expected, sort_keys=True)) == expected
+
+
+def test_only_a_sealed_proposal_that_answered_is_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace as Row
+
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    rows = [
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "d" * 64, "chain_index": 50}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "e" * 64, "chain_index": 9}),
+        Row(details={"outcome": "unknown", "name": "", }),  # timed out: may or may not be in the log
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0004"}),  # no seal
+        Row(details={"outcome": "proposed", "name": "OE:RULE", "row_hash": "d" * 64, "chain_index": 51}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0005", "row_hash": "D" * 64, "chain_index": 52}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0006", "row_hash": "d" * 64, "chain_index": True}),
+        Row(details="not a dict"),
+    ]
+
+    class Audit:
+        def query(self, **kw: Any) -> list[Any]:
+            assert kw["event_type"] == "watch_proposal" and kw["include_private"] is True
+            return rows if kw.get("offset", 0) == 0 else []
+
+    monkeypatch.setattr("openexecutive.audit.logger.get_audit_logger", lambda: Audit())
+    monkeypatch.setattr("openexecutive.memory.decision_ledger.list_instances", lambda *_a, **_k: [])
+    assert drafts.recorded_seals() == {
+        # Newest first: the latest record of a proposal wins.
+        "rule:OE-RULE-0003:propose": {"row_hash": "d" * 64, "chain_index": 50},
+        "rule:OE-RULE-0006:propose": {"row_hash": "d" * 64, "chain_index": 0},
+    }
