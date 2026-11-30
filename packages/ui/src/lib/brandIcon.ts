@@ -178,7 +178,10 @@ export function cleanBrandIcon(file: string): CleanedIcon {
   }
   if (!root) return refuse("no <svg> element");
   if (stack.length > 0) return refuse(`an unclosed <${stack[stack.length - 1].name}>`);
-  return { svg: out.join("").trim() };
+  const served = out.join("").trim();
+  // Again on what is served: a comment taken out can join "]]" and ">".
+  if (served.includes("]]>")) return refuse("]]> in text");
+  return { svg: served };
 }
 
 /** Why `file` can't be a brand icon, or null when it is plain drawing. */

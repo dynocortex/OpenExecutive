@@ -91,6 +91,7 @@ ${svg("")}`,
     "too many masks": svg('<defs><mask id="a"><rect/></mask></defs>' + '<rect mask="url(#a)"/>'.repeat(33)),
     "uses and masks together past the budget": svg('<defs><mask id="a"><rect/></mask><rect id="r"/></defs>' + '<use href="#r"/>'.repeat(16) + '<rect mask="url(#a)"/>'.repeat(17)),
     "]]> in a title": svg("<title>]]></title>"),
+    "]]> joined by a comment taken out": svg("<title>]]<!-- x -->></title>"),
     "a root with an id around a use": svg('<defs><rect id="a"/></defs><use href="#a"/>', ' id="root"'),
     empty: "",
   };
