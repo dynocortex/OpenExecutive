@@ -115,6 +115,10 @@ class AckBody(BaseModel):
 @router.post("/alerts/{alert_id}/ack", response_model=Alert)
 def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
     existing = _visible_alert(alert_id, request, reviewer_notice=True)
+    if is_private_alert(existing) and body.status != "dismissed" and not _caller_is_principal(request):
+        # A job's reviewer (the only one here): "read" takes it off the
+        # principal's Home with no reopen, and the job never raises it again.
+        raise HTTPException(status_code=403, detail="Dismiss this notice instead; that can be undone.")
     if existing.source == "roster_request":
         # Answered at /people/requests/{id}: acking the card alone would
         # leave the request (and its sender) waiting with nothing to show it.

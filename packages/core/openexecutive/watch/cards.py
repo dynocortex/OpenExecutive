@@ -163,11 +163,15 @@ def notice_job(alert: Any) -> str | None:
 def reviewer_notice_ids(alerts: Iterable[Any], person_id: int | None) -> set[int]:
     """The ids of the notices among ``alerts`` that a watch job left for
     ``person_id`` as its reviewer (``route``): private, routed to them, left
-    by a job whose reviewer they are now, and they an active teammate who
-    isn't a demo person or the principal (who sees them anyway). For their
+    by a job whose reviewer they are now and who didn't set it up, they an
+    active teammate who isn't a demo person or the principal (who sees them
+    anyway), and teammates' drafts and signed callers on, as ``route``
+    requires. For their
     own Home and the alert's own routes; never anyone else's. Fails closed:
     a roster or settings read that fails names nothing."""
     from openexecutive.alerts.models import is_private_alert
+    from openexecutive.api.caller import signing_on
+    from openexecutive.integrations.erpnext_drafts import teammates_on
     from openexecutive.people.store import get_person
     from openexecutive.watch.settings import get_row
 
@@ -181,12 +185,20 @@ def reviewer_notice_ids(alerts: Iterable[Any], person_id: int | None) -> set[int
     if not mine:
         return set()
     try:
+        # As ``route`` decides: with teammates' drafts or signed callers off,
+        # a job's notices are the principal's alone, those left before too.
+        if not teammates_on() or not signing_on():
+            return set()
         person = get_person(person_id)
         if (
             person is None or not person.active or person.kind != "team" or person.demo or person.is_principal
         ):
             return set()
-        reviews = {job: get_row(job).reviewer_person_id == person_id for job in {job for _, job in mine}}
+        rows = {job: get_row(job) for job in {job for _, job in mine}}
+        reviews = {
+            job: row.reviewer_person_id == person_id and row.configured_by_person_id != person_id
+            for job, row in rows.items()
+        }
     except Exception:
         logger.warning("watch: couldn't read whether person %s reviews a job; their notices stay hidden", person_id)
         return set()

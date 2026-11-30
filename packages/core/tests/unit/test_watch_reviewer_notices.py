@@ -48,6 +48,13 @@ def _no_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(insights, "generate_person_insight", _none)
 
 
+@pytest.fixture(autouse=True)
+def _routing_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What ``cards.route`` needs to send a notice to a reviewer at all."""
+    monkeypatch.setattr("openexecutive.integrations.erpnext_drafts.teammates_on", lambda: True)
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+
+
 def _notice(db: Path, to: int, finding: str = "SINV-1", *, source: str = runner.SOURCE,
             key: str | None = None) -> int:
     dedup = key or f"private:{runner.dedup_key(JOB, finding)}"
@@ -133,13 +140,46 @@ def test_nothing_else_private_reaches_her(board: dict[str, Any], source: str, ke
     assert r.status_code == 404
 
 
-def test_a_demo_or_suspended_reviewer_gets_nothing(board: dict[str, Any]) -> None:
-    for who in ("dee",):
-        _review(board["pat"], board[who])
-        notice = _notice(board["db"], board[who], finding=who)
-        assert notice not in _home(board, DEE)
+def test_a_reviewer_who_isnt_an_active_teammate_gets_nothing(board: dict[str, Any]) -> None:
+    _review(board["pat"], board["dee"])
+    demo = _notice(board["db"], board["dee"], finding="dee")
+    assert demo not in _home(board, DEE)
+    notice = _notice(board["db"], board["ellen"])
+    store_alert = alert_store.get_alert(notice)
+    _review(board["pat"], board["ellen"])
+    assert cards.reviewer_notice_ids([store_alert], board["ellen"]) == {notice}
+    for change in ({"active": False}, {"kind": "contact"}):
+        person = people_store.get_person(board["ellen"])
+        assert person is not None
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(people_store, "get_person", lambda _pid, _p=person.model_copy(update=change): _p)
+            assert cards.reviewer_notice_ids([store_alert], board["ellen"]) == set(), change
     assert cards.reviewer_notice_ids([], board["ellen"]) == set()
     assert cards.reviewer_notice_ids([object()], None) == set()
+
+
+def test_not_when_routing_wouldnt_send_it_to_her(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """``route`` sends a run to the principal with teammates' drafts or signed
+    callers off, or when the reviewer set the job up; so does Home, for the
+    notices left before too."""
+    notice = _notice(board["db"], board["ellen"])
+    assert notice in _home(board, ELLEN)
+    for switch in ("openexecutive.integrations.erpnext_drafts.teammates_on", "openexecutive.api.caller.signing_on"):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(switch, lambda: False)
+            assert notice not in _home(board, ELLEN), switch
+    _review(board["ellen"], board["ellen"])
+    assert notice not in _home(board, ELLEN)
+
+
+def test_the_model_cant_raise_an_alert_as_a_watch_job() -> None:
+    """create_alert stores the model's "watch" as executive_watch, so no
+    model-raised alert passes for a job's notice or coalesces into one."""
+    from openexecutive.orchestrator import alert_tools
+
+    for said in ("watch", " Watch "):
+        assert alert_tools._source({"source": said}) != runner.SOURCE
+    assert alert_tools._source({"source": "watch"}) == "executive_watch"
 
 
 def test_the_reviewer_clears_it_and_nobody_else_can(board: dict[str, Any]) -> None:
@@ -153,10 +193,11 @@ def test_the_reviewer_clears_it_and_nobody_else_can(board: dict[str, Any]) -> No
         assert post(f"/alerts/{notice}/ack", {"status": "dismissed"}, email) == 404
         assert post(f"/alerts/{notice}/snooze", {"until": None}, email) == 404
     # Clearing only: the routes that act on a card still don't open it.
-    # (404 from the route, or 422 when the body is refused first: never 2xx.)
-    assert post(f"/alerts/{notice}/approve", {}, ELLEN) in (404, 422)
-    assert post(f"/alerts/{notice}/answer", {"answer": "x"}, ELLEN) in (404, 422)
+    assert post(f"/alerts/{notice}/approve", {}, ELLEN) == 404
+    assert post(f"/alerts/{notice}/answer", {"answer": "x"}, ELLEN) == 404
     assert post(f"/alerts/{notice}/snooze", {"until": None}, ELLEN) == 200
+    # "read" would take it off the principal's Home with no reopen: dismiss only.
+    assert post(f"/alerts/{notice}/ack", {"status": "read"}, ELLEN) == 403
     assert post(f"/alerts/{notice}/ack", {"status": "dismissed"}, ELLEN) == 200
     stored = alert_store.get_alert(notice)
     assert stored is not None and stored.status == "dismissed"
