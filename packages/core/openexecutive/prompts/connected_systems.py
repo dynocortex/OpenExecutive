@@ -209,7 +209,10 @@ JOB_WITHHELD_EXCEPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
     # vouchers for one: the bank-matching job's alone.
     "bank-matching": frozenset({"erpnext__bank_line_candidates", "erpnext__bank_lines_to_match"}),
     # The drafts a supplier's mail made, and each one's PDF: the
-    # invoice-capture job's alone (oe_connector refuses both to anyone else).
+    # invoice-capture job's alone. oe_connector refuses both to every caller
+    # but that job's signed watch run as its own user (as_job_user), and
+    # read_attachment to any DocType but Purchase Invoice
+    # (dynocortex/oe_connector#664).
     "invoice-capture": frozenset({"erpnext__mail_invoices_to_fill", "erpnext__read_attachment"}),
     # The bank rules a company's reconciled lines support (counts only), and
     # the one write a watch job makes, an inert proposal of one: the
