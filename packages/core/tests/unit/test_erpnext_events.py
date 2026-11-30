@@ -329,6 +329,9 @@ def test_each_books_health_check_is_taken_in_its_shape(site: SimpleNamespace, ch
 @pytest.mark.parametrize(("key", "title"), [
     ("Acme:stock_in_the_wrong_place", "Stock below zero in Acme"),  # no such check
     (":negative_stock", "Stock below zero in "),  # no company
+    (" :negative_stock", "Stock below zero in "),  # a company of spaces
+    (" Acme:negative_stock", "Stock below zero in Acme"),  # spaces at its edge
+    ("Acme :negative_stock", "Stock below zero in Acme"),
     ("negative_stock", "Stock below zero in Acme"),  # no company part at all
     ("Acme:negative_stock", "Stock on hand valued at zero in Acme"),  # another check's title
     ("Acme:negative_stock", "Stock below zero in Bolt"),  # another company

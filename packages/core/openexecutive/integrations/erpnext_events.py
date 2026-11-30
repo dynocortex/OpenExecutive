@@ -250,6 +250,10 @@ def _books_health_shape(key: str, title: str) -> bool:
     if match is None:
         return False
     company, check = match.group(1), match.group(2)
+    if not company.strip() or company != company.strip():
+        # ERPNext strips a document's name: a company of spaces, or with
+        # spaces at its edges, is not one.
+        return False
     return title == _text(f"{BOOKS_HEALTH_CHECKS[check]} in {company}", _MAX_TITLE)
 
 
