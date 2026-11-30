@@ -108,9 +108,11 @@ def test_the_reviewer_clears_the_jobs_notice_on_their_own_copy_only(
 
 
 def test_neither_rule_opens_the_other(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    """No longer the reviewer, the notice is a card their Home doesn't keep:
-    404 everywhere, shared row and own copy alike unchanged. And a card that
-    is theirs but not a notice still clears on the shared row, as before."""
+    """No longer the reviewer, they read the notice as no one's copy: a
+    private alert that isn't theirs, so 404 everywhere from the reader
+    decision (it is still routed to them, so their Home check alone would
+    pass), shared row and own copy alike unchanged. And a card that is
+    theirs but not a notice still clears on the shared row, as before."""
     client = app_client(monkeypatch, signed=True)
     job = registry.get(JOB)
     assert job is not None
