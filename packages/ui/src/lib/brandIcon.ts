@@ -83,8 +83,10 @@ function checkAttributes(attrs: string, scope: Scope): string | null {
     if ((lower === "href" || lower === "xlink:href") && key !== lower) return `the attribute ${key}`;
     if ((lower.startsWith("xmlns") || lower.startsWith("xml:") || lower.startsWith("xlink:")) &&
         !hasOwn(NAMESPACES, key) && key !== "xlink:href") return `the attribute ${key}`;
-    if (value.includes("://") || /^[ 	
-]*\/\//.test(value)) return `${key} with an address in it`;
+    // An address in any value but a namespace's own (checked just below).
+    if (!hasOwn(NAMESPACES, key) && (value.includes("://") || /^[ \t\r\n]*\/\//.test(value))) {
+      return `${key} with an address in it`;
+    }
     if (hasOwn(NAMESPACES, key)) {
       if (!scope.isRoot || value !== NAMESPACES[key]) return `the namespace ${key}="${value}"`;
       if (key === "xmlns:xlink") scope.xlink = true;

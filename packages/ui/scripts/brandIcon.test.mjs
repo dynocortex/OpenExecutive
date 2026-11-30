@@ -129,6 +129,12 @@ test("a file with nothing to take out is served byte for byte", () => {
   // deployment's run sheet checks the served bytes against its file's hash.
   const logo = `<svg ${NS} viewBox="8.3 17.6 172.6 114.2"><path d="M75.6 127.8C74.8 127.7 73 128.1 70.6 127.2Z" fill="none" stroke="#14213d" stroke-width="7" stroke-linejoin="round"/><g fill="none" stroke="#14213d" stroke-linecap="round" stroke-linejoin="round"><path d="M89.9 50.2C51.2 104.2 51.1 104.3 51 104.5" stroke-width="6"/></g></svg>`;
   assert.deepEqual(cleanBrandIcon(logo), { svg: logo });
+  // The same logo on its own light rounded square, so it reads on light and
+  // dark tabs alike: a 48x48 root, the tile, the logo nested and centred.
+  const inner = logo.slice(logo.indexOf(">") + 1, -"</svg>".length);
+  const tiled = `<svg ${NS} viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#ffffff"/>` +
+    `<svg x="5" y="5" width="38" height="38" viewBox="8.3 17.6 172.6 114.2">${inner}</svg></svg>`;
+  assert.deepEqual(cleanBrandIcon(tiled), { svg: tiled });
 });
 
 test("the header shows the deployment's icon, else the own mark under the own name", () => {
