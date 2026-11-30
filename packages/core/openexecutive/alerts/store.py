@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -224,6 +224,65 @@ def update_delivery(
             "UPDATE alerts SET channels_attempted = ?, channels_delivered = ? WHERE id = ?",
             (json.dumps(attempted), json.dumps(delivered), alert_id),
         )
+
+
+# A named reader's own state on an alert they share with its owner (a watch
+# job's notice and its reviewer, watch.cards.reviewer_notices): their dismiss
+# and snooze, which change only their own copy, never the row the principal
+# and the job's runner read (the owner's L6 decision Q5 a).
+_READER_STATE_DDL = """
+    CREATE TABLE IF NOT EXISTS alert_reader_state (
+        alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+        person_id INTEGER NOT NULL,
+        dismissed_at TEXT,
+        snoozed_until TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (alert_id, person_id)
+    )
+"""
+
+
+def reader_states(person_id: int, alert_ids: Iterable[int], db_path: Path | None = None) -> dict[int, dict[str, str | None]]:
+    """``person_id``'s own state on each of ``alert_ids`` that has one:
+    ``{alert_id: {"dismissed_at", "snoozed_until"}}``."""
+    ids = sorted({int(i) for i in alert_ids})
+    if not ids or not _resolve_db_path(db_path).exists():
+        return {}
+    with _get_conn(db_path) as conn:
+        conn.execute(_READER_STATE_DDL)
+        rows = conn.execute(
+            f"SELECT alert_id, dismissed_at, snoozed_until FROM alert_reader_state "  # noqa: S608
+            f"WHERE person_id = ? AND alert_id IN ({','.join('?' * len(ids))})",
+            (person_id, *ids),
+        ).fetchall()
+    return {int(r["alert_id"]): {"dismissed_at": r["dismissed_at"], "snoozed_until": r["snoozed_until"]} for r in rows}
+
+
+def set_reader_state(
+    alert_id: int, person_id: int, *, dismissed: bool | None = None, snoozed_until: str | None | bool = False,
+    db_path: Path | None = None,
+) -> None:
+    """Set ``person_id``'s own dismiss (``dismissed``) and/or snooze
+    (``snoozed_until``: a time, None to clear, False to leave as it is) on
+    ``alert_id``. The alert's own row is not touched."""
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(db_path) as conn:
+        conn.execute(_READER_STATE_DDL)
+        conn.execute(
+            "INSERT INTO alert_reader_state (alert_id, person_id, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(alert_id, person_id) DO NOTHING",
+            (alert_id, person_id, now),
+        )
+        if dismissed is not None:
+            conn.execute(
+                "UPDATE alert_reader_state SET dismissed_at = ?, updated_at = ? WHERE alert_id = ? AND person_id = ?",
+                (now if dismissed else None, now, alert_id, person_id),
+            )
+        if snoozed_until is not False:
+            conn.execute(
+                "UPDATE alert_reader_state SET snoozed_until = ?, updated_at = ? WHERE alert_id = ? AND person_id = ?",
+                (snoozed_until, now, alert_id, person_id),
+            )
 
 
 def get_alert(alert_id: int, db_path: Path | None = None) -> Alert | None:

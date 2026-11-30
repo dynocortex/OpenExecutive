@@ -47,7 +47,7 @@ import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from openexecutive.watch import registry
@@ -203,6 +203,57 @@ def reviewer_notice_ids(alerts: Iterable[Any], person_id: int | None) -> set[int
         logger.warning("watch: couldn't read whether person %s reviews a job; their notices stay hidden", person_id)
         return set()
     return {int(a.id) for a, job in mine if reviews[job]}
+
+
+# The most of a reviewer's notices read for their Home at once.
+REVIEWER_NOTICES_LIMIT = 200
+
+
+def reviewer_notices(person_id: int | None, now: datetime | None = None) -> list[Any]:
+    """``person_id``'s own copies of the notices watch jobs left for them as
+    reviewer (``reviewer_notice_ids``), for their Home: the newest notice per
+    finding that is still open (unread, read, or dismissed by the principal;
+    never one code resolved or one past its TTL), whatever the principal did
+    to it, less the ones they dismissed or snoozed themselves
+    (``alerts.store.reader_states``). Each comes back unread with their own
+    snooze, as their Home shows it; the stored row, which the principal and
+    the job's runner read, is never changed here (the owner's L6 Q5 a: a
+    named reader's ack, snooze and reopen are their own). Fails closed."""
+    from openexecutive.alerts import store
+    from openexecutive.alerts.lifecycle import _is_snoozed, is_expired
+    from openexecutive.watch.runner import SOURCE
+
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        return []
+    when = now or datetime.now(UTC)
+    try:
+        if not store._resolve_db_path(None).exists():
+            return []
+        with store._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM alerts WHERE id IN (SELECT MAX(id) FROM alerts WHERE source = ? "
+                "AND routed_to_person_id = ? AND dedup_key LIKE ? GROUP BY dedup_key) "
+                "AND status IN ('unread', 'read', 'dismissed') ORDER BY id DESC LIMIT ?",
+                (SOURCE, person_id, _NOTICE_KEY_PREFIX + "%", REVIEWER_NOTICES_LIMIT),
+            ).fetchall()
+        alerts = [store._row_to_alert(r) for r in rows]
+        mine = reviewer_notice_ids(alerts, person_id)
+        states = store.reader_states(person_id, mine)
+    except Exception:
+        logger.warning("watch: couldn't read person %s's notices as reviewer; none shown", person_id)
+        return []
+    out: list[Any] = []
+    for alert in alerts:
+        if alert.id not in mine:
+            continue
+        state = states.get(alert.id, {})
+        if state.get("dismissed_at"):
+            continue
+        own = alert.model_copy(update={"status": "unread", "snoozed_until": state.get("snoozed_until")})
+        if is_expired(own, when) or _is_snoozed(own, when):
+            continue
+        out.append(own)
+    return out
 
 
 def _principal_id() -> int | None:

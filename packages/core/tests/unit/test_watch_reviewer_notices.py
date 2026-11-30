@@ -10,7 +10,7 @@ board is as before.
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -198,12 +198,76 @@ def test_the_reviewer_clears_it_and_nobody_else_can(board: dict[str, Any]) -> No
     assert post(f"/alerts/{notice}/approve", {}, ELLEN) == 404
     assert post(f"/alerts/{notice}/answer", {"answer": "x"}, ELLEN) == 404
     assert post(f"/alerts/{notice}/snooze", {"until": None}, ELLEN) == 200
-    # "read" would take it off the principal's Home with no reopen: dismiss only.
+    # Dismiss is all her Home offers, and it can be undone.
     assert post(f"/alerts/{notice}/ack", {"status": "read"}, ELLEN) == 403
+    assert post(f"/alerts/{notice}/reopen", {}, ELLEN) == 409  # nothing of hers to reopen yet
     assert post(f"/alerts/{notice}/ack", {"status": "dismissed"}, ELLEN) == 200
-    stored = alert_store.get_alert(notice)
-    assert stored is not None and stored.status == "dismissed"
+    assert notice not in _home(board, ELLEN)
     assert post(f"/alerts/{notice}/reopen", {}, ELLEN) == 200
+    assert notice in _home(board, ELLEN)
+
+
+def _row(notice: int) -> tuple[str, str | None]:
+    stored = alert_store.get_alert(notice)
+    assert stored is not None
+    return stored.status, stored.snoozed_until
+
+
+def test_her_dismiss_snooze_and_reopen_are_her_own(board: dict[str, Any]) -> None:
+    """The owner's L6 Q5 a: a named reader's ack, snooze and reopen change
+    their own copy only. The principal's Home and the stored row (what the
+    principal and the job's runner read) stay exactly as they were."""
+    client = board["client"]
+    notice = _notice(board["db"], board["ellen"])
+    before = _row(notice)
+
+    def post(path: str, body: Any) -> int:
+        return int(client.post(path, json=body, headers={"x-caller-email": ELLEN}).status_code)
+
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert post(f"/alerts/{notice}/snooze", {"until": until}) == 200
+    assert notice not in _home(board, ELLEN)
+    assert notice in _home(board, PAT) and _row(notice) == before
+    assert post(f"/alerts/{notice}/snooze", {"until": None}) == 200
+    assert notice in _home(board, ELLEN)
+    assert post(f"/alerts/{notice}/ack", {"status": "dismissed"}) == 200
+    assert notice not in _home(board, ELLEN)
+    assert notice in _home(board, PAT) and _row(notice) == before
+    assert post(f"/alerts/{notice}/reopen", {}) == 200
+    assert notice in _home(board, ELLEN)
+    assert notice in _home(board, PAT) and _row(notice) == before
+    # The job still sees its finding as open, so it doesn't raise it again.
+    assert runner._still_open(runner.dedup_key(JOB, "SINV-1"))
+
+
+def test_the_principals_dismiss_and_snooze_leave_hers_alone(board: dict[str, Any]) -> None:
+    client = board["client"]
+    notice = _notice(board["db"], board["ellen"])
+
+    def post(path: str, body: Any) -> int:
+        return int(client.post(path, json=body, headers={"x-caller-email": PAT}).status_code)
+
+    until = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    assert post(f"/alerts/{notice}/snooze", {"until": until}) == 200
+    assert notice not in _home(board, PAT)
+    assert notice in _home(board, ELLEN)
+    assert post(f"/alerts/{notice}/ack", {"status": "dismissed"}) == 200
+    assert notice in _home(board, ELLEN)
+    assert alert_store.reader_states(board["ellen"], [notice]) == {}
+    # Dismissed by the principal, the job raises the finding again: she sees
+    # the newest notice for it, once.
+    again = _notice(board["db"], board["ellen"])
+    mine = _home(board, ELLEN)
+    assert again in mine and notice not in mine
+
+
+def test_resolved_or_expired_its_gone_for_her_too(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    notice = _notice(board["db"], board["ellen"])
+    assert alert_store.set_status(notice, "resolved")
+    assert notice not in _home(board, ELLEN)
+    other = _notice(board["db"], board["ellen"], finding="SINV-2")
+    monkeypatch.setattr("openexecutive.alerts.lifecycle.is_expired", lambda *_a, **_k: True)
+    assert other not in {a.id for a in cards.reviewer_notices(board["ellen"])}
 
 
 def test_a_settings_read_that_fails_shows_nothing(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:

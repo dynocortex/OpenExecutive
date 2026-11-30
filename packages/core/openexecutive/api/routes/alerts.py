@@ -5,7 +5,7 @@ import logging
 import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -42,6 +42,19 @@ def _visible_alert(alert_id: int, request: Request, *, reviewer_notice: bool = F
     ):
         raise HTTPException(status_code=404, detail="Alert not found")
     return existing
+
+
+def _own_copy_reader(alert: Alert, request: Request) -> int | None:
+    """The caller, when ``alert`` is a watch job's notice they read as its
+    reviewer (only they get past ``_visible_alert`` with one that's private
+    and not the principal's): their ack, snooze and reopen change their own
+    copy (``store.set_reader_state``), never the row the principal reads."""
+    if not is_private_alert(alert) or _caller_is_principal(request):
+        return None
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    caller = _resolve_caller_person_id(request)
+    return caller if isinstance(caller, int) and _reviewer_notice_for_caller(alert, request) else None
 
 
 def _reviewer_notice_for_caller(alert: Alert, request: Request) -> bool:
@@ -115,10 +128,15 @@ class AckBody(BaseModel):
 @router.post("/alerts/{alert_id}/ack", response_model=Alert)
 def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
     existing = _visible_alert(alert_id, request, reviewer_notice=True)
-    if is_private_alert(existing) and body.status != "dismissed" and not _caller_is_principal(request):
-        # A job's reviewer (the only one here): "read" takes it off the
-        # principal's Home with no reopen, and the job never raises it again.
-        raise HTTPException(status_code=403, detail="Dismiss this notice instead; that can be undone.")
+    reader = _own_copy_reader(existing, request)
+    if reader is not None:
+        # A job's reviewer: their own copy only. Dismiss is all their Home
+        # offers, and it can be undone (reopen).
+        if body.status != "dismissed":
+            raise HTTPException(status_code=403, detail="Dismiss this notice instead; that can be undone.")
+        store.set_reader_state(alert_id, reader, dismissed=True)
+        _audit_own_copy("alert_dismissed_own_copy", f"Dismissed their copy of alert {alert_id}", alert_id, reader)
+        return existing.model_copy(update={"status": "dismissed"})
     if existing.source == "roster_request":
         # Answered at /people/requests/{id}: acking the card alone would
         # leave the request (and its sender) waiting with nothing to show it.
@@ -148,6 +166,12 @@ def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
     return updated
 
 
+def _audit_own_copy(event: str, summary: str, alert_id: int, person_id: int, **extra: Any) -> None:
+    from openexecutive.audit import log_event as audit_log
+
+    audit_log(event, summary, actor="user", details={"alert_id": alert_id, "person_id": person_id, **extra})
+
+
 # Furthest a card can be snoozed: longer than this is a dismiss in disguise.
 _MAX_SNOOZE = timedelta(days=30)
 
@@ -168,6 +192,7 @@ def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
             status_code=409,
             detail="Answer this one from its card: add them, say who they are, or ignore them.",
         )
+    reader = _own_copy_reader(existing, request)
     until: str | None = None
     if body.until is not None:
         when = body.until if body.until.tzinfo else body.until.replace(tzinfo=UTC)
@@ -179,6 +204,15 @@ def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
                 status_code=422, detail="Snooze for 30 days at most, or dismiss the card."
             )
         until = when.astimezone(UTC).isoformat()
+    if reader is not None:
+        # A job's reviewer: their own copy only.
+        store.set_reader_state(alert_id, reader, snoozed_until=until)
+        _audit_own_copy(
+            "alert_snoozed_own_copy" if until else "alert_unsnoozed_own_copy",
+            f"Snoozed their copy of alert {alert_id} until {until}" if until else f"Unsnoozed their copy of alert {alert_id}",
+            alert_id, reader, until=until,
+        )
+        return existing.model_copy(update={"status": "unread", "snoozed_until": until})
     if not store.set_snoozed_until(alert_id, until):
         raise HTTPException(status_code=409, detail="Only an open card can be snoozed.")
     from openexecutive.audit import log_event as audit_log
@@ -644,6 +678,16 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
     """Undo for a close / dismiss / expiry: back to ``unread``, verdict cleared."""
     existing = _visible_alert(alert_id, request, reviewer_notice=True)
     _refuse_demo_caller(request, existing)
+    reader = _own_copy_reader(existing, request)
+    if reader is not None:
+        # A job's reviewer: back to unread on their own copy only, when they
+        # dismissed it; the row's own status (the principal's) stays.
+        state = store.reader_states(reader, [alert_id]).get(alert_id, {})
+        if not state.get("dismissed_at"):
+            raise HTTPException(status_code=409, detail="Only resolved, expired or dismissed alerts can be reopened")
+        store.set_reader_state(alert_id, reader, dismissed=False, snoozed_until=None)
+        _audit_own_copy("alert_reopened_own_copy", f"Reopened their copy of alert {alert_id}", alert_id, reader)
+        return existing.model_copy(update={"status": "unread", "snoozed_until": None})
     prior = existing.status
     if not store.reopen_alert(
         alert_id, exclude_sources=tuple(lifecycle.TTL_EXEMPT_SOURCES)
