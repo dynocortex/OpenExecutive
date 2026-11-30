@@ -607,6 +607,18 @@ def get_session_owner(session_id: str, db_path: Path = DB_PATH) -> tuple[bool, i
     return True, (int(owner) if owner is not None else None)
 
 
+def sessions_owned_by(person_id: int, db_path: Path = DB_PATH) -> set[str]:
+    """The ids of every session ``person_id`` owns, in one query: the batch
+    form of ``get_session_owner`` for checking many sessions at once."""
+    if not db_path.exists():
+        return set()
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT session_id FROM sessions WHERE caller_person_id = ?", (person_id,)
+        ).fetchall()
+    return {str(r["session_id"]) for r in rows}
+
+
 def own_messages_since(
     person_id: int,
     since: str,

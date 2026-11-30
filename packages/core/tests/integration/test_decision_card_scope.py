@@ -8,6 +8,7 @@ person opens, approves and rejects a card that is theirs.
 """
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,3 +153,92 @@ def test_the_list_holds_only_the_cards_the_caller_can_open(
     assert listed == {cards[name] for name in SEES[who] & calendar}
     for card in listed:
         assert call(client, True, who, "GET", f"/decisions/{card}").status_code == 200
+
+
+def _route(card: int, to: int, *, tags: list[str], source: str = decision_ledger.DECISION_ALERT_SOURCE,
+           external_id: str | None = None) -> None:
+    alerts_store.insert_alert(
+        source=source, external_id=external_id or f"other:{card}:{source}:{tags}", severity="medium",
+        headline="An alert", body="", topic_tags=tags, routed_to_person_id=to,
+    )
+
+
+@pytest.mark.parametrize(
+    ("tag", "source"),
+    [
+        ("re decision_instance:{id}", decision_ledger.DECISION_ALERT_SOURCE),  # contains the tag
+        ("decisionXinstance:{id}", decision_ledger.DECISION_ALERT_SOURCE),  # `_` is LIKE's wildcard
+        ("decision_instance:{id}", "chat_triage"),  # the exact tag, but not from the code's writers
+        ('"decision_instance:{id}', decision_ledger.DECISION_ALERT_SOURCE),  # a quote first
+        ("DECISION_INSTANCE:{id}", decision_ledger.DECISION_ALERT_SOURCE),  # another case
+        ("decision_instance:0{id}", decision_ledger.DECISION_ALERT_SOURCE),  # a leading zero
+        ("decision_instance:" + "9" * 5000, decision_ledger.DECISION_ALERT_SOURCE),  # too long for int()
+    ],
+)
+def test_only_the_codes_exact_tag_routes_a_card(
+    cards: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tag: str, source: str
+) -> None:
+    """A tag that only contains ``decision_instance:<id>`` (which the
+    pipeline's strip of triage tags lets through), a lookalike, or the exact
+    tag on an alert the code didn't write, routes the card to nobody."""
+    card = cards["principals"]
+    _route(card, cards["ids"]["teammate"], tags=[tag.format(id=card)], source=source)
+    client = app_client(monkeypatch, signed=True)
+    assert call(client, True, "teammate", "GET", f"/decisions/{card}").status_code == 404
+    r = call(client, True, "teammate", "GET", f"/decisions?decision_class={decisions_route._CALENDAR_CLASS}")
+    listed = {i["id"] for i in r.json()}
+    assert card not in listed
+    # A row that routes nothing doesn't hide the cards that are theirs.
+    assert {cards[name] for name in ("bens", "routed", "from_ben")} <= listed
+
+
+def test_the_codes_exact_tag_still_routes_a_card(cards: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    card = cards["principals"]
+    _route(card, cards["ids"]["teammate"], tags=[decision_ledger.decision_instance_tag(card), "decision_class:x"])
+    client = app_client(monkeypatch, signed=True)
+    assert call(client, True, "teammate", "GET", f"/decisions/{card}").status_code == 200
+    r = call(client, True, "teammate", "GET", f"/decisions?decision_class={decisions_route._CALENDAR_CLASS}")
+    assert card in {i["id"] for i in r.json()}
+
+
+def _list_queries(client: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The SQL the teammate's list runs against alerts and sessions."""
+    seen: list[str] = []
+    real = sqlite3.connect
+
+    def connect(*a: Any, **kw: Any) -> sqlite3.Connection:
+        conn = real(*a, **kw)
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    r = call(client, True, "teammate", "GET", f"/decisions?decision_class={decisions_route._CALENDAR_CLASS}")
+    monkeypatch.setattr(sqlite3, "connect", real)
+    assert r.status_code == 200, r.text
+    return [q for q in seen if " FROM alerts" in q or " FROM sessions" in q]
+
+
+def test_the_list_reads_who_the_cards_are_for_in_a_fixed_number_of_queries(
+    cards: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-principal's list reads routes and conversations once each, not
+    once per card, so a long list costs what a short one does."""
+    client = app_client(monkeypatch, signed=True)
+    few = _list_queries(client, monkeypatch)
+    for n in range(60):
+        _card(cards["ids"]["principal"], session="ben-chat" if n % 3 == 0 else None, title=f"Card {n}")
+    many = _list_queries(client, monkeypatch)
+    assert len(many) == len(few) <= 2, many
+
+
+def test_the_model_cannot_raise_an_alert_under_the_decision_cards_source() -> None:
+    """create_alert stores it as executive_decision_scheduling, so no
+    model-raised alert can route a card (``_card_routees`` reads the code's
+    own source only)."""
+    from openexecutive.orchestrator import alert_tools
+
+    for said in (decision_ledger.DECISION_ALERT_SOURCE, " Decision_Scheduling "):
+        assert alert_tools._source({"source": said}) != decision_ledger.DECISION_ALERT_SOURCE
+    assert alert_tools._source({"source": decision_ledger.DECISION_ALERT_SOURCE}) == (
+        "executive_" + decision_ledger.DECISION_ALERT_SOURCE
+    )
