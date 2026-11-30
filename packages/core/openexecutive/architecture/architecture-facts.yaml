@@ -1235,6 +1235,11 @@ routing:
     audited `alert_snoozed` / `alert_unsnoozed`) via
     `store.set_snoozed_until`, from a card's ⋯ on Home (later today,
     tomorrow 9:00, Monday 9:00 in the viewer's clock, with an Undo).
+    A teammate's snooze of a card routed to no one, and their reopen of
+    it, write their own alert_reader_state row only
+    (alerts._own_copy_teammate; Home drops it for them alone,
+    today._less_own_snoozes): the shared row stays the principal's (the
+    owner's L6 Q5 a). alert_snoozed / alert_reopened carry person_id.
     `is_live(alert, now)` is the same predicate for one row;
     `/today`, `briefing.context`, the briefs and the reflection all read it.
     `expire_stale_alerts` (called by the scheduler loop every 15 min and once
