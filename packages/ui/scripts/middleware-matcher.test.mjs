@@ -44,11 +44,17 @@ test("static assets skip the middleware", () => {
   }
 });
 
-test("the icon the matcher skips is a static file, and the only one in app/", () => {
-  // Next serves app/icon.svg as is at /icon.svg; a route handler or page
-  // there would be code the matcher lets run with no session check.
+test("the icon the matcher skips is one handler that takes no input, and the only icon in app/", () => {
+  // /icon.svg runs with no session check, so what answers it may read
+  // nothing of the request: one GET with no parameter, nothing beside it.
   const app = new URL("../src/app/", import.meta.url);
-  assert.ok(statSync(new URL("icon.svg", app)).isFile(), "app/icon.svg is a file");
+  assert.ok(statSync(new URL("icon.svg", app)).isDirectory(), "app/icon.svg/ holds its handler");
+  assert.deepEqual(readdirSync(new URL("icon.svg/", app)), ["route.ts"]);
+  const route = readFileSync(new URL("icon.svg/route.ts", app), "utf8");
+  assert.match(route, /export function GET\(\): Response \{/);
+  assert.equal((route.match(/export /g) ?? []).length, 2, "GET and dynamic only");
+  assert.match(route, /export const dynamic = "force-dynamic";/);
+  assert.doesNotMatch(route, /request|headers\(|cookies\(|searchParams|params/i);
   const icons = readdirSync(app).filter((name) => /^(?:icon|favicon|apple-icon)(?:\.[^/]*)?$/.test(name));
   assert.deepEqual(icons, ["icon.svg"]);
   // public/ would be served first, in place of the reviewed file.
