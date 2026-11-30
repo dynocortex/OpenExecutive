@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { SESSION_FREE_PATH } from "../src/lib/middlewarePaths.ts";
+import { iconAlias, SESSION_FREE_PATH } from "../src/lib/middlewarePaths.ts";
 
 const require = createRequire(import.meta.url);
 const { getMiddlewareMatchers } = require("next/dist/build/analysis/get-page-static-info.js");
@@ -121,6 +121,21 @@ test("a path that only starts with an excluded entry is still gated", () => {
   ]) {
     assert.equal(gated(path), true, path);
   }
+});
+
+test("only the icon's own spelling serves it; every other one is refused", () => {
+  // The middleware answers these 404 before anything else: they would reach
+  // the icon's handler without next.config.ts's policy.
+  for (const path of ["/%69con.svg", "/icon%2Esvg", "/icon%2esvg", "/ic%6Fn.svg", "/icon.svg"]) {
+    assert.equal(iconAlias(path), true, path);
+  }
+  for (const path of ["/icon.svgX", "/icons/icon.svg", "/settings", "/%", "/%E0%A4%A", "/icon%252Esvg"]) {
+    assert.equal(iconAlias(path), false, path);
+  }
+  // The icon's own spelling never runs the middleware, so iconAlias never
+  // sees it there; the source wires the refusal in first.
+  assert.equal(runsMiddleware("/icon.svg"), false);
+  assert.match(source, /const \{ pathname \} = req\.nextUrl;\s*\/\/[^\n]*\n\s*if \(iconAlias\(pathname\)\) return new Response\(null, \{ status: 404 \}\);/);
 });
 
 test("ordinary pages and API routes are gated", () => {

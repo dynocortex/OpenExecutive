@@ -9,6 +9,6 @@ export const dynamic = "force-dynamic";
 
 export function GET(): Response {
   return new Response(iconSvg(), {
-    headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=0, must-revalidate" },
+    headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" },
   });
 }

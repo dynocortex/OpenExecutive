@@ -1,21 +1,24 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { checkBrandIcon, MAX_BRAND_ICON_BYTES } from "@/lib/brandIcon";
+import { cleanBrandIcon, MAX_BRAND_ICON_BYTES } from "@/lib/brandIcon";
 import { DEFAULT_ICON_SVG } from "@/lib/defaultIcon";
 
-// Server-only: OE_BRAND_ICON_PATH, read once (a restart makes a new file
-// live, as for OE_PRODUCT_NAME). src/instrumentation.ts reads it at startup
-// and stops the server on a file that fails lib/brandIcon.ts's check, so a
-// running UI only ever serves a checked icon or the default one.
+// Server-only: OE_BRAND_ICON_PATH, read and checked once, when the server
+// starts (src/instrumentation.ts), which stops the server on a file that
+// can't be used. The checked icon is kept on globalThis, which the startup
+// hook and the pages share in one process, so nothing is read again: a file
+// changed or removed later changes nothing until a restart.
 
 export interface BrandIcon {
+  /** The checked text, as served (lib/brandIcon.ts, cleanBrandIcon). */
   svg: string;
   /** In the icon's address, so a new file isn't hidden by a cached one. */
   version: string;
 }
 
 const versionOf = (svg: string): string => createHash("sha256").update(svg).digest("hex").slice(0, 12);
+const DEFAULT_VERSION = versionOf(DEFAULT_ICON_SVG);
 
 /** The icon at `raw` (OE_BRAND_ICON_PATH): null when unset; throws, saying
  * why, when the file can't be read or isn't plain drawing. */
@@ -23,26 +26,28 @@ export function readBrandIcon(raw: string | undefined): BrandIcon | null {
   const path = (raw ?? "").trim();
   if (!path) return null;
   if (!isAbsolute(path)) throw new Error("OE_BRAND_ICON_PATH must be an absolute path");
-  const stat = statSync(path);
-  if (!stat.isFile()) throw new Error("OE_BRAND_ICON_PATH is not a file");
-  if (stat.size > MAX_BRAND_ICON_BYTES) throw new Error("OE_BRAND_ICON_PATH is larger than 64 KB");
-  let svg: string;
+  if (!statSync(path).isFile()) throw new Error("OE_BRAND_ICON_PATH is not a file");
+  const bytes = readFileSync(path);
+  if (bytes.length > MAX_BRAND_ICON_BYTES) throw new Error("OE_BRAND_ICON_PATH is larger than 64 KB");
+  let text: string;
   try {
-    svg = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     throw new Error("OE_BRAND_ICON_PATH is not UTF-8 text");
   }
-  const problem = checkBrandIcon(svg);
-  if (problem) throw new Error(`OE_BRAND_ICON_PATH holds ${problem}`);
-  return { svg, version: versionOf(svg) };
+  const cleaned = cleanBrandIcon(text);
+  if (cleaned.problem !== undefined) throw new Error(`OE_BRAND_ICON_PATH holds ${cleaned.problem}`);
+  return { svg: cleaned.svg, version: versionOf(cleaned.svg) };
 }
 
-let loaded: BrandIcon | null | undefined;
+const LOADED = Symbol.for("openexecutive.brandIcon");
+type Holder = { [LOADED]?: BrandIcon | null };
 
 /** The deployment's icon, or null for the default. */
 export function brandIcon(): BrandIcon | null {
-  if (loaded === undefined) loaded = readBrandIcon(process.env.OE_BRAND_ICON_PATH);
-  return loaded;
+  const holder = globalThis as Holder;
+  if (!(LOADED in holder)) holder[LOADED] = readBrandIcon(process.env.OE_BRAND_ICON_PATH);
+  return holder[LOADED] ?? null;
 }
 
 /** At startup (src/instrumentation.ts, Node.js only): read the icon, and
@@ -63,7 +68,7 @@ export function iconSvg(): string {
 
 /** The tab icon's address, versioned by its content. */
 export function iconUrl(): string {
-  return `/icon.svg?v=${brandIcon()?.version ?? versionOf(DEFAULT_ICON_SVG)}`;
+  return `/icon.svg?v=${brandIcon()?.version ?? DEFAULT_VERSION}`;
 }
 
 /** The header mark's address: only for a deployment's own icon. */

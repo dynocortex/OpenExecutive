@@ -2,7 +2,7 @@
 // in the header, so lib/brandIcon.ts lets through plain drawing only.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkBrandIcon, headerMark, MAX_BRAND_ICON_BYTES } from "../src/lib/brandIcon.ts";
+import { checkBrandIcon, cleanBrandIcon, headerMark, MAX_BRAND_ICON_BYTES } from "../src/lib/brandIcon.ts";
 import { DEFAULT_ICON_SVG } from "../src/lib/defaultIcon.ts";
 
 const NS = 'xmlns="http://www.w3.org/2000/svg"';
@@ -55,11 +55,54 @@ test("anything that could run, load or hide something is refused", () => {
     "repeated attribute": svg('<rect fill="#000" fill="#fff"/>'),
     "element in a title": svg("<title><g/></title>"),
     "too large": svg(`<path d="${"M0 0".repeat(MAX_BRAND_ICON_BYTES / 4)}"/>`),
+    // What the browser would parse differently from the check (security review, M1).
+    "another encoding": `<?xml version="1.0" encoding="ISO-2022-JP"?>
+${svg('<title>a$B<!--(B<script>alert(1)</script>$Ba-->(B</title>')}`,
+    "a stylesheet first": `<?xml-stylesheet type="text/css" href="https://host.example/x.css"?>
+${svg("")}`,
+    "an XSL stylesheet first": `<?xml-stylesheet type="text/xsl" href="https://host.example/x.xsl"?>${svg("")}`,
+    "a data stylesheet first": `<?xml-stylesheet type="text/css" href="data:text/css,rect{fill:red}"?>${svg("")}`,
+    "a schema first": `<?xml-model href="https://host.example/s.rng"?>${svg("")}`,
+    "space before the declaration": ` 
+<?xml version="1.0"?>${svg("")}`,
+    "a stylesheet after the declaration": `<?xml version="1.0"?><?xml-stylesheet href="//host.example/x.css"?>${svg("")}`,
+    "a comment inside a value": svg('<rect fill="red<!-- " onload="alert(1)" x="-->"/>'),
+    "a malformed comment": svg("<!-- a -- b -->"),
+    "an unclosed comment": svg("<!-- a"),
+    "a control character": svg("<title>a</title>"),
+    "a second byte-order mark": "﻿﻿" + svg(""),
+    "a no-break space between attributes": svg('<rect width="1"/>'),
+    "xlink:href without its namespace": svg('<use xlink:href="#a"/>'),
+    // Loads with no url( (L3).
+    "an image-set cursor": svg(`<rect cursor="image-set('https://host.example/c.png' 1x) 0 0, auto"/>`),
+    "an image-set mask": svg(`<rect mask="image-set('//host.example/m.png' 1x)"/>`),
+    "a filter": svg('<rect filter="blur(900px) drop-shadow(0 0 99px red)"/>'),
+    "a local filter": svg('<rect filter="url(#f)"/>'),
+    "a function in a value": svg('<rect fill="var(--x)"/>'),
+    "a transform function elsewhere": svg('<rect fill="translate(1)"/>'),
+    // <use> that expands (L4).
+    "nested uses": svg('<defs><g id="a"><rect width="1"/></g><g id="b"><use href="#a"/><use href="#a"/></g></defs><use href="#b"/>'),
+    "a use with an id": svg('<defs><rect id="a"/></defs><use id="u" href="#a"/>'),
+    "too many uses": svg('<defs><rect id="a"/></defs>' + '<use href="#a"/>'.repeat(33)),
+    "a root with an id around a use": svg('<defs><rect id="a"/></defs><use href="#a"/>', ' id="root"'),
     empty: "",
   };
   for (const [what, file] of Object.entries(bad)) {
     assert.notEqual(checkBrandIcon(file), null, what);
   }
+});
+
+test("what is served is the text the check read, comments and declaration taken out", () => {
+  const body = svg('<rect width="48" height="48" fill="rgb(20, 33, 61)" transform="translate(1 2) rotate(45)"/>');
+  assert.deepEqual(cleanBrandIcon(`<?xml version="1.0" encoding="UTF-8"?>
+<!-- exported by a tool -->
+${body}
+`), { svg: body });
+  assert.deepEqual(cleanBrandIcon(`﻿${body}<!-- <script>x</script> -->`), { svg: body });
+  assert.equal(cleanBrandIcon(svg("<script/>")).svg, undefined);
+  const uses = svg('<defs><rect id="a" width="1"/></defs>' + '<use href="#a"/>'.repeat(32));
+  assert.equal(checkBrandIcon(uses), null);
+  assert.deepEqual(cleanBrandIcon(DEFAULT_ICON_SVG), { svg: DEFAULT_ICON_SVG.trim() });
 });
 
 test("the header shows the deployment's icon, else the own mark under the own name", () => {
