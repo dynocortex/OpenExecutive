@@ -6,7 +6,9 @@ alone; no evidence, nothing suggested."""
 # ruff: noqa: F811 — pytest fixtures imported from other test modules share their names with the test parameters.
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,23 +21,13 @@ from openexecutive.integrations import erpnext_events
 from .test_credit_hold_named import roster  # noqa: F401
 from .test_erpnext_events import _post, site  # noqa: F401
 
-# PROVISIONAL: the shape agreed with oe_connector (erpnext, Nov 30); replaced
-# by a byte copy of its tests/fixtures/openexecutive/credit_near_limit_vector.json
-# once that exists.
-DAILY = {
-    "kind": "credit_near_limit",
-    "key": "credit_near:0123456789abcdef01234567",
-    "title": "Harbor Electric is at 91% of its credit limit",
-    "text": "Harbor Electric's credit limit in Aurora Components is 50,000.00 EUR. ERPNext counts 45,500.00 EUR "
-            "as owed, open orders and deliveries not yet billed: 91% of it, 4,500.00 EUR left. Someone with "
-            "customer credit authority (Credit Controller) decides on its limit. As of 2026-11-30 07:00.",
-    "for_users": ["sara@co.com"],
-}
-SAVE = {
-    **DAILY,
-    "key": "credit_near:0123456789abcdef01234567:SO-2026-01043",
-    "title": "With SO-2026-01043, Harbor Electric would be at 91% of its credit limit",
-}
+# The two shapes as oe_connector builds them: a byte copy of its
+# tests/fixtures/openexecutive/alert_evidence_vector.json (feat/credit-near-limit, 0ee136de).
+_VECTOR = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "alert_evidence_vector.json").read_text(encoding="utf-8")
+)["credit_near_limit"]
+DAILY: dict[str, Any] = _VECTOR["daily"]
+SAVE: dict[str, Any] = _VECTOR["save"]
 
 
 @pytest.mark.parametrize("event", [DAILY, SAVE], ids=["daily", "save"])
@@ -44,7 +36,7 @@ def test_each_shape_is_taken_private_with_its_readers(site: SimpleNamespace, eve
     (scheduled,) = site.scheduled
     assert scheduled.private is True
     [parsed] = erpnext_events.parse_events({"events": [event]})
-    assert parsed["for_users"] == ["sara@co.com"]
+    assert parsed["for_users"] == event["for_users"] == ["controller@example.com"]
     assert parsed["suggest"] is None and parsed["evidence"] is None
 
 
