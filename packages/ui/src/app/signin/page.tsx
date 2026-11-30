@@ -4,11 +4,11 @@ import { redirect } from "next/navigation";
 import { GOOGLE_SIGN_IN, LOCAL_LOGIN, OIDC, auth, sessionStillAllowed, signIn } from "@/auth";
 import { PRODUCT_NAME } from "@/lib/hostConfig";
 import { LOCAL_LOGIN_PROVIDER_ID } from "@/lib/localLogin";
-import { DEFAULT_PRODUCT_NAME } from "@/lib/productName";
 import { OIDC_PROVIDER_ID } from "@/lib/oidc";
 import { RETURN_COOKIE } from "@/lib/signinReturn";
 import { describeError } from "@/lib/signinError";
-import BrandMark from "@/components/BrandMark";
+import ProductMark from "@/components/ProductMark";
+import { brandIconUrl } from "@/lib/brandIcon.server";
 import EmbedSignIn, { EmbedProductName } from "@/components/embed/EmbedSignIn";
 
 type SearchParams = Promise<{ callbackUrl?: string; error?: string; reason?: string }>;
@@ -49,8 +49,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
       <div className="w-full max-w-sm rounded-2xl border border-line bg-surface/60 p-8 shadow-xl">
         <h1 className="flex items-center gap-2.5 font-display text-2xl font-extrabold tracking-tight text-fg">
           <EmbedProductName>
-            {/* This app's own mark only under its own name (OE_PRODUCT_NAME). */}
-            {PRODUCT_NAME === DEFAULT_PRODUCT_NAME && <BrandMark size="sm" />}
+            {/* The deployment's icon (OE_BRAND_ICON_PATH), or this app's own mark under its own name. */}
+            <ProductMark product={PRODUCT_NAME} brandIconUrl={brandIconUrl()} />
             {PRODUCT_NAME}
           </EmbedProductName>
         </h1>
