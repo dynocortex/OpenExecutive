@@ -134,6 +134,18 @@ CARD_NEEDS: frozenset[str] = frozenset({NEEDS_ANSWER, NEEDS_CHOICE, NEEDS_OK, NE
 MIN_CHOICES, MAX_CHOICES, MAX_CHOICE_CHARS = 2, 4, 60
 
 
+class CodeCard(BaseModel):
+    """A card's words, severity and tags, written by code (``AlertEvent.card``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    headline: str
+    body: str
+    action: str
+    severity: AlertSeverity
+    topic_tags: list[str]
+
+
 class AlertEvent(BaseModel):
     """An external event that may or may not become an alert."""
 
@@ -171,6 +183,16 @@ class AlertEvent(BaseModel):
     # With ``private``: People ids the alert is also for (``NAMED_TAG_PREFIX``),
     # set only by the ERPNext event route from the event's own list.
     named_person_ids: list[int] = Field(default_factory=list)
+    # With ``named_person_ids``: a key under which each named person gets at
+    # most one message a day (UTC; ``store.claim_named_message``); later
+    # cards under it that day wait on their Home with no message. Set only by
+    # the ERPNext event route.
+    push_once_a_day: str = ""
+    # A card written wholly by code (``CodeCard``): triage never runs, so no
+    # model decides whether it is raised or writes a word of it; a mute
+    # still drops it, matched on the card's own tags. Set only by the
+    # ERPNext event route.
+    card: CodeCard | None = None
     # Set only by the create_alert tool on a team member's chat turn: who
     # raised it, for its "Raised by <name>" label. Such an alert keeps a
     # source and id the server picked (``TEAM_RAISED_SOURCE``), whatever the

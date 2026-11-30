@@ -89,6 +89,12 @@ PAYLOADS: dict[str, dict[str, Any]] = {
         "text": "Purchase invoice ACC-PINV-2026-00041 from Bolt Supply prices 1 item(s) at least 10% above "
                 "their average: DEMO-CBL-100 at $41.30 a unit against $35.00.",
     },
+    "credit_near_limit": {
+        "key": "credit_near:0123456789abcdef01234567",
+        "title": "Harbor Electric is at 91% of its credit limit",
+        "text": "Harbor Electric's credit limit is 50,000.00 EUR; it owes 45,500.00 EUR.",
+        "for_users": ["sara@example.com"],
+    },
     "valuation_jump": {
         "key": "valuation_jump:0123456789abcdef01234567",
         "title": "DEMO-PNL-12 valuation rose 35% in Stores - AC",

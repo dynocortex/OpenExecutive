@@ -11236,7 +11236,25 @@ integrations:
     title exactly "<the check's words> in <company>", else dropped; names
     no readers, opens no record, its items, accounts or vouchers only as
     evidence. A dropped event is logged by kind only (repr(kind)[:40]),
-    never its key. erpnext_events.KINDS lists all eleven;
+    never its key. credit_near_limit (P-02): NAMED_KINDS with credit_hold
+    (the same readers), no evidence, no suggestion; key
+    credit_near:<24 hex> (_CREDIT_NEAR_KEY_RE, a hash of company and
+    customer) with :<order> on a draft's save, title exactly "<customer>
+    is at N% of its credit limit" or "With <that order>, <customer> would
+    be at N% ..." (_credit_near_shape), else dropped; a title over 200
+    (EXACT_TITLE_KINDS) is dropped, not cut; no NAMED_KINDS event keeps
+    evidence. Save-time cards message each reader once a day per customer
+    (AlertEvent.push_once_a_day: store.claim_named_message claims the day in
+    named_message_claims before the message, release_named_message gives it
+    back when nothing was sent; the daily warning messages on its own);
+    credit_hold and credit_near_limit cards are written wholly by code
+    (AlertEvent.card, a CodeCard from erpnext_events._credit_card): no
+    triage call; ERPNext's title and text made inert (_inert: links masked,
+    a bare domain's dots as U+2024, <url|text>, "](" and mentions broken),
+    CREDIT_ACTION,
+    severity high (hold) / medium (warning), tags the kind, credit and
+    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute of its tags.
+    erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
     does not know is skipped yet the request is still accepted, so the event

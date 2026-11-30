@@ -56,5 +56,25 @@
 				]
 			}
 		]
+	},
+	"credit_near_limit": {
+		"daily": {
+			"kind": "credit_near_limit",
+			"key": "credit_near:b139c1c3ca74351d98c237ba",
+			"title": "Harbor Electric Co-op is at 91% of its credit limit",
+			"text": "Harbor Electric Co-op (Aurora Components (Demo)) has a credit limit of USD 20,000.00. ERPNext's credit check counts USD 18,200.00 against it: owed, open orders and deliveries not yet billed. That is 91% of the limit, USD 1,800.00 left before the limit. Someone with customer credit authority (Accounts Manager) decides on the limit. As of 2026-11-30 09:15.",
+			"for_users": [
+				"controller@example.com"
+			]
+		},
+		"save": {
+			"kind": "credit_near_limit",
+			"key": "credit_near:b139c1c3ca74351d98c237ba:SAL-ORD-2026-00041",
+			"title": "With SAL-ORD-2026-00041, Harbor Electric Co-op would be at 91% of its credit limit",
+			"text": "Harbor Electric Co-op (Aurora Components (Demo)) has a credit limit of USD 20,000.00. With this draft order, SAL-ORD-2026-00041 (USD 1,800.00), that is USD 18,200.00: USD 16,400.00 owed, in open orders and in deliveries not yet billed, as ERPNext's credit check counts it, plus the draft. That is 91% of the limit, USD 1,800.00 left before the limit. Someone with customer credit authority (Accounts Manager) decides on the limit. As of 2026-11-30 09:15.",
+			"for_users": [
+				"controller@example.com"
+			]
+		}
 	}
 }

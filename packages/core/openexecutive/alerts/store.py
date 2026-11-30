@@ -64,6 +64,15 @@ def initialize_db(db_path: Path | None = None) -> None:
                 ON alerts(status, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_alerts_dedup
                 ON alerts(dedup_key, created_at DESC);
+            -- One message a day per key and named person
+            -- (AlertEvent.push_once_a_day): the alert that told them.
+            CREATE TABLE IF NOT EXISTS named_message_claims (
+                key TEXT NOT NULL,
+                person_id INTEGER NOT NULL,
+                day TEXT NOT NULL,
+                alert_id INTEGER NOT NULL,
+                PRIMARY KEY (key, person_id, day)
+            );
         """)
         # Additive migrations: idempotent via PRAGMA + try/except pattern.
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(alerts)")}
@@ -854,6 +863,28 @@ def get_alert_by_external(
             (source, external_id),
         ).fetchone()
     return _row_to_alert(row) if row else None
+
+
+def claim_named_message(key: str, person_id: int, alert_id: int, db_path: Path | None = None) -> str | None:
+    """Claim today's (UTC) one message about ``key`` to ``person_id`` for
+    ``alert_id``: the day claimed, or None when it was already taken. Atomic
+    (the table's key), so of cards raised at once only one claims it."""
+    day = datetime.now(UTC).date().isoformat()
+    with _get_conn(db_path) as conn:
+        claimed = conn.execute(
+            "INSERT OR IGNORE INTO named_message_claims (key, person_id, day, alert_id) VALUES (?, ?, ?, ?)",
+            (key, person_id, day, alert_id),
+        ).rowcount
+    return day if claimed else None
+
+
+def release_named_message(key: str, person_id: int, day: str, db_path: Path | None = None) -> None:
+    """Give back a claim whose message wasn't sent, so a later card that day
+    can still tell them."""
+    with _get_conn(db_path) as conn:
+        conn.execute(
+            "DELETE FROM named_message_claims WHERE key = ? AND person_id = ? AND day = ?", (key, person_id, day),
+        )
 
 
 def open_alerts_keyed(source: str, base_key: str, db_path: Path | None = None) -> list[Alert]:
