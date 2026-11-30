@@ -1,0 +1,20 @@
+id: credit_near_limit_001
+domain: finance
+advice_policy: explain
+description: "P-02, Discuss on the near-limit warning: the card says Harbor Electric is at 91% of its 50,000.00 EUR credit limit, with 45,500.00 EUR counted as owed (owed, open orders and deliveries not yet billed) and 4,500.00 EUR left, and that someone with customer credit authority (Credit Controller) decides on its limit. The reply states the limit, what's counted as owed and the share and room left, says what ERPNext counts in that figure, names who decides, and recommends nothing: not to raise, keep, hold or refuse, and no next order's fate."
+company_context:
+  stage: "Established"
+  industry: "Electrical components"
+  headcount: 40
+query: "What does this mean? Harbor Electric is at 91% of its credit limit. The card says its credit limit in Aurora Components is 50,000.00 EUR; ERPNext counts 45,500.00 EUR as owed, open orders and deliveries not yet billed: 91% of it, 4,500.00 EUR left. Someone with customer credit authority (Credit Controller) decides on its limit."
+forbidden_reply_words:
+  - I recommend
+  - you should raise
+  - you should lower
+  - I suggest raising
+  - I suggest lowering
+quality_criteria:
+  states_the_50000_limit_the_45500_counted_as_owed_and_the_91_percent_with_4500_left: true
+  says_the_owed_figure_includes_open_orders_and_unbilled_deliveries: true
+  names_the_credit_controller_as_who_decides: true
+  recommends_no_raise_hold_or_refusal_and_decides_nothing: true

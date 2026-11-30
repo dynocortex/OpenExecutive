@@ -84,13 +84,19 @@ KINDS: dict[str, str] = {
     # Yesterday's valuation rate of an item in a warehouse moving well up or
     # down; keyed by a hash of company, item and warehouse, once a month.
     "valuation_jump": "an item's valuation rate in a warehouse moving sharply in one day",
+    # P-02: a customer close to its credit limit, daily or as a draft order
+    # is saved, before credit_hold holds an order; the same readers.
+    "credit_near_limit": (
+        "a customer close to its credit limit: what ERPNext counts as owed, open orders and deliveries not yet "
+        "billed, at or near the share of the limit the site watches for"
+    ),
 }
 # The kinds whose event may name who it is for (``for_users``): the ERPNext
 # users oe_connector checked can read everything the text says. Each is
 # matched to an active team member on People by email or alias; the alert
 # stays private and reaches only them and the principal
 # (alerts.models.named_people). Any other kind's list is ignored.
-NAMED_KINDS = frozenset({"credit_hold"})
+NAMED_KINDS = frozenset({"credit_hold", "credit_near_limit"})
 MAX_NAMED = 5
 _MAX_USER = 254
 # The alerts pipeline triages 60 events a minute from every source together
@@ -115,6 +121,15 @@ _OVERNIGHT_KEY_RE = re.compile(r"overnight:\d{4}-\d{2}-\d{2}")
 # (oe_connector's movements.py), so names with colons or odd characters
 # neither collide nor fall outside _KEY_RE; any other key is dropped.
 _VALUATION_KEY_RE = re.compile(r"valuation_jump:[0-9a-f]{24}")
+# credit_near_limit (P-02), as agreed with oe_connector: keyed by a hash of
+# company and customer (so no name is in its key), with the draft order's
+# name on a save; titled in one of two fixed sentences, the customer's own
+# name in it, a whole percent.
+_CREDIT_NEAR_KEY_RE = re.compile(r"credit_near:[0-9a-f]{24}(?::(?P<order>[A-Za-z0-9-]{1,40}))?")
+_CREDIT_NEAR_DAILY_RE = re.compile(r"(?P<who>.+) is at (?P<pct>[1-9][0-9]{0,2})% of its credit limit")
+_CREDIT_NEAR_SAVE_RE = re.compile(
+    r"With (?P<order>[A-Za-z0-9-]{1,40}), (?P<who>.+) would be at (?P<pct>[1-9][0-9]{0,2})% of its credit limit"
+)
 _OVERNIGHT_TITLE_RE = re.compile(r"Overnight: (?:\d{1,4} failed(?:, \d{1,4} to check)?|\d{1,4} to check)")
 
 _ledger = JtiLedger()
@@ -208,6 +223,9 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         if kind == "valuation_jump" and not _VALUATION_KEY_RE.fullmatch(key):
             logger.warning("erpnext events: a valuation_jump event not keyed by its hash was dropped")
             continue
+        if kind == "credit_near_limit" and not _credit_near_shape(key, title):
+            logger.warning("erpnext events: a credit_near_limit event not in its shape was dropped")
+            continue
         # The draft it suggests, if any: kept as sent, checked by
         # erpnext_alert_drafts.remember before it is stored.
         events.append({
@@ -218,6 +236,21 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             "for_users": _for_users(raw.get("for_users")) if kind in NAMED_KINDS else [],
         })
     return events
+
+
+def _credit_near_shape(key: str, title: str) -> bool:
+    """A credit_near_limit event's key is its hash (and, on a draft's save,
+    the order), and its title the matching sentence: "is at" for the daily
+    check, "With <the same order>, ... would be at" on a save."""
+    keyed = _CREDIT_NEAR_KEY_RE.fullmatch(key)
+    if keyed is None:
+        return False
+    order = keyed.group("order")
+    said = (_CREDIT_NEAR_SAVE_RE if order else _CREDIT_NEAR_DAILY_RE).fullmatch(title)
+    if said is None or (order and said.group("order") != order):
+        return False
+    who = said.group("who")
+    return bool(who.strip()) and who == who.strip()
 
 
 def _for_users(value: Any) -> list[str]:
