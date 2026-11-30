@@ -485,11 +485,12 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
 
 
 def _less_own_snoozes(alerts: list[Any], person_id: Any, now: datetime) -> list[Any]:
-    """``alerts`` less the cards routed to no one that ``person_id`` hid on
+    """``alerts`` less the cards not routed to ``person_id`` that they hid on
     their own copy (their snooze, ``alerts.store.reader_states``): a
-    teammate's snooze of such a card changes their Home only, never the
-    principal's (the owner's L6 Q5 a). Fails open to the shared row's state:
-    a read that fails shows the cards as everyone sees them."""
+    teammate's snooze of a card that isn't theirs to clear changes their
+    Home only, never the principal's or the card's own person's (the owner's
+    L6 Q5 a). Fails open to the shared row's state: a read that fails shows
+    the cards as everyone sees them."""
     if not isinstance(person_id, int) or isinstance(person_id, bool):
         return alerts
     from openexecutive.alerts.lifecycle import parse_aware
@@ -498,7 +499,7 @@ def _less_own_snoozes(alerts: list[Any], person_id: Any, now: datetime) -> list[
 
     shared = [
         a.id for a in alerts
-        if getattr(a, "routed_to_person_id", None) is None and not is_private_alert(a)
+        if getattr(a, "routed_to_person_id", None) != person_id and not is_private_alert(a)
         and isinstance(getattr(a, "id", None), int)
     ]
     if not shared:
@@ -506,7 +507,9 @@ def _less_own_snoozes(alerts: list[Any], person_id: Any, now: datetime) -> list[
     try:
         states = reader_states(person_id, shared)
     except Exception:
-        logger.warning("today: couldn't read person %s's own snoozes; shown as everyone sees them", person_id)
+        logger.warning(
+            "today: couldn't read person %s's own snoozes; shown as everyone sees them", person_id, exc_info=True,
+        )
         return alerts
 
     def hidden(alert: Any) -> bool:

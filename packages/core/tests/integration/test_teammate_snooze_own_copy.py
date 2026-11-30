@@ -84,9 +84,14 @@ def test_a_teammates_reopen_never_resets_the_principals_dismiss(
     assert call(client, True, "principal", "POST", f"/alerts/{shared}/ack", {"status": "dismissed"}).status_code == 200
     before = _row(shared)
     assert before[0] == "dismissed"
-    # Nothing of theirs to bring back: 409, and the row stays the principal's.
-    assert call(client, True, "teammate", "POST", f"/alerts/{shared}/reopen", {}).status_code == 409
+    # Nothing of theirs to bring back: 403 (not 409, which the UI reads as
+    # already done), and the row stays the principal's.
+    assert call(client, True, "teammate", "POST", f"/alerts/{shared}/reopen", {}).status_code == 403
     assert _row(shared) == before
+    # Nor can they snooze a card that's closed.
+    assert call(client, True, "teammate", "POST", f"/alerts/{shared}/snooze", {"until": _until()}).status_code == 409
+    assert _row(shared) == before
+    assert alerts_store.reader_states(board["teammate"], [shared]) == {}
 
 
 def test_the_principals_snooze_still_works_and_names_them(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,3 +131,29 @@ def test_a_demo_person_still_cant_snooze_it(board: dict[str, Any], monkeypatch: 
     assert call(client, True, "demo", "POST", f"/alerts/{shared}/snooze", {"until": _until()}).status_code in (403, 404)
     assert _row(shared) == before
     assert alerts_store.reader_states(board["demo"], [shared]) == {}
+
+
+def test_a_card_routed_to_someone_else_on_their_home_is_snoozed_on_their_copy(
+    board: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A card on their Home that is someone else's to clear (a decision card
+    they asked for, routed to its approver): their snooze is their own; the
+    approver's and the principal's Home keep it, and only they clear its
+    shared row."""
+    client = app_client(monkeypatch, signed=True)
+    approvers = alerts_store.insert_alert(
+        source="test", external_id="approvers", severity="medium", headline="Approve Ben's meeting", body="",
+        routed_to_person_id=board["principal"],
+    )
+    assert approvers is not None
+    monkeypatch.setattr("openexecutive.api.routes.alerts._on_callers_home", lambda _alert, _request: True)
+    before = _row(approvers)
+    r = call(client, True, "teammate", "POST", f"/alerts/{approvers}/snooze", {"until": _until()})
+    assert r.status_code == 200, r.text
+    assert _row(approvers) == before
+    assert alerts_store.reader_states(board["teammate"], [approvers])[approvers]["snoozed_until"]
+    assert call(client, True, "teammate", "POST", f"/alerts/{approvers}/snooze", {"until": None}).status_code == 200
+    assert _row(approvers) == before
+    # The card's own person still snoozes the shared row.
+    assert call(client, True, "principal", "POST", f"/alerts/{approvers}/snooze", {"until": _until()}).status_code == 200
+    assert _row(approvers)[1] is not None
