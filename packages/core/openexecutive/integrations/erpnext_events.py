@@ -242,14 +242,15 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
 
 def _books_health_shape(key: str, title: str) -> bool:
     """A books_health event's key names one of the four checks after its
-    company, and its title starts with that check's own words and the same
-    company (the rest of the title is oe_connector's, masked as every
-    title is)."""
+    company, and its title is exactly that check's own words and the same
+    company, as oe_connector builds it (folded as every title is here). A
+    company name the site's mask would change in the title, or one too long
+    for the key, is dropped: it fails closed."""
     match = _BOOKS_HEALTH_KEY_RE.fullmatch(key)
     if match is None:
         return False
     company, check = match.group(1), match.group(2)
-    return title.startswith(f"{BOOKS_HEALTH_CHECKS[check]} in {company}"[:_MAX_TITLE])
+    return title == _text(f"{BOOKS_HEALTH_CHECKS[check]} in {company}", _MAX_TITLE)
 
 
 def _for_users(value: Any) -> list[str]:

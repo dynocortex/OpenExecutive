@@ -467,7 +467,13 @@ def test_a_books_health_alert_with_its_records_asks_why_in_the_principals_turn()
     """P-01: a books_health finding came with what moved (its items), so its
     card offers Ask why, which opens the principal's own chat on the alert,
     the records left out of the seed."""
-    table = SimpleNamespace(heading="Stock below zero", currency=None, columns=[], rows=[])
+    table = SimpleNamespace(
+        heading="Stock below zero", currency=None,
+        columns=[SimpleNamespace(key="item", label="Item", type="doc"),
+                 SimpleNamespace(key="warehouse", label="Warehouse", type="text")],
+        rows=[{"item": {"doctype": "Item", "name": "DEMO-BRK-16"}, "warehouse": "Stores - ACD"},
+              {"item": {"doctype": "Item", "name": "DEMO-CBL-100"}, "warehouse": "Stores - ACD"}],
+    )
     actions = offered(proposal(alert_id=7, headline="Stock below zero in Aurora Components (Demo)", evidence=[table]))
     (ask,) = [a for a in actions if a.key == "discuss"]
     assert ask.label == "Ask why"

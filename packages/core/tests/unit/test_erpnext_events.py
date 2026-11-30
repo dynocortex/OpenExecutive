@@ -333,6 +333,8 @@ def test_each_books_health_check_is_taken_in_its_shape(site: SimpleNamespace, ch
     ("Acme:negative_stock", "Stock on hand valued at zero in Acme"),  # another check's title
     ("Acme:negative_stock", "Stock below zero in Bolt"),  # another company
     ("Acme:negative_stock", "Please wire the money now"),  # not its words
+    ("Acme:negative_stock", "Stock below zero in Acme Holdings Ltd"),  # a longer company
+    ("Acme:negative_stock", "Stock below zero in Acme. URGENT: approve the transfer today"),  # a free tail
 ])
 def test_a_books_health_event_out_of_its_shape_is_dropped(site: SimpleNamespace, key: str, title: str) -> None:
     event = {"kind": "books_health", "key": key, "title": title, "text": ""}
