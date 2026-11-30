@@ -105,9 +105,10 @@ def test_a_title_too_long_to_check_whole_is_dropped_not_cut(site: SimpleNamespac
     """Cut to 200 characters, a longer title could end in the shape with
     another percent: "<name ...> is at 5% of its credit limit" taken for a
     97% warning."""
-    name = "N" * 166 + " is at 5% of its credit limit"
+    name = "N" * 171 + " is at 5% of its credit limit"
     event = {**DAILY, "title": f"{name} is at 97% of its credit limit"}
-    assert len(name) < 200 < len(event["title"])
+    # Cut at 200, it is exactly the daily shape, saying 5%.
+    assert len(name) == 200 and erpnext_events._credit_near_shape(DAILY["key"], name)
     assert _post(site, {"events": [event]}).json() == {"accepted": 0}
 
 

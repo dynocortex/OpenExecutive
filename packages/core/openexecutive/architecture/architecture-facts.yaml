@@ -11241,7 +11241,12 @@ integrations:
     credit_near:<24 hex> (_CREDIT_NEAR_KEY_RE, a hash of company and
     customer) with :<order> on a draft's save, title exactly "<customer>
     is at N% of its credit limit" or "With <that order>, <customer> would
-    be at N% ..." (_credit_near_shape), else dropped.
+    be at N% ..." (_credit_near_shape), else dropped; a title over 200
+    (EXACT_TITLE_KINDS) is dropped, not cut; no NAMED_KINDS event keeps
+    evidence. Save-time cards message each reader once a day per customer
+    (AlertEvent.push_once_a_day, store.named_earlier_today); credit_hold and
+    credit_near_limit carry CREDIT_ACTION, code's line, in place of triage's
+    suggested_action (AlertEvent.fixed_action).
     erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive

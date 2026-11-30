@@ -29,7 +29,8 @@ carry ``suggest``, the draft ERPNext's own fields make for it. It never
 reaches triage: ``erpnext_alert_drafts.remember`` keeps a well-formed one by
 the alert's ref, for the principal's "Prepare" button.
 
-**What moved** (finance extras): any event may carry ``evidence``, the
+**What moved** (finance extras): an event may carry ``evidence`` (never one
+of the ``NAMED_KINDS``, whose readers were checked for the alert only), the
 records behind it in a fixed shape. It never reaches triage either:
 ``erpnext_evidence.remember`` keeps a well-formed one by the alert's ref, for
 the alert's card, and drops the rest; the event is kept either way.
