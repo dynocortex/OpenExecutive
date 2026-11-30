@@ -308,6 +308,40 @@ def _credit_near_shape(key: str, title: str) -> bool:
     return bool(who.strip()) and who == who.strip()
 
 
+# What makes a customer's own words inert in a card and a chat message:
+# links masked; Slack's <url|text> and <!channel>, and @-mentions, broken.
+# Brackets, underscores and the rest stay, so figures read as sent.
+_LINKISH = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_MENTION = re.compile(r"(?<![\w.])@(?=\w)")
+
+
+def _inert(text: str) -> str:
+    text = _LINKISH.sub("(link removed)", text)
+    text = _MENTION.sub("", text.replace("<", " ").replace(">", " ").replace("|", " "))
+    return " ".join(text.split())
+
+
+def _credit_card(event: dict[str, Any]) -> Any:
+    """A credit card, written wholly by code (``AlertEvent.card``): its
+    title and ERPNext's text as sent, made inert (a customer names itself),
+    and who decides; never a model's word, nor its say on whether it is
+    raised. A hold is high, a warning before one medium."""
+    from openexecutive.alerts.models import AlertSeverity, CodeCard
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    kind = event["kind"]
+    headline = _inert(event["title"]) or (
+        "An order is over its customer's credit limit" if kind == "credit_hold" else "A customer is near its credit limit"
+    )
+    return CodeCard(
+        headline=headline,
+        body=in_product_reply(_inert(event["text"]) or headline),
+        action=in_product_reply(CREDIT_ACTION),
+        severity=AlertSeverity.HIGH if kind == "credit_hold" else AlertSeverity.MEDIUM,
+        topic_tags=["finance", "credit", kind],
+    )
+
+
 def _credit_near_save_prefix(event: dict[str, Any]) -> str:
     """The key one customer's save-time near-limit cards share for their
     once-a-day message (its hash), or "" for any other event, the daily
@@ -371,12 +405,10 @@ def _schedule(event: dict[str, Any]) -> None:
     from openexecutive.alerts.models import AlertEvent
     from openexecutive.alerts.pipeline import schedule_evaluation
     from openexecutive.audit.context import get_active_session_id, set_turn
-    from openexecutive.briefing.grounding import _plain as plain_text
     from openexecutive.orchestrator.content_trust import wrap_untrusted
     from openexecutive.prompts.connected_systems import in_product_reply
 
     ref = f"erpnext:{event['kind']}:{event['key']}"
-    credit = event["kind"] in CREDIT_KINDS
     # One a month per rule and document (oe_connector resends at most
     # monthly), so a document can raise again after its alert is dismissed;
     # dedup_hint still keeps one open alert per document.
@@ -412,12 +444,7 @@ def _schedule(event: dict[str, Any]) -> None:
                 ),
                 # A credit card's words are code's and ERPNext's, never
                 # triage's: its title (shape-checked) and ERPNext's text.
-                # Made inert as quoted text is (links masked, Markdown and
-                # Slack's <url|text> stripped): a customer names itself, and
-                # this reaches a DM.
-                fixed_headline=plain_text(event["title"]) if credit else "",
-                fixed_body=in_product_reply(plain_text(event["text"] or event["title"])) if credit else "",
-                fixed_action=in_product_reply(CREDIT_ACTION) if credit else "",
+                card=_credit_card(event) if event["kind"] in CREDIT_KINDS else None,
                 # A draft order's save is a card each, but a message to each
                 # reader at most once a day per customer.
                 push_once_a_day=_credit_near_save_prefix(event),

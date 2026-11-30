@@ -11247,9 +11247,11 @@ integrations:
     (AlertEvent.push_once_a_day: store.claim_named_message claims the day in
     named_message_claims before the message, release_named_message gives it
     back when nothing was sent; the daily warning messages on its own);
-    credit_hold and credit_near_limit cards carry code's and ERPNext's words
-    (title, ERPNext's text, CREDIT_ACTION), never triage's headline, body or
-    suggested_action (AlertEvent.fixed_headline / fixed_body / fixed_action).
+    credit_hold and credit_near_limit cards are written wholly by code
+    (AlertEvent.card, a CodeCard from erpnext_events._credit_card): no
+    triage call; ERPNext's title and text made inert (_inert), CREDIT_ACTION,
+    severity high (hold) / medium (warning), tags finance, credit and the
+    kind; pipeline._code_card_decision drops it only on a mute of its tags.
     erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive

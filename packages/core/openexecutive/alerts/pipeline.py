@@ -13,6 +13,7 @@ from openexecutive.alerts.lifecycle import TTL_EXEMPT_SOURCES
 from openexecutive.alerts.models import (
     Alert,
     AlertChannel,
+    CodeCard,
     AlertEvent,
     TriageDecision,
     is_private_alert,
@@ -152,6 +153,26 @@ def _label_team_raised(decision: TriageDecision, name: str) -> TriageDecision:
     return decision.model_copy(update={"body": f"{label} {body}".strip()})
 
 
+def _code_card_decision(event: AlertEvent, card: CodeCard, mutes: list[str]) -> TriageDecision:
+    """The decision for a card code wrote (``AlertEvent.card``): its own
+    words, severity and tags, stored only (a private card's channels are
+    set by ``_make_private`` anyway); dropped only by a mute on its tags."""
+    muted = preferences.matches_mute(card.topic_tags, mutes)
+    if muted:
+        logger.info("alerts.pipeline mute suppressing a code card source=%s ext_id=%s", event.source, event.external_id)
+    return TriageDecision(
+        alert=not muted,
+        severity=card.severity,
+        channels=[AlertChannel.PERSISTED],
+        headline=card.headline,
+        body=card.body,
+        suggested_action=card.action,
+        topic_tags=list(card.topic_tags),
+        dedup_key=event.dedup_hint or event.external_id,
+        reason_if_suppressed="muted" if muted else "",
+    )
+
+
 async def evaluate_and_dispatch(
     event: AlertEvent,
     db_path: Path | None = None,
@@ -205,15 +226,20 @@ async def evaluate_and_dispatch(
 
     from openexecutive.audit import cost_caps
 
-    agent = TriageAgent()
-    # One event's triage is one turn for the turn cap.
-    with cost_caps.bind_job("alert-triage"), cost_caps.bind_turn(fresh=True):
-        decision = await agent.triage(
-            event,
-            recent_alerts=recent,
-            mute_patterns=mutes,
-            active_initiatives=initiatives,
-        )
+    if event.card is not None:
+        decision = _code_card_decision(event, event.card, mutes)
+        if not decision.alert:
+            return decision, None
+    else:
+        agent = TriageAgent()
+        # One event's triage is one turn for the turn cap.
+        with cost_caps.bind_job("alert-triage"), cost_caps.bind_turn(fresh=True):
+            decision = await agent.triage(
+                event,
+                recent_alerts=recent,
+                mute_patterns=mutes,
+                active_initiatives=initiatives,
+            )
 
     # Post-decision mute check: triage may have produced a tag we mute.
     if decision.alert and preferences.matches_mute(decision.topic_tags, mutes):
@@ -227,10 +253,6 @@ async def evaluate_and_dispatch(
             update={"alert": False, "reason_if_suppressed": "muted_post_triage"}
         )
 
-    if event.fixed_action and not decision.alert and decision.reason_if_suppressed != "muted_post_triage":
-        # A card in code's words is raised whatever triage made of it (the
-        # customer names itself in what triage reads); only a mute drops it.
-        decision = decision.model_copy(update={"alert": True})
     if not decision.alert:
         # We still persist a low-severity record so the UI can show "23 events
         # triaged, 1 surfaced" if we ever want it. For now keep it simple:
@@ -240,13 +262,8 @@ async def evaluate_and_dispatch(
     # Triage rewrote the event into a headline and body nobody reads before
     # dispatch: keep only what the event itself (or the profile, or the
     # initiatives triage was shown) supports.
-    decision = _ground_decision(decision, event, initiatives)
-    if event.fixed_action:
-        decision = decision.model_copy(update={
-            "headline": event.fixed_headline or decision.headline,
-            "body": event.fixed_body or decision.body,
-            "suggested_action": event.fixed_action,
-        })
+    if event.card is None:
+        decision = _ground_decision(decision, event, initiatives)
     if event.raised_by:
         decision = _label_team_raised(decision, event.raised_by)
 

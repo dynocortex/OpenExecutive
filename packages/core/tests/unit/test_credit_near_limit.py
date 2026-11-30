@@ -172,7 +172,7 @@ def _through_the_pipeline(
     alerts = []
     for event in scheduled:
         _, alert_id = asyncio.run(pipeline.evaluate_and_dispatch(event, db_path=roster.db))
-        alerts.append(alert_store.get_alert(alert_id, db_path=roster.db))
+        alerts.append(alert_store.get_alert(alert_id, db_path=roster.db) if alert_id is not None else None)
     return alerts, pushed
 
 
@@ -239,9 +239,8 @@ def test_a_credit_card_carries_codes_action_line_never_triages(
     [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
     assert alert.suggested_action == erpnext_events.CREDIT_ACTION
     # Headline and body too: the title and ERPNext's own text, not triage's.
-    from openexecutive.briefing.grounding import _plain
-
-    assert (alert.headline, alert.body) == (_plain(event["title"]), _plain(event["text"]))
+    # Headline and body as ERPNext sent them, its figures untouched.
+    assert (alert.headline, alert.body) == (event["title"], event["text"])
     assert "Raise" not in f"{alert.headline} {alert.body} {alert.suggested_action}"
 
 
@@ -258,12 +257,32 @@ def test_a_customers_markup_never_reaches_the_card_or_message(
     event = {**DAILY, "title": f"{who} is at 91% of its credit limit", "text": f"{who} owes *a lot*."}
     [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
     for text in (alert.headline, alert.body):
-        assert "evil.example" not in text and "<" not in text and "|" not in text and "*" not in text
+        assert "evil.example" not in text and "<" not in text and "|" not in text
 
 
-def test_triage_cannot_drop_a_credit_card(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_triage_never_runs_on_a_credit_card(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Triage reads the customer's own name: it has no say on whether the
+    card is raised, nor on its severity or tags."""
     [alert], pushed = _through_the_pipeline(roster, monkeypatch, [DAILY], dropped=True)
     assert alert is not None and pushed == [[roster.sara, roster.ben]]
+    assert alert.severity == "medium" and "credit_near_limit" in alert.topic_tags
+
+
+@pytest.mark.parametrize(("mute", "kept"), [("credit", False), ("finance", False), ("shipping", True)])
+def test_a_mute_on_its_own_tags_drops_a_credit_card(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
+) -> None:
+    alert_store.add_mute(mute, db_path=roster.db)
+    [alert], pushed = _through_the_pipeline(roster, monkeypatch, [DAILY])
+    assert (alert is not None, bool(pushed)) == (kept, kept)
+
+
+def test_a_text_inert_to_nothing_falls_back_to_codes_words(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = {"kind": "credit_hold", "key": "Aurora:SO-0002", "title": "<>", "text": "<|>"}
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    assert alert.headline == alert.body == "An order is over its customer's credit limit"
 
 
 def test_a_failing_claim_still_tells_and_never_raises(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
