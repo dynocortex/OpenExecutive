@@ -11482,8 +11482,10 @@ integrations:
     recorded_seals() exports {card key - row_hash, chain_index}, and each
     rule a watch job proposed and oe_connector sealed, keyed
     rule:<name>:propose (its watch_proposal audit rows, outcome proposed,
-    a name with no colon, a 64-hex seal), which oe_connector's --expect also
-    needs to excuse that rule's desk-made decision rows
+    a Frappe hash name, a 64-hex seal; the first seal recorded for a name
+    wins, a later different one is logged and never taken), which
+    oe_connector's --expect also needs to excuse that rule's desk-made
+    decision rows
     (`openexecutive draft-seals`, or scripts/erpnext-draft-seals.py from a
     checkout; both exit 1 on an empty ledger) for oe-connector-verify-drafts --expect
     to compare with the log. One oversight record per card, for an auditor

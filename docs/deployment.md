@@ -1316,7 +1316,7 @@ ERPNext). It exits 1 when there are no seals, so a wrong or empty ledger never
 passes. Listing a rule's proposal lets `--expect` excuse that rule's decision rows
 made in the desk (enable, dismiss, stale, withdraw) without a seal of their own;
 one after the last recorded row is not compared, so check the chain's tail too.
-A proposal that timed out but was written stays flagged until someone looks.
+A proposal that timed out but was written stays flagged for good (there is no way to record its seal afterwards), so look at it once.
 
 ### Stopping ERPNext access
 
