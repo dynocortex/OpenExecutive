@@ -66,6 +66,14 @@ export function useProductName(): string {
   return useContext(ProductNameContext);
 }
 
+// The deployment's own icon's address (OE_BRAND_ICON_PATH,
+// lib/brandIcon.server.ts), or null: the header shows it beside the name.
+const BrandIconContext = createContext<string | null>(null);
+
+export function useBrandIconUrl(): string | null {
+  return useContext(BrandIconContext);
+}
+
 /** Copy with the product's name for its PRODUCT token (lib/productName.ts). */
 export function useNamed(): (text: string) => string {
   const product = useContext(ProductNameContext);
@@ -115,11 +123,13 @@ export function usePassOnce(): PassOnce {
 export default function EmbedProvider({
   hostOrigins,
   productName,
+  brandIconUrl = null,
   version,
   children,
 }: {
   hostOrigins: string[];
   productName: string;
+  brandIconUrl?: string | null;
   version: string;
   children: React.ReactNode;
 }) {
@@ -211,6 +221,7 @@ export default function EmbedProvider({
   return (
     <HostOriginsContext.Provider value={hostOrigins}>
       <ProductNameContext.Provider value={productName}>
+      <BrandIconContext.Provider value={brandIconUrl}>
       <PassOnceContext.Provider value={passOnce}>
         <EmbedContext.Provider value={state}>
           {children}
@@ -225,6 +236,7 @@ export default function EmbedProvider({
           )}
         </EmbedContext.Provider>
       </PassOnceContext.Provider>
+      </BrandIconContext.Provider>
       </ProductNameContext.Provider>
     </HostOriginsContext.Provider>
   );

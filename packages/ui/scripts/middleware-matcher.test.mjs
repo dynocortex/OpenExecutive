@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { SESSION_FREE_PATH } from "../src/lib/middlewarePaths.ts";
+import { iconAlias, SESSION_FREE_PATH } from "../src/lib/middlewarePaths.ts";
 
 const require = createRequire(import.meta.url);
 const { getMiddlewareMatchers } = require("next/dist/build/analysis/get-page-static-info.js");
@@ -44,11 +44,17 @@ test("static assets skip the middleware", () => {
   }
 });
 
-test("the icon the matcher skips is a static file, and the only one in app/", () => {
-  // Next serves app/icon.svg as is at /icon.svg; a route handler or page
-  // there would be code the matcher lets run with no session check.
+test("the icon the matcher skips is one handler that takes no input, and the only icon in app/", () => {
+  // /icon.svg runs with no session check, so what answers it may read
+  // nothing of the request: one GET with no parameter, nothing beside it.
   const app = new URL("../src/app/", import.meta.url);
-  assert.ok(statSync(new URL("icon.svg", app)).isFile(), "app/icon.svg is a file");
+  assert.ok(statSync(new URL("icon.svg", app)).isDirectory(), "app/icon.svg/ holds its handler");
+  assert.deepEqual(readdirSync(new URL("icon.svg/", app)), ["route.ts"]);
+  const route = readFileSync(new URL("icon.svg/route.ts", app), "utf8");
+  assert.match(route, /export function GET\(\): Response \{/);
+  assert.equal((route.match(/export /g) ?? []).length, 2, "GET and dynamic only");
+  assert.match(route, /export const dynamic = "force-dynamic";/);
+  assert.doesNotMatch(route, /request|headers\(|cookies\(|searchParams|params/i);
   const icons = readdirSync(app).filter((name) => /^(?:icon|favicon|apple-icon)(?:\.[^/]*)?$/.test(name));
   assert.deepEqual(icons, ["icon.svg"]);
   // public/ would be served first, in place of the reviewed file.
@@ -115,6 +121,21 @@ test("a path that only starts with an excluded entry is still gated", () => {
   ]) {
     assert.equal(gated(path), true, path);
   }
+});
+
+test("only the icon's own spelling serves it; every other one is refused", () => {
+  // The middleware answers these 404 before anything else: they would reach
+  // the icon's handler without next.config.ts's policy.
+  for (const path of ["/%69con.svg", "/icon%2Esvg", "/icon%2esvg", "/ic%6Fn.svg", "/icon.svg"]) {
+    assert.equal(iconAlias(path), true, path);
+  }
+  for (const path of ["/icon.svgX", "/icons/icon.svg", "/settings", "/%", "/%E0%A4%A", "/icon%252Esvg"]) {
+    assert.equal(iconAlias(path), false, path);
+  }
+  // The icon's own spelling never runs the middleware, so iconAlias never
+  // sees it there; the source wires the refusal in first.
+  assert.equal(runsMiddleware("/icon.svg"), false);
+  assert.match(source, /const \{ pathname \} = req\.nextUrl;\s*\/\/[^\n]*\n\s*if \(iconAlias\(pathname\)\) return new Response\(null, \{ status: 404 \}\);/);
 });
 
 test("ordinary pages and API routes are gated", () => {
