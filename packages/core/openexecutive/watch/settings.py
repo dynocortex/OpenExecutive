@@ -29,7 +29,7 @@ import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -593,7 +593,40 @@ ASSIGN_TO_LINES: dict[str, str] = {
         "The job's assign_to isn't a plain email address (ASCII letters only), so no tasks were prepared. "
         "Correct it in Settings → Watch jobs."
     ),
+    # A job whose reviewer takes the tasks no setting names an owner for
+    # (month-end's items): the same rules, said of the reviewer.
+    "reviewer_configurer": (
+        "The job's reviewer, who takes the tasks of items with no owner set, is the person who set it up, who "
+        "never takes its tasks, so no tasks were prepared for those items. Name an owner for each item, or "
+        "another reviewer, in Settings → Watch jobs."
+    ),
+    "reviewer_demo": (
+        "The job's reviewer, who takes the tasks of items with no owner set, is a demo account, so no tasks were "
+        "prepared for those items. Name an owner for each item, or another reviewer, in Settings → Watch jobs."
+    ),
+    "reviewer_not_ascii": (
+        "The job's reviewer's address, which takes the tasks of items with no owner set, isn't a plain email "
+        "address (ASCII letters only), so no tasks were prepared for those items. Name an owner for each item, "
+        "or another reviewer, in Settings → Watch jobs."
+    ),
 }
+
+
+def is_assign_key(key: object) -> bool:
+    """Whether a setting names who takes a job's tasks: ``assign_to``, or
+    one of a job's per-item ``assign_to_<item>`` (month-end's). Each such
+    setting gets ``assign_to``'s rules."""
+    return isinstance(key, str) and (key == "assign_to" or key.startswith("assign_to_"))
+
+
+def assign_problem(settings: Mapping[str, Any], configured_by_person_id: object) -> str:
+    """The first of ``settings``' assign keys (``is_assign_key``) that can't
+    take the job's tasks, as an ``ASSIGN_TO_LINES`` code, or ""."""
+    for key in sorted(k for k in settings if is_assign_key(k)):
+        problem = assign_to_problem(settings.get(key), configured_by_person_id)
+        if problem:
+            return problem
+    return ""
 
 
 def _address(value: str) -> str:
@@ -723,6 +756,19 @@ def master_on() -> bool:
     from openexecutive.config import get_settings
 
     return bool(get_settings().erpnext_watch_jobs_enabled)
+
+
+def in_quiet_hours(now: time) -> bool:
+    """Whether ``now`` (the company's local time) is inside
+    ``ERPNEXT_WATCH_QUIET_HOURS``: from its start, up to but not including its
+    end (within one day, as config checks at boot). Unset: never."""
+    from openexecutive.config import get_settings
+
+    window = get_settings().erpnext_watch_quiet_hours
+    if not window:
+        return False
+    start, end = (time.fromisoformat(part) for part in window.split("-"))
+    return start <= now.replace(tzinfo=None) < end
 
 
 def job_enabled(job_id: str, *, path: Path | None = None) -> bool:
