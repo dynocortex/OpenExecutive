@@ -11479,7 +11479,11 @@ integrations:
     hash is 64 lowercase hex (and the place a positive int) and copied into
     the erpnext_draft_created audit row. The chain alone cannot show its
     newest rows removed or a consistent rewrite (no secret key), so
-    recorded_seals() exports {card key - row_hash, chain_index}
+    recorded_seals() exports {card key - row_hash, chain_index}, and each
+    rule a watch job proposed and oe_connector sealed, keyed
+    rule:<name>:propose (its watch_proposal audit rows, outcome proposed,
+    a name with no colon, a 64-hex seal), which oe_connector's --expect also
+    needs to excuse that rule's desk-made decision rows
     (`openexecutive draft-seals`, or scripts/erpnext-draft-seals.py from a
     checkout; both exit 1 on an empty ledger) for oe-connector-verify-drafts --expect
     to compare with the log. One oversight record per card, for an auditor
