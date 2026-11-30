@@ -77,6 +77,14 @@ function checkAttributes(attrs: string, scope: Scope): string | null {
     const value = m[2] ?? m[3] ?? "";
     if (seen.has(key)) return `a repeated ${key}`;
     seen.add(key);
+    // Names are matched in any case first, so an HREF or XMLNS is held to
+    // the same rule (or refused) rather than passing as a plain attribute.
+    const lower = key.toLowerCase();
+    if ((lower === "href" || lower === "xlink:href") && key !== lower) return `the attribute ${key}`;
+    if ((lower.startsWith("xmlns") || lower.startsWith("xml:") || lower.startsWith("xlink:")) &&
+        !hasOwn(NAMESPACES, key) && key !== "xlink:href") return `the attribute ${key}`;
+    if (value.includes("://") || /^[ 	
+]*\/\//.test(value)) return `${key} with an address in it`;
     if (hasOwn(NAMESPACES, key)) {
       if (!scope.isRoot || value !== NAMESPACES[key]) return `the namespace ${key}="${value}"`;
       if (key === "xmlns:xlink") scope.xlink = true;

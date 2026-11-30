@@ -91,6 +91,14 @@ ${svg("")}`,
     "too many masks": svg('<defs><mask id="a"><rect/></mask></defs>' + '<rect mask="url(#a)"/>'.repeat(33)),
     "uses and masks together past the budget": svg('<defs><mask id="a"><rect/></mask><rect id="r"/></defs>' + '<use href="#r"/>'.repeat(16) + '<rect mask="url(#a)"/>'.repeat(17)),
     "]]> in a title": svg("<title>]]></title>"),
+    // Attribute names in another case (security review, L1).
+    "an upper-case HREF": svg('<use HREF="https://host.example/s.svg#a"/>'),
+    "a mixed-case href": svg('<use hREF="#a"/>'),
+    "an upper-case XLINK:HREF": svg('<use XLINK:HREF="#a"/>', ' xmlns:xlink="http://www.w3.org/1999/xlink"'),
+    "an upper-case XMLNS": svg('<g XMLNS="http://www.w3.org/1999/xhtml"/>'),
+    "an xml:base": svg('<g xml:base="https://host.example/"/>'),
+    "an address in any attribute": svg('<rect title="https://host.example/x"/>'),
+    "a protocol-relative address": svg('<rect title="//host.example/x"/>'),
     "]]> joined by a comment taken out": svg("<title>]]<!-- x -->></title>"),
     "a root with an id around a use": svg('<defs><rect id="a"/></defs><use href="#a"/>', ' id="root"'),
     empty: "",
@@ -113,6 +121,14 @@ ${body}
   const masks = svg('<defs><mask id="m"><rect width="1"/></mask></defs>' + '<rect mask="url(#m)"/>'.repeat(16) + '<rect clip-path="url(#m)"/>'.repeat(16));
   assert.equal(checkBrandIcon(masks), null);
   assert.deepEqual(cleanBrandIcon(DEFAULT_ICON_SVG), { svg: DEFAULT_ICON_SVG.trim() });
+});
+
+test("a file with nothing to take out is served byte for byte", () => {
+  // The shape of a logo exported as one line: <svg>, <g> and <path> with
+  // stroke attributes, no comment, declaration, BOM or edge whitespace. A
+  // deployment's run sheet checks the served bytes against its file's hash.
+  const logo = `<svg ${NS} viewBox="8.3 17.6 172.6 114.2"><path d="M75.6 127.8C74.8 127.7 73 128.1 70.6 127.2Z" fill="none" stroke="#14213d" stroke-width="7" stroke-linejoin="round"/><g fill="none" stroke="#14213d" stroke-linecap="round" stroke-linejoin="round"><path d="M89.9 50.2C51.2 104.2 51.1 104.3 51 104.5" stroke-width="6"/></g></svg>`;
+  assert.deepEqual(cleanBrandIcon(logo), { svg: logo });
 });
 
 test("the header shows the deployment's icon, else the own mark under the own name", () => {
