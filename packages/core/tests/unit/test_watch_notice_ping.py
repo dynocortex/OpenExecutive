@@ -94,7 +94,7 @@ def test_nothing_but_a_jobs_notice_is_told(
 
 
 def test_only_for_its_own_job(board: dict[str, Any], sent: list[dict[str, Any]]) -> None:
-    assert _ping(_notice(board["db"], board["ellen"]), job_id="example") is False
+    assert _ping(_notice(board["db"], board["ellen"]), job_id="bank-rules") is False
     assert sent == []
 
 
