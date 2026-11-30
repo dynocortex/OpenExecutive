@@ -119,6 +119,33 @@ def _caller_clears_anything(request: Request) -> bool:
     return _caller_is_principal_or_unclaimed(request)
 
 
+def _own_copy_teammate(alert: Alert, request: Request) -> int | None:
+    """The caller, when their snooze or reopen of ``alert`` is for their own
+    copy only: a teammate (not the principal, nor anyone on an install with
+    no principal yet) on a card routed to no one, which is on every
+    teammate's Home and the principal's alike. The owner's L6 Q5 a: a
+    reader's snooze and reopen change their own copy
+    (``store.set_reader_state``), never the shared row, which stays the
+    principal's. None for anyone else: the shared row's rules apply."""
+    if alert.routed_to_person_id is not None or is_private_alert(alert) or _caller_clears_anything(request):
+        return None
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    caller = _resolve_caller_person_id(request)
+    return caller if isinstance(caller, int) and not isinstance(caller, bool) else None
+
+
+def _caller_person_id(request: Request) -> int | None:
+    """Who the caller is, for an audit row; None when it can't be told."""
+    try:
+        from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        return None
+    return caller if isinstance(caller, int) and not isinstance(caller, bool) else None
+
+
 def _caller_may_clear(alert: Alert, request: Request) -> bool:
     """Whether the caller may approve or dismiss ``alert``: the principal
     anything, a team member only what is routed to them."""
@@ -238,8 +265,11 @@ def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
                 status_code=422, detail="Snooze for 30 days at most, or dismiss the card."
             )
         until = when.astimezone(UTC).isoformat()
+    if reader is None:
+        reader = _own_copy_teammate(existing, request)
     if reader is not None:
-        # A job's reviewer: their own copy only.
+        # A job's reviewer, or a teammate on a card routed to no one: their
+        # own copy only; the shared row stays the principal's.
         store.set_reader_state(alert_id, reader, snoozed_until=until)
         _audit_own_copy(
             "alert_snoozed_own_copy" if until else "alert_unsnoozed_own_copy",
@@ -255,7 +285,7 @@ def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
         "alert_snoozed" if until else "alert_unsnoozed",
         f"Snoozed alert {alert_id} until {until}" if until else f"Unsnoozed alert {alert_id}",
         actor="user",
-        details={"alert_id": alert_id, "until": until},
+        details={"alert_id": alert_id, "until": until, "person_id": _caller_person_id(request)},
     )
     updated = store.get_alert(alert_id)
     if updated is None:
@@ -723,6 +753,17 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
         store.set_reader_state(alert_id, reader, dismissed=False, snoozed_until=None)
         _audit_own_copy("alert_reopened_own_copy", f"Reopened their copy of alert {alert_id}", alert_id, reader)
         return existing.model_copy(update={"status": "unread", "snoozed_until": None})
+    teammate = _own_copy_teammate(existing, request)
+    if teammate is not None:
+        # A teammate on a card routed to no one: they can't dismiss it (ack is
+        # the principal's), so their reopen brings back only what they hid
+        # themselves, their own snooze; the shared row is the principal's.
+        state = store.reader_states(teammate, [alert_id]).get(alert_id, {})
+        if not (state.get("dismissed_at") or state.get("snoozed_until")):
+            raise HTTPException(status_code=409, detail="Only resolved, expired or dismissed alerts can be reopened")
+        store.set_reader_state(alert_id, teammate, dismissed=False, snoozed_until=None)
+        _audit_own_copy("alert_reopened_own_copy", f"Reopened their copy of alert {alert_id}", alert_id, teammate)
+        return existing.model_copy(update={"snoozed_until": None})
     prior = existing.status
     if not store.reopen_alert(
         alert_id, exclude_sources=tuple(lifecycle.TTL_EXEMPT_SOURCES)
@@ -737,7 +778,7 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
         "alert_reopened",
         f"Reopened alert {alert_id}: {prior} → unread",
         actor="user",
-        details={"alert_id": alert_id, "from_status": prior},
+        details={"alert_id": alert_id, "from_status": prior, "person_id": _caller_person_id(request)},
     )
     updated = store.get_alert(alert_id)
     if updated is None:
