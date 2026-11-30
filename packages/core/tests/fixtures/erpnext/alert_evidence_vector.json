@@ -1,5 +1,5 @@
 {
-	"_comment": "One alert with evidence, as oe_connector sends it (alerts._event with evidence_table). OpenExecutive's tests parse the same file; a change here changes both sides' tests (docs/finance-extras-plan.md, A.2.1).",
+	"_comment": "One alert with evidence, as oe_connector sends it (alerts._event with evidence_table). OpenExecutive's tests parse the same file; a change here changes both sides' tests (docs/finance-extras-plan.md, A.2.1). `books_health` is P-01's case (docs/books-health-plan.md): OpenExecutive reads it once the kind is in KINDS; `event` is unchanged.",
 	"event": {
 		"kind": "budget_exceeded",
 		"key": "Aurora Components (Demo):Marketing - ACD:Marketing Expenses - ACD:2026",
@@ -32,6 +32,27 @@
 				"rows": [
 					{"name": "Cable & Wire", "selling": 8000.0, "margin": 12.5, "usual": 22.5, "effect": -800.0},
 					{"name": "Lighting", "selling": 5000.0, "margin": 20.0, "usual": 24.0, "effect": -200.0}
+				]
+			}
+		]
+	},
+	"books_health": {
+		"kind": "books_health",
+		"key": "Aurora Components (Demo):negative_stock",
+		"title": "Stock below zero in Aurora Components (Demo)",
+		"text": "2 found in Aurora Components (Demo) on 2026-11-30. Find what took it below zero in the Stock Ledger. A missing opening Stock Reconciliation or purchase receipt usually explains it.",
+		"evidence": [
+			{
+				"heading": "Stock below zero",
+				"currency": null,
+				"columns": [
+					{"key": "item", "label": "Item", "type": "doc"},
+					{"key": "warehouse", "label": "Warehouse", "type": "text"},
+					{"key": "qty", "label": "Quantity", "type": "number"}
+				],
+				"rows": [
+					{"item": {"doctype": "Item", "name": "DEMO-BRK-16"}, "warehouse": "Stores - ACD", "qty": -4.0},
+					{"item": {"doctype": "Item", "name": "DEMO-CBL-100"}, "warehouse": "Stores - ACD", "qty": -1.0}
 				]
 			}
 		]

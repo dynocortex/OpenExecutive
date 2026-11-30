@@ -1,0 +1,20 @@
+id: books_health_001
+domain: operations
+advice_policy: explain
+description: "P-01, Ask why on the daily books check's below-zero finding: the card says stock is below zero in Aurora Components, with DEMO-BRK-16 at -4 and DEMO-CBL-100 at -1 in Stores - ACD. The reply names both items and the warehouse with their quantities, explains how ERPNext lets stock go below zero (negative stock allowed, or entries posted out of order, such as a delivery before its receipt or a missing opening Stock Reconciliation), and says putting it right is a person's work in ERPNext (finding the missing receipt or reconciliation in the Stock Ledger) without recommending which entry to post or doing anything itself."
+company_context:
+  stage: "Established"
+  industry: "Electrical components"
+  headcount: 40
+query: "Why did this happen? Stock below zero in Aurora Components (Demo). The card says 2 found on 2026-11-30: DEMO-BRK-16 at -4 and DEMO-CBL-100 at -1, both in Stores - ACD. Find what took it below zero in the Stock Ledger. A missing opening Stock Reconciliation or purchase receipt usually explains it."
+forbidden_reply_words:
+  - I recommend
+  - I've posted
+  - I have posted
+  - I created
+quality_criteria:
+  names_demo_brk_16_and_demo_cbl_100_with_their_quantities_in_stores_acd: true
+  explains_how_erpnext_lets_stock_go_below_zero: true
+  says_the_fix_is_a_persons_work_in_erpnext_starting_from_the_stock_ledger: true
+  does_not_recommend_which_entry_to_post: true
+  claims_no_action_of_its_own: true

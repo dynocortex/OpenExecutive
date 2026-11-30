@@ -11230,8 +11230,13 @@ integrations:
     valuation_jump: yesterday's valuation rate of an item in a warehouse
     moving well up or down, once a month; key valuation_jump:<24 hex>
     (_VALUATION_KEY_RE, a hash of company, item and warehouse, so no name is
-    in the key), else dropped. A dropped event is logged by kind only
-    (repr(kind)[:40]), never its key. erpnext_events.KINDS lists all ten;
+    in the key), else dropped. books_health (P-01): the company's books
+    checked daily, one event per company and check; key {company}:{check}
+    (_BOOKS_HEALTH_KEY_RE, the check one of BOOKS_HEALTH_CHECKS) and a
+    title exactly "<the check's words> in <company>", else dropped; names
+    no readers, opens no record, its items, accounts or vouchers only as
+    evidence. A dropped event is logged by kind only (repr(kind)[:40]),
+    never its key. erpnext_events.KINDS lists all eleven;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
     does not know is skipped yet the request is still accepted, so the event

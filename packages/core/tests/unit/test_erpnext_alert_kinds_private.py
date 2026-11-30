@@ -94,6 +94,13 @@ PAYLOADS: dict[str, dict[str, Any]] = {
         "title": "DEMO-PNL-12 valuation rose 35% in Stores - AC",
         "text": "The valuation rate of DEMO-PNL-12 in Stores - AC moved from $112.00 to $151.20 on 2026-11-22.",
     },
+    "books_health": {
+        "key": "Acme Ltd:negative_stock",
+        "title": "Stock below zero in Acme Ltd",
+        "text": "2 found in Acme Ltd on 2026-11-30. Find what took it below zero in the Stock Ledger.",
+        # Ignored: books_health names no readers (G9), so it stays the principal's.
+        "for_users": ["sara@example.com"],
+    },
 }
 
 
