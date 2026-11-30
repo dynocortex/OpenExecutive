@@ -171,6 +171,14 @@ class AlertEvent(BaseModel):
     # With ``private``: People ids the alert is also for (``NAMED_TAG_PREFIX``),
     # set only by the ERPNext event route from the event's own list.
     named_person_ids: list[int] = Field(default_factory=list)
+    # With ``named_person_ids``: a key under which each named person gets at
+    # most one message a day (UTC); later cards under it that day wait on
+    # their Home with no message. Set only by the ERPNext event route.
+    push_once_a_day: str = ""
+    # The card's action line, written by code: when set, it replaces
+    # whatever triage suggested, so no model-written advice reaches the card
+    # or the message. Set only by the ERPNext event route.
+    fixed_action: str = ""
     # Set only by the create_alert tool on a team member's chat turn: who
     # raised it, for its "Raised by <name>" label. Such an alert keeps a
     # source and id the server picked (``TEAM_RAISED_SOURCE``), whatever the

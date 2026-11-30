@@ -236,6 +236,8 @@ async def evaluate_and_dispatch(
     # dispatch: keep only what the event itself (or the profile, or the
     # initiatives triage was shown) supports.
     decision = _ground_decision(decision, event, initiatives)
+    if event.fixed_action:
+        decision = decision.model_copy(update={"suggested_action": event.fixed_action})
     if event.raised_by:
         decision = _label_team_raised(decision, event.raised_by)
 
@@ -378,6 +380,11 @@ async def evaluate_and_dispatch(
         department_slug=decision.department_slug,
         broadcast_integration=decision.broadcast_integration,
     )
+    if event.private and named and event.push_once_a_day:
+        named = [
+            p for p in named
+            if not store.named_earlier_today(event.source, event.push_once_a_day, p, alert_id, db_path=path)
+        ]
     if event.private and named:
         await dispatcher.push_to_named(alert, named)
     return decision, alert_id

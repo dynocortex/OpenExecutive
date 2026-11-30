@@ -104,6 +104,14 @@ KINDS: dict[str, str] = {
 # stays private and reaches only them and the principal
 # (alerts.models.named_people). Any other kind's list is ignored.
 NAMED_KINDS = frozenset({"credit_hold", "credit_near_limit"})
+# A credit card's action line, written by code for its every reader: the
+# figures are ERPNext's and who decides is named; nothing recommends a limit
+# (explain, don't advise). Triage's own suggestion never reaches these cards.
+CREDIT_ACTION = (
+    "Who decides: whoever holds customer credit authority in ERPNext. These are ERPNext's figures; "
+    "nothing here recommends a limit."
+)
+CREDIT_KINDS = frozenset({"credit_hold", "credit_near_limit"})
 # Kinds whose title is checked against an exact shape, whole, never cut.
 EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit"})
 MAX_NAMED = 5
@@ -299,6 +307,18 @@ def _credit_near_shape(key: str, title: str) -> bool:
     return bool(who.strip()) and who == who.strip()
 
 
+def _credit_near_save_prefix(event: dict[str, Any]) -> str:
+    """The dedup-key prefix all of one customer's save-time near-limit cards
+    share (``private:`` and the event's ref, up to its hash), or "" for any
+    other event."""
+    if event["kind"] != "credit_near_limit":
+        return ""
+    keyed = _CREDIT_NEAR_KEY_RE.fullmatch(event["key"])
+    if keyed is None or not keyed.group("order"):
+        return ""
+    return f"private:erpnext:credit_near_limit:{event['key'][: keyed.start('order')]}"
+
+
 def _for_users(value: Any) -> list[str]:
     """The ERPNext users an event names, lower-cased: at most ``MAX_NAMED``
     well-formed addresses, the rest dropped."""
@@ -387,6 +407,10 @@ def _schedule(event: dict[str, Any]) -> None:
                 named_person_ids=(
                     event["named_ids"] if "named_ids" in event else named_person_ids(event.get("for_users") or [])
                 ),
+                fixed_action=in_product_reply(CREDIT_ACTION) if event["kind"] in CREDIT_KINDS else "",
+                # A draft order's save is a card each, but a message to each
+                # reader at most once a day per customer.
+                push_once_a_day=_credit_near_save_prefix(event),
             )
         )
 

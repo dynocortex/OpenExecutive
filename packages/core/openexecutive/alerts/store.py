@@ -856,6 +856,33 @@ def get_alert_by_external(
     return _row_to_alert(row) if row else None
 
 
+def named_earlier_today(
+    source: str, key_prefix: str, person_id: int, alert_id: int, db_path: Path | None = None,
+) -> bool:
+    """Whether an alert before ``alert_id`` (a smaller id), raised today (UTC)
+    with a dedup key starting ``key_prefix``, names ``person_id``: that one
+    was theirs to be told of today (``AlertEvent.push_once_a_day``). Ids are
+    handed out in order, so of several raised at once only the first tells."""
+    if not key_prefix or not _resolve_db_path(db_path).exists():
+        return False
+    today = datetime.now(UTC).date().isoformat()
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT topic_tags FROM alerts WHERE source = ? AND id < ? AND substr(created_at, 1, 10) = ? "
+            "AND substr(dedup_key, 1, ?) = ?",
+            (source, alert_id, today, len(key_prefix), key_prefix),
+        ).fetchall()
+    tag = f"named:{person_id}"
+    for row in rows:
+        try:
+            tags = json.loads(row["topic_tags"] or "[]")
+        except ValueError:
+            continue
+        if isinstance(tags, list) and tag in tags:
+            return True
+    return False
+
+
 def open_alerts_keyed(source: str, base_key: str, db_path: Path | None = None) -> list[Alert]:
     """The ``unread`` alerts whose dedup key is ``base_key`` or
     ``base_key#<n>``, oldest first: one sender's open cards, one per

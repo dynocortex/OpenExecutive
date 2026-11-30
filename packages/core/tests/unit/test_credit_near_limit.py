@@ -115,3 +115,93 @@ def test_evidence_on_a_named_kind_is_never_kept() -> None:
     table = {"heading": "Open orders", "currency": "USD", "columns": [], "rows": []}
     [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "evidence": [table]}]})
     assert parsed["evidence"] is None
+
+
+def _decision(action: str = "Raise their limit to 80,000 now.") -> Any:
+    from openexecutive.alerts.models import AlertChannel, AlertSeverity, TriageDecision
+
+    return TriageDecision(
+        alert=True, severity=AlertSeverity.HIGH, headline="h", body="b", suggested_action=action,
+        channels=[AlertChannel.PERSISTED], topic_tags=["finance"], dedup_key="k",
+    )
+
+
+def _save(order: str) -> dict[str, Any]:
+    key = SAVE["key"].rsplit(":", 1)[0]
+    return {**SAVE, "key": f"{key}:{order}", "title": f"With {order}, Harbor Electric Co-op would be at 91% of its credit limit"}
+
+
+def _through_the_pipeline(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any]]) -> tuple[list[Any], list[list[int]]]:
+    """Each event as the route schedules it, through the real pipeline with
+    triage stubbed (it suggests advice) and the DM push recorded."""
+    import asyncio
+
+    from openexecutive.alerts import dispatcher, pipeline
+
+    async def triage(self: Any, event: Any, **_: Any) -> Any:
+        return _decision()
+
+    async def dispatch_all(*_a: Any, **_k: Any) -> None:
+        return None
+
+    pushed: list[list[int]] = []
+
+    async def push(alert: Any, ids: list[int]) -> int:
+        pushed.append(list(ids))
+        return len(ids)
+
+    scheduled: list[Any] = []
+    monkeypatch.setattr("openexecutive.agents.triage.TriageAgent.triage", triage)
+    monkeypatch.setattr(dispatcher, "dispatch_all", dispatch_all)
+    monkeypatch.setattr(dispatcher, "push_to_named", push)
+    monkeypatch.setattr(pipeline, "_ground_decision", lambda d, *_a: d)
+    monkeypatch.setattr("openexecutive.alerts.pipeline.schedule_evaluation", scheduled.append)
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *_a, **_k: None)
+    for raw in events:
+        [parsed] = erpnext_events.parse_events({"events": [{**raw, "for_users": ["sara@co.com", "ben@co.com"]}]})
+        erpnext_events._schedule(parsed)
+    alerts = []
+    for event in scheduled:
+        _, alert_id = asyncio.run(pipeline.evaluate_and_dispatch(event, db_path=roster.db))
+        alerts.append(alert_store.get_alert(alert_id, db_path=roster.db))
+    return alerts, pushed
+
+
+def test_a_burst_of_saves_is_a_card_each_and_one_message_per_reader(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orders = [f"SAL-ORD-2026-0004{i}" for i in range(1, 6)]
+    alerts, pushed = _through_the_pipeline(roster, monkeypatch, [_save(o) for o in orders])
+    assert len({a.id for a in alerts}) == 5
+    assert pushed == [[roster.sara, roster.ben]]
+
+
+def test_another_customers_save_and_the_daily_warning_still_message(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = {**_save("SAL-ORD-2026-00099"), "key": "credit_near:ffffffffffffffffffffffff:SAL-ORD-2026-00099"}
+    _, pushed = _through_the_pipeline(
+        roster, monkeypatch, [_save("SAL-ORD-2026-00041"), _save("SAL-ORD-2026-00042"), other, DAILY],
+    )
+    assert pushed == [[roster.sara, roster.ben]] * 3
+
+
+@pytest.mark.parametrize("kind", ["credit_near_limit", "credit_hold"])
+def test_a_credit_card_carries_codes_action_line_never_triages(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, kind: str,
+) -> None:
+    """Explain, don't advise: triage suggested raising the limit; the card
+    (and so the message, which shows the card's action) says who decides."""
+    event = DAILY if kind == "credit_near_limit" else {
+        "kind": "credit_hold", "key": "Aurora:SO-0001", "title": "SO-0001 for Harbor Electric Co-op is over its credit limit",
+        "text": "Held.",
+    }
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    assert alert.suggested_action == erpnext_events.CREDIT_ACTION
+    assert "Raise" not in alert.suggested_action
+
+
+def test_other_kinds_keep_triages_action(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    event = {"kind": "overdue_receivable", "key": "ACC-SINV-1", "title": "Overdue", "text": "Late."}
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    assert alert.suggested_action == "Raise their limit to 80,000 now."
