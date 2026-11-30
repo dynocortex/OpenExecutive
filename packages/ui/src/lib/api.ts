@@ -5199,6 +5199,8 @@ export async function listPeople(
 export interface PeopleViewer {
   person_id: number | null;
   is_principal: boolean;
+  /** A demo person, who is offered no Share (lib/shareAction.ts). */
+  is_demo: boolean;
 }
 
 export async function getPeopleViewer(): Promise<PeopleViewer> {

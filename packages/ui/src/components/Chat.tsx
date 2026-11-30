@@ -13,6 +13,7 @@ import MicButton from "./MicButton";
 import InfoTip from "./InfoTip";
 import OverflowMenu from "./ui/OverflowMenu";
 import { SharePanel } from "./sessions/ChatHistory";
+import { useMayShareChats } from "./sessions/useMayShareChats";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
 import {
   DEFAULT_ATTACHMENT_LIMITS,
@@ -257,6 +258,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // Kept with the chat it is for, so another chat never shows its people.
   const [peopleOf, setPeopleOf] = useState<{ sessionId: string; people: ChatPeople } | null>(null);
   const [peopleVersion, setPeopleVersion] = useState(0);
+  // No Share for a demo person (lib/shareAction.ts).
+  const mayShare = useMayShareChats();
   const [live, setLiveState] = useState<LiveState>(EMPTY_LIVE);
   const liveRef = useRef<LiveState>(EMPTY_LIVE);
   // Someone else's turn that just ended, kept on screen until the saved
@@ -1163,7 +1166,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               >
                 Leave
               </button>
-            ) : (
+            ) : mayShare ? (
               <button
                 type="button"
                 onClick={() => setSharing((v) => !v)}
@@ -1172,9 +1175,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               >
                 Share
               </button>
-            )}
+            ) : null}
           </div>
-          {sharing && !member && (
+          {sharing && !member && mayShare && (
             <div className="max-w-3xl mx-auto">
               <SharePanel
                 sessionId={sessionId}

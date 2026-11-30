@@ -4727,7 +4727,10 @@ people:
     a 403 for them, before any lookup), and only the principal may
     create a contact or turn someone into one (403, a first setup with
     no principal included); `GET /people/me` returns {person_id,
-    is_principal} for the UI.
+    is_principal, is_demo} for the UI: is_demo is the demo gate's own test
+    (api.demo_gate.caller_is_demo, true when the roster can't be read), and
+    the UI offers a demo person no Share on any chat (lib/shareAction.ts),
+    the server's 403 on PUT /sessions/{id}/shares unchanged.
 
     What the Executive raises about a contact stays private too
     (`alerts.models.PRIVATE_ALERT_TAG` = "private:principal",
