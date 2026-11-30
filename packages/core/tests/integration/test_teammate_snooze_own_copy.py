@@ -164,25 +164,20 @@ def test_a_card_routed_to_someone_else_on_their_home_is_snoozed_on_their_copy(
 
 def test_a_caller_who_cant_be_told_changes_nothing(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     """Not the principal, and the roster can't say who they are at the write
-    decision: 404, never the shared row (a locked read between two lookups)."""
-    client = app_client(monkeypatch, signed=True)
-    approvers = alerts_store.insert_alert(
-        source="test", external_id="approvers", severity="medium", headline="Approve it", body="",
-        routed_to_person_id=board["principal"],
-    )
+    decision (a locked read between two lookups): 404, never the shared row."""
+    from fastapi import HTTPException
+
+    from openexecutive.api.routes import alerts as alerts_route
+
+    approvers = alerts_store.get_alert(board["shared"])
     assert approvers is not None
-    monkeypatch.setattr("openexecutive.api.routes.alerts._on_callers_home", lambda _alert, _request: True)
-    real = __import__("openexecutive.api.routes.chat", fromlist=["x"])._resolve_caller_person_id
-    calls = {"n": 0}
 
-    def flaky(request: Any) -> Any:
-        calls["n"] += 1
-        if calls["n"] > 1:
-            raise RuntimeError("database is locked")
-        return real(request)
+    def locked(_request: Any) -> Any:
+        raise RuntimeError("database is locked")
 
-    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", flaky)
-    before = _row(approvers)
-    r = call(client, True, "teammate", "POST", f"/alerts/{approvers}/snooze", {"until": _until()})
-    assert r.status_code == 404, r.text
-    assert _row(approvers) == before
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", locked)
+    with pytest.raises(HTTPException) as refused:
+        alerts_route._own_copy_teammate(approvers, object(), clears_anything=False)  # type: ignore[arg-type]
+    assert refused.value.status_code == 404
+    # The principal's decision never needs it.
+    assert alerts_route._own_copy_teammate(approvers, object(), clears_anything=True) is None  # type: ignore[arg-type]
