@@ -11,6 +11,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import CONNECTION_CLOSED, ErrorData
 
 from openexecutive.orchestrator.mcp_gateway import (
     _FORWARDED_ENV_VARS,
@@ -216,7 +218,7 @@ def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
     log = MagicMock()
     monkeypatch.setattr(mcp_gateway, "logger", log)
     session = _make_mock_session()
-    session.initialize = AsyncMock(side_effect=[RuntimeError("Connection closed"), None])
+    session.initialize = AsyncMock(side_effect=[_closed(), None])
     stdio_cm = _make_mock_stdio_cm()
     config = tmp_path / "mcp_servers.json"
     config.write_text("{}")
@@ -244,12 +246,62 @@ def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
 
 def test_gateway_start_raises_when_the_networked_launch_fails_too(tmp_path: Path) -> None:
     session = _make_mock_session()
-    session.initialize = AsyncMock(side_effect=[RuntimeError("offline miss"), RuntimeError("no network")])
+    session.initialize = AsyncMock(side_effect=[_closed(), RuntimeError("no network")])
     config = tmp_path / "mcp_servers.json"
     config.write_text("{}")
 
     with _FakeMcpModules(session, _make_mock_stdio_cm()), pytest.raises(RuntimeError, match="no network"):
         asyncio.run(MCPGateway().start(config))
+
+
+
+def _closed() -> McpError:
+    """What the MCP client raises when uvx --offline exits on a cache miss."""
+    return McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+
+
+def test_connection_closed_code_matches_the_mcp_client() -> None:
+    from openexecutive.orchestrator import mcp_gateway
+
+    assert mcp_gateway._MCP_CONNECTION_CLOSED == CONNECTION_CLOSED
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        McpError(ErrorData(code=-32603, message="init refused")),
+        RuntimeError("extensible-mcp crashed"),
+    ],
+)
+def test_gateway_does_not_fall_back_when_the_cached_child_fails_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """Only a cache miss falls back. Any other failure of the offline child is
+    torn down, logged and raised, with no networked launch."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=failure)
+    stdio_cm = _make_mock_stdio_cm()
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, stdio_cm):
+        with pytest.raises(type(failure)):  # noqa: SIM117 - the count is read while the fakes are in place
+            asyncio.run(MCPGateway().start(config))
+        assert sys.modules["mcp"].StdioServerParameters.call_count == 1
+    assert stdio_cm.__aexit__.await_count == 1
+    assert log.error.call_count == 1
+    assert "Not a cache miss" in log.error.call_args.args[0]
+
+
+def test_a_miss_inside_an_exception_group_still_falls_back() -> None:
+    from openexecutive.orchestrator.mcp_gateway import _closed_before_handshake
+
+    assert _closed_before_handshake(ExceptionGroup("tg", [_closed()]))
+    assert not _closed_before_handshake(ExceptionGroup("tg", [RuntimeError("x")]))
 
 
 def test_gateway_start_does_not_fall_back_when_cancelled(tmp_path: Path) -> None:
@@ -306,12 +358,14 @@ def _alive(pid: int) -> bool:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process checks")
 @pytest.mark.parametrize("mode", ["exit", "error-alive"])
-def test_gateway_falls_back_with_a_real_stdio_child(
+def test_gateway_start_with_a_real_stdio_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     """The real mcp stdio client and anyio, not mocks: before Python 3.12 the
     teardown of a failed first child once cancelled start() itself, so the
-    fallback never ran (CI runs 3.11)."""
+    fallback never ran (CI runs 3.11). An offline child that exits (a cache
+    miss) falls back; one that is up and refuses the handshake is raised, with
+    no second launch. Either way the failed child is gone."""
     from openexecutive.orchestrator import mcp_gateway
 
     child = tmp_path / "fake_uvx.py"
@@ -331,8 +385,11 @@ def test_gateway_falls_back_with_a_real_stdio_child(
 
     async def run() -> tuple[bool, list[tuple[int, str]]]:
         gateway = MCPGateway()
-        # As gateway_boot starts it: one timeout over the whole start.
-        await asyncio.wait_for(gateway.start(config), timeout=60)
+        try:
+            # As gateway_boot starts it: one timeout over the whole start.
+            await asyncio.wait_for(gateway.start(config), timeout=60)
+        except McpError:
+            return False, sorted((int(f.stem), f.suffix[1:]) for f in pids.iterdir())
         try:
             launched = sorted((int(f.stem), f.suffix[1:]) for f in pids.iterdir())
             return gateway._session is not None, launched
@@ -341,6 +398,12 @@ def test_gateway_falls_back_with_a_real_stdio_child(
 
     started, launched = asyncio.run(run())
 
+    if mode == "error-alive":
+        assert not started
+        assert [kind for _pid, kind in launched] == ["offline"]
+        assert not _alive(launched[0][0]), "the failed offline child was left running"
+        assert log.error.call_count == 1
+        return
     assert started
     assert sorted(kind for _pid, kind in launched) == ["net", "offline"]
     offline_pid = next(pid for pid, kind in launched if kind == "offline")
@@ -348,12 +411,18 @@ def test_gateway_falls_back_with_a_real_stdio_child(
     assert log.error.call_count == 1
 
 
-def test_gateway_start_timeout_bounds_a_hung_teardown(tmp_path: Path) -> None:
+def test_gateway_start_timeout_bounds_a_hung_teardown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The failed child's teardown has no timeout of its own; the caller's
-    start timeout (gateway_boot's, _revive's) bounds it, and no second child
-    is launched after it fires."""
+    start timeout (gateway_boot's, _revive's) bounds it, no second child is
+    launched after it fires, and the cause was logged before the teardown."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
     session = _make_mock_session()
-    session.initialize = AsyncMock(side_effect=RuntimeError("offline miss"))
+    session.initialize = AsyncMock(side_effect=_closed())
 
     async def hang(*_args: Any) -> None:
         await asyncio.Event().wait()
@@ -369,6 +438,7 @@ def test_gateway_start_timeout_bounds_a_hung_teardown(tmp_path: Path) -> None:
         with pytest.raises(asyncio.TimeoutError):  # noqa: SIM117 - the count is read while the fakes are in place
             asyncio.run(run())
         assert sys.modules["mcp"].StdioServerParameters.call_count == 1
+    assert log.error.call_count == 1
 
 
 def test_gateway_env_none_when_no_cache_config(

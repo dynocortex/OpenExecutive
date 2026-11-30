@@ -68,7 +68,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git curl libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install uv
+# Pinned, so the pre-warm, the gateway env check and the runtime all use one
+# uv (and one cache layout); bump it deliberately.
+RUN pip install uv==0.13.7
 
 # Pre-warm the extensible-mcp gateway so the API does not have to clone
 # from GitHub on every cold start. We use the EXACT invocation the
@@ -80,7 +82,7 @@ RUN pip install uv
 # runtime launches and the gateway can start with no network. That holds only
 # if this step succeeded: `|| true` keeps the build green if GitHub is briefly
 # unreachable, and such an image fetches the commit — and needs network — on
-# its first gateway start. `uv` itself (installed above) is not pinned.
+# its first gateway start. `uv` itself is pinned above.
 # A pre-warm that completed leaves /opt/gateway-prewarmed, and
 # docker/check-gateway-env.py (near the end) then requires a gateway env it
 # can check: one it can't find means uv's cache layout changed under it.
@@ -254,7 +256,7 @@ RUN python -c "import sys, PIL; v = PIL.__version__; print('system pillow', v); 
 # when one it checks is missing. A pre-warm that fell through to `|| true`
 # leaves no gateway env; the script says so and checks nothing.
 COPY docker/check-gateway-env.py /tmp/check-gateway-env.py
-RUN python /tmp/check-gateway-env.py /root/.cache/uv /opt/gateway-prewarmed \
+RUN python /tmp/check-gateway-env.py /root/.cache/uv /opt/gateway-prewarmed /opt/workspace-mcp \
     && rm /tmp/check-gateway-env.py
 
 # openapi.json, next to the UI's two (the embed-outputs stage above): the same
