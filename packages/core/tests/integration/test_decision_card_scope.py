@@ -169,6 +169,10 @@ def _route(card: int, to: int, *, tags: list[str], source: str = decision_ledger
         ("re decision_instance:{id}", decision_ledger.DECISION_ALERT_SOURCE),  # contains the tag
         ("decisionXinstance:{id}", decision_ledger.DECISION_ALERT_SOURCE),  # `_` is LIKE's wildcard
         ("decision_instance:{id}", "chat_triage"),  # the exact tag, but not from the code's writers
+        ('"decision_instance:{id}', decision_ledger.DECISION_ALERT_SOURCE),  # a quote first
+        ("DECISION_INSTANCE:{id}", decision_ledger.DECISION_ALERT_SOURCE),  # another case
+        ("decision_instance:0{id}", decision_ledger.DECISION_ALERT_SOURCE),  # a leading zero
+        ("decision_instance:" + "9" * 5000, decision_ledger.DECISION_ALERT_SOURCE),  # too long for int()
     ],
 )
 def test_only_the_codes_exact_tag_routes_a_card(
@@ -182,7 +186,10 @@ def test_only_the_codes_exact_tag_routes_a_card(
     client = app_client(monkeypatch, signed=True)
     assert call(client, True, "teammate", "GET", f"/decisions/{card}").status_code == 404
     r = call(client, True, "teammate", "GET", f"/decisions?decision_class={decisions_route._CALENDAR_CLASS}")
-    assert card not in {i["id"] for i in r.json()}
+    listed = {i["id"] for i in r.json()}
+    assert card not in listed
+    # A row that routes nothing doesn't hide the cards that are theirs.
+    assert {cards[name] for name in ("bens", "routed", "from_ben")} <= listed
 
 
 def test_the_codes_exact_tag_still_routes_a_card(cards: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,3 +229,16 @@ def test_the_list_reads_who_the_cards_are_for_in_a_fixed_number_of_queries(
         _card(cards["ids"]["principal"], session="ben-chat" if n % 3 == 0 else None, title=f"Card {n}")
     many = _list_queries(client, monkeypatch)
     assert len(many) == len(few) <= 2, many
+
+
+def test_the_model_cannot_raise_an_alert_under_the_decision_cards_source() -> None:
+    """create_alert stores it as executive_decision_scheduling, so no
+    model-raised alert can route a card (``_card_routees`` reads the code's
+    own source only)."""
+    from openexecutive.orchestrator import alert_tools
+
+    for said in (decision_ledger.DECISION_ALERT_SOURCE, " Decision_Scheduling "):
+        assert alert_tools._source({"source": said}) != decision_ledger.DECISION_ALERT_SOURCE
+    assert alert_tools._source({"source": decision_ledger.DECISION_ALERT_SOURCE}) == (
+        "executive_" + decision_ledger.DECISION_ALERT_SOURCE
+    )

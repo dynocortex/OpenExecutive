@@ -316,29 +316,33 @@ def _card_routees(instance: DecisionInstance) -> set[int]:
     ``decision_instance:<id>``. The tag must be a whole element of the stored
     JSON list, so a tag that only contains it (``re decision_instance:12``,
     which the alert pipeline's strip of triage tags lets through) names
-    nobody. ``_routed_card_ids`` is the same rule for every card at once."""
+    nobody. ``_routed_card_ids`` is the same rule for every card at once.
+    Only code writes this source: ``create_alert`` stores the model's use of
+    it as ``executive_decision_scheduling`` (``alert_tools.RESERVED_SOURCES``)."""
     from openexecutive.alerts.store import _get_conn, _resolve_db_path
     from openexecutive.memory.decision_ledger import (
-        DECISION_INSTANCE_TAG_PREFIX,
         decision_alert_external_id,
+        decision_instance_tag,
     )
 
     if not _resolve_db_path(None).exists():
         return set()
-    # The tag as a JSON string, quotes included; `_` is LIKE's one-character
-    # wildcard, so it is escaped.
-    exact = json.dumps(f"{DECISION_INSTANCE_TAG_PREFIX}{instance.id}")
-    tag = "%" + exact.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    # The tag must equal one element of the stored list exactly (case and
+    # all); a row whose tags aren't valid JSON matches by external_id only.
     with _get_conn() as conn:
         rows = conn.execute(
             "SELECT routed_to_person_id FROM alerts WHERE routed_to_person_id IS NOT NULL "
-            "AND source = ? AND (external_id = ? OR topic_tags LIKE ? ESCAPE '\\')",
-            (DECISION_ALERT_SOURCE, decision_alert_external_id(instance.id), tag),
+            "AND source = ? AND (external_id = ? OR CASE WHEN json_valid(topic_tags) "
+            "THEN EXISTS (SELECT 1 FROM json_each(alerts.topic_tags) WHERE json_each.value = ?) "
+            "ELSE 0 END)",
+            (DECISION_ALERT_SOURCE, decision_alert_external_id(instance.id), decision_instance_tag(instance.id)),
         ).fetchall()
     return {int(r[0]) for r in rows}
 
 
-_DIGITS = re.compile(r"[0-9]+")
+# A card id as the code writes it: no sign, no leading zero, and short
+# enough that int() never refuses it.
+_CARD_ID = re.compile(r"[1-9][0-9]{0,17}")
 
 
 def _routed_card_ids(caller: int) -> set[int]:
@@ -360,7 +364,7 @@ def _routed_card_ids(caller: int) -> set[int]:
     ids: set[int] = set()
     for external_id, topic_tags in rows:
         number = (external_id or "").rpartition(":")[2]
-        if _DIGITS.fullmatch(number) and decision_alert_external_id(int(number)) == external_id:
+        if _CARD_ID.fullmatch(number) and decision_alert_external_id(int(number)) == external_id:
             ids.add(int(number))
         try:
             tags = json.loads(topic_tags or "[]")
@@ -369,7 +373,7 @@ def _routed_card_ids(caller: int) -> set[int]:
         for tag in tags if isinstance(tags, list) else []:
             if isinstance(tag, str) and tag.startswith(DECISION_INSTANCE_TAG_PREFIX):
                 rest = tag[len(DECISION_INSTANCE_TAG_PREFIX):]
-                if _DIGITS.fullmatch(rest):
+                if _CARD_ID.fullmatch(rest):
                     ids.add(int(rest))
     return ids
 
@@ -401,7 +405,7 @@ def _card_filter(request: Request) -> Callable[[DecisionInstance], bool]:
     return lambda instance: (
         instance.approver_person_id == caller
         or instance.id in routed
-        or (instance.originating_session_id is not None and instance.originating_session_id in own)
+        or (bool(instance.originating_session_id) and instance.originating_session_id in own)
     )
 
 

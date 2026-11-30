@@ -11653,8 +11653,10 @@ integrations:
     erpnext, private (PRIVATE_ALERT_TAG), dedup_key exactly private:<ref>
     (pipeline._make_private), external_id <ref>:<YYYY-MM>; and the model's
     create_alert stores a reserved source (alert_tools.RESERVED_SOURCES:
-    erpnext) as executive_<source>, so neither it nor a workflow can raise
-    an alert that carries a suggestion (security review 4b alerts: an
+    erpnext, and decision_scheduling, whose routed rows let their assignee
+    read a decision card, decisions._card_routees) as executive_<source>, so
+    neither it nor a workflow can raise an alert that carries a suggestion
+    or routes a card (security review 4b alerts: an
     unbound ref let a model-created alert frame the button). prepare
     re-reads the waiting cards after draft_check with no await before
     propose, so two taps at once leave one card. Once per alert (live check of
