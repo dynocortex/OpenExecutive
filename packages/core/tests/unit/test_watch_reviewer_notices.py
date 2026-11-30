@@ -148,7 +148,8 @@ def test_a_reviewer_who_isnt_an_active_teammate_gets_nothing(board: dict[str, An
     store_alert = alert_store.get_alert(notice)
     _review(board["pat"], board["ellen"])
     assert cards.reviewer_notice_ids([store_alert], board["ellen"]) == {notice}
-    for change in ({"active": False}, {"kind": "contact"}):
+    # `active` is derived: an archived or a suspended person isn't.
+    for change in ({"archived": True}, {"suspended": True}, {"kind": "contact"}):
         person = people_store.get_person(board["ellen"])
         assert person is not None
         changed = person.model_copy(update=change)
