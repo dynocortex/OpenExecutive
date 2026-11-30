@@ -18,9 +18,13 @@
 // No imports, so `npm test` can exercise it (scripts/brandIcon.test.mjs).
 
 export const MAX_BRAND_ICON_BYTES = 64 * 1024;
-// <use> copies an element: a few, and never inside one that can itself be
-// copied, so a small file can't expand into billions of shapes.
-const MAX_USES = 32;
+// <use> copies an element, and mask= / clip-path= draw one through
+// another: a few of them in all, never a <use> inside an element that can
+// itself be copied, and never a mask or clip inside a mask or clip, so a
+// small file can't expand into billions of shapes.
+const MAX_COPIES = 32;
+const COPY_ATTRIBUTES = new Set(["mask", "clip-path"]);
+const COPY_ELEMENTS = new Set(["mask", "clipPath"]);
 
 const ELEMENTS = new Set([
   "svg", "g", "defs", "symbol", "use", "title", "desc",
@@ -59,6 +63,10 @@ const ENCODING = /encoding[ \t\r\n]*=[ \t\r\n]*["']([^"']*)["']/;
 interface Scope {
   isRoot: boolean;
   xlink: boolean;
+  /** Inside a <mask> or <clipPath>. */
+  inCopy: boolean;
+  /** <use>, mask= and clip-path= so far. */
+  copies: number;
 }
 
 function checkAttributes(attrs: string, scope: Scope): string | null {
@@ -80,6 +88,11 @@ function checkAttributes(attrs: string, scope: Scope): string | null {
       continue;
     }
     if (!ATTRIBUTE_NAME.test(key)) return `the attribute ${key}`;
+    if (COPY_ATTRIBUTES.has(key)) {
+      if (scope.inCopy) return `a ${key} inside a <mask> or <clipPath>`;
+      scope.copies += 1;
+      if (scope.copies > MAX_COPIES) return `more than ${MAX_COPIES} <use>, mask and clip-path in all`;
+    }
     if (/^on/i.test(key)) return `the event handler ${key}`;
     if (REFUSED_ATTRIBUTES.has(key.toLowerCase())) return `a ${key} attribute`;
     if (/[\\]|javascript:|data:|@import|expression/i.test(value)) return `${key} with a link or code in it`;
@@ -109,9 +122,8 @@ export function cleanBrandIcon(file: string): CleanedIcon {
   }
   const out: string[] = [];
   const stack: Array<{ name: string; hasId: boolean }> = [];
-  const scope: Scope = { isRoot: false, xlink: false };
+  const scope: Scope = { isRoot: false, xlink: false, inCopy: false, copies: 0 };
   let root = false;
-  let uses = 0;
   let i = 0;
   while (i < s.length) {
     const lt = s.indexOf("<", i);
@@ -119,6 +131,7 @@ export function cleanBrandIcon(file: string): CleanedIcon {
     const top = stack[stack.length - 1];
     const inText = top !== undefined && TEXT_ELEMENTS.has(top.name);
     if (NOT_SPACE.test(text) && !inText) return refuse("text outside <title> or <desc>");
+    if (text.includes("]]>")) return refuse("]]> in text");
     out.push(text);
     if (lt === -1) break;
     if (s.startsWith("<!--", lt)) {
@@ -150,11 +163,12 @@ export function cleanBrandIcon(file: string): CleanedIcon {
       return refuse("an element inside <title> or <desc>");
     }
     if (name === "use") {
-      uses += 1;
-      if (uses > MAX_USES) return refuse(`more than ${MAX_USES} <use> elements`);
+      scope.copies += 1;
+      if (scope.copies > MAX_COPIES) return refuse(`more than ${MAX_COPIES} <use>, mask and clip-path in all`);
       if (stack.some((e) => e.hasId)) return refuse("a <use> inside an element another can copy");
     }
     scope.isRoot = stack.length === 0;
+    scope.inCopy = stack.some((e) => COPY_ELEMENTS.has(e.name));
     const problem = checkAttributes(attrs, scope);
     if (problem) return refuse(problem);
     const hasId = new RegExp(`${WS}id${WS}*=`).test(attrs);

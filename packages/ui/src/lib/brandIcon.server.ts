@@ -26,7 +26,11 @@ export function readBrandIcon(raw: string | undefined): BrandIcon | null {
   const path = (raw ?? "").trim();
   if (!path) return null;
   if (!isAbsolute(path)) throw new Error("OE_BRAND_ICON_PATH must be an absolute path");
-  if (!statSync(path).isFile()) throw new Error("OE_BRAND_ICON_PATH is not a file");
+  const stat = statSync(path);
+  if (!stat.isFile()) throw new Error("OE_BRAND_ICON_PATH is not a file");
+  // Before reading it, so a huge file is never read whole; and after, in
+  // case it grew in between.
+  if (stat.size > MAX_BRAND_ICON_BYTES) throw new Error("OE_BRAND_ICON_PATH is larger than 64 KB");
   const bytes = readFileSync(path);
   if (bytes.length > MAX_BRAND_ICON_BYTES) throw new Error("OE_BRAND_ICON_PATH is larger than 64 KB");
   let text: string;

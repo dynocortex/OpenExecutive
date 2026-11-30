@@ -84,6 +84,13 @@ ${svg("")}`,
     "nested uses": svg('<defs><g id="a"><rect width="1"/></g><g id="b"><use href="#a"/><use href="#a"/></g></defs><use href="#b"/>'),
     "a use with an id": svg('<defs><rect id="a"/></defs><use id="u" href="#a"/>'),
     "too many uses": svg('<defs><rect id="a"/></defs>' + '<use href="#a"/>'.repeat(33)),
+    // Masks and clips drawn through masks and clips multiply as nested uses do.
+    "a mask inside a mask": svg('<defs><mask id="a"><rect width="1"/></mask><mask id="b"><rect mask="url(#a)"/></mask></defs><rect mask="url(#b)"/>'),
+    "a clip inside a clip": svg('<defs><clipPath id="a"><rect width="1"/></clipPath><clipPath id="b"><rect clip-path="url(#a)"/></clipPath></defs><rect clip-path="url(#b)"/>'),
+    "a clip inside a mask": svg('<defs><clipPath id="a"><rect/></clipPath><mask id="b"><g><rect clip-path="url(#a)"/></g></mask></defs><rect mask="url(#b)"/>'),
+    "too many masks": svg('<defs><mask id="a"><rect/></mask></defs>' + '<rect mask="url(#a)"/>'.repeat(33)),
+    "uses and masks together past the budget": svg('<defs><mask id="a"><rect/></mask><rect id="r"/></defs>' + '<use href="#r"/>'.repeat(16) + '<rect mask="url(#a)"/>'.repeat(17)),
+    "]]> in a title": svg("<title>]]></title>"),
     "a root with an id around a use": svg('<defs><rect id="a"/></defs><use href="#a"/>', ' id="root"'),
     empty: "",
   };
@@ -102,6 +109,8 @@ ${body}
   assert.equal(cleanBrandIcon(svg("<script/>")).svg, undefined);
   const uses = svg('<defs><rect id="a" width="1"/></defs>' + '<use href="#a"/>'.repeat(32));
   assert.equal(checkBrandIcon(uses), null);
+  const masks = svg('<defs><mask id="m"><rect width="1"/></mask></defs>' + '<rect mask="url(#m)"/>'.repeat(16) + '<rect clip-path="url(#m)"/>'.repeat(16));
+  assert.equal(checkBrandIcon(masks), null);
   assert.deepEqual(cleanBrandIcon(DEFAULT_ICON_SVG), { svg: DEFAULT_ICON_SVG.trim() });
 });
 
