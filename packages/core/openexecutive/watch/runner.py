@@ -87,7 +87,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from openexecutive.watch import registry
+from openexecutive.watch import notice_ping, registry
 from openexecutive.watch.settings import (
     RUNS_TABLE,
     connect,
@@ -1185,6 +1185,9 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     # may be a weekly notice told and skipped on later days. With none, on
     # the first notice left.
     target = _lines_target(due)
+    # The notices left or rewritten for a reviewer this run, told once the
+    # run's notices are all stored and marked (watch.notice_ping).
+    to_tell: list[int] = []
     for n, spec in enumerate(ordered):
         key = dedup_key(job.id, spec.key)
         if spec not in due:
@@ -1199,19 +1202,24 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
             )
             if changed:
                 outcome.updated += 1
+                # What it says changed: its reviewer hears it waits (below).
+                to_tell.append(updating[spec.key].id)
             else:
                 outcome.repeats += 1
             continue
         if take_day(job.id, day, "notices", 1, job.card_cap_day) == 0:
             outcome.capped = len(ordered) - n
             break
-        left = _leave_notice(
+        left_id = _leave_notice(
             job, day, spec, reason=reasons.get(spec.key, ""), key=key, found=_found(notices),
             reasons=reasons, notes=tuple(made.lines) if spec is target else (),
             to=_principal_id() if spec.to_principal else to,
-        ) is not None
-        if left:
+        )
+        left = left_id is not None
+        if left and left_id is not None:
             outcome.cards += 1
+            # A new notice: its reviewer hears it waits (below).
+            to_tell.append(left_id)
             if job.once and not job.updates_notice:
                 _mark_told(job, day, spec)
             elif spec.key.startswith(UNCARDED_PREFIX):
@@ -1219,6 +1227,10 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         elif spec is target:
             # Not left after all: the next one due takes the lines.
             target = _lines_target(due[due.index(spec) + 1:])
+    if to_tell:
+        # Last, after every notice is stored and marked: a slow chat app or a
+        # restart here loses only the message, never the run's own record.
+        await notice_ping.ping_reviewers(job, day, to_tell)
     return outcome
 
 

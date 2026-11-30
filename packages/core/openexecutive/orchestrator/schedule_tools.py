@@ -1523,16 +1523,18 @@ async def handle_message_person(tool_input: dict[str, Any]) -> str:
     return await message_person(tool_input)
 
 
-def _chat_candidates(person: Any) -> list[tuple[str, str | None]]:
+def _chat_candidates(person: Any, *, telegram_groups: bool = True) -> list[tuple[str, str | None]]:
     """The person's chat channels as (channel, stored id) pairs, in
     ``people.reach.reach_order``'s order."""
     from openexecutive.people.reach import channel_id, reach_order
 
     # A group id stays a candidate here, as before: message_person validates it.
-    return [(c, channel_id(person, c)) for c in reach_order(person, email=False, telegram_groups=True)]
+    return [(c, channel_id(person, c)) for c in reach_order(person, email=False, telegram_groups=telegram_groups)]
 
 
-async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = True) -> str:
+async def message_person(
+    tool_input: dict[str, Any], *, alert_fallback: bool = True, telegram_groups: bool = True,
+) -> str:
     """Send a DM to a rostered person, resolving the channel + real channel id
     server-side from their person_id.
 
@@ -1603,7 +1605,9 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
     # that is configured on this deployment AND that the person has a
     # well-formed id for (a malformed stored id is skipped, not handed to the
     # API as a misleading "bad arguments" error from the delegate).
-    candidates = _chat_candidates(person)
+    # ``telegram_groups`` False: only the person's own chats (a message
+    # nobody asked to send, such as watch.notice_ping's, never a group's).
+    candidates = _chat_candidates(person, telegram_groups=telegram_groups)
 
     # Try each usable channel in turn; a send failure (e.g. Discord 403 when the
     # bot can't DM that user) falls through to the next channel rather than
