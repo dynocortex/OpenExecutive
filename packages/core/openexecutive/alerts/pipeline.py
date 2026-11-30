@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from openexecutive.alerts import dispatcher, preferences, store
 from openexecutive.alerts.lifecycle import TTL_EXEMPT_SOURCES
 from openexecutive.alerts.models import (
+    Alert,
     AlertChannel,
     AlertEvent,
     TriageDecision,
