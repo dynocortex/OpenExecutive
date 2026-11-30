@@ -806,6 +806,7 @@ def test_an_answer_naming_a_rule_already_recorded_is_not_recorded_and_told(
     erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0001", 42), _proposed("OE-RULE-0001", 43)])
     outcome = _run(job_on)
     assert (outcome.proposed, outcome.proposal_refused) == (1, {"seal-recorded-already": 1})
+    assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 2
     assert drafts.recorded_seals() == {"rule:OE-RULE-0001:propose": {"row_hash": SEAL, "chain_index": 42}}
     outcomes = sorted(r.details["outcome"] for r in _audit_rows("watch_proposal"))
     assert outcomes == ["not_recorded", "proposed"]
@@ -839,4 +840,62 @@ def test_a_check_that_cant_be_read_records_nothing(
         mp.setattr(drafts, "recorded_seals", broken)
         outcome = _run(job_on)
     assert outcome.proposal_refused == {"seal-unchecked": 1}
+    # Read before anything is written: nothing was proposed in ERPNext at all.
+    assert PROPOSE_RULE_TOOL not in [name for name, _sent in erp.calls]
     assert "rule:OE-RULE-0008:propose" not in drafts.recorded_seals()
+
+
+@pytest.mark.parametrize(("place", "code"), [
+    (41 + 5 + 100 + 1, "seal-out-of-window"),
+    (10**18, "seal-out-of-window"),
+])
+def test_an_answer_placing_its_row_too_far_on_is_not_recorded(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, place: int, code: str,
+) -> None:
+    """A place no day's rows could reach: never recorded, so it can't shut
+    later proposals out."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0009", place)])
+    assert _run(job_on).proposal_refused == {code: 1}
+    assert drafts.recorded_seals() == {}
+
+
+def test_a_refused_answer_stops_the_run_and_shuts_out_nothing_later(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    """The run proposes nothing after an answer it can't believe; the next
+    run's honest answers are recorded as ever."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0010", 10**9)])
+    first = _run(job_on)
+    assert first.proposal_refused == {"seal-out-of-window": 1} and first.proposed == 0
+    assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 1
+    erp.replies.extend([_evidence(FEE, INTEREST, head={"index": 43, "row_hash": "b" * 64}),
+                        _proposed("OE-RULE-0011", 44), _proposed("OE-RULE-0012", 45)])
+    second = _run(job_on, "2026-11-17")
+    assert second.proposed == 2
+    assert set(drafts.recorded_seals()) == {"rule:OE-RULE-0011:propose", "rule:OE-RULE-0012:propose"}
+
+
+def test_a_name_refused_before_is_never_recorded_later(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0013", 41)])
+    assert _run(job_on).proposal_refused == {"seal-behind-head": 1}
+    erp.replies.extend([_evidence(FEE, head={"index": 43, "row_hash": "b" * 64}), _proposed("OE-RULE-0013", 44)])
+    assert _run(job_on, "2026-11-17").proposal_refused == {"seal-recorded-already": 1}
+    assert drafts.recorded_seals() == {}
+
+
+def test_a_timeout_stops_the_run(job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """A proposal that may have been written: the run proposes nothing more,
+    so no later answer in it can claim that row."""
+    erp.replies.extend([_evidence(FEE, INTEREST), json.dumps({"timed_out": True})])
+    outcome = _run(job_on)
+    assert outcome.proposal_refused == {"timeout": 1}
+    assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 1

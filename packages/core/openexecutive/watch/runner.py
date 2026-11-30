@@ -1244,18 +1244,81 @@ async def _propose_all(
         logger.warning("watch: job %s's proposals couldn't be built this run", job.id)
         specs = []
     specs = [s for s in specs if isinstance(s, registry.ProposalSpec)][:registry.PROPOSAL_CAP_DAY]
+    known = _Known(names=set(), places=set(), head=0)
+    if specs:
+        # What this install already holds, read once before anything is
+        # written: a read that fails writes nothing at all.
+        read = _known_proposals(job, settings)
+        if read is None:
+            outcome.proposal_refused["seal-unchecked"] = 1
+            return _proposal_notice(job, day, outcome.proposed, outcome.proposal_refused)
+        known = read
     for spec in specs:
-        code = await _propose(job, day, spec)
+        code = await _propose(job, day, spec, known)
         if code == "":
             outcome.proposed += 1
             continue
         outcome.proposal_refused[code] = outcome.proposal_refused.get(code, 0) + 1
-        if code in ("proposal-cap", "watch-job-off", "erpnext_not_connected"):
+        if code in _STOPS_THE_RUN or code in SEAL_NOT_RECORDED:
+            # A written row this install can't place, or an answer it can't
+            # believe: propose nothing more until the next run's read.
             break
     return _proposal_notice(job, day, outcome.proposed, outcome.proposal_refused)
 
 
-async def _propose(job: registry.WatchJob, day: str, spec: registry.ProposalSpec) -> str:
+# A code after which a run proposes nothing more.
+_STOPS_THE_RUN = frozenset({"proposal-cap", "watch-job-off", "erpnext_not_connected", "timeout", "unanswered"})
+# Rows that can land between the read's head and a proposal's own row (the
+# day's proposals, a card approved meanwhile, a decision made in the desk).
+PLACE_WINDOW = registry.PROPOSAL_CAP_DAY + 100
+
+
+@dataclass
+class _Known:
+    """What this install holds of the chain, for ``_seal_conflict``."""
+
+    names: set[str]
+    places: set[int]
+    head: int
+
+
+def _known_proposals(job: registry.WatchJob, settings: Mapping[str, Any]) -> _Known | None:
+    """The names any of the job's proposals was recorded with (any outcome),
+    the chain places already recorded (cards' and proposals'), and the head
+    this run keeps or holds pending for the company; None when any of it
+    can't be read."""
+    try:
+        from openexecutive.audit.logger import get_audit_logger
+        from openexecutive.integrations.erpnext_drafts import recorded_seals
+        from openexecutive.watch.settings import get_chain_state
+
+        names: set[str] = set()
+        audit = get_audit_logger()
+        offset = 0
+        while True:
+            rows = audit.query(event_type="watch_proposal", limit=1000, offset=offset, include_private=True,
+                               all_owners=True)
+            if not rows:
+                break
+            for row in rows:
+                name = row.details.get("name") if isinstance(row.details, dict) else None
+                if isinstance(name, str) and name:
+                    names.add(name)
+            offset += len(rows)
+        places = {
+            s["chain_index"] for s in recorded_seals().values()
+            if isinstance(s.get("chain_index"), int) and s["chain_index"] > 0
+        }
+        company = settings.get("company")
+        state = get_chain_state(job.id, company) if isinstance(company, str) and company else None
+        head = max(state.index, state.pending_index or 0) if state is not None else 0
+    except Exception:
+        logger.warning("watch: job %s couldn't read what it holds of the chain; nothing proposed", job.id)
+        return None
+    return _Known(names=names, places=places, head=head)
+
+
+async def _propose(job: registry.WatchJob, day: str, spec: registry.ProposalSpec, known: _Known) -> str:
     """One proposal under its marker: "" when ERPNext wrote it, else a
     refusal code (never ERPNext's text). Never raises."""
     from openexecutive.orchestrator import erpnext_caller
@@ -1291,12 +1354,14 @@ async def _propose(job: registry.WatchJob, day: str, spec: registry.ProposalSpec
         return "timeout"
     if not isinstance(result, dict) or "error" in result or result.get("ok") is not True:
         return _proposal_refusal(job, result.get("error") if isinstance(result, dict) else "")
+    from openexecutive.integrations.erpnext_drafts import _PROPOSED_RULE_NAME_RE
+
     name, seal, place = result.get("name"), result.get("row_hash"), result.get("chain_index")
-    name = name if isinstance(name, str) and _PROPOSAL_NAME_RE.fullmatch(name) else ""
+    name = name if isinstance(name, str) and _PROPOSED_RULE_NAME_RE.fullmatch(name) else ""
     seal = seal if isinstance(seal, str) and _SEAL_RE.fullmatch(seal) else ""
     place = place if isinstance(place, int) and not isinstance(place, bool) and place > 0 else 0
     if seal:
-        conflict = _seal_conflict(job, spec, name, place)
+        conflict = _seal_conflict(name, place, known)
         if conflict:
             # Written in ERPNext, but its answer can't be what this install
             # records: never kept as a seal, so verify-drafts --expect still
@@ -1305,37 +1370,36 @@ async def _propose(job: registry.WatchJob, day: str, spec: registry.ProposalSpec
             _audit_proposal(job, day, spec, name=name, seal="", place=0, outcome="not_recorded")
             return conflict
     _audit_proposal(job, day, spec, name=name, seal=seal, place=place)
+    if name:
+        known.names.add(name)
+    if place:
+        known.places.add(place)
     return ""
 
 
 # Answers ERPNext gave for a proposal it wrote that this install won't
 # record as a seal (``_seal_conflict``); the principal's notice says to look.
-SEAL_NOT_RECORDED = frozenset({"seal-recorded-already", "seal-behind-head", "seal-unchecked"})
+SEAL_NOT_RECORDED = frozenset({"seal-recorded-already", "seal-behind-head", "seal-place-taken", "seal-out-of-window"})
 
 
-def _seal_conflict(job: registry.WatchJob, spec: registry.ProposalSpec, name: str, place: int) -> str:
+def _seal_conflict(name: str, place: int, known: _Known) -> str:
     """Why a proposal's seal can't be recorded, or "" when it can. An "OE
-    Proposed Rule" is named once and never proposed twice, and each new row
-    goes after the chain's head, so an answer naming a rule already recorded,
-    or placing its row at or before the head the job kept or the highest
-    place already recorded, would re-anchor a rewritten chain. A read that
-    fails refuses too: recording nothing fails closed."""
-    try:
-        from openexecutive.integrations.erpnext_drafts import recorded_seals
-        from openexecutive.watch.settings import get_chain_state
-
-        seals = recorded_seals()
-        if name and f"rule:{name}:propose" in seals:
-            return "seal-recorded-already"
-        highest = max(
-            (s["chain_index"] for s in seals.values() if isinstance(s.get("chain_index"), int)), default=0,
-        )
-        company = spec.arguments.get("company")
-        state = get_chain_state(job.id, company) if isinstance(company, str) and company else None
-        kept = state.index if state is not None else 0
-    except Exception:
-        return "seal-unchecked"
-    return "seal-behind-head" if place <= max(highest, kept) else ""
+    Proposed Rule" is named once and never proposed twice, and its row goes
+    just after the chain's head as this run read it: an answer naming a rule
+    this install has seen, placing its row at or before that head, at a place
+    already recorded, or further on than the day's rows could take it, would
+    re-anchor a rewritten chain (or push a place no later row could pass),
+    so it is not recorded. Bounded by this run's head, never by a highest
+    place ever recorded, so one bad answer can't shut later ones out."""
+    if not name or name in known.names:
+        return "seal-recorded-already"
+    if place <= known.head:
+        return "seal-behind-head"
+    if place in known.places:
+        return "seal-place-taken"
+    if place > min(known.head + PLACE_WINDOW, registry.MAX_CHAIN_INDEX):
+        return "seal-out-of-window"
+    return ""
 
 
 def _proposal_refusal(job: registry.WatchJob, said: object) -> str:
@@ -1389,8 +1453,9 @@ def _proposal_notice(
     if unrecorded:
         said = ", ".join(f"{code} {n}" for code, n in sorted(unrecorded.items()))
         lines.append(
-            f"Written in ERPNext but not recorded here, as its answer can't be right: {said}. "
-            "Run oe-connector-verify-drafts before trusting ERPNext's draft log."
+            f"Written in ERPNext but not recorded here, as ERPNext's answer can't be right: {said}. "
+            "Nothing more was proposed this run. Run oe-connector-verify-drafts before trusting "
+            "ERPNext's draft log."
         )
     if others:
         said = ", ".join(f"{code} {n}" for code, n in sorted(others.items()))
