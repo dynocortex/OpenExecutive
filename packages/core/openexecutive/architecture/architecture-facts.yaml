@@ -11182,7 +11182,7 @@ integrations:
     exactly {doctype, name, company, events, status, modified, seq}:
     doctype in STATUSES (Purchase Invoice, Bank Transaction, Purchase
     Order), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
-    events sorted unique from EVENTS, status non-null exactly with "status"
+    events unique from EVENTS (any order, kept sorted), status non-null with "status"
     and from that DocType's list, modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
     (kept with six digits), seq a positive int; else dropped, logged by
     DocType only, the batch still 200. record() inserts (doctype, name,

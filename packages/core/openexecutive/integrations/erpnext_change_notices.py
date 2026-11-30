@@ -88,7 +88,9 @@ EVENTS = frozenset({"insert", "submit", "cancel", "update_after_submit", "status
 # The DocTypes a notice may name, each with its status list (ERPNext's own
 # statuses for it). A party DocType is never one. Kept in step with
 # oe_connector's CHANGE_DOCTYPES by the shared vector
-# (tests/fixtures/erpnext/change_notices_vector.json).
+# (tests/fixtures/erpnext/change_notices_vector.json, a byte copy of
+# oe_connector's), which lists each DocType's statuses as it is notified:
+# Purchase Invoice's so far; the others' come with their DocTypes.
 STATUSES: Mapping[str, frozenset[str]] = {
     "Purchase Invoice": frozenset({
         "Draft", "Return", "Debit Note Issued", "Submitted", "Paid", "Partly Paid", "Unpaid", "Overdue",
@@ -197,7 +199,7 @@ def parse_notice(raw: Any) -> Notice | None:
         not isinstance(events, list)
         or not events
         or not all(isinstance(e, str) and e in EVENTS for e in events)
-        or events != sorted(set(events))
+        or len(set(events)) != len(events)
     ):
         return None
     if ("status" in events) != (status is not None):
@@ -214,7 +216,8 @@ def parse_notice(raw: Any) -> Notice | None:
     if isinstance(seq, bool) or not isinstance(seq, int) or not 0 < seq <= _MAX_SEQ:
         return None
     return Notice(
-        doctype=doctype, name=name, company=company, events=tuple(events), status=status,
+        # In one order whatever the sender's, so a batch reads the same.
+        doctype=doctype, name=name, company=company, events=tuple(sorted(events)), status=status,
         modified=f"{when.group(1)}.{when.group(2) or '000000'}", seq=seq,
     )
 

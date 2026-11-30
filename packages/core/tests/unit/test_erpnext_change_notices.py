@@ -81,6 +81,43 @@ def _post(site: SimpleNamespace, payload: Any, *, aud: str = notices.AUDIENCE, r
     return site.client.post(PATH, content=body, headers=headers)
 
 
+# The shared vector: a byte copy of oe_connector's
+# tests/fixtures/openexecutive/change_notices_vector.json.
+VECTOR_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "change_notices_vector.json"
+VECTOR = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))
+
+
+def test_the_vector_is_the_routes_contract() -> None:
+    assert (VECTOR["audience"], VECTOR["path"]) == (notices.AUDIENCE, PATH)
+    # Each DocType the site notifies lists the statuses we take, exactly.
+    assert VECTOR["statuses"]
+    for doctype, statuses in VECTOR["statuses"].items():
+        assert notices.STATUSES[doctype] == frozenset(statuses), doctype
+    parsed = [notices.parse_notice(n) for n in VECTOR["body"]["notices"]]
+    assert all(p is not None for p in parsed)
+    assert [(p.doctype, p.events, p.status, p.seq) for p in parsed if p is not None] == [
+        ("Purchase Invoice", ("status", "submit"), "Unpaid", 18232),
+        ("Purchase Invoice", ("insert",), None, 18233),
+        ("Bank Transaction", ("insert",), None, 18234),
+    ]
+
+
+def test_the_vectors_batch_through_the_route(site: SimpleNamespace) -> None:
+    reply = _post(site, VECTOR["body"])
+    assert reply.status_code == 200
+    assert reply.json() == {"accepted": 3, "repeats": 0, "dropped": 0}
+    # The subscriber takes the submit, the insert and the bank line.
+    [batch] = site.handed
+    assert [(n.doctype, n.events) for n in batch] == [
+        ("Purchase Invoice", ("submit",)), ("Purchase Invoice", ("insert",)), ("Bank Transaction", ("insert",)),
+    ]
+
+
+def test_events_come_in_any_order_and_are_kept_in_one(site: SimpleNamespace) -> None:
+    either = [notices.parse_notice({**INSERT, "events": order}) for order in (["insert", "status"], ["status", "insert"])]
+    assert either[0] == either[1] and either[0] is not None and either[0].events == ("insert", "status")
+
+
 # --------------------------------------------------------------------------- #
 # The route
 # --------------------------------------------------------------------------- #
@@ -186,7 +223,6 @@ def test_too_large_and_bad_envelopes(site: SimpleNamespace) -> None:
     {**INSERT, "company": "A\nB"},
     {**INSERT, "company": "C" * 141},
     {**INSERT, "events": []},
-    {**INSERT, "events": ["status", "insert"]},
     {**INSERT, "events": ["insert", "insert"]},
     {**INSERT, "events": ["delete"]},
     {**INSERT, "events": ["insert"]},
