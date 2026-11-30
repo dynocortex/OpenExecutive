@@ -1,6 +1,7 @@
-"""The runner tells a job's reviewer that a notice waits: once when it leaves
-the notice, and again only when a kept-current notice is rewritten because
-the finding changed (watch.notice_ping)."""
+"""The runner tells a job's reviewer that notices wait, after the run has
+stored and marked them: each notice once when it is left, and again only
+when a kept-current notice is rewritten because the finding changed
+(watch.notice_ping)."""
 # ruff: noqa: F811 — pytest fixtures imported from other test modules share their names with the test parameters.
 from __future__ import annotations
 
@@ -21,13 +22,14 @@ from .test_watch_runner_calendar_notice import _acting, _calendar_job, register 
 
 @pytest.fixture
 def pings(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """(job, alert id) for each notice a run hands over to be told about."""
     told: list[tuple[str, int]] = []
 
-    async def fake(job: Any, alert_id: int) -> bool:
-        told.append((job.id, alert_id))
-        return True
+    async def fake(job: Any, _day: str, alert_ids: list[int]) -> int:
+        told.extend((job.id, alert_id) for alert_id in alert_ids)
+        return 1
 
-    monkeypatch.setattr(notice_ping, "ping_reviewer", fake)
+    monkeypatch.setattr(notice_ping, "ping_reviewers", fake)
     return told
 
 

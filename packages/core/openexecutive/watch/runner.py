@@ -1185,6 +1185,9 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     # may be a weekly notice told and skipped on later days. With none, on
     # the first notice left.
     target = _lines_target(due)
+    # The notices left or rewritten for a reviewer this run, told once the
+    # run's notices are all stored and marked (watch.notice_ping).
+    to_tell: list[int] = []
     for n, spec in enumerate(ordered):
         key = dedup_key(job.id, spec.key)
         if spec not in due:
@@ -1199,8 +1202,8 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
             )
             if changed:
                 outcome.updated += 1
-                # What it says changed: its reviewer hears it waits, once.
-                await notice_ping.ping_reviewer(job, updating[spec.key].id)
+                # What it says changed: its reviewer hears it waits (below).
+                to_tell.append(updating[spec.key].id)
             else:
                 outcome.repeats += 1
             continue
@@ -1213,11 +1216,10 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
             to=_principal_id() if spec.to_principal else to,
         )
         left = left_id is not None
-        if left:
+        if left and left_id is not None:
             outcome.cards += 1
-            # A new notice: its reviewer hears it waits, once
-            # (watch.notice_ping; nothing for one left to the principal).
-            await notice_ping.ping_reviewer(job, left_id)
+            # A new notice: its reviewer hears it waits (below).
+            to_tell.append(left_id)
             if job.once and not job.updates_notice:
                 _mark_told(job, day, spec)
             elif spec.key.startswith(UNCARDED_PREFIX):
@@ -1225,6 +1227,10 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         elif spec is target:
             # Not left after all: the next one due takes the lines.
             target = _lines_target(due[due.index(spec) + 1:])
+    if to_tell:
+        # Last, after every notice is stored and marked: a slow chat app or a
+        # restart here loses only the message, never the run's own record.
+        await notice_ping.ping_reviewers(job, day, to_tell)
     return outcome
 
 

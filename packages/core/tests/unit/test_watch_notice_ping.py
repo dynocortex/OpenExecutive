@@ -1,4 +1,4 @@
-"""A watch job's reviewer hears, in their chat app, that a notice waits
+"""A watch job's reviewer hears, in their chat app, that notices wait
 (watch.notice_ping; the owner's L6 Q6 a), and nobody else ever does."""
 # ruff: noqa: F811 — pytest fixtures imported from another test module share their names with the test parameters.
 from __future__ import annotations
@@ -13,7 +13,6 @@ from openexecutive.attunement.outcomes import SOURCE_WATCH_NOTICE, current_tag
 from openexecutive.watch import notice_ping, registry
 
 from .test_watch_reviewer_notices import (  # noqa: F401
-    DEE,
     JOB,
     _no_model,
     _notice,
@@ -22,44 +21,55 @@ from .test_watch_reviewer_notices import (  # noqa: F401
     board,
 )
 
+DAY = "2026-11-30"
+
 
 @pytest.fixture
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """What reaches message_person, with the proactive tag it was sent under."""
     calls: list[dict[str, Any]] = []
 
-    async def fake(tool_input: dict[str, Any], *, alert_fallback: bool = True) -> str:
-        calls.append({**tool_input, "alert_fallback": alert_fallback, "tag": current_tag()})
+    async def fake(tool_input: dict[str, Any], *, alert_fallback: bool = True, telegram_groups: bool = True) -> str:
+        calls.append({**tool_input, "alert_fallback": alert_fallback, "telegram_groups": telegram_groups,
+                      "tag": current_tag()})
         return '{"status": "sent"}'
 
     monkeypatch.setattr("openexecutive.orchestrator.schedule_tools.message_person", fake)
+    monkeypatch.setattr("openexecutive.people.held_messages.waiting_for", lambda *_a, **_k: False)
     return calls
 
 
-def _ping(alert_id: Any, job_id: str = JOB) -> bool:
+def _job(job_id: str = JOB) -> Any:
     job = registry.get(job_id)
     assert job is not None
-    return asyncio.run(notice_ping.ping_reviewer(job, alert_id))
+    return job
 
 
-def test_the_reviewer_hears_a_notice_waits_and_nothing_of_it(board: dict[str, Any], sent: list[dict[str, Any]]) -> None:
-    notice = _notice(board["db"], board["ellen"])
-    assert _ping(notice) is True
-    job = registry.get(JOB)
-    assert job is not None
+def _ping(alert_ids: list[Any], job_id: str = JOB) -> int:
+    return asyncio.run(notice_ping.ping_reviewers(_job(job_id), DAY, alert_ids))
+
+
+def test_the_reviewer_hears_once_how_many_wait_and_nothing_of_them(
+    board: dict[str, Any], sent: list[dict[str, Any]]
+) -> None:
+    first = _notice(board["db"], board["ellen"], finding="SINV-1")
+    second = _notice(board["db"], board["ellen"], finding="SINV-2")
+    assert _ping([first, second]) == 1
     [call] = sent
     assert call == {
-        "person_id": board["ellen"], "text": f"{job.title}: a notice waits on your Home.", "alert_fallback": False,
-        "tag": (SOURCE_WATCH_NOTICE, f"alert:{notice}"),
+        "person_id": board["ellen"], "text": f"{_job().title}, {DAY}: 2 notices wait on your Home.",
+        "alert_fallback": False, "telegram_groups": False,
+        "tag": (SOURCE_WATCH_NOTICE, f"watch_notice:{JOB}:{DAY}"),
     }
-    stored = alert_store.get_alert(notice)
-    assert stored is not None
-    # Neither the notice's subject nor its body, nor any figure.
-    assert stored.headline not in call["text"] and stored.body not in call["text"]
+    for alert_id in (first, second):
+        stored = alert_store.get_alert(alert_id)
+        assert stored is not None
+        assert stored.headline not in call["text"] and stored.body not in call["text"]
+    assert notice_ping.message_for(_job(), DAY, 1) == f"{_job().title}, {DAY}: a notice waits on your Home."
 
 
-def test_no_one_hears_one_routed_to_the_principal(board: dict[str, Any], sent: list[dict[str, Any]]) -> None:
-    assert _ping(_notice(board["db"], board["pat"])) is False
+def test_no_one_hears_of_one_routed_to_the_principal(board: dict[str, Any], sent: list[dict[str, Any]]) -> None:
+    assert _ping([_notice(board["db"], board["pat"])]) == 0
     assert sent == []
 
 
@@ -68,15 +78,15 @@ def test_a_past_reviewer_hears_nothing_and_neither_does_the_principal(
 ) -> None:
     notice = _notice(board["db"], board["ellen"])
     _review(board["pat"], board["dan"])
-    assert _ping(notice) is False
+    assert _ping([notice]) == 0
     _review(board["pat"], None)
-    assert _ping(notice) is False
+    assert _ping([notice]) == 0
     assert sent == []
 
 
 def test_a_demo_reviewer_hears_nothing(board: dict[str, Any], sent: list[dict[str, Any]]) -> None:
     _review(board["pat"], board["dee"])
-    assert _ping(_notice(board["db"], board["dee"], finding="dee")) is False
+    assert _ping([_notice(board["db"], board["dee"], finding="dee")]) == 0
     assert sent == []
 
 
@@ -89,12 +99,12 @@ def test_nothing_but_a_jobs_notice_is_told(
 ) -> None:
     """Another private alert, one the model raised as "watch" (stored as
     executive_watch, alert_tools.RESERVED_SOURCES), a failed run's notice."""
-    assert _ping(_notice(board["db"], board["ellen"], source=source, key=key)) is False
+    assert _ping([_notice(board["db"], board["ellen"], source=source, key=key)]) == 0
     assert sent == []
 
 
 def test_only_for_its_own_job(board: dict[str, Any], sent: list[dict[str, Any]]) -> None:
-    assert _ping(_notice(board["db"], board["ellen"]), job_id="bank-rules") is False
+    assert _ping([_notice(board["db"], board["ellen"])], job_id="bank-rules") == 0
     assert sent == []
 
 
@@ -106,29 +116,50 @@ def test_a_read_that_fails_sends_nothing(
     def broken(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("database is locked")
 
-    monkeypatch.setattr(alert_store, "get_alert", broken)
-    assert _ping(notice) is False
-    monkeypatch.undo()
-    monkeypatch.setattr("openexecutive.watch.settings.get_row", broken)
-    assert _ping(notice) is False
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(alert_store, "get_alert", broken)
+        assert _ping([notice]) == 0
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("openexecutive.watch.settings.get_row", broken)
+        assert _ping([notice]) == 0
     assert sent == []
-    assert _ping(None) is False and _ping(True) is False
+    assert _ping([None, True, "1"]) == 0
 
 
-def test_held_counts_and_a_failed_send_never_raises(
+def test_one_already_waiting_isnt_added_again(
+    board: dict[str, Any], sent: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Held for their quiet hours or digest: one per job and day waits."""
+    monkeypatch.setattr(
+        "openexecutive.people.held_messages.waiting_for",
+        lambda person_id, ref, **_k: ref == f"watch_notice:{JOB}:{DAY}" and person_id == board["ellen"],
+    )
+    assert _ping([_notice(board["db"], board["ellen"])]) == 0
+    assert sent == []
+
+
+def test_held_counts_and_a_slow_or_failed_send_never_raises(
     board: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     notice = _notice(board["db"], board["ellen"])
+    monkeypatch.setattr("openexecutive.people.held_messages.waiting_for", lambda *_a, **_k: False)
 
-    async def held(_tool_input: dict[str, Any], *, alert_fallback: bool = True) -> str:
+    async def held(_tool_input: dict[str, Any], **_kw: Any) -> str:
         return '{"status": "held"}'
 
     monkeypatch.setattr("openexecutive.orchestrator.schedule_tools.message_person", held)
-    assert _ping(notice) is True
+    assert _ping([notice]) == 1
 
-    async def boom(_tool_input: dict[str, Any], *, alert_fallback: bool = True) -> str:
+    async def slow(_tool_input: dict[str, Any], **_kw: Any) -> str:
+        await asyncio.sleep(5)
+        return '{"status": "sent"}'
+
+    monkeypatch.setattr(notice_ping, "PING_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("openexecutive.orchestrator.schedule_tools.message_person", slow)
+    assert _ping([notice]) == 0
+
+    async def boom(_tool_input: dict[str, Any], **_kw: Any) -> str:
         raise RuntimeError("slack down")
 
     monkeypatch.setattr("openexecutive.orchestrator.schedule_tools.message_person", boom)
-    assert _ping(notice) is False
-    assert DEE  # the roster has a demo person (test_a_demo_reviewer_hears_nothing)
+    assert _ping([notice]) == 0
