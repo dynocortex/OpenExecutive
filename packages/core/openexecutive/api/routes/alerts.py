@@ -24,18 +24,31 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-def _visible_alert(alert_id: int, request: Request) -> Alert:
+def _visible_alert(alert_id: int, request: Request, *, reviewer_notice: bool = False) -> Alert:
     """The alert, or 404 — also for one private to the principal when the
     caller is someone else, and for a drafted artifact that isn't the
-    caller's, so its existence is not revealed either."""
+    caller's, so its existence is not revealed either. ``reviewer_notice``
+    (clearing a card: ack, snooze, reopen) also lets through a watch job's
+    notice left for the caller as its reviewer, which is on their Home
+    (``watch.cards.reviewer_notice_ids``)."""
     existing = store.get_alert(alert_id)
     if (
         existing is None
-        or (is_private_alert(existing) and not _caller_is_principal(request))
+        or (
+            is_private_alert(existing) and not _caller_is_principal(request)
+            and not (reviewer_notice and _reviewer_notice_for_caller(existing, request))
+        )
         or not visible_alert(existing, _caller_viewer(request))
     ):
         raise HTTPException(status_code=404, detail="Alert not found")
     return existing
+
+
+def _reviewer_notice_for_caller(alert: Alert, request: Request) -> bool:
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.watch.cards import reviewer_notice_ids
+
+    return alert.id in reviewer_notice_ids([alert], _resolve_caller_person_id(request))
 
 
 def _caller_viewer(request: Request) -> object:
@@ -101,7 +114,7 @@ class AckBody(BaseModel):
 
 @router.post("/alerts/{alert_id}/ack", response_model=Alert)
 def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
-    existing = _visible_alert(alert_id, request)
+    existing = _visible_alert(alert_id, request, reviewer_notice=True)
     if existing.source == "roster_request":
         # Answered at /people/requests/{id}: acking the card alone would
         # leave the request (and its sender) waiting with nothing to show it.
@@ -144,7 +157,7 @@ class SnoozeBody(BaseModel):
 def snooze_alert(alert_id: int, body: SnoozeBody, request: Request) -> Alert:
     """Hide a card from the live queue until ``until``; it comes back on its
     own then. ``until: null`` brings it back now."""
-    existing = _visible_alert(alert_id, request)
+    existing = _visible_alert(alert_id, request, reviewer_notice=True)
     _refuse_demo_caller(request, existing)
     if existing.source == "roster_request":
         raise HTTPException(
@@ -625,7 +638,7 @@ def bulk_ack_alerts(body: BulkAckBody, request: Request) -> BulkAckResponse:
 @router.post("/alerts/{alert_id}/reopen", response_model=Alert)
 def reopen_alert(alert_id: int, request: Request) -> Alert:
     """Undo for a close / dismiss / expiry: back to ``unread``, verdict cleared."""
-    existing = _visible_alert(alert_id, request)
+    existing = _visible_alert(alert_id, request, reviewer_notice=True)
     _refuse_demo_caller(request, existing)
     prior = existing.status
     if not store.reopen_alert(

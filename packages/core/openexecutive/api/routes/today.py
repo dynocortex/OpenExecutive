@@ -463,10 +463,18 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         # end-of-day digest or the reflection, which all read this default.
         from openexecutive.alerts.models import is_private_alert, named_for
 
+        from openexecutive.watch.cards import reviewer_notice_ids
+
         # A private alert that names the viewer (models.named_people, an
-        # ERPNext credit hold) is on their own Home too, never anyone else's.
+        # ERPNext credit hold), or a watch job's notice left for them as its
+        # reviewer (watch.cards.reviewer_notice_ids), is on their own Home
+        # too, never anyone else's.
         person_id = getattr(viewer, "person_id", None)
-        raw_alerts = [a for a in raw_alerts if not is_private_alert(a) or named_for(a, person_id)]
+        reviewed = reviewer_notice_ids(raw_alerts, person_id)
+        raw_alerts = [
+            a for a in raw_alerts
+            if not is_private_alert(a) or named_for(a, person_id) or getattr(a, "id", None) in reviewed
+        ]
     elif fold_twins:
         raw_alerts = _fold_private_twins(raw_alerts)
     return raw_alerts

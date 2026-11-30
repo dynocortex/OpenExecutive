@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -137,6 +138,59 @@ class Route:
     person_id: int | None
     reviewer: Any | None = None
     reason: str = ""
+
+
+# A notice's dedupe key as runner._leave_notice stores it: "private:" and
+# runner.dedup_key's "watch:<job id>:<24 hex>".
+_NOTICE_KEY_PREFIX = "private:watch:"
+_DIGEST = re.compile(r"[0-9a-f]{24}")
+
+
+def notice_job(alert: Any) -> str | None:
+    """The job a watch notice was left by, from its dedupe key; None for any
+    other alert (another source, a failed run's notice, another key)."""
+    from openexecutive.watch.runner import SOURCE
+
+    key = getattr(alert, "dedup_key", None)
+    if getattr(alert, "source", None) != SOURCE or not isinstance(key, str) or not key.startswith(_NOTICE_KEY_PREFIX):
+        return None
+    job_id, _, digest = key[len(_NOTICE_KEY_PREFIX):].rpartition(":")
+    if not _DIGEST.fullmatch(digest) or registry.get(job_id) is None:
+        return None
+    return job_id
+
+
+def reviewer_notice_ids(alerts: Iterable[Any], person_id: int | None) -> set[int]:
+    """The ids of the notices among ``alerts`` that a watch job left for
+    ``person_id`` as its reviewer (``route``): private, routed to them, left
+    by a job whose reviewer they are now, and they an active teammate who
+    isn't a demo person or the principal (who sees them anyway). For their
+    own Home and the alert's own routes; never anyone else's. Fails closed:
+    a roster or settings read that fails names nothing."""
+    from openexecutive.alerts.models import is_private_alert
+    from openexecutive.people.store import get_person
+    from openexecutive.watch.settings import get_row
+
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        return set()
+    mine = [
+        (a, job) for a in alerts
+        if is_private_alert(a) and getattr(a, "routed_to_person_id", None) == person_id
+        and isinstance(getattr(a, "id", None), int) and (job := notice_job(a)) is not None
+    ]
+    if not mine:
+        return set()
+    try:
+        person = get_person(person_id)
+        if (
+            person is None or not person.active or person.kind != "team" or person.demo or person.is_principal
+        ):
+            return set()
+        reviews = {job: get_row(job).reviewer_person_id == person_id for job in {job for _, job in mine}}
+    except Exception:
+        logger.warning("watch: couldn't read whether person %s reviews a job; their notices stay hidden", person_id)
+        return set()
+    return {int(a.id) for a, job in mine if reviews[job]}
 
 
 def _principal_id() -> int | None:
