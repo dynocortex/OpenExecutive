@@ -12944,7 +12944,14 @@ watch:
     proposals_off, no_listed_account, company_unreadable, not_this_job, else
     refused) and the run goes on; proposal-cap, the job off or ERPNext not
     connected stop the rest. RunOutcome.proposed and proposal_refused are in
-    watch_runs.detail. Each proposal's audit row (watch_proposal) keeps its
+    watch_runs.detail. Before its first proposal a run reads the names its
+    proposals were recorded with, the places recorded and the head kept or
+    pending (runner._known_proposals; unreadable: nothing proposed). A seal
+    is recorded only when it can be right (runner._seal_conflict: a new
+    name, a place past this run's head, within PLACE_WINDOW of it, not one
+    already recorded); otherwise outcome not_recorded with no seal, the
+    notice says to run oe-connector-verify-drafts, and the run proposes
+    nothing more, as after a timeout or an unanswered call. Each proposal's audit row (watch_proposal) keeps its
     name and its OE Draft seal (row_hash, chain_index), never the word or
     account. The run's notice to the principal (_proposal_notice) is counts
     and codes only. read_notices (chain_notices): the head is kept per job
