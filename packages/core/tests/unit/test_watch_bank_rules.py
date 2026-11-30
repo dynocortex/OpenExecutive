@@ -794,3 +794,49 @@ def test_only_a_sealed_proposal_that_answered_is_listed(monkeypatch: pytest.Monk
         "rule:OE-RULE-0003:propose": {"row_hash": "d" * 64, "chain_index": 50},
         "rule:OE-RULE-0006:propose": {"row_hash": "d" * 64, "chain_index": 0},
     }
+
+
+def test_an_answer_naming_a_rule_already_recorded_is_not_recorded_and_told(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    """A rule is named once and never proposed twice: a second answer with
+    its name would re-anchor a rewritten chain, so its seal isn't kept."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0001", 42), _proposed("OE-RULE-0001", 43)])
+    outcome = _run(job_on)
+    assert (outcome.proposed, outcome.proposal_refused) == (1, {"seal-recorded-already": 1})
+    assert drafts.recorded_seals() == {"rule:OE-RULE-0001:propose": {"row_hash": SEAL, "chain_index": 42}}
+    outcomes = sorted(r.details["outcome"] for r in _audit_rows("watch_proposal"))
+    assert outcomes == ["not_recorded", "proposed"]
+    [notice] = _alerts()
+    assert "not recorded here" in notice.body and "oe-connector-verify-drafts" in notice.body
+
+
+@pytest.mark.parametrize("place", [41, 40, 1])
+def test_an_answer_placing_its_row_at_or_before_the_kept_head_is_not_recorded(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, place: int,
+) -> None:
+    """The read's head is row 41 (kept this run): a new proposal goes after it."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0007", place)])
+    outcome = _run(job_on)
+    assert (outcome.proposed, outcome.proposal_refused) == (0, {"seal-behind-head": 1})
+    assert "rule:OE-RULE-0007:propose" not in drafts.recorded_seals()
+
+
+def test_a_check_that_cant_be_read_records_nothing(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    def broken() -> Any:
+        raise RuntimeError("database is locked")
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0008", 42)])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(drafts, "recorded_seals", broken)
+        outcome = _run(job_on)
+    assert outcome.proposal_refused == {"seal-unchecked": 1}
+    assert "rule:OE-RULE-0008:propose" not in drafts.recorded_seals()

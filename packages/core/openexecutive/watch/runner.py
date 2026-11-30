@@ -1292,13 +1292,50 @@ async def _propose(job: registry.WatchJob, day: str, spec: registry.ProposalSpec
     if not isinstance(result, dict) or "error" in result or result.get("ok") is not True:
         return _proposal_refusal(job, result.get("error") if isinstance(result, dict) else "")
     name, seal, place = result.get("name"), result.get("row_hash"), result.get("chain_index")
-    _audit_proposal(
-        job, day, spec,
-        name=name if isinstance(name, str) and _PROPOSAL_NAME_RE.fullmatch(name) else "",
-        seal=seal if isinstance(seal, str) and _SEAL_RE.fullmatch(seal) else "",
-        place=place if isinstance(place, int) and not isinstance(place, bool) and place > 0 else 0,
-    )
+    name = name if isinstance(name, str) and _PROPOSAL_NAME_RE.fullmatch(name) else ""
+    seal = seal if isinstance(seal, str) and _SEAL_RE.fullmatch(seal) else ""
+    place = place if isinstance(place, int) and not isinstance(place, bool) and place > 0 else 0
+    if seal:
+        conflict = _seal_conflict(job, spec, name, place)
+        if conflict:
+            # Written in ERPNext, but its answer can't be what this install
+            # records: never kept as a seal, so verify-drafts --expect still
+            # flags the row, and the principal is told to look.
+            logger.warning("watch: job %s's proposal answer was not recorded (%s)", job.id, conflict)
+            _audit_proposal(job, day, spec, name=name, seal="", place=0, outcome="not_recorded")
+            return conflict
+    _audit_proposal(job, day, spec, name=name, seal=seal, place=place)
     return ""
+
+
+# Answers ERPNext gave for a proposal it wrote that this install won't
+# record as a seal (``_seal_conflict``); the principal's notice says to look.
+SEAL_NOT_RECORDED = frozenset({"seal-recorded-already", "seal-behind-head", "seal-unchecked"})
+
+
+def _seal_conflict(job: registry.WatchJob, spec: registry.ProposalSpec, name: str, place: int) -> str:
+    """Why a proposal's seal can't be recorded, or "" when it can. An "OE
+    Proposed Rule" is named once and never proposed twice, and each new row
+    goes after the chain's head, so an answer naming a rule already recorded,
+    or placing its row at or before the head the job kept or the highest
+    place already recorded, would re-anchor a rewritten chain. A read that
+    fails refuses too: recording nothing fails closed."""
+    try:
+        from openexecutive.integrations.erpnext_drafts import recorded_seals
+        from openexecutive.watch.settings import get_chain_state
+
+        seals = recorded_seals()
+        if name and f"rule:{name}:propose" in seals:
+            return "seal-recorded-already"
+        highest = max(
+            (s["chain_index"] for s in seals.values() if isinstance(s.get("chain_index"), int)), default=0,
+        )
+        company = spec.arguments.get("company")
+        state = get_chain_state(job.id, company) if isinstance(company, str) and company else None
+        kept = state.index if state is not None else 0
+    except Exception:
+        return "seal-unchecked"
+    return "seal-behind-head" if place <= max(highest, kept) else ""
 
 
 def _proposal_refusal(job: registry.WatchJob, said: object) -> str:
@@ -1347,8 +1384,16 @@ def _proposal_notice(
             f"{proposed} {job.card_noun} left in ERPNext for a System Manager to enable or dismiss. "
             "Nothing changes in ERPNext until someone enables one."
         )
-    if refused:
-        said = ", ".join(f"{code} {n}" for code, n in sorted(refused.items()))
+    unrecorded = {code: n for code, n in refused.items() if code in SEAL_NOT_RECORDED}
+    others = {code: n for code, n in refused.items() if code not in SEAL_NOT_RECORDED}
+    if unrecorded:
+        said = ", ".join(f"{code} {n}" for code, n in sorted(unrecorded.items()))
+        lines.append(
+            f"Written in ERPNext but not recorded here, as its answer can't be right: {said}. "
+            "Run oe-connector-verify-drafts before trusting ERPNext's draft log."
+        )
+    if others:
+        said = ", ".join(f"{code} {n}" for code, n in sorted(others.items()))
         lines.append(f"Not proposed: {said}.")
     return registry.CardSpec(
         key=f"proposals:{day}",
