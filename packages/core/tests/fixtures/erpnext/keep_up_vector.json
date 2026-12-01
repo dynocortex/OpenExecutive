@@ -1,5 +1,5 @@
 {
-	"_comment": "P-18's contract between oe_connector and OpenExecutive (docs/cards-keep-up-plan.md; the owner's Q1-Q4 a): the alert updates oe_connector sends on POST /webhook/erpnext/alert-updates, signed with the panel's site key for their own audience, and the `figures` the first three kinds' events now carry. Both repos' tests read this file; a change here changes both. No text crosses: kinds, keys, states, reason codes, a day, a document name and numbers.",
+	"_comment": "The contract between oe_connector and OpenExecutive: the alert updates oe_connector sends on POST /webhook/erpnext/alert-updates, signed with the panel's site key for their own audience, and the `figures` the first three kinds' events now carry. Both repos' tests read this file; a change here changes both. No text crosses: kinds, keys, states, reason codes, a day, a document name and numbers.",
 	"audience": "openexecutive-erpnext-alert-updates",
 	"path": "/webhook/erpnext/alert-updates",
 	"max_updates": 50,
@@ -63,7 +63,7 @@
 			]
 		}
 	},
-	"_kinds_note": "A kind acts only while both apps list it (oe_connector: keep_up in oe_connector_alerts; OpenExecutive: ERPNEXT_KEEP_UP). `key` is the alert's own key, byte for byte as the event sent it. `by.doctype` is one of the kind's list; `by.name` is a document name in L1's shape (change_notices._NAME). Figures are checked on both sides against the bounds shown in each kind's `figures`: every number finite, currency 3 uppercase letters; an update that fails them is dropped with a 200, as any malformed one.",
+	"_kinds_note": "A kind acts only while both apps list it (oe_connector: keep_up in oe_connector_alerts; OpenExecutive: ERPNEXT_KEEP_UP). `key` is the alert's own key, byte for byte as the event sent it; a key never holds ':named:' (oe_connector never sends one, and OpenExecutive refuses one: a named copy of an alert is kept under \"<ref>:named:<ids>\"). `by.doctype` is one of the kind's list; `by.name` is a document name in the change notices' shape (change_notices._NAME). Figures are checked on both sides against the bounds shown in each kind's `figures`: every number finite, currency 3 uppercase letters; an update that fails them is dropped with a 200, as any malformed one.",
 	"body": {
 		"updates": [
 			{
@@ -136,7 +136,7 @@
 			}
 		]
 	},
-	"_updates_note": "state is \"cleared\" (the rule no longer holds: reason is one of the kind's codes, figures null) or \"current\" (it still holds: reason null, figures the kind's, all present). `on` is the day ERPNext recorded the change (the moving document's modified, the site's time zone), or the check's day when `by` is null. `by` is null only for a credit_hold found by the hourly check with no document to name (a limit raised, the check turned off for the customer, the draft deleted). `seq` is strictly increasing per site in the order oe_connector made its checks (its own counter, kept in the database, not L1's seq: an hourly check has no notice), and a retried update keeps its own. A value is never reused, even on a site restored from a backup: each new seq is the larger of the stored one plus 1 and the milliseconds since the epoch, so a rolled-back counter still moves on. The three kinds' events carry `seq` from the same counter (raised_figures). For one ref, apply an update only if its seq is larger than both the last update applied and the seq of the event that raised the alert: a kept \"cleared\" never clears an alert raised again after its check. Each check runs the rule as it stands, so the latest check is the truth; a run sends at most one update a ref.",
+	"_updates_note": "state is \"cleared\" (the rule no longer holds: reason is one of the kind's codes, figures null) or \"current\" (it still holds: reason null, figures the kind's, all present). `on` is the day ERPNext recorded the change (the moving document's modified, the site's time zone), or the check's day when `by` is null. `by` is null only for a credit_hold found by the hourly check with no document to name (a limit raised, the check turned off for the customer, the draft deleted). `seq` is strictly increasing per site in the order oe_connector made its checks (its own counter, kept in the database, not the change notices' seq: an hourly check has no notice), and a retried update keeps its own. A value is never reused, even on a site restored from a backup: each new seq is the larger of the stored one plus 1 and the milliseconds since the epoch, so a rolled-back counter still moves on. The three kinds' events carry `seq` from the same counter (raised_figures). For one ref: a \"cleared\" applies only if its seq is larger than both the last update applied and the seq of the event that raised the alert, so a kept \"cleared\" never clears an alert raised again after its check; a \"current\" applies if its seq is larger than the last update applied. A \"current\" at or below the raising event's seq may still reopen what keep-up closed, but it adds no note and the alert keeps the event's newer figures. Each check runs the rule as it stands, so the latest check is the truth; a run sends at most one update a ref.",
 	"raised_figures": [
 		{
 			"kind": "overdue_receivable",
@@ -177,7 +177,7 @@
 		"_kept": "kept updates are dropped after an hour; the alert then ends at its TTL"
 	},
 	"change_notices": {
-		"_note": "L1's CHANGE_DOCTYPES gains these DocTypes and events, so the keep-up check can read their rows; a site lists them in oe_connector_change_notices only as each kind goes live, and those rows are also sent on L1's route. Status lists are ERPNext f6c7d5b1's own; change_notices_vector.json's `statuses` gains them.",
+		"_note": "The change notices' CHANGE_DOCTYPES gains these DocTypes and events, so the keep-up check can read their rows; a site lists them in oe_connector_change_notices only as each kind goes live, and those rows are also sent on the change notices' route. Status lists are ERPNext f6c7d5b1's own; change_notices_vector.json's `statuses` gains them.",
 		"Sales Invoice": {
 			"events": [
 				"submit",
