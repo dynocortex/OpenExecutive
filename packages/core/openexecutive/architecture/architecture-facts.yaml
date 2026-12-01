@@ -13070,8 +13070,8 @@ watch:
     history_rule is oe_connector's fill_history.rule on the same plain
     values, held to it by the byte-copied tests/fixtures/erpnext/
     fill_history_vectors.json (its constants and cases; the
-    "oe_connector_only" cases turn on an item's own stock flag, which only
-    oe_connector judges): the newest 6, at least 3 (too_few_bills); every
+    "oe_connector_only" cases turn on an item's own stock or fixed-asset
+    flags, which only oe_connector judges): the newest 6, at least 3 (too_few_bills); every
     bill with lines and all alike on item, unit, account, cost center and
     tax template (bills_disagree with its field); none billing goods
     (bills_goods); the company's currency (not_company_currency); the

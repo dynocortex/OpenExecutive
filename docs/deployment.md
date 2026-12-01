@@ -1148,7 +1148,7 @@ The fill card for a supplier's mailed invoice. It needs everything bank matching
 - **On OpenExecutive:** `ERPNEXT_INVOICE_FILL_HISTORY=true`, beside `ERPNEXT_INVOICE_FILL`. Off, the job reads no history and such bills are "a person fills these", as before; turned off later, waiting cards are refused at approval.
 - **On the ERPNext site:** `oe_connector_fill_history: 1`, and the job's sixth read, the `list_records` on Purchase Invoice with `"supplier": "$party"`, in `oe_connector_watch_jobs["invoice-capture"]` exactly as `listing()` gives it, as one change. The job's user needs no new role.
 - **What gets a card:** the supplier's newest 6 bills of the last 13 months, at least 3, all agree on the item, unit, expense account, cost center, currency and tax template, and none bills goods. The line is the bill's amount before tax, and the bill is under 3 times their average. **The fill never sets a tax:** the card shows the bill's tax and the template the last bills used, and a person sets it in ERPNext before submitting. The day's cap counts the bill's total, tax included. Nobody who made, changed or submitted a followed bill, or approved an earlier fill of one, approves the card.
-- **Stopping it:** set either switch off. oe_connector's stop runbook names both.
+- **Stopping it:** set either switch off. oe_connector's stop runbook names oe_connector's.
 
 ### Inside ERPNext's desk (the single UI)
 
