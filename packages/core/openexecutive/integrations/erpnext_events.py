@@ -195,7 +195,12 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             continue
         kind, key = raw.get("kind"), raw.get("key")
         title, text = _text(raw.get("title"), _MAX_TITLE), _text(raw.get("text"), _MAX_TEXT)
-        if kind not in KINDS or not isinstance(key, str) or not _KEY_RE.fullmatch(key) or not title:
+        # A key holding ":named:" would read as another alert's named copy
+        # (alerts.pipeline, integrations.erpnext_keep_up).
+        if (
+            kind not in KINDS or not isinstance(key, str) or not _KEY_RE.fullmatch(key) or not title
+            or ":named:" in key
+        ):
             # Logged by kind only: a key built from names (an item, a warehouse)
             # that isn't in the shape would otherwise vanish without a trace.
             logger.warning("erpnext events: dropped an event not in the shape kind=%s", repr(kind)[:40])
@@ -375,6 +380,7 @@ async def erpnext_events(request: Request) -> JSONResponse:
         from openexecutive.integrations import erpnext_keep_up
 
         if event["kind"] in erpnext_keep_up.KINDS:
+            # Never raises: the event is raised whatever happens to its seq.
             erpnext_keep_up.raised(event["kind"], event["key"], event["seq"], event["figures"])
         if event["suggest"] is not None:
             from openexecutive.integrations.erpnext_alert_drafts import remember

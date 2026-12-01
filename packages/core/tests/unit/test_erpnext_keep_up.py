@@ -98,6 +98,10 @@ def test_the_vector_is_the_routes_contract() -> None:
     {"figures": {"outstanding": 10.0}},
     {"figures": {"outstanding": 10.0, "currency": "USD", "note": "pay now"}},
     {"extra": 1},
+    {"key": "ACC-SINV-1:named:5"},
+    {"by": {"doctype": ["Payment Entry"], "name": "ACC-PAY-1"}},
+    {"state": "cleared", "reason": ["paid"], "figures": None},
+    {"figures": {"outstanding": 10**400, "currency": "USD"}},
 ])
 def test_an_update_outside_its_exact_shape_is_dropped(bad: dict[str, Any]) -> None:
     assert ku.parse_update(_update(**bad), ALL) is None
@@ -160,8 +164,11 @@ def test_an_event_from_before_seqs_counts_as_zero_and_a_resend_never_lowers_it(a
     ku.raised("overdue_receivable", INVOICE, None, None)
     ku.raised("overdue_receivable", INVOICE, 30, None)
     ku.raised("overdue_receivable", INVOICE, 20, None)
-    assert ku.apply(_parsed(_update(seq=25))).outcome == "stale"
-    assert ku.apply(_parsed(_update(seq=31))).outcome == "none"
+    assert ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=25))).outcome == "stale"
+    assert ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=31))).outcome == "none"
+    # A raise an event can't lower nor make go wrong.
+    ku.raised("overdue_receivable", INVOICE, 10**400, {"outstanding": 10**400, "currency": "USD"})
+    ku.raised("overdue_receivable", INVOICE, "x", ["no"])
 
 
 def test_current_notes_the_figures_on_the_principals_row_only_and_restarts_its_ttl(alerts_db: Path) -> None:  # noqa: F811
@@ -205,6 +212,43 @@ def test_current_reopens_only_what_keep_up_closed(alerts_db: Path) -> None:  # n
     assert alert is not None and (alert.status, alert.review_note) == ("unread", "Applies again since Dec 2")
     gone = store.get_alert(dismissed)
     assert gone is not None and gone.status == "dismissed"
+
+
+def test_an_event_folded_into_a_closed_row_never_makes_a_later_current_stale(alerts_db: Path) -> None:  # noqa: F811
+    own = _alert(f"private:{REF}")
+    ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=200)))
+    # The rule raises again the same month: triage folds it into the closed row.
+    ku.raised("overdue_receivable", INVOICE, 400, {"outstanding": 900.0, "currency": "USD"})
+    assert ku.apply(_parsed(_update(seq=300))).reopened == [own]
+    # Older than the raising event: it notes nothing and keeps the newer figures.
+    alert = store.get_alert(own)
+    assert alert is not None and alert.review_note == "Applies again since Dec 2"
+    assert ku.apply(_parsed(_update(seq=401, figures={"outstanding": 950.0, "currency": "USD"}))).updated == [own]
+    alert = store.get_alert(own)
+    assert alert is not None and alert.review_note == (
+        "Now 950.00 USD outstanding, was 900.00 USD (Dec 2)")
+
+
+def test_an_event_key_that_reads_as_a_named_copy_is_dropped() -> None:
+    assert erpnext_events.parse_events({"events": [{
+        "kind": "overdue_receivable", "key": "ACC-SINV-1:named:5", "title": "Overdue", "text": "t"}]}) == []
+
+
+def test_current_reopens_only_each_copys_newest_row_that_keep_up_closed(alerts_db: Path) -> None:  # noqa: F811
+    november = _alert(f"private:{REF}", external=f"{REF}:2026-11")
+    december = _alert(f"private:{REF}", external=f"{REF}:2026-12")
+    assert sorted(ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=50))).closed) == [
+        november, december]
+    assert ku.apply(_parsed(_update(seq=51))).reopened == [december]
+
+
+def test_the_hours_cap_counts_every_row_an_update_would_close(
+    alerts_db: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    monkeypatch.setattr(ku, "_closes", ku.deque([ku.time.monotonic()] * (ku.CLOSES_PER_HOUR - 1)))
+    _alert(f"private:{REF}")
+    _alert(f"private:{REF}:named:3")
+    assert ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=50))).outcome == "capped"
 
 
 def test_current_with_the_figures_it_was_raised_with_still_reopens_what_keep_up_closed(
@@ -307,7 +351,7 @@ def test_an_event_keeps_its_seq_and_figures_for_keep_up(alerts_db: Path, monkeyp
     }]})
     assert (event["seq"], event["figures"]) == (12, {"outstanding": 8320.0, "currency": "USD"})
     ku.raised("overdue_receivable", INVOICE, event["seq"], event["figures"])
-    assert ku.apply(_parsed(_update(seq=12))).outcome == "stale"
+    assert ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=12))).outcome == "stale"
     own = _alert(f"private:{REF}")
     ku.apply(_parsed(_update(seq=13)))
     alert = store.get_alert(own)

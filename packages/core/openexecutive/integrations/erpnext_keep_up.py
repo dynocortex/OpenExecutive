@@ -10,9 +10,10 @@ sends the answer; nothing runs unattended here.
 
 **What crosses.** Fixed shapes only (the shared ``keep_up_vector.json``):
 a kind both apps list (``ERPNEXT_KEEP_UP`` here), the alert's own key, a
-state, a reason code from the kind's list, a day, a document name, a
-sequence number and the kind's figures. No text, so nothing reaches triage
-or a model.
+state, a reason code from the kind's list, a day, a document name (in
+change notices' name shape), a sequence number and the kind's figures. No
+free text: nothing reaches triage, and only that name, on the principal's
+own row's note, can reach a model that reads the board.
 
 **What it does,** for every alert row of the ref (the principal's, each
 named copy, a demo's shared one), in one write transaction:
@@ -27,8 +28,10 @@ named copy, a demo's shared one), in one write transaction:
 
 **Order.** Each update carries oe_connector's ``seq``, never reused; so do
 the events that raise these kinds. Per ref, an update applies only when its
-``seq`` is larger than both the last one applied and the raising event's, so
-a "cleared" retried late never closes an alert raised again since.
+``seq`` is larger than the last one applied, and a "cleared" only when it is
+larger than the raising event's too, so a "cleared" retried late never
+closes an alert raised again since. A "current" never closes anything, so
+an event triage folds into an existing row can't make it stale.
 
 **Who sees what.** Figures, and the document that moved, go only on the
 principal's own row; a row that names readers, or a shared demo row, gets a
@@ -36,6 +39,7 @@ line without them.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -136,7 +140,7 @@ _UPDATE_KEYS = frozenset({"kind", "key", "state", "reason", "on", "seq", "by", "
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # The readers a named alert's dedup_key ends with (alerts.pipeline).
-_NAMED_SUFFIX_RE = re.compile(r":named:[0-9,]+\Z")
+_NAMED_SUFFIX_RE = re.compile(r":named:[1-9][0-9]*(?:,[1-9][0-9]*)*\Z")
 
 
 def enabled_kinds() -> frozenset[str]:
@@ -171,7 +175,10 @@ class Update:
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def parse_figures(kind: str, raw: object) -> dict[str, Any] | None:
@@ -203,6 +210,10 @@ def _key_fits(kind: str, key: object) -> bool:
     from openexecutive.integrations.erpnext_events import _KEY_RE
 
     if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        return False
+    if ":named:" in key:
+        # A key ending as a named copy's dedup_key does would read as another
+        # ref's copy (pipeline: ``<ref>:named:<ids>``).
         return False
     if kind == "credit_hold":
         company, _, order = key.rpartition(":")
@@ -245,10 +256,13 @@ def parse_update(raw: object, kinds: frozenset[str]) -> Update | None:
         if not isinstance(by, dict) or set(by) != {"doctype", "name"}:
             return None
         by_doctype, by_name = by["doctype"], by["name"]
-        if by_doctype not in spec.by or not isinstance(by_name, str) or not _NAME_RE.fullmatch(by_name):
+        if (
+            not isinstance(by_doctype, str) or by_doctype not in spec.by or not isinstance(by_name, str)
+            or not _NAME_RE.fullmatch(by_name)
+        ):
             return None
     if state == "cleared":
-        if reason not in spec.reasons or raw["figures"] is not None:
+        if not isinstance(reason, str) or reason not in spec.reasons or raw["figures"] is not None:
             return None
         figures = None
     elif state == "current":
@@ -308,10 +322,15 @@ def raised(kind: str, key: str, seq: object, figures: object, db_path: Path | No
 
     if kind not in KINDS:
         return
-    number = _seq(seq) or 0
-    kept = parse_figures(kind, figures)
-    ref = f"erpnext:{kind}:{key}"
+    number = _seq(seq)
+    if number is None:
+        # An event from before seqs, or a bad one: its alert keeps no order,
+        # so only a later update's own seq decides.
+        logger.warning("erpnext keep-up: an event of kind=%s carried no usable seq", kind)
+        number = 0
     try:
+        kept = parse_figures(kind, figures)
+        ref = f"erpnext:{kind}:{key}"
         store.initialize_db(db_path)
         with store._get_conn(db_path) as conn:
             _ensure(conn)
@@ -322,7 +341,7 @@ def raised(kind: str, key: str, seq: object, figures: object, db_path: Path | No
                 "updated_at = excluded.updated_at",
                 (ref, number, json.dumps(kept, sort_keys=True) if kept else "", _now()),
             )
-    except sqlite3.Error:
+    except Exception:
         logger.exception("erpnext keep-up: couldn't keep an event's seq")
 
 
@@ -421,10 +440,10 @@ def _own(row: sqlite3.Row, ref: str) -> bool:
     return bool(row["dedup_key"] == f"private:{ref}")
 
 
-def _room_to_close(now: float) -> bool:
+def _room_to_close(now: float, count: int) -> bool:
     while _closes and now - _closes[0] > 3600:
         _closes.popleft()
-    return len(_closes) < CLOSES_PER_HOUR
+    return len(_closes) + count <= CLOSES_PER_HOUR
 
 
 @dataclass
@@ -454,7 +473,10 @@ def apply(update: Update, db_path: Path | None = None) -> Applied:
         ).fetchone()
         raised_seq = int(kept["raised_seq"]) if kept else 0
         applied_seq = int(kept["applied_seq"]) if kept else 0
-        if update.seq <= max(raised_seq, applied_seq):
+        # A "cleared" must also be newer than the event that raised the
+        # alert; a "current" only newer than the last answer applied.
+        floor = max(raised_seq, applied_seq) if update.state == "cleared" else applied_seq
+        if update.seq <= floor:
             out.outcome = "stale"
             return out
         was = json.loads(kept["figures"]) if kept and kept["figures"] else None
@@ -469,7 +491,7 @@ def apply(update: Update, db_path: Path | None = None) -> Applied:
         if update.state == "cleared":
             open_rows = [r for r in rows if r["status"] == "unread"]
             to_close = [r for r in open_rows if int(r["id"]) not in hand]
-            if to_close and not _room_to_close(time.monotonic()):
+            if to_close and not _room_to_close(time.monotonic(), len(to_close)):
                 # Nothing applied, so the seq isn't kept: a later answer may close it.
                 out.outcome = "capped"
                 return out
@@ -491,8 +513,21 @@ def apply(update: Update, db_path: Path | None = None) -> Applied:
                     _closes.append(time.monotonic())
                     out.closed.append(int(r["id"]))
         else:
-            # The same figures again: an open row has nothing new to say.
-            same = was == update.figures
+            # The same figures again, or older than the event that raised
+            # the alert (its figures are newer): an open row has nothing new
+            # to say, and the kept figures stay.
+            older = update.seq <= raised_seq
+            same = older or was == update.figures
+            # Of the rows this closed, only each copy's newest applies again
+            # (a row a month: never last months' too, as duplicates).
+            newest: dict[str, int] = {}
+            for r in rows:
+                if r["status"] == "resolved" and r["review_verdict"] == VERDICT:
+                    newest[r["dedup_key"]] = max(newest.get(r["dedup_key"], 0), int(r["id"]))
+            if any(r["status"] == "unread" and r["dedup_key"] in newest for r in rows):
+                # A copy already open again (a new month's event): none reopens.
+                newest = {k: v for k, v in newest.items()
+                          if not any(r["status"] == "unread" and r["dedup_key"] == k for r in rows)}
             for r in rows:
                 own = _own(r, update.ref)
                 if r["status"] == "unread":
@@ -505,7 +540,7 @@ def apply(update: Update, db_path: Path | None = None) -> Applied:
                         (NOTED_VERDICT, line[:400], now, now, r["id"]),
                     )
                     out.updated.append(int(r["id"]))
-                elif r["status"] == "resolved" and r["review_verdict"] == VERDICT:
+                elif newest.get(r["dedup_key"]) == int(r["id"]):
                     # Only an alert this module closed applies again: never one
                     # a person dismissed or approved, nor one that expired.
                     conn.execute(
@@ -519,7 +554,12 @@ def apply(update: Update, db_path: Path | None = None) -> Applied:
             "ON CONFLICT(ref) DO UPDATE SET applied_seq = excluded.applied_seq, "
             "figures = CASE WHEN excluded.figures != '' THEN excluded.figures ELSE figures END, "
             "updated_at = excluded.updated_at",
-            (update.ref, update.seq, json.dumps(update.figures, sort_keys=True) if update.figures else "", now),
+            (
+                update.ref, update.seq,
+                json.dumps(update.figures, sort_keys=True)
+                if update.figures and update.seq > raised_seq else "",
+                now,
+            ),
         )
         if not rows:
             out.outcome = "none"
@@ -570,7 +610,7 @@ def _room(count: int, now: float) -> bool:
 async def erpnext_alert_updates(request: Request) -> JSONResponse:
     kinds = enabled_kinds()
     if not kinds:
-        return _error(503, "not_configured", "Keeping alerts up to date is off on OpenExecutive.")
+        return _error(503, "not_configured", "ERPNext alert updates are not set up on OpenExecutive.")
     try:
         keys = panel_keys()
     except CallerKeysError:
@@ -610,7 +650,7 @@ async def erpnext_alert_updates(request: Request) -> JSONResponse:
             counts["malformed"] = counts.get("malformed", 0) + 1
             continue
         try:
-            done = apply(update)
+            done = await asyncio.to_thread(apply, update)
         except sqlite3.Error:
             logger.exception("erpnext alert updates: couldn't apply one")
             return _error(503, "store_busy", "Try again shortly.", headers={"Retry-After": "60"})
