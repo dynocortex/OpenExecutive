@@ -459,6 +459,21 @@ def test_check_fields_takes_only_the_jobs_own_todos(job_on: WatchJob, team: Simp
     assert (oar.assignee(), oar.assignee(key="assign_to_planner")) == (REVIEWER, PLANNER)
 
 
+def test_the_reviewer_fallback_is_never_the_configurer_nor_a_demo_account(
+    job_on: WatchJob, team: SimpleNamespace,
+) -> None:
+    from openexecutive.people import store as people_store
+
+    assert (oar.assignee(), oar.assignee(key="assign_to_planner")) == (REVIEWER, REVIEWER)
+    # Configured by the reviewer themselves: no assignee of either kind, so no card.
+    _save(team.cara, reviewer=team.cara)
+    assert (oar.assignee(), oar.assignee(key="assign_to_planner")) == ("", "")
+    _save(team.principal, reviewer=team.cara)
+    with people_store._get_conn(None) as conn:
+        conn.execute("UPDATE people SET directory_demo = 1 WHERE id = ?", (team.cara,))
+    assert oar.assignee() == ""
+
+
 def _report(result: dict[str, Any], acting: Any = ACTING) -> str:
     return json.dumps({**result, "acting": acting} if acting is not None else result)
 
