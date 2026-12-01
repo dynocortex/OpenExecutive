@@ -12633,8 +12633,12 @@ watch:
     validated against the notices' DOCTYPES and EVENTS) holds one of a
     batch's (DocType, event) pairs, once a batch - invoice-capture on a
     Purchase Invoice insert, payment-checks on its submit, bank-matching on
-    a Bank Transaction insert, late-deliveries on a Purchase Order status or
-    update_after_submit. claim_now with prefix "notice@" (its own slots),
+    a Bank Transaction insert. late-deliveries declares a Purchase Order
+    status or update_after_submit, but oe_connector sends Purchase Order
+    submit and cancel only, so that wake doesn't fire yet; it fires once
+    oe_connector sends Purchase Order status notices (a follow-up adding
+    them to the shared change_notices_vector on both sides), and until
+    then the job runs at its slots only. claim_now with prefix "notice@" (its own slots),
     cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
     minutes after the job's last notice@ row (too_soon); a scheduled run
     doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
