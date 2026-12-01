@@ -138,7 +138,8 @@ MIN_CHOICES, MAX_CHOICES, MAX_CHOICE_CHARS = 2, 4, 60
 # kind's own tag, the one a mute must equal to drop it
 # (``preferences.matches_kind_mute``): a triaged card's are dropped, so no
 # model, steered by an email, can offer "Mute this topic" on a kind and so
-# silence every real card of it.
+# silence every real card of it. "unusual_journal" is reserved for the
+# unusual-journal kind (dynocortex/OpenExecutive#346), not yet a card here.
 CODE_CARD_TAGS: frozenset[str] = frozenset({"credit_hold", "credit_near_limit", "unusual_journal"})
 
 
