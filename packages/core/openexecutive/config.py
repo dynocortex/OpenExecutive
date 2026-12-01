@@ -1057,6 +1057,13 @@ class Settings(BaseSettings):
     # route answers 503 and every job keeps its schedule. Needs
     # ERPNEXT_PANEL_PUBLIC_KEYS; off by default.
     erpnext_change_notices: bool = Field(False, alias="ERPNEXT_CHANGE_NOTICES")
+    # Alerts that keep up with their documents (integrations/erpnext_keep_up.py,
+    # POST /webhook/erpnext/alert-updates): the alert kinds, comma-separated,
+    # whose ERPNext answers close, update or reopen them (overdue_receivable,
+    # credit_hold, stock_below_reorder). A kind acts only while oe_connector's
+    # keep_up lists it too. Empty (the default): the route answers 503 and
+    # alerts end at their TTL. Needs ERPNEXT_PANEL_PUBLIC_KEYS.
+    erpnext_keep_up: Annotated[list[str], NoDecode] = Field(default_factory=list, alias="ERPNEXT_KEEP_UP")
     # Hours no scheduled watch job starts, "HH:MM-HH:MM" in the company's
     # time zone (the one the jobs' schedules use), end not included, within
     # one day and at most 4 hours (refused at boot otherwise). A slot that
@@ -1167,7 +1174,7 @@ class Settings(BaseSettings):
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
         "research_specialists", "workflow_file_dirs", "erpnext_draft_doctypes",
-        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", mode="before",
+        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_keep_up", mode="before",
     )
     @classmethod
     def _parse_domain_list(cls, v: Any) -> list[str]:

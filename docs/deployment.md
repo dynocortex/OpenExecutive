@@ -1168,6 +1168,36 @@ Notices never start a job that is off, paused or already running, nor one
 inside `ERPNEXT_WATCH_QUIET_HOURS` or with `SCHEDULER_ENABLED=false`. A wake that is refused isn't queued: the
 job's next slot catches up.
 
+### Alerts that keep up with their documents (optional)
+
+With keep-up on, an ERPNext alert closes when its document moves: an overdue
+invoice once it's paid, a credit hold once the order is submitted or back
+within its limit, low stock once it's ordered. oe_connector runs the alert's
+own rule again for the one document that moved, as the service user that
+raised it, and posts the answer to `POST /webhook/erpnext/alert-updates`. An
+alert that still applies gets a note of what changed instead, and one this
+closed that applies again is reopened. A person's Reopen holds: a later
+"cleared" only adds a note.
+
+- **On OpenExecutive:** `ERPNEXT_KEEP_UP` lists the kinds, e.g.
+  `overdue_receivable,credit_hold,stock_below_reorder`, with
+  `ERPNEXT_PANEL_PUBLIC_KEYS` set (the answers are signed with the panel's
+  site key, for their own audience). Restart the API. Empty, the route
+  answers 503 and alerts end at their TTL, as before.
+- **On the ERPNext site:** `keep_up` in `oe_connector_alerts` lists the same
+  kinds (oe_connector's own documentation), with change notices on there. A
+  kind acts only while both list it.
+- **Checking it:** a closed alert shows in Home's activity with its reason
+  ("Paid on Dec 2"). The audit has one `integration_inbound` row (kind
+  `erpnext_alert_updates`) a batch, with counts only, and one
+  `erpnext_alert_kept_up` row for each alert closed, noted, updated or
+  reopened.
+
+No text crosses: kinds, keys, states, reason codes, a day, a document name,
+a sequence number and figures. Figures and the document that moved go only
+on the principal's own row. At most 100 alerts close an hour; past that,
+closing waits and the rest close on a later answer or at their TTL.
+
 ### Inside ERPNext's desk (the single UI)
 
 With oe_connector's single UI, ERPNext's desk shows Open Executive's pages in a
@@ -1356,6 +1386,8 @@ Each setting below is read at start, so restart the API after changing it.
 - **No Open Executive in the desk:** remove ERPNext's origin from
   `OE_HOST_ORIGINS` and restart the UI ([Inside ERPNext's desk](#inside-erpnexts-desk-the-single-ui),
   "Stopping it"). Both apps go on working on their own.
+- **No alert closed by ERPNext's answers:** leave `ERPNEXT_KEEP_UP` empty. The
+  route answers 503 and alerts end at their TTL.
 - **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
   The route answers 503, the site keeps its notices, and every watch job
   keeps its schedule.
