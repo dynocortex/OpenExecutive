@@ -8,23 +8,16 @@ the latest `main`.
 
 ## Reporting a Vulnerability
 
-**This repository is Dynocortex Limited's fork of SenteLabsAI/OpenExecutive.**
+**This repository is Dynocortex Limited's fork of Open Executive.**
 Report a vulnerability in this fork's changes (the ERP integration and the
-files listed in [CHANGES-DYNOCORTEX.md](CHANGES-DYNOCORTEX.md)) through this
-repository's private reporting below, or to security@dynocortex.com. Report
-one in upstream's own code to SenteLabs, through
-[SenteLabsAI/OpenExecutive](https://github.com/SenteLabsAI/OpenExecutive).
+files listed in [CHANGES-DYNOCORTEX.md](CHANGES-DYNOCORTEX.md)) by email to
+**security@dynocortex.com**. Report one in upstream's own code to its
+maintainers, ForeAct Labs, through
+[ForeactLabs/OpenExecutive](https://github.com/ForeactLabs/OpenExecutive)
+(formerly SenteLabsAI/OpenExecutive).
 
 **Please do not report security vulnerabilities through public GitHub issues,
 discussions, or pull requests.**
-
-Instead, use GitHub's private vulnerability reporting:
-
-1. Go to the repository's **Security** tab.
-2. Click **"Report a vulnerability"** to open a private advisory.
-
-This routes your report privately to the maintainers. Please use this channel
-rather than email so reports are tracked and not missed.
 
 Please include:
 
