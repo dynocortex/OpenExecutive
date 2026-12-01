@@ -739,6 +739,11 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
         actor="user",
         details={"alert_id": alert_id, "from_status": prior},
     )
+    if existing.source == "erpnext":
+        # A person's Reopen holds: ERPNext's later "cleared" only adds a note.
+        from openexecutive.integrations.erpnext_keep_up import reopened_by_hand
+
+        reopened_by_hand(alert_id)
     updated = store.get_alert(alert_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="Alert not found")

@@ -216,6 +216,11 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             # and never part of the text triage reads.
             "evidence": raw.get("evidence"),
             "for_users": _for_users(raw.get("for_users")) if kind in NAMED_KINDS else [],
+            # The kinds ERPNext keeps up (integrations.erpnext_keep_up): the
+            # seq from the counter its updates carry, and the figures an
+            # update says it was; checked by erpnext_keep_up.raised.
+            "seq": raw.get("seq"),
+            "figures": raw.get("figures"),
         })
     return events
 
@@ -367,6 +372,10 @@ async def erpnext_events(request: Request) -> JSONResponse:
             details={"channel": "erpnext", "kind": event["kind"], "key": event["key"]},
             private=True,
         )
+        from openexecutive.integrations import erpnext_keep_up
+
+        if event["kind"] in erpnext_keep_up.KINDS:
+            erpnext_keep_up.raised(event["kind"], event["key"], event["seq"], event["figures"])
         if event["suggest"] is not None:
             from openexecutive.integrations.erpnext_alert_drafts import remember
 

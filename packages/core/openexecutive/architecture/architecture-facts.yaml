@@ -12138,6 +12138,51 @@ integrations:
     instructions): type supplier, run by evals.runner.run_supplier_scenario
     over the scenario's own documents (supplier_tools fakes oe_connector's
     answers) and judged by judge_supplier.
+  erpnext_keep_up: |
+    integrations/erpnext_keep_up.py, POST /webhook/erpnext/alert-updates
+    (exempt from BACKEND_SHARED_SECRET, self-verified): oe_connector runs an
+    alert's own rule again for the one document a change notice says moved,
+    as the service user that raised it, and posts the answer. Signed with
+    the panel's site key (ERPNEXT_PANEL_PUBLIC_KEYS) for AUDIENCE
+    openexecutive-erpnext-alert-updates over the exact body (its own jti
+    ledger). ERPNEXT_KEEP_UP (comma list) of KINDS overdue_receivable,
+    credit_hold, stock_below_reorder; none listed -> 503. 413 above 128 KiB,
+    400 for an envelope other than {"updates": [...]} or more than 50, 429
+    with Retry-After past 60 requests a minute or 1,000 updates an hour.
+    parse_update takes exactly {kind, key, state, reason, on, seq, by,
+    figures} (tests/fixtures/erpnext/keep_up_vector.json, a byte copy of
+    oe_connector's): kind listed by both, key in erpnext_events._KEY_RE and
+    the kind's shape (company:order, item@warehouse), state cleared (reason
+    from the kind's list, figures null) or current (reason null, the kind's
+    figures all present, finite, outstanding/over/reorder_level > 0, limit
+    >= 0, projected any sign, currency [A-Z]{3}), on an ISO day, seq 1 to
+    2^63-1, by {doctype from the kind's list, name in change notices'
+    _NAME_RE} or null for credit_hold only; any other update is dropped and
+    counted. apply(): in one BEGIN IMMEDIATE transaction, per ref
+    erpnext:<kind>:<key>, table erpnext_keep_up (ref, raised_seq,
+    applied_seq, figures, updated_at): an update applies only if its seq >
+    max(raised_seq, applied_seq) (stale otherwise); erpnext_events stores
+    each of these kinds' events' seq (max, 0 when absent) and figures by
+    raised(). Rows: source erpnext, dedup_key private:<ref>, <ref> (a demo's
+    shared row) or private:<ref>:named:<digits,> matched in full, never a
+    bare prefix. cleared: each unread row resolved, review_verdict
+    erp_moved, review_note reason_line ("Paid on Dec 2", " · <document>" on
+    the principal's own row only), outreach voided (resolve_alert_outreach
+    "expired"); a row in erpnext_keep_up_reopened (POST
+    /alerts/{id}/reopen of an erpnext alert, reopened_by_hand) is never
+    closed, only noted (erp_noted). current: an unread row gets
+    figures_line (figures and "was" from the last kept figures on the
+    principal's own row; "Still applies; changed on <day>" on others) and
+    last_seen_at now (its TTL restarts); the same figures as kept change no
+    open row; a row resolved with erp_moved is reopened ("Applies again
+    since <day>"), never a dismissed, approved or expired one. At most
+    CLOSES_PER_HOUR 100 closes an hour (outcome capped, seq not kept).
+    Audit, private: one integration_inbound row a batch (kind
+    erpnext_alert_updates, counts by kind, state and outcome) and
+    erpnext_alert_kept_up per alert closed, noted, updated or reopened (id,
+    kind, key, state, reason, day, document). No model, no triage, no
+    ERPNext call. Not here yet: closing the cards an alert suggested and
+    keeping Dunning cards up to date.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

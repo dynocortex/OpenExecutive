@@ -1,0 +1,272 @@
+{
+	"_comment": "P-18's contract between oe_connector and OpenExecutive (docs/cards-keep-up-plan.md; the owner's Q1-Q4 a): the alert updates oe_connector sends on POST /webhook/erpnext/alert-updates, signed with the panel's site key for their own audience, and the `figures` the first three kinds' events now carry. Both repos' tests read this file; a change here changes both. No text crosses: kinds, keys, states, reason codes, a day, a document name and numbers.",
+	"audience": "openexecutive-erpnext-alert-updates",
+	"path": "/webhook/erpnext/alert-updates",
+	"max_updates": 50,
+	"kinds": {
+		"overdue_receivable": {
+			"key": "the Sales Invoice's name, as the alert's key",
+			"cleared": [
+				"paid",
+				"credited",
+				"cancelled",
+				"below_threshold"
+			],
+			"figures": {
+				"outstanding": "finite number, > 0",
+				"currency": "3 uppercase letters"
+			},
+			"by": [
+				"Sales Invoice",
+				"Payment Entry",
+				"Journal Entry"
+			]
+		},
+		"credit_hold": {
+			"key": "<company>:<Sales Order name>, as the alert's key",
+			"cleared": [
+				"submitted",
+				"deleted",
+				"within_limit",
+				"check_off"
+			],
+			"figures": {
+				"over": "finite number, > 0",
+				"limit": "finite number, >= 0",
+				"currency": "3 uppercase letters"
+			},
+			"by": [
+				"Sales Order",
+				"Payment Entry"
+			]
+		},
+		"stock_below_reorder": {
+			"key": "<item_code>@<warehouse>, as the alert's key",
+			"cleared": [
+				"ordered",
+				"requested",
+				"received",
+				"above_reorder"
+			],
+			"figures": {
+				"projected": "finite number, may be negative (ERPNext's projected qty)",
+				"reorder_level": "finite number, > 0"
+			},
+			"by": [
+				"Purchase Order",
+				"Material Request",
+				"Purchase Receipt",
+				"Stock Entry",
+				"Stock Reconciliation",
+				"Delivery Note",
+				"Sales Order"
+			]
+		}
+	},
+	"_kinds_note": "A kind acts only while both apps list it (oe_connector: keep_up in oe_connector_alerts; OpenExecutive: ERPNEXT_KEEP_UP). `key` is the alert's own key, byte for byte as the event sent it. `by.doctype` is one of the kind's list; `by.name` is a document name in L1's shape (change_notices._NAME). Figures are checked on both sides against the bounds shown in each kind's `figures`: every number finite, currency 3 uppercase letters; an update that fails them is dropped with a 200, as any malformed one.",
+	"body": {
+		"updates": [
+			{
+				"kind": "overdue_receivable",
+				"key": "ACC-SINV-2026-00107",
+				"state": "cleared",
+				"reason": "paid",
+				"on": "2026-12-02",
+				"seq": 41,
+				"by": {
+					"doctype": "Payment Entry",
+					"name": "ACC-PAY-2026-00042"
+				},
+				"figures": null
+			},
+			{
+				"kind": "overdue_receivable",
+				"key": "ACC-SINV-2026-00111",
+				"state": "current",
+				"reason": null,
+				"on": "2026-12-02",
+				"seq": 42,
+				"by": {
+					"doctype": "Payment Entry",
+					"name": "ACC-PAY-2026-00043"
+				},
+				"figures": {
+					"outstanding": 3200.0,
+					"currency": "USD"
+				}
+			},
+			{
+				"kind": "credit_hold",
+				"key": "Aurora Components (Demo):SAL-ORD-2026-00318",
+				"state": "cleared",
+				"reason": "within_limit",
+				"on": "2026-12-02",
+				"seq": 43,
+				"by": null,
+				"figures": null
+			},
+			{
+				"kind": "stock_below_reorder",
+				"key": "DEMO-LED-40@Stores - ACD",
+				"state": "cleared",
+				"reason": "ordered",
+				"on": "2026-12-02",
+				"seq": 44,
+				"by": {
+					"doctype": "Purchase Order",
+					"name": "PUR-ORD-2026-00922"
+				},
+				"figures": null
+			},
+			{
+				"kind": "stock_below_reorder",
+				"key": "DEMO-CBL-50@Denver Branch - ACD",
+				"state": "current",
+				"reason": null,
+				"on": "2026-12-02",
+				"seq": 45,
+				"by": {
+					"doctype": "Delivery Note",
+					"name": "MAT-DN-2026-00230"
+				},
+				"figures": {
+					"projected": 40.0,
+					"reorder_level": 50.0
+				}
+			}
+		]
+	},
+	"_updates_note": "state is \"cleared\" (the rule no longer holds: reason is one of the kind's codes, figures null) or \"current\" (it still holds: reason null, figures the kind's, all present). `on` is the day ERPNext recorded the change (the moving document's modified, the site's time zone), or the check's day when `by` is null. `by` is null only for a credit_hold found by the hourly check with no document to name (a limit raised, the check turned off for the customer, the draft deleted). `seq` is strictly increasing per site in the order oe_connector made its checks (its own counter, kept in the database, not L1's seq: an hourly check has no notice), and a retried update keeps its own. A value is never reused, even on a site restored from a backup: each new seq is the larger of the stored one plus 1 and the milliseconds since the epoch, so a rolled-back counter still moves on. The three kinds' events carry `seq` from the same counter (raised_figures). For one ref, apply an update only if its seq is larger than both the last update applied and the seq of the event that raised the alert: a kept \"cleared\" never clears an alert raised again after its check. Each check runs the rule as it stands, so the latest check is the truth; a run sends at most one update a ref.",
+	"raised_figures": [
+		{
+			"kind": "overdue_receivable",
+			"key": "ACC-SINV-2026-00111",
+			"seq": 12,
+			"figures": {
+				"outstanding": 8320.0,
+				"currency": "USD"
+			}
+		},
+		{
+			"kind": "credit_hold",
+			"key": "Aurora Components (Demo):SAL-ORD-2026-00318",
+			"seq": 13,
+			"figures": {
+				"over": 4000.0,
+				"limit": 25000.0,
+				"currency": "USD"
+			}
+		},
+		{
+			"kind": "stock_below_reorder",
+			"key": "DEMO-CBL-50@Denver Branch - ACD",
+			"seq": 14,
+			"figures": {
+				"projected": 12.0,
+				"reorder_level": 50.0
+			}
+		}
+	],
+	"_raised_figures_note": "From now on the events of these three kinds carry `figures` beside `suggest`, in the same shape and bounds as a \"current\" update's, and `seq` from the updates' counter, taken as the event is built, so an update can say what it was (\"Now $3,200.00 outstanding, was $8,320.00\"). An OpenExecutive that doesn't know the field ignores it. credit_hold's events carry `for_users`: figures go only to the principal's own row (the plan's section 3).",
+	"answers": {
+		"200": "every update recorded, or dropped as malformed/out of order/a repeat; oe_connector forgets the batch",
+		"400": "a bad envelope or more than max_updates: oe_connector halves the batch; a single update still refused is dropped and logged",
+		"413": "over 128 KiB: as 400",
+		"429": "with Retry-After: kept for the next run",
+		"503": "ERPNEXT_KEEP_UP unset: kept for the next run",
+		"_kept": "kept updates are dropped after an hour; the alert then ends at its TTL"
+	},
+	"change_notices": {
+		"_note": "L1's CHANGE_DOCTYPES gains these DocTypes and events, so the keep-up check can read their rows; a site lists them in oe_connector_change_notices only as each kind goes live, and those rows are also sent on L1's route. Status lists are ERPNext f6c7d5b1's own; change_notices_vector.json's `statuses` gains them.",
+		"Sales Invoice": {
+			"events": [
+				"submit",
+				"cancel",
+				"status"
+			],
+			"statuses": [
+				"Draft",
+				"Return",
+				"Credit Note Issued",
+				"Submitted",
+				"Paid",
+				"Partly Paid",
+				"Unpaid",
+				"Unpaid and Discounted",
+				"Partly Paid and Discounted",
+				"Overdue and Discounted",
+				"Overdue",
+				"Cancelled",
+				"Internal Transfer"
+			]
+		},
+		"Payment Entry": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Journal Entry": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Sales Order": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Purchase Order": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Material Request": {
+			"events": [
+				"submit",
+				"cancel",
+				"status"
+			],
+			"statuses": [
+				"Draft",
+				"Submitted",
+				"Stopped",
+				"Cancelled",
+				"Pending",
+				"Partially Ordered",
+				"Partially Received",
+				"Ordered",
+				"Issued",
+				"Transferred",
+				"Received"
+			]
+		},
+		"Purchase Receipt": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Delivery Note": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Stock Entry": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		},
+		"Stock Reconciliation": {
+			"events": [
+				"submit",
+				"cancel"
+			]
+		}
+	}
+}
