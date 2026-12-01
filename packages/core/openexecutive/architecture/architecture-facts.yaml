@@ -11253,7 +11253,7 @@ integrations:
     a bare domain's dots as U+2024, <url|text>, "](" and mentions broken),
     CREDIT_ACTION,
     severity high (hold) / medium (warning), tags the kind, credit and
-    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute of its tags.
+    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute equal to that kind tag, ignoring case (preferences.matches_kind_mute; the owner's choice, Dec 1): a generic mute such as "finance" or "credit", matched as a substring over other cards' tags, never hides a code card. A triaged card loses any tag equal to a code card's kind (models.CODE_CARD_TAGS), so no model-written tag offers "Mute this topic" on a kind.
     erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive

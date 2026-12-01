@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from openexecutive.alerts import dispatcher, preferences, store
 from openexecutive.alerts.lifecycle import TTL_EXEMPT_SOURCES
 from openexecutive.alerts.models import (
+    CODE_CARD_TAGS,
     Alert,
     AlertChannel,
     AlertEvent,
@@ -156,8 +157,9 @@ def _label_team_raised(decision: TriageDecision, name: str) -> TriageDecision:
 def _code_card_decision(event: AlertEvent, card: CodeCard, mutes: list[str]) -> TriageDecision:
     """The decision for a card code wrote (``AlertEvent.card``): its own
     words, severity and tags, stored only (a private card's channels are
-    set by ``_make_private`` anyway); dropped only by a mute on its tags."""
-    muted = preferences.matches_mute(card.topic_tags, mutes)
+    set by ``_make_private`` anyway); dropped only by a mute of its kind's
+    own tag (``preferences.matches_kind_mute``), never a generic one."""
+    muted = preferences.matches_kind_mute(card.topic_tags, mutes)
     if muted:
         logger.info("alerts.pipeline mute suppressing a code card source=%s ext_id=%s", event.source, event.external_id)
     return TriageDecision(
@@ -241,8 +243,9 @@ async def evaluate_and_dispatch(
                 active_initiatives=initiatives,
             )
 
-    # Post-decision mute check: triage may have produced a tag we mute.
-    if decision.alert and preferences.matches_mute(decision.topic_tags, mutes):
+    # Post-decision mute check: triage may have produced a tag we mute. A
+    # code card was checked above, on its kind's tag alone.
+    if event.card is None and decision.alert and preferences.matches_mute(decision.topic_tags, mutes):
         logger.info(
             "alerts.pipeline post-mute suppressing event source=%s ext_id=%s tags=%s",
             event.source,
@@ -291,10 +294,12 @@ async def evaluate_and_dispatch(
     # - A card's decision_instance tag links it to its ledger row; only the
     #   code that writes that row adds it, with store.insert_alert directly
     #   (calendar_tools, department_gate, take_the_lead), never through here.
+    # - A code-written card's own tags (models.CODE_CARD_TAGS) only on one.
     code_only = (NAMED_TAG_PREFIX, DECISION_INSTANCE_TAG_PREFIX)
     topic_tags = [
         t for t in _with_department_tag(decision.topic_tags, event.department or event.channel)
         if not str(t).strip().lower().startswith(code_only)
+        and (event.card is not None or str(t).strip().lower() not in CODE_CARD_TAGS)
     ]
     routed_to = _person_id_from_event(event)
     named = [i for i in dict.fromkeys(event.named_person_ids) if isinstance(i, int) and not isinstance(i, bool)]

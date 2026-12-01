@@ -328,7 +328,9 @@ def mute_pattern_allowed(alert: Alert, pattern: str) -> bool:
     """A mute added from a card must be specific: one of that alert's own
     tags, or an ``external:`` / ``department:`` scoped pattern of at least
     ``_MUTE_MIN_CHARS`` characters. Mutes are substring matches over every
-    future alert's tags, so ``"e"`` would silence the company."""
+    future triaged alert's tags, so ``"e"`` would silence the company (a
+    card code wrote is muted only by its kind's tag,
+    ``preferences.matches_kind_mute``)."""
     p = pattern.strip().lower()
     if len(p) < _MUTE_MIN_CHARS:
         return False
