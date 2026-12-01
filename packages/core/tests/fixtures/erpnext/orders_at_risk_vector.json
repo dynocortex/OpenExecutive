@@ -1,0 +1,441 @@
+{
+	"_comment": "P-07's contract between oe_connector and OpenExecutive (docs/orders-at-risk-plan.md; the owner's Q1-Q3 a): the Orders at Risk report as run_report serves it, the orders-at-risk job's reads and its user's access. Both repos' tests read this file; a change here changes both. The figures are illustrative but consistent row by row.",
+	"report": {
+		"name": "Orders at Risk",
+		"filters": [
+			{
+				"fieldname": "company",
+				"fieldtype": "Link",
+				"required": true
+			},
+			{
+				"fieldname": "to_date",
+				"fieldtype": "Date",
+				"required": true,
+				"_note": "the desk defaults it to today + 21 days"
+			},
+			{
+				"fieldname": "view",
+				"fieldtype": "Select",
+				"options": [
+					"At risk",
+					"Back orders",
+					"Work orders",
+					"Needs action",
+					"All lines"
+				],
+				"default": "At risk"
+			},
+			{
+				"fieldname": "purchase_order",
+				"fieldtype": "Link",
+				"required": false
+			},
+			{
+				"fieldname": "item_code",
+				"fieldtype": "Link",
+				"required": false
+			},
+			{
+				"fieldname": "customer",
+				"fieldtype": "Link",
+				"required": false
+			},
+			{
+				"fieldname": "warehouse",
+				"fieldtype": "Link",
+				"required": false
+			}
+		],
+		"columns": [
+			{
+				"fieldname": "row_kind",
+				"label": "Kind",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "sales_order",
+				"label": "Sales Order",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "customer",
+				"label": "Customer",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "customer_name",
+				"label": "Customer Name",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "item_code",
+				"label": "Item",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "item_name",
+				"label": "Item Name",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "warehouse",
+				"label": "Warehouse",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "promised",
+				"label": "Promised",
+				"fieldtype": "Date"
+			},
+			{
+				"fieldname": "open_qty",
+				"label": "Open",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "stock_uom",
+				"label": "Stock UOM",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "from_stock",
+				"label": "From Stock",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "from_supply",
+				"label": "From Supply",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "short",
+				"label": "Short",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "status",
+				"label": "Status",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "back_order",
+				"label": "Back Order",
+				"fieldtype": "Check"
+			},
+			{
+				"fieldname": "likely_date",
+				"label": "Likely Date",
+				"fieldtype": "Date"
+			},
+			{
+				"fieldname": "cause_doctype",
+				"label": "Cause Type",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "cause",
+				"label": "Cause",
+				"fieldtype": "Dynamic Link"
+			},
+			{
+				"fieldname": "supplier",
+				"label": "Supplier",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "days_late",
+				"label": "Days Late",
+				"fieldtype": "Int"
+			},
+			{
+				"fieldname": "basis",
+				"label": "Basis",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "value",
+				"label": "Value",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "free_elsewhere_qty",
+				"label": "Free Elsewhere",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "free_elsewhere_warehouse",
+				"label": "Free In",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "material_request",
+				"label": "Material Request",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "work_order",
+				"label": "Work Order",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "planned_start",
+				"label": "Planned Start",
+				"fieldtype": "Date"
+			},
+			{
+				"fieldname": "component",
+				"label": "Component",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "apart",
+				"label": "Listed Apart",
+				"fieldtype": "Data"
+			}
+		],
+		"_columns_note": "row_kind is at_risk (a sales line promised from today to to_date, covered late or not covered), back_order (a sales line promised before today and still open, any status), work_order (an open Work Order whose components aren't covered by its planned start; item_code is the Work Order's item, component the short one, sales_order the order it is for if any) or apart (a sales line listed apart, only in All lines). status is covered, covered_late or not_covered; null on apart rows. apart is no_promised_date, drop_ship_unlinked or not_worked_out, else null. likely_date is null when unknown (a supply past its Required By date with no new date from the supplier, or nothing on order): the report never works one out. basis is reserved, linked or by_date. Quantities are in the stock unit. value is the open quantity at the line's base_net_rate, in company currency. free_elsewhere_qty is free stock of the item in the company's other warehouses (never counted), with free_elsewhere_warehouse the one holding most; material_request is an open Material Request for the line not yet ordered (never counted as supply). Nothing on order is not_covered with cause null. No column is free text built by the report: every value is a code, a number, a date or an ERPNext name. cause_doctype is Purchase Order or Work Order. days_late is the cause's days past its Required By date (or planned end), null when not late. Fields not named for a kind are null on it. run_report leaves out a column with no value in any row unless it is named in `columns`: name the ones you read.",
+		"views": {
+			"At risk": "at_risk rows",
+			"Back orders": "back_order rows",
+			"Work orders": "work_order rows",
+			"Needs action": "at_risk rows, then work_order rows, then back_order rows",
+			"All lines": "every sales line promised by to_date: covered, covered late, not covered, back orders, and apart; a covered line comes out as row_kind at_risk with status covered (only in this view)",
+			"_order": "within a kind: the soonest promise (or planned start) first, then the larger value, then the name"
+		},
+		"run_report": {
+			"report_name": "Orders at Risk",
+			"company": "Aurora Components (Demo)",
+			"currency": "USD",
+			"filters": {
+				"company": "Aurora Components (Demo)",
+				"to_date": "2026-12-22",
+				"view": "Needs action"
+			},
+			"rows": [
+				{
+					"row_kind": "at_risk",
+					"sales_order": "SAL-ORD-2026-00412",
+					"customer": "Lakeside Hospital Trust",
+					"customer_name": "Lakeside Hospital Trust",
+					"item_code": "DEMO-LED-40",
+					"item_name": "LED panel 40W",
+					"warehouse": "Stores - ACD",
+					"promised": "2026-12-09",
+					"open_qty": 20.0,
+					"stock_uom": "Nos",
+					"from_stock": 0.0,
+					"from_supply": 20.0,
+					"short": 0.0,
+					"status": "covered_late",
+					"back_order": 0,
+					"likely_date": "2026-12-15",
+					"cause_doctype": "Purchase Order",
+					"cause": "PUR-ORD-2026-00930",
+					"supplier": "Lumen & Co Lighting",
+					"days_late": 6,
+					"basis": "linked",
+					"value": 900.0,
+					"free_elsewhere_qty": 40.0,
+					"free_elsewhere_warehouse": "Denver Branch - ACD",
+					"material_request": null,
+					"work_order": null,
+					"planned_start": null,
+					"component": null,
+					"apart": null
+				},
+				{
+					"row_kind": "at_risk",
+					"sales_order": "SAL-ORD-2026-00415",
+					"customer": "Cedar & Pine Interiors",
+					"customer_name": "Cedar & Pine Interiors",
+					"item_code": "DEMO-CBL-50",
+					"item_name": "Cable reel 50m",
+					"warehouse": "Stores - ACD",
+					"promised": "2026-12-11",
+					"open_qty": 30.0,
+					"stock_uom": "Nos",
+					"from_stock": 10.0,
+					"from_supply": 12.0,
+					"short": 8.0,
+					"status": "not_covered",
+					"back_order": 0,
+					"likely_date": null,
+					"cause_doctype": "Purchase Order",
+					"cause": "PUR-ORD-2026-00918",
+					"supplier": "Vanta Cable Mills",
+					"days_late": 3,
+					"basis": "by_date",
+					"value": 1650.0,
+					"free_elsewhere_qty": null,
+					"free_elsewhere_warehouse": null,
+					"material_request": "MAT-MR-2026-00044",
+					"work_order": null,
+					"planned_start": null,
+					"component": null,
+					"apart": null
+				},
+				{
+					"row_kind": "work_order",
+					"sales_order": "SAL-ORD-2026-00398",
+					"customer": "Summit Facilities Group",
+					"customer_name": "Summit Facilities Group",
+					"item_code": "DEMO-PNL-200",
+					"item_name": "Distribution panel 200A",
+					"warehouse": "Stores - ACD",
+					"promised": null,
+					"open_qty": null,
+					"stock_uom": null,
+					"from_stock": null,
+					"from_supply": null,
+					"short": 40.0,
+					"status": "covered_late",
+					"back_order": null,
+					"likely_date": null,
+					"cause_doctype": "Purchase Order",
+					"cause": "PUR-ORD-2026-00921",
+					"supplier": "Orion Switchgear",
+					"days_late": 6,
+					"basis": null,
+					"value": null,
+					"free_elsewhere_qty": null,
+					"free_elsewhere_warehouse": null,
+					"material_request": null,
+					"work_order": "MFG-WO-2026-00031",
+					"planned_start": "2026-12-03",
+					"component": "DEMO-CB-32",
+					"apart": null
+				},
+				{
+					"row_kind": "back_order",
+					"sales_order": "SAL-ORD-2026-00377",
+					"customer": "Pinecrest Builders",
+					"customer_name": "Pinecrest Builders",
+					"item_code": "DEMO-CB-16",
+					"item_name": "Circuit breaker 16A",
+					"warehouse": "Stores - ACD",
+					"promised": "2026-11-24",
+					"open_qty": 60.0,
+					"stock_uom": "Nos",
+					"from_stock": 0.0,
+					"from_supply": 0.0,
+					"short": 60.0,
+					"status": "not_covered",
+					"back_order": 1,
+					"likely_date": null,
+					"cause_doctype": null,
+					"cause": null,
+					"supplier": null,
+					"days_late": null,
+					"basis": "by_date",
+					"value": 720.0,
+					"free_elsewhere_qty": null,
+					"free_elsewhere_warehouse": null,
+					"material_request": null,
+					"work_order": null,
+					"planned_start": null,
+					"component": null,
+					"apart": null
+				}
+			],
+			"row_count": 4,
+			"truncated": false,
+			"summary": [
+				{
+					"fieldname": "orders_at_risk",
+					"label": "Orders at risk",
+					"value": 2
+				},
+				{
+					"fieldname": "lines_covered_late",
+					"label": "Lines covered late",
+					"value": 1
+				},
+				{
+					"fieldname": "lines_not_covered",
+					"label": "Lines not covered",
+					"value": 1
+				},
+				{
+					"fieldname": "back_orders",
+					"label": "Back orders",
+					"value": 1
+				},
+				{
+					"fieldname": "work_orders_short",
+					"label": "Work orders short",
+					"value": 1
+				},
+				{
+					"fieldname": "lines_apart",
+					"label": "Lines listed apart",
+					"value": 0
+				},
+				{
+					"fieldname": "value_at_risk",
+					"label": "Value at risk",
+					"value": 2550.0,
+					"currency": "USD"
+				},
+				{
+					"fieldname": "reach_narrowed",
+					"label": "Worked out over the orders you can see",
+					"value": 0
+				},
+				{
+					"fieldname": "not_counted",
+					"label": "DocTypes not counted",
+					"value": 0
+				}
+			],
+			"message": "Allocated by promised date: reservations and linked orders first, then stock on hand, then open supply by its date. The supplier's new date where one is set, otherwise unknown. Stock in other warehouses isn't moved."
+		},
+		"_summary_note": "The counts are over every line and Work Order the run worked out, before the view and the row cap, so they stay whole when rows are cut. orders_at_risk counts Sales Orders with an at_risk row; lines_covered_late and lines_not_covered count at_risk rows only, back_orders the back_order rows whatever their status; value_at_risk sums the at_risk rows' value, in the result's `currency` (company currency). Every count is an integer >= 0. reach_narrowed is 1 when a User Permission narrows the caller's orders, else 0; not_counted is how many of Work Order, Material Request and Stock Reservation Entry the caller can't read (0 to 3). Read them by fieldname: oe_connector's run_report passes a summary item's fieldname from this report on (labels may be translated).",
+		"_message_note": "message starts with the rules, exactly as `rules` below. Then, each on its own line where it applies: \"Worked out over the orders you can see.\" (the caller's reach is narrowed by a User Permission); \"Not counted, as you can't read them: <DocTypes>.\" (Work Order, Material Request or Stock Reservation Entry refused); \"Only the first 10000 open material request lines are noted; a line may have a request not shown.\" (past that many, material_request may be null where a request exists). A refused Sales Order, Purchase Order or Bin stops the report with an error naming it. Over 10,000 open demand or supply lines stops it with an error asking to narrow by item, customer or warehouse.",
+		"rules": "Allocated by promised date: reservations and linked orders first, then stock on hand, then open supply by its date. The supplier's new date where one is set, otherwise unknown. Stock in other warehouses isn't moved."
+	},
+	"job": {
+		"id": "orders-at-risk",
+		"read_1": {
+			"tool": "run_report",
+			"report_name": "Orders at Risk",
+			"filters": {
+				"company": "$company",
+				"to_date": "$date",
+				"view": "Needs action"
+			},
+			"limit": "$int"
+		},
+		"read_2": {
+			"tool": "run_report",
+			"report_name": "Supplier Delivery Record",
+			"filters": {
+				"company": "$company",
+				"from_date": "$date",
+				"to_date": "$date"
+			},
+			"_note": "only when read 1 names a purchase order; the same shape as late-deliveries' read 2"
+		},
+		"_reads_note": "Your listing() is the source of truth for the exact listing; these are the shapes oe_connector's reports take. columns may be added to read 1 to name the fields read.",
+		"job_access": {
+			"read": [
+				"Sales Order",
+				"Purchase Order",
+				"Material Request",
+				"Work Order",
+				"Bin",
+				"Stock Reservation Entry",
+				"Warehouse",
+				"Purchase Receipt",
+				"Customer",
+				"Supplier",
+				"Company"
+			],
+			"reports": [
+				"Orders at Risk",
+				"Supplier Delivery Record"
+			]
+		},
+		"_job_access_note": "Stock Reservation Entry joins READER_DOCTYPES with this report (the plan's section 2): a site runs oe-connector-setup-reader again before oe-connector-setup-watch --job orders-at-risk. Warehouse keeps free stock elsewhere to the company's own warehouses; without it no free_elsewhere is given."
+	}
+}

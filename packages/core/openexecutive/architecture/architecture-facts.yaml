@@ -12423,8 +12423,9 @@ watch:
     (watch.jobs.quote_follow_up), late deliveries
     (watch.jobs.late_deliveries), project status
     (watch.jobs.project_status), bank matching
-    (watch.jobs.bank_matching, phase 2) and invoice capture
-    (watch.jobs.invoice_capture, phase 2).
+    (watch.jobs.bank_matching, phase 2), invoice capture
+    (watch.jobs.invoice_capture, phase 2) and orders at risk
+    (watch.jobs.orders_at_risk).
   registry: |
     watch.registry: WatchJob(id, title, reads, build, schedule,
     card_cap_day, default_settings, reason_schema=None, ..., slots=(),
@@ -12633,12 +12634,12 @@ watch:
     validated against the notices' DOCTYPES and EVENTS) holds one of a
     batch's (DocType, event) pairs, once a batch - invoice-capture on a
     Purchase Invoice insert, payment-checks on its submit, bank-matching on
-    a Bank Transaction insert. late-deliveries declares a Purchase Order
-    status or update_after_submit, but oe_connector sends Purchase Order
+    a Bank Transaction insert. late-deliveries and orders-at-risk declare
+    a Purchase Order status or update_after_submit, but oe_connector sends Purchase Order
     submit and cancel only, so that wake doesn't fire yet; it fires once
     oe_connector sends Purchase Order status notices (a follow-up adding
     them to the shared change_notices_vector on both sides), and until
-    then the job runs at its slots only. claim_now with prefix "notice@" (its own slots),
+    then the jobs run at their slots only. claim_now with prefix "notice@" (its own slots),
     cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
     minutes after the job's last notice@ row (too_soon); a scheduled run
     doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
@@ -13332,6 +13333,76 @@ watch:
     ERPNext's text kept in last_error only; _CLOSED_SAYS has the line. Known residual, as payment checks:
     a row reaches the reviewer's notice when its card's check doesn't run
     that run.
+  orders_at_risk: |
+    watch.jobs.orders_at_risk: 07:45, weekdays 0-4, company time
+    (after collections 07:00, late-deliveries 07:15, quote follow-up and
+    month-end 07:30, so the buyer's chase card precedes the sales desk's);
+    card_cap_day 5; once True with periodic_keys and the finding keys
+    so:<Sales Order>:<ISO week> and wo:<Work Order>:<ISO week>;
+    updates_notice True (a later run the same day rewrites the day's
+    notice); subject_pattern SUBJECTS ("N customer orders at risk",
+    "Customers waiting on back orders: N lines"); value_chars 300; no
+    model; card_noun "tasks". Settings: company, horizon_days 21 (7-60),
+    assign_to (the sales desk; empty: the reviewer), assign_to_planner
+    (Work Orders; empty: the reviewer; held to assign_to's rules, and a
+    problem is told to the principal once a week, PLANNER_LINE),
+    skip_customers (0-50, matched on the customer's id or name). Reads,
+    shared with oe_connector (tests/fixtures/erpnext/orders_at_risk_vector.json
+    and tests/unit/watch_shape_vectors.json, byte copies; JOB_ACCESS
+    reads Sales Order, Purchase Order, Material Request, Work Order, Bin,
+    Stock Reservation Entry, Warehouse, Purchase Receipt, Customer,
+    Supplier, Company and the two reports): (1) run_report Orders at
+    Risk {company, to_date today + horizon_days, view "Needs action"},
+    columns COLUMNS exactly (24 of the report's 29, in its order: an
+    unnamed all-empty column would be dropped, and oe_connector's _fits
+    takes only that exact list), limit 500; (2) late-deliveries' read 2,
+    Supplier Delivery Record over 365 days, derived and skipped unless
+    read 1 names a purchase order. oe_connector does the allocation, as
+    the job's user: by promised date, reservations and linked orders,
+    stock, then open supply by its date; it never works out a date
+    (likely_date null when unknown). Every value is a code, a number, a
+    date or an ERPNext name; rows are held to the contract (row_kind
+    at_risk, work_order or back_order; status covered_late or
+    not_covered, a back order covered too; names capped at 140; finite
+    numbers; a whole days_late; dates) and dropped otherwise. The summary
+    is read by fieldname (whole counts only): orders_at_risk for a cut
+    read's note, lines_apart (APART_LINE), reach_narrowed
+    (NARROWED_LINE), not_counted (NOT_COUNTED_LINE). Order: soonest
+    promise (or planned start), larger value, name. Outputs: one CardSpec
+    "Customer orders at risk" (risk:<company>:<day>, up to 10 rows, orders
+    then Work Orders: order, promised, likely, lines (3, then a count),
+    waits on, the supplier's record in late-deliveries' words, value at
+    risk in the result's currency; notes RULES always (the report's own
+    words), more than 10, a cut read, apart, narrowed, not counted,
+    record cut, untasked); a ToDo DraftSpec per order at risk on the
+    Sales Order (SO_TEMPLATE "Tell <customer> about <order>: <qty> of
+    <item> [and k more lines] promised <date>, <likely>. <cause> Check
+    the date with the buyer before you give the customer one.") and per
+    Work Order short on the Work Order (WO_TEMPLATE "Plan around <wo>:
+    <qty> of <component> [and k more components] short for its start on
+    <date>, <likely>. <cause>"), likely "likely <date>", "likely date
+    unknown" or "likely date unknown: the supplier has given no new
+    date", the cause "It waits on <doc>[ from <supplier>][, n days late]."
+    or "Nothing is on order for <qty> of them."; priority High within 3
+    days of the promise or start, else Medium; date today. No card for a
+    cut read 1 (a to_principal orders-cut:<company>:<week> notice,
+    HELD_LINE), for a description fits_template refuses (UNTASKED_LINE),
+    while an earlier week's card for the same document still waits
+    (on_earlier_card), or with no assignee of its kind. On Mondays a
+    second CardSpec "Customers waiting on back orders"
+    (backlog:<company>:<week>, up to 20 lines by customer: order, what,
+    promised and days ago, likely or "nothing on order"), no card.
+    check_fields: create ToDo only, exactly the six ToDo fields, a Sales
+    Order (assignee() now) or Work Order (assignee(key=assign_to_planner)
+    now), High or Medium, the kind's template naming reference_name with
+    every name its own clean and the cause nameable, and _todo's output
+    unchanged. wakes: Purchase Order status and update_after_submit,
+    inert as late-deliveries' are; Sales Order, Purchase Receipt and
+    Delivery Note notices join when change notices accept those
+    DocTypes. Why - the owner's decisions on the plan (Nov 30, 2026: the
+    tell-the-customer ToDo to assign_to, else the reviewer; a likely date
+    of "unknown" rather than an estimate): the system never gives a
+    customer a date, a person does.
   project_status: |
     watch.jobs.project_status: 17:00 Fridays (weekdays {4}), company time,
     after the team's Project Updates; card_cap_day 1 (one notice a run);
