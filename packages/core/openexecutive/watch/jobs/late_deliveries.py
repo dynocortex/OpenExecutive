@@ -622,7 +622,12 @@ def assignee(settings: Settings | None = None) -> str:
         return ""
     person = get_person(reviewer_id)
     email = normalize_email(person.email or "") if person is not None else ""
-    return email if "@" in email else ""
+    # The reviewer's address is held to assign_to's rules too: never the
+    # job's configurer nor a demo account (ERPNext's separation of duties
+    # would refuse the first at approval anyway; this stops it earlier).
+    if "@" not in email or assign_to_problem(email, row.configured_by_person_id):
+        return ""
+    return email
 
 
 def card_history(found: Sequence[Late]) -> tuple[set[str], dict[str, int]]:

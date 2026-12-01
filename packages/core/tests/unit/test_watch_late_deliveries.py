@@ -1180,6 +1180,21 @@ def test_late_deliveries_assign_to_is_never_the_configurer_nor_a_demo_account(
     assert ld.assignee() == ""
 
 
+def test_the_reviewer_fallback_is_never_the_configurer_nor_a_demo_account(
+    job_on: WatchJob, team: SimpleNamespace,
+) -> None:
+    from openexecutive.people import store as people_store
+
+    assert ld.assignee() == REVIEWER
+    # Configured by the reviewer themselves: no assignee, so no card.
+    _save(team.cara, reviewer=team.cara)
+    assert ld.assignee() == ""
+    _save(team.principal, reviewer=team.cara)
+    with people_store._get_conn(None) as conn:
+        conn.execute("UPDATE people SET directory_demo = 1 WHERE id = ?", (team.cara,))
+    assert ld.assignee() == ""
+
+
 def test_the_runs_lines_stay_on_the_reviewers_notice_beside_the_weekly_cut_notice(
     job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
 ) -> None:
