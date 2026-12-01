@@ -4024,6 +4024,7 @@ def _drop_blocked_tools(text: object) -> Any:
     from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
     from openexecutive.prompts.connected_systems import (
         ERPNEXT_AUDIT_TOOL,
+        ERPNEXT_AUTHORITY_TOOL,
         ERPNEXT_CODE_ONLY_TOOLS,
         ERPNEXT_DRAFT_TOOLS,
         ERPNEXT_SUPPLIER_TOOLS,
@@ -4039,6 +4040,7 @@ def _drop_blocked_tools(text: object) -> Any:
             _is_blocked_m365_auth_tool(name)
             or _show_outside_panel(normalized)
             or normalized == ERPNEXT_AUDIT_TOOL
+            or normalized == ERPNEXT_AUTHORITY_TOOL
             or normalized in ERPNEXT_SUPPLIER_TOOLS
             or normalized in ERPNEXT_CODE_ONLY_TOOLS
             or normalized in ERPNEXT_WITHHELD_TOOLS
@@ -4744,6 +4746,7 @@ class MCPGateway:
                 return watch_refused
             from openexecutive.prompts.connected_systems import (
                 ERPNEXT_AUDIT_TOOL,
+                ERPNEXT_AUTHORITY_TOOL,
                 ERPNEXT_CODE_ONLY_TOOLS,
                 ERPNEXT_WITHHELD_TOOLS,
             )
@@ -4764,6 +4767,18 @@ class MCPGateway:
                 return _refuse_erpnext_call(
                     tool_name, "audit-outside-export",
                     "This is OpenExecutive's own oversight export, not a tool to call here.",
+                )
+            # The who-decides read runs only inside the lookup's own marker,
+            # bound to exactly these arguments, and that marker runs nothing
+            # else (integrations.erpnext_authority).
+            plain_args = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+            if (normalized == ERPNEXT_AUTHORITY_TOOL) != erpnext_caller.in_authority_run() or (
+                normalized == ERPNEXT_AUTHORITY_TOOL
+                and not erpnext_caller.authority_call_for(normalized, plain_args)
+            ):
+                return _refuse_erpnext_call(
+                    tool_name, "authority-outside-lookup",
+                    "This is OpenExecutive's own who-decides lookup, not a tool to call here.",
                 )
             # Likewise the answer check's own tools (orchestrator.answer_check).
             if (normalized in ERPNEXT_CODE_ONLY_TOOLS) != erpnext_caller.in_answer_check_run():

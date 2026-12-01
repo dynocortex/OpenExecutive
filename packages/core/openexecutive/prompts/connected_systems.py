@@ -171,6 +171,12 @@ ERPNEXT_ANSWER_CHECK_TOOL = "erpnext__answer_check_context"
 ERPNEXT_CONFIRM_TOOL = "erpnext__confirm_figure"
 ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, ERPNEXT_CONFIRM_TOOL})
 
+# oe_connector's read of who may decide a document, for one team member
+# (integrations.erpnext_authority). Never listed to the model; the gateway
+# lets it through only inside erpnext_caller.authority_run, bound to its
+# exact arguments, signed as the service caller.
+ERPNEXT_AUTHORITY_TOOL = "erpnext__may_decide"
+
 # Tools oe_connector serves and this install pins (erpnext_tool_pin), but
 # no turn may call: reading an attachment (S4) and the mailed invoices to
 # fill belong to the invoice-capture job (phase 2), a supplier's bank-change fact (S5) belongs to the

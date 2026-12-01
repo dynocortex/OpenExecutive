@@ -1051,6 +1051,13 @@ class Settings(BaseSettings):
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_watch_jobs_enabled: bool = Field(False, alias="ERPNEXT_WATCH_JOBS_ENABLED")
+    # Who decides, read from ERPNext's own rules (integrations/erpnext_authority.py):
+    # one verdict about one team member from oe_connector's may_decide, asked
+    # by OpenExecutive's own code as the service caller. Off (the default),
+    # no call is made and People's scopes decide, as before. Acts only while
+    # the site's oe_connector_role_reads is on too, and only once the tool's
+    # pin lists it (until then the gateway refuses the call).
+    erpnext_role_reads: bool = Field(False, alias="ERPNEXT_ROLE_READS")
     # Hours no scheduled watch job starts, "HH:MM-HH:MM" in the company's
     # time zone (the one the jobs' schedules use), end not included, within
     # one day and at most 4 hours (refused at boot otherwise). A slot that

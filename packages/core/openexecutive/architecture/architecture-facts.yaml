@@ -12110,6 +12110,45 @@ integrations:
     instructions): type supplier, run by evals.runner.run_supplier_scenario
     over the scenario's own documents (supplier_tools fakes oe_connector's
     answers) and judged by judge_supplier.
+  erpnext_authority: |
+    integrations/erpnext_authority.py: who decides, read from ERPNext's own
+    rules. NOT LIVE: the path is off until oe_connector's may_decide is in
+    this install's tool pin (erpnext_tool_pin.TOOL_DIGESTS, a held pin pair);
+    until then the gateway refuses the call, so every lookup falls back to
+    People's scopes. Nothing in the product calls it yet. may_decide(person,
+    doctype, company, amount, action, own, use, asker_id, expected_currency)
+    asks oe_connector's erpnext__may_decide about one People row (active,
+    kind team, not demo, with an email of at most 320 characters; anything
+    else is fallback no_person, with no call), inside
+    erpnext_caller.authority_run(arguments): a ContextVar holding the digest
+    of the exact arguments, set only by this module, never inside a watch
+    read or another marker; caller_for answers service inside it. The
+    gateway lets erpnext__may_decide (connected_systems.ERPNEXT_AUTHORITY_TOOL)
+    through only inside that marker and only with exactly those arguments,
+    runs nothing else inside it ("authority-outside-lookup"), and
+    _drop_blocked_tools never offers it to a model. Arguments
+    (tests/fixtures/erpnext/who_decides_vector.json, a byte copy of
+    oe_connector's): person (lowercased email), doctype from the 10 in
+    DECIDE_DOCTYPES, company, amount (finite, >= 0, company currency; only
+    for approve), action approve or raise_credit (Customer only), own. The
+    answer is kept only in its exact shape {decides, code, reason, doctype,
+    company, currency, amount, action} echoing the call, decides matching
+    the code's (CODES, 17), reason one line of at most 400 with no control
+    characters, currency [A-Z]{3} and the company's when expected_currency
+    is given. Fallbacks, never raised: off (ERPNEXT_ROLE_READS off, or the
+    site's "Reading who decides is off on this site"), limited (this side's
+    500 calls an hour, or the site's "Too many who-decides reads"), error
+    (any other refusal, a foreign answer: logged by code). Answers cached 10
+    minutes per person and arguments; fallbacks never cached. One
+    erpnext_authority_read audit row a call, private and principal-only:
+    use, asker id, person id, DocType, company, action, verdict, code;
+    never the reason or an email. erp_deciders asks team() (active team,
+    not demo, with an email; others first, the principal last, then
+    response_sla_hours, id), minus exclude, at most 25, until want say
+    yes, and stops at the first fallback, which it returns so the caller
+    uses People's scopes and says so. Its uses (the who_decides_in_erp
+    tool, the credit raise's approvers, a card's who-submits line, separation
+    of duties all) follow in a stacked PR.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail
