@@ -1,5 +1,5 @@
 {
-	"_comment": "P-07's contract between oe_connector and OpenExecutive (docs/orders-at-risk-plan.md; the owner's Q1-Q3 a): the Orders at Risk report as run_report serves it, the orders-at-risk job's reads and its user's access. Both repos' tests read this file; a change here changes both. The figures are illustrative but consistent row by row.",
+	"_comment": "The contract between oe_connector and OpenExecutive: the Orders at Risk report as run_report serves it, the orders-at-risk job's reads and its user's access. Both repos' tests read this file; a change here changes both. The figures are illustrative but consistent row by row.",
 	"report": {
 		"name": "Orders at Risk",
 		"filters": [
