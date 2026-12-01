@@ -134,6 +134,12 @@ CARD_NEEDS: frozenset[str] = frozenset({NEEDS_ANSWER, NEEDS_CHOICE, NEEDS_OK, NE
 MIN_CHOICES, MAX_CHOICES, MAX_CHOICE_CHARS = 2, 4, 60
 
 
+# Tags only a code-written card carries (``AlertEvent.card``): a triaged
+# card's are dropped, so no model can make its card read as one of these
+# (Ask why's own seed for an unusual journal keys on its tag).
+CODE_CARD_TAGS: frozenset[str] = frozenset({"unusual_journal"})
+
+
 class CodeCard(BaseModel):
     """A card's words, severity and tags, written by code (``AlertEvent.card``)."""
 
