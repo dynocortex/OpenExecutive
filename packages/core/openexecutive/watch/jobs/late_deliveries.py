@@ -170,6 +170,19 @@ HELD_LINE = (
     "tasks for {n} late orders were held back: a task is prepared only for an order whose lines were all "
     "read. Raise min_days_late, or list suppliers chased another way in skip_suppliers, to narrow the job."
 )
+# The reviewer can't take the tasks and no assign_to names someone else:
+# the principal hears it once a run, with the count (code's words only).
+NO_ASSIGNEE_LINE = (
+    "{n} late order{s} got no chase task: assign_to is empty and the job's reviewer can't take them ({why}). "
+    "Name someone in assign_to, or another reviewer, in Settings → Watch jobs."
+)
+REVIEWER_WHY = {
+    "no_reviewer": "the job has no reviewer",
+    "no_email": "their People entry has no email address",
+    "configurer": "they set the job up, and never take its tasks",
+    "demo": "it is a demo account",
+    "not_ascii": "their address isn't a plain email address",
+}
 UNTASKED_LINE = (
     "Some orders shown couldn't get a task: their name or an item's doesn't fit the task's text. "
     "Chase them in the ERP."
@@ -630,6 +643,35 @@ def assignee(settings: Settings | None = None) -> str:
     return email
 
 
+def reviewer_problem() -> str:
+    """Why the job's reviewer can't take its tasks, as a ``REVIEWER_WHY``
+    code, or "" when they can."""
+    from openexecutive.delegation.gmail import normalize_email
+    from openexecutive.people.store import get_person
+    from openexecutive.watch.settings import assign_to_problem, get_row
+
+    row = get_row(JOB_ID)
+    reviewer_id = getattr(row, "reviewer_person_id", None)
+    if not isinstance(reviewer_id, int) or isinstance(reviewer_id, bool):
+        return "no_reviewer"
+    person = get_person(reviewer_id)
+    email = normalize_email(person.email or "") if person is not None else ""
+    if "@" not in email:
+        return "no_email"
+    return assign_to_problem(email, row.configured_by_person_id)
+
+
+def no_assignee_notice(dropped: int, why: str, today: date) -> CardSpec:
+    """The principal's notice that ``dropped`` tasks weren't prepared because
+    nobody can take them: once a run (keyed by the day)."""
+    return CardSpec(
+        key=f"no-assignee:{JOB_ID}:{today.isoformat()}",
+        summary="Late deliveries prepared no tasks",
+        notes=(NO_ASSIGNEE_LINE.format(n=dropped, s="s" if dropped != 1 else "", why=REVIEWER_WHY.get(why, why)),),
+        to_principal=True,
+    )
+
+
 def card_history(found: Sequence[Late]) -> tuple[set[str], dict[str, int]]:
     """From the ledger's listing of the job's cards (bounded by
     ``job_cards``' own cap), for the orders among ``found``: those an
@@ -690,10 +732,19 @@ def _build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) 
     if not found:
         return []
     waiting, carded = card_history(found)
-    out = build(
-        reads, settings, today, told=told(JOB, [f.key for f in found]), assignee=assignee(settings),
-        on_card=waiting, carded=carded,
-    )
+    who = assignee(settings)
+    told_keys = told(JOB, [f.key for f in found])
+    out = build(reads, settings, today, told=told_keys, assignee=who, on_card=waiting, carded=carded)
+    if not who and not settings.get("assign_to"):
+        # The reviewer can't take them: never silent. The count is what a
+        # taker would have got.
+        why = reviewer_problem()
+        dropped = sum(
+            isinstance(s, DraftSpec)
+            for s in build(reads, settings, today, told=told_keys, assignee="-", on_card=waiting, carded=carded)
+        )
+        if why and dropped:
+            out = [no_assignee_notice(dropped, why, today), *out]
     # An assign_to that can't take the tasks: none are prepared, and the
     # principal hears why.
     notice = assign_to_notice(JOB, settings, today)

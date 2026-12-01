@@ -1195,6 +1195,22 @@ def test_the_reviewer_fallback_is_never_the_configurer_nor_a_demo_account(
     assert ld.assignee() == ""
 
 
+def test_a_refused_reviewer_is_never_silent_the_principal_hears_the_count(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
+) -> None:
+    _save(team.cara, reviewer=team.cara)
+    assert ld.reviewer_problem() == "configurer"
+    erp.replies.extend([_list(ORDERS[3:5]), _list([]), _report([])])
+    outcome = _run()
+    assert (outcome.draft_cards, outcome.checks) == (0, 0)
+    theirs = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    line = ld.NO_ASSIGNEE_LINE.format(n=1, s="", why=ld.REVIEWER_WHY["configurer"])
+    assert any(line in a.body for a in theirs)
+    # The line says the plural and the reason in code's words.
+    assert ld.no_assignee_notice(2, "demo", TODAY).notes == (
+        ld.NO_ASSIGNEE_LINE.format(n=2, s="s", why=ld.REVIEWER_WHY["demo"]),)
+
+
 def test_the_runs_lines_stay_on_the_reviewers_notice_beside_the_weekly_cut_notice(
     job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
 ) -> None:
