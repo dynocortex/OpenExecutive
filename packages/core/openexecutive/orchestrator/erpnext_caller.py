@@ -68,8 +68,10 @@ and the digest of its exact arguments:
   ERPNext alert suggests, ``draft_check`` only, asked as that person (an API
   request, with no session);
 - ``draft_recheck_as``: the card list reading a waiting credit-raise card
-  again for its approver (``integrations.erpnext_credit.recheck``, after
-  ``verified.caller_refusal`` proved the viewer is that approver),
+  again for its approver (``integrations.erpnext_credit.recheck``), or a
+  flagged Dunning card on its approver's own POST
+  (``integrations.erpnext_card_keep_up.recheck``), each after
+  ``verified.caller_refusal`` proved the viewer is that approver,
   ``draft_check`` only, asked as them (an API request, with no session);
 - ``draft_executor_run``: the card executor carrying out an approved card,
   asked as the approver it names (an API request, with no session);
@@ -347,10 +349,11 @@ def draft_check_as(arguments: dict[str, Any], email: str) -> Any:
 
 def draft_recheck_as(arguments: dict[str, Any], approver_email: str) -> Any:
     """Mark the one ``erpnext__draft_check`` call with exactly ``arguments``
-    that the card list makes to read a waiting credit-raise card again, as
-    its approver ``approver_email`` with no turn
-    (``integrations.erpnext_credit.recheck``, only after
-    ``verified.caller_refusal`` proved the viewer is that approver). It reads
+    that reads a waiting card again as its approver ``approver_email``, with
+    no turn: a credit raise on the card list
+    (``integrations.erpnext_credit.recheck``) or a flagged Dunning card on
+    its approver's POST (``integrations.erpnext_card_keep_up.recheck``), only
+    after ``verified.caller_refusal`` proved the viewer is that approver. It reads
     and never writes: draft_check saves nothing. Code only."""
     email = approver_email.strip().lower()
     if "@" not in email:

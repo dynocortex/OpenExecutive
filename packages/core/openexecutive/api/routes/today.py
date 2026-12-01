@@ -3445,7 +3445,11 @@ def _kept_up_rows(caller: int | None, *, owner: bool, since: datetime) -> list[D
                 key=f"kept_up:{row['id']}", kind="kept_up", title=str(row["headline"] or "An ERPNext alert"),
                 detail=f"Closed: {row['review_note']}", at=str(row["last_reviewed_at"]), alert_id=int(row["id"]),
             ))
-    if caller is not None:
+    from openexecutive.api.caller import signing_on
+
+    # A teammate's card rows only under signed sign-ins, as their card list
+    # (GET /erpnext/drafts).
+    if caller is not None and (owner or signing_on()):
         for card in list_instances(DECISION_CLASS, limit=200):
             resolved = _parse_aware(getattr(card, "resolved_at", None))
             if (

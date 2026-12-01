@@ -7,6 +7,7 @@ and closes it when it no longer applies, the oversight label, and Home's
 Done for you rows."""
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -156,6 +157,35 @@ def test_the_post_refuses_what_isnt_the_callers_own_flagged_card_and_paces_itsel
     assert post(mine) == "not_you"
 
 
+def test_an_answer_without_a_sound_fingerprint_closes_nothing(
+    on: None, roster: SimpleNamespace, erp: FakeErpnext, signed: dict[str, Any],
+) -> None:
+    card = _card(roster.principal, "Dunning", DUNNING_FIELDS)
+    cku.flag_dunning(INVOICE)
+    erp.replies.append(json.dumps({"ok": True, "doctype": "Dunning", "summary": {}}))
+    assert asyncio.run(cku.recheck(_person(roster.principal), card, None)) == "kept"
+    assert _status(card) == STATUS_PROPOSED and cku.flagged([card]) == {card}
+
+
+def test_a_flag_set_while_the_check_was_out_survives_it(
+    on: None, roster: SimpleNamespace, erp: FakeErpnext, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _card(roster.principal, "Dunning", DUNNING_FIELDS)
+    cku.flag_dunning(INVOICE)
+    real = drafts._call
+
+    async def answer_then_reflag(tool: str, args: dict[str, Any]) -> Any:
+        out = await real(tool, args)
+        with cku._conn(None) as conn:
+            conn.execute("UPDATE erpnext_card_flags SET flagged_at = 'later' WHERE decision_id = ?", (card,))
+        return out
+
+    monkeypatch.setattr(drafts, "_call", answer_then_reflag)
+    erp.replies.append(_checked(FINGERPRINT))
+    assert asyncio.run(cku.recheck(_person(roster.principal), card, None)) == "still"
+    assert cku.flagged([card]) == {card}
+
+
 def test_an_overdue_answer_closes_its_suggested_cards_and_flags_the_dunning(
     on: None, roster: SimpleNamespace,
 ) -> None:
@@ -210,5 +240,6 @@ def test_done_for_you_lists_what_erpnexts_answers_closed(on: None, roster: Simpl
     assert [(r.kind, r.alert_id) for r in rows] == [("kept_up", own), ("kept_up_card", None)]
     assert rows[0].detail == "Closed: Paid on Dec 2 · ACC-PAY-2026-00042"
     assert rows[1].key == f"kept_up_card:{card}"
-    # Not the principal: no alert rows, only their own cards.
+    # Not the principal: no alert rows, only their own cards, and only under
+    # signed sign-ins.
     assert today._kept_up_rows(roster.teammate, owner=False, since=since) == []

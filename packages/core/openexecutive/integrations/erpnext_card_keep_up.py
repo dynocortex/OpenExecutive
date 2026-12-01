@@ -40,6 +40,9 @@ NO_LONGER_APPLIES = ("nothing outstanding on this invoice",)
 # most this many a minute.
 CHECK_EVERY_S = 60.0
 CHECKS_PER_MINUTE = 3
+# Kept in this process, as the credit raise's reads are: with several API
+# processes each paces its own. Every check is the viewer's own, on their own
+# flagged card, so pacing bounds load, not access.
 _checked_at: dict[int, float] = {}
 _viewer_checks: dict[int, list[float]] = {}
 
@@ -143,10 +146,22 @@ def flagged(decision_ids: Iterable[int], db_path: Path | None = None) -> set[int
     return {int(r[0]) for r in rows}
 
 
-def unflag(decision_id: int, db_path: Path | None = None) -> None:
+def flagged_at(decision_id: int, db_path: Path | None = None) -> str | None:
+    """When the card was last flagged, or None."""
     with _conn(db_path) as conn:
         conn.execute(_DDL)
-        conn.execute("DELETE FROM erpnext_card_flags WHERE decision_id = ?", (decision_id,))
+        row = conn.execute(
+            "SELECT flagged_at FROM erpnext_card_flags WHERE decision_id = ?", (decision_id,)
+        ).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def unflag(decision_id: int, at: str, db_path: Path | None = None) -> None:
+    """Clear the flag a check answered, only if no newer one replaced it
+    while the check was out."""
+    with _conn(db_path) as conn:
+        conn.execute(_DDL)
+        conn.execute("DELETE FROM erpnext_card_flags WHERE decision_id = ? AND flagged_at = ?", (decision_id, at))
 
 
 def annotate(cards: list[Any]) -> None:
@@ -201,7 +216,8 @@ async def recheck(viewer: Any, decision_id: int, caller: Any) -> str:
         or card.approver_person_id != viewer.id or payload.get("doctype") != DUNNING or not isinstance(fields, dict)
     ):
         return "not_yours"
-    if decision_id not in flagged([decision_id]):
+    at = flagged_at(decision_id)
+    if at is None:
         return "not_flagged"
     if not _room(int(viewer.id), decision_id, time.monotonic()):
         return "too_soon"
@@ -218,12 +234,17 @@ async def recheck(viewer: Any, decision_id: int, caller: Any) -> str:
         if not any(p in said for p in NO_LONGER_APPLIES):
             return "kept"
         how = "refused"
-    elif drafts.fingerprint_of(checked) != payload.get("fingerprint"):
-        how = "fingerprint"
     else:
-        unflag(decision_id)
-        return "still"
-    unflag(decision_id)
+        now, then = drafts.fingerprint_of(checked), payload.get("fingerprint")
+        if not isinstance(now, str) or not isinstance(then, str):
+            # A card stored without one, or an answer without a sound one:
+            # nothing says it changed, so it stays as it was.
+            return "kept"
+        if now == then:
+            unflag(decision_id, at)
+            return "still"
+        how = "fingerprint"
+    unflag(decision_id, at)
     if close_externally(decision_id, reason=REASON, proposed_only=True):
         _audit(card, how, {})
         return "closed"
