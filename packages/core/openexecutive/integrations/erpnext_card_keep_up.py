@@ -21,6 +21,7 @@ Dunning cards keep up only while ``ERPNEXT_KEEP_UP`` lists ``dunning``.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Iterable
@@ -33,9 +34,12 @@ logger = logging.getLogger(__name__)
 REASON = "kept_up"
 DUNNING = "Dunning"
 DUNNING_TOKEN = "dunning"
-# oe_connector's refusals (drafts.build_dunning) that mean the dunning no
-# longer applies.
-NO_LONGER_APPLIES = ("nothing outstanding on this invoice",)
+# oe_connector's refusal (drafts._overdue_invoice) that means the dunning no
+# longer applies, in its exact form for the card's own invoice:
+# "sales_invoice '<name>': nothing outstanding on this invoice." Matched
+# whole (after a gateway's error prefix), never as a substring, since other
+# refusals echo names a party chose.
+NOTHING_OUTSTANDING = ": nothing outstanding on this invoice."
 # A flagged card is checked at most once a minute, and a viewer's checks at
 # most this many a minute.
 CHECK_EVERY_S = 60.0
@@ -50,6 +54,20 @@ _DDL = """CREATE TABLE IF NOT EXISTS erpnext_card_flags (
     decision_id INTEGER PRIMARY KEY,
     flagged_at TEXT NOT NULL
 )"""
+
+
+def nothing_outstanding(reason: str, invoice: str) -> bool:
+    """Whether ``reason`` is oe_connector's refusal saying ``invoice`` has
+    nothing outstanding: that line exactly, alone, after at most a
+    gateway's error prefix."""
+    from openexecutive.orchestrator.mcp_gateway import _ERROR_TEXT_PREFIXES
+
+    wrappers = [
+        re.escape(p) + (r"[A-Za-z0-9_-]{1,80}: " if p.endswith("tool ") else r"\s*") for p in _ERROR_TEXT_PREFIXES
+    ]
+    line = "sales_invoice " + repr(invoice) + NOTHING_OUTSTANDING
+    pattern = r"(?:" + "|".join(wrappers) + r")?" + re.escape(line)
+    return isinstance(reason, str) and re.fullmatch(pattern, reason.strip()) is not None
 
 
 def dunning_on() -> bool:
@@ -230,8 +248,8 @@ async def recheck(viewer: Any, decision_id: int, caller: Any) -> str:
         return "kept"
     checked = drafts._result(raw)
     if checked.get("ok") is not True:
-        said = drafts._refusal_text(raw).casefold()
-        if not any(p in said for p in NO_LONGER_APPLIES):
+        invoice = fields.get("sales_invoice")
+        if not isinstance(invoice, str) or not nothing_outstanding(drafts._refusal_text(raw), invoice):
             return "kept"
         how = "refused"
     else:

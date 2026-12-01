@@ -12206,8 +12206,11 @@ integrations:
     3 a load) runs draft_check {doctype Dunning, fields} as the verified
     caller (caller_refusal, draft_recheck_as) on their own flagged proposed
     card, each card once a minute and 3 a minute a viewer: a differing
-    fingerprint or a refusal holding NO_LONGER_APPLIES ("nothing
-    outstanding on this invoice", casefolded) closes it as kept_up; the
+    fingerprint (both sound) or oe_connector's exact refusal for the card's
+    own invoice, "sales_invoice '<name>': nothing outstanding on this
+    invoice." matched whole after at most a gateway prefix
+    (nothing_outstanding; never a substring, since other refusals echo
+    names a party chose) closes it as kept_up; the
     same fingerprint clears the flag; anything else keeps it. Audit:
     erpnext_draft_kept_up per card closed, private to its person.
     erpnext_oversight reads reason kept_up as "closed: no longer needed in
