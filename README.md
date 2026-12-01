@@ -17,11 +17,11 @@ Everything upstream does still works here. The fork adds an integration with [ER
 
 This side's configuration is in [docs/deployment.md](docs/deployment.md), section "ERPNext (oe_connector)", and [docs/auth.md](docs/auth.md). It needs the ERP-side app to connect to. Files changed from upstream are listed in [CHANGES-DYNOCORTEX.md](CHANGES-DYNOCORTEX.md).
 
-**Upstream's README follows.** Statements about SenteLabs' own plans and offerings, such as a managed cloud service, are SenteLabs' and not Dynocortex's.
+**Upstream's README follows.** Statements about ForeAct Labs' own plans and offerings, such as a managed cloud service, are ForeAct Labs' and not Dynocortex's.
 
 **Security:** report issues in this fork's changes to security@dynocortex.com ([SECURITY.md](SECURITY.md)), and issues in upstream's code to its maintainers, ForeAct Labs, at [ForeactLabs/OpenExecutive](https://github.com/ForeactLabs/OpenExecutive).
 
-*Dynocortex and the Dynocortex logo are trademarks of Dynocortex Limited. ERPNext is a trademark of its owner, and OpenExecutive is SenteLabs' project. Neither endorses this fork. The Apache License grants no trademark rights.*
+*Dynocortex and the Dynocortex logo are trademarks of Dynocortex Limited. ERPNext is a trademark of its owner, and OpenExecutive is the project of ForeAct Labs (formerly SenteLabs). Neither endorses this fork. The Apache License grants no trademark rights.*
 
 See it working: a free 14-day demo at https://www.dynocortex.com/try/
 
