@@ -202,6 +202,19 @@ PLANNER_LINE = (
     "account, or isn't a plain email address), so none were prepared. Name someone else in Settings → Watch "
     "jobs."
 )
+# The reviewer can't take a kind's tasks and no setting names someone else:
+# the principal hears it once a run, with the count (code's words only).
+NO_ASSIGNEE_LINE = (
+    "{n} {what} got no task: {setting} is empty and the job's reviewer can't take them ({why}). Name someone "
+    "in {setting}, or another reviewer, in Settings → Watch jobs."
+)
+REVIEWER_WHY = {
+    "no_reviewer": "the job has no reviewer",
+    "no_email": "their People entry has no email address",
+    "configurer": "they set the job up, and never take its tasks",
+    "demo": "it is a demo account",
+    "not_ascii": "their address isn't a plain email address",
+}
 BACKLOG_CUT_LINE = "Not every line could be read this run, so some back orders may be missing."
 
 
@@ -786,6 +799,44 @@ def assignee(settings: Settings | None = None, key: str = "assign_to") -> str:
     return email
 
 
+def reviewer_problem() -> str:
+    """Why the job's reviewer can't take its tasks, as a ``REVIEWER_WHY``
+    code, or "" when they can."""
+    from openexecutive.delegation.gmail import normalize_email
+    from openexecutive.people.store import get_person
+    from openexecutive.watch.settings import assign_to_problem, get_row
+
+    row = get_row(JOB_ID)
+    reviewer_id = getattr(row, "reviewer_person_id", None)
+    if not isinstance(reviewer_id, int) or isinstance(reviewer_id, bool):
+        return "no_reviewer"
+    person = get_person(reviewer_id)
+    email = normalize_email(person.email or "") if person is not None else ""
+    if "@" not in email:
+        return "no_email"
+    return assign_to_problem(email, row.configured_by_person_id)
+
+
+def no_assignee_notice(dropped: dict[str, int], why: str, today: date) -> CardSpec:
+    """The principal's notice that tasks weren't prepared because nobody can
+    take them, by kind (``dropped``: ``assign_to`` or ``assign_to_planner``
+    to a count): once a run (keyed by the day)."""
+    what = {"assign_to": ("order at risk", "orders at risk"), "assign_to_planner": ("Work Order", "Work Orders")}
+    notes = tuple(
+        NO_ASSIGNEE_LINE.format(
+            n=n, what=what[setting][0] if n == 1 else what[setting][1], setting=setting,
+            why=REVIEWER_WHY.get(why, why),
+        )
+        for setting, n in dropped.items() if n
+    )
+    return CardSpec(
+        key=f"no-assignee:{JOB_ID}:{today.isoformat()}",
+        summary="Orders at risk prepared no tasks",
+        notes=notes,
+        to_principal=True,
+    )
+
+
 def on_earlier_card(risks: Sequence[Risk]) -> set[str]:
     """The refs (``"<doctype>:<name>"``) among ``risks`` an earlier week's
     card still waits for (live, or being approved): this week's finding gets
@@ -818,11 +869,23 @@ def _build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) 
     if not risks and today.weekday() != 0:
         return []
     planner_problem = assign_to_problem(settings.get("assign_to_planner"), get_row(JOB_ID).configured_by_person_id)
-    out = build(
-        reads, settings, today, assignee=assignee(settings), planner=assignee(settings, "assign_to_planner"),
-        on_card=on_earlier_card(risks) if risks else set(),
-    )
+    who, planner = assignee(settings), assignee(settings, "assign_to_planner")
+    waiting = on_earlier_card(risks) if risks else set()
+    out = build(reads, settings, today, assignee=who, planner=planner, on_card=waiting)
     notices: list[CardSpec | DraftSpec] = []
+    # The reviewer can't take a kind's tasks that no setting names a taker
+    # for: never silent. The count is what a taker would have got.
+    refused = [k for k, got in (("assign_to", who), ("assign_to_planner", planner)) if not got and not settings.get(k)]
+    why = reviewer_problem() if refused else ""
+    if why:
+        probe = build(reads, settings, today, assignee="-", planner="-", on_card=waiting)
+        kinds = {"assign_to": SALES_ORDER, "assign_to_planner": WORK_ORDER}
+        dropped = {
+            k: sum(isinstance(s, DraftSpec) and s.fields.get("reference_type") == kinds[k] for s in probe)
+            for k in refused
+        }
+        if any(dropped.values()):
+            notices.append(no_assignee_notice(dropped, why, today))
     # An assignee that can't take the tasks: none of that kind are prepared,
     # and the principal hears why.
     notice = assign_to_notice(JOB, settings, today)

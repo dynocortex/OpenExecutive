@@ -474,6 +474,27 @@ def test_the_reviewer_fallback_is_never_the_configurer_nor_a_demo_account(
     assert oar.assignee() == ""
 
 
+def test_a_refused_reviewer_is_never_silent_the_principal_hears_the_count(
+    job_on: WatchJob, team: SimpleNamespace,
+) -> None:
+    _save(team.cara, reviewer=team.cara)
+    assert oar.reviewer_problem() == "configurer"
+    specs = oar._build((_result(), _records()), SETTINGS, TODAY)
+    assert not [s for s in specs if isinstance(s, DraftSpec)]
+    [notice] = [s for s in specs if isinstance(s, CardSpec) and s.key.startswith("no-assignee:")]
+    why = oar.REVIEWER_WHY["configurer"]
+    assert notice.to_principal and notice.notes == (
+        oar.NO_ASSIGNEE_LINE.format(n=2, what="orders at risk", setting="assign_to", why=why),
+        oar.NO_ASSIGNEE_LINE.format(n=1, what="Work Order", setting="assign_to_planner", why=why),
+    )
+    # A planner named: only the orders' line.
+    planned = {**SETTINGS, "assign_to_planner": PLANNER}
+    _save(team.cara, reviewer=team.cara, settings=planned)
+    [notice] = [s for s in oar._build((_result(), _records()), planned, TODAY)
+                if isinstance(s, CardSpec) and s.key.startswith("no-assignee:")]
+    assert notice.notes == (oar.NO_ASSIGNEE_LINE.format(n=2, what="orders at risk", setting="assign_to", why=why),)
+
+
 def _report(result: dict[str, Any], acting: Any = ACTING) -> str:
     return json.dumps({**result, "acting": acting} if acting is not None else result)
 
