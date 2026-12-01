@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from openexecutive.alerts import dispatcher, preferences, store
 from openexecutive.alerts.lifecycle import TTL_EXEMPT_SOURCES
 from openexecutive.alerts.models import (
+    CODE_CARD_TAGS,
     Alert,
     AlertChannel,
     AlertEvent,
@@ -291,10 +292,12 @@ async def evaluate_and_dispatch(
     # - A card's decision_instance tag links it to its ledger row; only the
     #   code that writes that row adds it, with store.insert_alert directly
     #   (calendar_tools, department_gate, take_the_lead), never through here.
+    # - A code-written card's own tags (models.CODE_CARD_TAGS) only on one.
     code_only = (NAMED_TAG_PREFIX, DECISION_INSTANCE_TAG_PREFIX)
     topic_tags = [
         t for t in _with_department_tag(decision.topic_tags, event.department or event.channel)
         if not str(t).strip().lower().startswith(code_only)
+        and (event.card is not None or str(t).strip().lower() not in CODE_CARD_TAGS)
     ]
     routed_to = _person_id_from_event(event)
     named = [i for i in dict.fromkeys(event.named_person_ids) if isinstance(i, int) and not isinstance(i, bool)]
