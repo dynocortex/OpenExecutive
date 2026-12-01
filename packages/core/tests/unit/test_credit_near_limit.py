@@ -328,13 +328,35 @@ def test_triage_never_runs_on_a_credit_card(roster: SimpleNamespace, monkeypatch
     assert alert.severity == "medium" and "credit_near_limit" in alert.topic_tags
 
 
-@pytest.mark.parametrize(("mute", "kept"), [("credit_near_limit", False), ("credit", False), ("finance", False), ("credit_hold", True), ("shipping", True)])
-def test_a_mute_on_its_own_tags_drops_a_credit_card(
+@pytest.mark.parametrize(
+    ("mute", "kept"),
+    [
+        ("credit_near_limit", False),
+        (" Credit_Near_Limit ", False),
+        # The owner's choice (Dec 1): a generic mute never hides a code card.
+        ("credit", True),
+        ("finance", True),
+        ("credit_near", True),
+        ("credit_hold", True),
+        ("shipping", True),
+    ],
+)
+def test_only_a_mute_of_its_kind_drops_a_credit_card(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
 ) -> None:
     alert_store.add_mute(mute, db_path=roster.db)
     [alert], pushed = _through_the_pipeline(roster, monkeypatch, [DAILY])
     assert (alert is not None, bool(pushed)) == (kept, kept)
+
+
+@pytest.mark.parametrize(("mute", "kept"), [("credit_hold", False), ("finance", True), ("credit", True)])
+def test_only_a_mute_of_its_kind_drops_a_credit_hold_card(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
+) -> None:
+    alert_store.add_mute(mute, db_path=roster.db)
+    event = {"kind": "credit_hold", "key": "Aurora:SO-0002", "title": "Aurora is over its credit limit", "text": "Aurora owes more."}
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    assert (alert is not None) == kept
 
 
 def test_a_text_inert_to_nothing_falls_back_to_codes_words(

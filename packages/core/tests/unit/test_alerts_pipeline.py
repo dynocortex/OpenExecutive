@@ -16,6 +16,7 @@ from openexecutive.alerts.models import (
     UserPreferences,
 )
 from openexecutive.alerts.preferences import (
+    matches_kind_mute,
     matches_mute,
     resolve_channels,
     save_preferences,
@@ -105,6 +106,15 @@ def test_matches_mute_substring_case_insensitive() -> None:
     assert not matches_mute(["finance"], ["legal"])
     assert not matches_mute([], ["anything"])
     assert not matches_mute(["a"], [])
+
+
+def test_matches_kind_mute_is_the_first_tag_only() -> None:
+    tags = ["credit_hold", "credit", "finance"]
+    assert matches_kind_mute(tags, ["CREDIT_HOLD "])
+    assert not matches_kind_mute(tags, ["finance", "credit", "credit_ho", "hold"])
+    assert not matches_kind_mute([], ["credit_hold"])
+    assert not matches_kind_mute(tags, [])
+    assert not matches_kind_mute(["  "], ["", " "])
 
 
 def test_save_and_reload_preferences(db: Path) -> None:

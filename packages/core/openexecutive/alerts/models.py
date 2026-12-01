@@ -190,7 +190,8 @@ class AlertEvent(BaseModel):
     push_once_a_day: str = ""
     # A card written wholly by code (``CodeCard``): triage never runs, so no
     # model decides whether it is raised or writes a word of it; a mute
-    # still drops it, matched on the card's own tags. Set only by the
+    # still drops it, but only one equal to its kind's tag (its first), never
+    # a generic one like "finance" (``preferences.matches_kind_mute``). Set only by the
     # ERPNext event route.
     card: CodeCard | None = None
     # Set only by the create_alert tool on a team member's chat turn: who
