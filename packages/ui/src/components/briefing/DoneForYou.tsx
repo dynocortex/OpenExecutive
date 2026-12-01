@@ -26,10 +26,14 @@ const CHIP: Record<DoneRow["status"], string> = {
 export default function DoneForYou({
   rows,
   onRetry,
+  onReopen,
   onOpenChat,
 }: {
   rows: DoneRow[];
   onRetry?: (row: DoneRow) => void;
+  // An ERPNext alert its document's answer closed (kind "kept_up"): Reopen
+  // brings it back, and keeps it from being closed that way again.
+  onReopen?: (row: DoneRow) => void;
   // Opens a chat in place, so the chat keeps Watch on (the link alone
   // opens it without).
   onOpenChat?: (sessionId: string, watch?: boolean) => void;
@@ -57,6 +61,11 @@ export default function DoneForYou({
               {row.status === "failed" && row.alert_id != null && onRetry && (
                 <button type="button" onClick={() => onRetry(row)} className={buttonClass("secondary", "sm")}>
                   Try again
+                </button>
+              )}
+              {row.kind === "kept_up" && row.alert_id != null && onReopen && (
+                <button type="button" onClick={() => onReopen(row)} className={buttonClass("secondary", "sm")}>
+                  Reopen
                 </button>
               )}
               {link && row.session_id && onOpenChat ? (

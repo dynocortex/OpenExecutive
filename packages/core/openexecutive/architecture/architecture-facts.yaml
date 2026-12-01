@@ -12194,8 +12194,30 @@ integrations:
     erpnext_alert_updates, counts by kind, state and outcome) and
     erpnext_alert_kept_up per alert closed, noted, updated or reopened (id,
     kind, key, state, reason, day, document). No model, no triage, no
-    ERPNext call. Not here yet: closing the cards an alert suggested and
-    keeping Dunning cards up to date.
+    ERPNext call. Cards (integrations/erpnext_card_keep_up.py): after each
+    applied update the route closes the cards the closed alerts suggested
+    (close_suggested: payload from_alert in the closed ids, proposed only,
+    close_externally reason kept_up, no ERPNext call) and, for
+    overdue_receivable, flags the waiting Dunning cards whose
+    fields.sales_invoice is the key (flag_dunning, table erpnext_card_flags;
+    only while ERPNEXT_KEEP_UP lists dunning). GET /erpnext/drafts marks
+    flagged cards (DraftCard.flagged) and never changes one; POST
+    /erpnext/drafts/{id}/recheck (the page sends it after loading, at most
+    3 a load) runs draft_check {doctype Dunning, fields} as the verified
+    caller (caller_refusal, draft_recheck_as) on their own flagged proposed
+    card, each card once a minute and 3 a minute a viewer: a differing
+    fingerprint or a refusal holding NO_LONGER_APPLIES ("nothing
+    outstanding on this invoice", casefolded) closes it as kept_up; the
+    same fingerprint clears the flag; anything else keeps it. Audit:
+    erpnext_draft_kept_up per card closed, private to its person.
+    erpnext_oversight reads reason kept_up as "closed: no longer needed in
+    ERPNext" and counts it apart (gate kept_up). today._kept_up_rows adds
+    Done for you rows: the principal's own erp_moved alerts of the last day
+    (kind kept_up, alert_id for Reopen) and the caller's own kept_up cards
+    (kind kept_up_card). Not yet: the change-notice subscriber that flags
+    Dunning cards from Sales Invoice and Payment Entry notices (it needs
+    those DocTypes in the shared change_notices_vector), and the desk's
+    Home (oe_connector's).
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

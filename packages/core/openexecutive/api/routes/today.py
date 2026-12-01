@@ -3419,6 +3419,49 @@ def _reader_name(caller: int | None) -> str:
     return " ".join((person.full_name or "").split()).casefold() if person is not None else ""
 
 
+def _kept_up_rows(caller: int | None, *, owner: bool, since: datetime) -> list[DoneRow]:
+    """What ERPNext's answers closed in the last day (integrations.erpnext_keep_up
+    and erpnext_card_keep_up): the principal's own alerts, with their reason
+    and Reopen (``alert_id``), and the viewer's own cards. Code's words and
+    the alert's own headline only."""
+    from openexecutive.alerts import store as alert_store
+    from openexecutive.integrations.erpnext_card_keep_up import REASON
+    from openexecutive.integrations.erpnext_drafts import DECISION_CLASS, _payload
+    from openexecutive.integrations.erpnext_keep_up import SOURCE, VERDICT
+    from openexecutive.memory.decision_ledger import STATUS_CLOSED_EXTERNALLY, list_instances
+
+    out: list[DoneRow] = []
+    if owner and alert_store._resolve_db_path(None).exists():
+        with alert_store._get_conn(None) as conn:
+            found = conn.execute(
+                "SELECT id, headline, review_note, last_reviewed_at FROM alerts WHERE source = ? "
+                "AND status = 'resolved' AND review_verdict = ? AND last_reviewed_at >= ? "
+                "AND dedup_key LIKE 'private:erpnext:%' AND instr(dedup_key, ':named:') = 0 "
+                "ORDER BY last_reviewed_at DESC LIMIT 20",
+                (SOURCE, VERDICT, since.isoformat()),
+            ).fetchall()
+        for row in found:
+            out.append(DoneRow(
+                key=f"kept_up:{row['id']}", kind="kept_up", title=str(row["headline"] or "An ERPNext alert"),
+                detail=f"Closed: {row['review_note']}", at=str(row["last_reviewed_at"]), alert_id=int(row["id"]),
+            ))
+    if caller is not None:
+        for card in list_instances(DECISION_CLASS, limit=200):
+            resolved = _parse_aware(getattr(card, "resolved_at", None))
+            if (
+                card.status != STATUS_CLOSED_EXTERNALLY or card.reversal_reason != REASON
+                or card.approver_person_id != caller or resolved is None or resolved < since
+            ):
+                continue
+            doctype = str(_payload(card).get("doctype") or "draft")
+            out.append(DoneRow(
+                key=f"kept_up_card:{card.id}", kind="kept_up_card",
+                title=f"A {doctype} card you hadn't approved",
+                detail="Closed: no longer needed in ERPNext", at=resolved.isoformat(),
+            ))
+    return out
+
+
 def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[DoneRow]:
     """What the Executive did or is doing for the viewer in the last day:
     the cards they approved (one row per card, its newest try) and what it
@@ -3458,6 +3501,10 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
                 ))
         except Exception:
             logger.warning("today: reading approvals for Done for you failed", exc_info=True)
+    try:
+        rows.extend(_kept_up_rows(caller, owner=owner, since=since))
+    except Exception:
+        logger.warning("today: reading what ERPNext's answers closed failed", exc_info=True)
     try:
         # The shared feed is what the Executive did for the company, so it
         # is "done for you" only to the principal; anyone else gets their

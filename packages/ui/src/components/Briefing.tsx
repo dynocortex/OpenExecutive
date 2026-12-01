@@ -430,6 +430,18 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     }
   }, [refreshToday]);
 
+  // An ERPNext alert closed because its document moved: back to open, and
+  // marked so a later answer from ERPNext only adds a note.
+  const handleReopenKeptUp = useCallback(async (row: DoneRow) => {
+    if (row.alert_id == null) return;
+    try {
+      await reopenAlert(row.alert_id);
+      refreshToday();
+    } catch (e) {
+      console.error("Reopen failed", e);
+    }
+  }, [refreshToday]);
+
   useEffect(() => {
     let cancelled = false;
     getToday()
@@ -1134,6 +1146,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
               <DoneForYou
                 rows={doneRows}
                 onRetry={(row) => void handleRetryApproval(row)}
+                onReopen={(row) => void handleReopenKeptUp(row)}
                 onOpenChat={onOpenChat}
               />
 
