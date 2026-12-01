@@ -213,6 +213,37 @@ def test_evaluate_post_mute_suppresses(monkeypatch, db: Path) -> None:
     assert list_alerts(db_path=db) == []
 
 
+def test_a_triaged_card_never_carries_a_code_cards_kind_tag(monkeypatch, db: Path) -> None:
+    """Triage writes tags from outside text: a kind's tag on its card would
+    offer "Mute this topic" on that kind, and the mute would then drop every
+    real code-written card of it."""
+    from openexecutive.agents import triage as triage_module
+    from openexecutive.alerts import pipeline
+    from openexecutive.alerts.lifecycle import apply_mute_request, mute_pattern_for
+
+    async def fake_triage(self, event, **kwargs):  # noqa: ARG001
+        return TriageDecision(
+            alert=True,
+            severity=AlertSeverity.HIGH,
+            channels=[AlertChannel.PERSISTED],
+            headline="Customer asks about a hold",
+            body="...",
+            topic_tags=[" Credit_Hold ", "CREDIT_NEAR_LIMIT", "unusual_journal", "credit", "finance"],
+            dedup_key="hold-q",
+        )
+
+    monkeypatch.setattr(triage_module.TriageAgent, "triage", fake_triage)
+    _, alert_id = asyncio.run(
+        pipeline.evaluate_and_dispatch(AlertEvent(source="email", external_id="m-kind", subject="s", body="b"), db_path=db)
+    )
+    assert alert_id is not None
+    [alert] = list_alerts(db_path=db)
+    assert alert.topic_tags[:2] == ["credit", "finance"]
+    assert mute_pattern_for(alert) == "credit"
+    monkeypatch.setattr("openexecutive.alerts.store.add_mute", lambda p: add_mute(p, db_path=db))
+    assert apply_mute_request(alert, "credit_hold") is None
+
+
 def test_in_quiet_hours_wraparound_window() -> None:
     """A 22:00 → 07:00 window correctly straddles midnight."""
     from openexecutive.alerts.preferences import _in_quiet_hours

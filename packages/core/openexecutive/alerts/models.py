@@ -134,6 +134,14 @@ CARD_NEEDS: frozenset[str] = frozenset({NEEDS_ANSWER, NEEDS_CHOICE, NEEDS_OK, NE
 MIN_CHOICES, MAX_CHOICES, MAX_CHOICE_CHARS = 2, 4, 60
 
 
+# Tags only a code-written card carries (``AlertEvent.card``), each a
+# kind's own tag, the one a mute must equal to drop it
+# (``preferences.matches_kind_mute``): a triaged card's are dropped, so no
+# model, steered by an email, can offer "Mute this topic" on a kind and so
+# silence every real card of it.
+CODE_CARD_TAGS: frozenset[str] = frozenset({"credit_hold", "credit_near_limit", "unusual_journal"})
+
+
 class CodeCard(BaseModel):
     """A card's words, severity and tags, written by code (``AlertEvent.card``)."""
 

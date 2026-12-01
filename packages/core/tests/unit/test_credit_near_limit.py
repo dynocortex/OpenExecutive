@@ -312,6 +312,12 @@ def test_figures_and_comparisons_read_as_sent() -> None:
     assert _inert("balance (1,200.00); overdue > 90 days; ACC_SINV_1") == "balance (1,200.00); overdue › 90 days; ACC_SINV_1"
 
 
+def test_every_credit_kind_is_a_code_card_tag() -> None:
+    from openexecutive.alerts.models import CODE_CARD_TAGS
+
+    assert erpnext_events.CREDIT_KINDS <= CODE_CARD_TAGS
+
+
 def test_mute_this_topic_on_a_credit_card_mutes_only_its_kind() -> None:
     from openexecutive.alerts.lifecycle import mute_pattern_for
 
