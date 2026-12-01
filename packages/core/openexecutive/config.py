@@ -1078,6 +1078,11 @@ class Settings(BaseSettings):
     # Off by default; it also needs oe_connector's draft_fill_purchase_invoice
     # pinned, and the job listed in oe_connector_watch_jobs on the site.
     erpnext_invoice_fill: bool = Field(False, alias="ERPNEXT_INVOICE_FILL")
+    # With it, a mailed bill with no order or receipt may be filled from the
+    # supplier's last bills when they all agree (erpnext_fill's history
+    # shape): the job reads them, and approval needs it on. Off: such bills
+    # are "a person fills these", as before.
+    erpnext_invoice_fill_history: bool = Field(False, alias="ERPNEXT_INVOICE_FILL_HISTORY")
 
     # ---- Calendar booking (first-climb autonomy, Build 1) ------------------
     # When true, the `create_calendar_event` / `cancel_calendar_event` tools

@@ -16,7 +16,13 @@ Working days at 09:00, 11:00, 13:00 and 15:00, company time, it reads:
    "needs a person", never the run's end;
 3. **the suppliers' open Purchase Orders and Purchase Receipts**
    (``list_records``, submitted, not fully billed);
-4. **the company's currency** (``list_records`` on Company).
+4. **the company's currency** (``list_records`` on Company);
+5. **with ``ERPNEXT_INVOICE_FILL_HISTORY`` on, each supplier's last bills**
+   (``list_records`` on Purchase Invoice, once per supplier whose bill names
+   no order and matches no open receipt, at most 20 a run, 13 months back):
+   submitted, not returns, with their lines' item, unit, expense account and
+   cost center and whether they bill goods. A refused read is that bill's
+   "needs a person".
 
 Every read is withheld from chat (``connected_systems``) and opens only
 under this job's own read marker; oe_connector refuses the first two to
@@ -47,6 +53,14 @@ reaches a model**, and the job has no reason step.
   these", with the reason.
 - **No row is lowered** in v1: ERPNext's check must bill exactly the PDF's
   total, or there is no card.
+- **A bill with neither** (the owner's answers of Nov 30, 2026): the
+  supplier's newest 6 bills, at least 3, must all agree on the item, unit,
+  expense account, cost center, currency (the company's) and tax template,
+  and none may bill goods (``choose_history``, held to oe_connector's
+  ``fill_history.rule`` by the shared vector). The line is the bill's
+  amount before tax: its subtotal when its subtotal and tax add up to its
+  total, its total when it shows no tax and the last bills carried none.
+  From 3 times their average there's no card. The tax is never filled.
 
 What it leaves:
 
@@ -144,6 +158,15 @@ UNKNOWN_OUTCOME = "Not confirmed: check in the ERP whether it was filled"
 NO_COMPANY_LINE = "Name the company in Settings → Watch jobs; an ERP operator lists the job for it."
 CUT_LINE = "Not every mailed invoice could be read this run, so some aren't shown."
 # Why a draft needs a person, by code: code's words.
+PERSON_LINE_HISTORY = (
+    "A person fills these mailed invoices in the ERP: the job fills one only from the single order or receipt "
+    "the supplier's PDF clearly bills, for its whole total, or, when it bills neither, from the supplier's last "
+    "bills when they all agree."
+)
+FILL_HISTORY_LINE = (
+    "A fill no card was left for. Fill the draft in the ERP as the supplier's last bills were if it's right, "
+    "and set its tax."
+)
 WHY: dict[str, str] = {
     "no_mail": "The draft wasn't made by a mail the job can read",
     "no_supplier": "The sender's address names no single supplier",
@@ -163,7 +186,28 @@ WHY: dict[str, str] = {
     "unread_order_ref": "The PDF names an order the job can't read",
     "date_out_of_range": "The PDF's date is more than a year back or more than a month ahead",
     "several_receipts": "More than one open receipt of this supplier is for the PDF's total",
+    # A bill with no order or receipt, followed from the supplier's history.
+    "history_unread": "No open receipt is for the PDF's total, and the supplier's earlier bills couldn't be read",
+    "history_cut": (
+        "No open receipt is for the PDF's total, and not all of the supplier's last bills could be read, so "
+        "which are the newest can't be told"
+    ),
+    "too_few_bills": "No open receipt is for the PDF's total, and the supplier has fewer than 3 earlier bills to follow",
+    "bills_disagree": "No open receipt is for the PDF's total, and the supplier's last bills disagree on {field}",
+    "bills_goods": (
+        "No open receipt is for the PDF's total, and one of the supplier's last bills bills goods (an order, a "
+        "receipt, stock or an asset): goods go through an order or a receipt"
+    ),
+    "not_company_currency": "The supplier's last bills aren't in the company's currency",
+    "far_above_usual": "The bill is 3 times the supplier's usual or more: a one-off or a wrong bill needs a person",
+    "amount_unclear": "The PDF's subtotal and tax don't add up to its total, or its total can't be told",
+    "tax_missing": "The supplier's last bills carried tax and this one shows none: the amount before tax can't be told",
 }
+
+
+def why_line(code: str, field: str = "") -> str:
+    """A "needs a person" reason in code's words."""
+    return WHY[code].format(field=DISAGREE_ON.get(field, "their coding"))
 
 
 # --------------------------------------------------------------------------- #
@@ -254,6 +298,12 @@ class Pdf:
     currencies: tuple[str, ...]
     orders: tuple[tuple[str, bool], ...]
     reason: str
+    # oe_connector's fixed-rule figures for a bill with no order or receipt
+    # (each ``{value, page, source}``; None when the PDF doesn't state one
+    # once): its subtotal, its tax and its total.
+    subtotal: float | None = None
+    tax: float | None = None
+    bill_total: float | None = None
 
 
 _MONTHS = {m: i for i, m in enumerate(
@@ -398,7 +448,19 @@ def read_pdf(result: object) -> Pdf:
         reason = day_reason or "no_date"
     elif total is None:
         reason = "no_total"
-    return Pdf(number, day, day_reason, total, currencies, tuple(orders[:20]), reason)
+    return Pdf(
+        number, day, day_reason, total, currencies, tuple(orders[:20]), reason,
+        subtotal=_figure(fields, "subtotal"), tax=_figure(fields, "tax"), bill_total=_figure(fields, "bill_total"),
+    )
+
+
+def _figure(fields: Mapping[str, Any], key: str) -> float | None:
+    """One of oe_connector's figures (``{value, page, source}``), or None.
+    A negative or zero figure is kept: the rule refuses it (a negative tax
+    must never read as no tax)."""
+    entry = fields.get(key)
+    value = _amount(entry.get("value")) if isinstance(entry, Mapping) else None
+    return round(value, 2) if value is not None else None
 
 
 @dataclass(frozen=True)
@@ -480,8 +542,299 @@ def choose_source(
 
 
 # --------------------------------------------------------------------------- #
+# The supplier's history: a bill with no order or receipt
+# --------------------------------------------------------------------------- #
+
+# The read of a supplier's submitted bills, exactly as oe_connector lists it
+# (``listing()``): no remark, description, term, payment, contact or bank
+# detail. A dotted field joins the lines, so a bill comes as one row a line.
+HISTORY_FIELDS = [
+    "name", "supplier", "posting_date", "currency", "base_net_total", "taxes_and_charges",
+    "base_total_taxes_and_charges", "update_stock", "modified",
+    "items.item_code", "items.uom", "items.expense_account", "items.cost_center", "items.purchase_order",
+    "items.po_detail", "items.purchase_receipt", "items.pr_detail", "items.is_fixed_asset",
+]
+HISTORY_SHAPE: Mapping[str, Any] = {
+    "doctype": "Purchase Invoice",
+    "fields": HISTORY_FIELDS,
+    "filters": {"company": "$company", "supplier": "$party", "docstatus": 1, "is_return": 0,
+                "posting_date": [">=", "$date"]},
+    "order_by": "posting_date desc, name desc",
+    "limit": "$int",
+}
+HISTORY_LIMIT = 100
+# The owner's answers (Nov 30, 2026, each as recommended), the same as
+# oe_connector's fill_history and the shared vector's "constants": the
+# newest 6 bills of the last 13 months, at least 3, all alike; a difference
+# from their average named from 10%, and no card from 3 times it.
+HISTORY_MONTHS = 13
+HISTORY_BILLS = 6
+HISTORY_MIN = 3
+HISTORY_MAX_NAMED = 12
+NAMED_FROM = 0.10
+REFUSED_FROM = 3.0
+# The suppliers whose history is read a run, at most.
+MAX_HISTORIES = 20
+# The rule's codes, oe_connector's own (fill_history.py).
+TOO_FEW, DISAGREE, GOODS = "too_few_bills", "bills_disagree", "bills_goods"
+CURRENCY, OUTLIER, AMOUNT, TAX_MISSING = "not_company_currency", "far_above_usual", "amount_unclear", "tax_missing"
+# What the bills disagree on, in a notice's words.
+DISAGREE_ON: dict[str, str] = {
+    "lines": "their lines", "item_code": "the item", "uom": "the unit", "expense_account": "the expense account",
+    "cost_center": "the cost center", "taxes_and_charges": "the tax template", "amounts": "their amounts",
+}
+
+
+def history_rule(bills: Sequence[Mapping[str, Any]], pdf: Mapping[str, Any], company_currency: str) -> dict[str, Any]:
+    """oe_connector's ``fill_history.rule``, the same on the same plain
+    values (the shared vector holds both to it): whether the newest bills,
+    newest first, give one coding, and the line's amount.
+
+    Each bill: ``{name, posting_date, currency, base_net_total,
+    taxes_and_charges, total_taxes, update_stock, lines: [{item_code, uom,
+    expense_account, cost_center, order, receipt, stock_item, asset_item}]}``.
+    ``pdf``: ``{subtotal, tax, total}``, each a number or None."""
+    counted = list(bills[:HISTORY_BILLS])
+    if len(counted) < HISTORY_MIN:
+        return {"ok": False, "code": TOO_FEW}
+    lines = [line for bill in counted for line in bill["lines"]]
+    if not all(bill["lines"] for bill in counted):
+        return {"ok": False, "code": DISAGREE, "field": "lines"}
+    if any(bill.get("update_stock") for bill in counted) or any(
+        line.get("order") or line.get("receipt") or line.get("stock_item") or line.get("asset_item") for line in lines
+    ):
+        return {"ok": False, "code": GOODS}
+    if any(bill.get("currency") != company_currency for bill in counted):
+        return {"ok": False, "code": CURRENCY}
+    coding: dict[str, Any] = {}
+    for field in ("item_code", "uom", "expense_account", "cost_center"):
+        values = {line.get(field) or None for line in lines}
+        if len(values) != 1 or (field != "item_code" and None in values):
+            return {"ok": False, "code": DISAGREE, "field": field}
+        coding[field] = values.pop()
+    templates = {bill.get("taxes_and_charges") or None for bill in counted}
+    if len(templates) != 1:
+        return {"ok": False, "code": DISAGREE, "field": "taxes_and_charges"}
+    coding["taxes_and_charges"] = templates.pop()
+    amount = _line_amount(pdf, carried_tax=any(_cents(float(b.get("total_taxes") or 0)) for b in counted))
+    if not amount["ok"]:
+        return amount
+    average = round(sum(float(b["base_net_total"]) for b in counted) / len(counted), 2)
+    if average <= 0:
+        return {"ok": False, "code": DISAGREE, "field": "amounts"}
+    value = amount["amount"]
+    if value >= REFUSED_FROM * average:
+        return {"ok": False, "code": OUTLIER}
+    difference = (value - average) / average
+    dates = sorted(str(b["posting_date"]) for b in counted)
+    return {
+        "ok": True,
+        "counted": [b["name"] for b in counted],
+        "coding": coding,
+        "amount": value,
+        "amount_from": amount["from"],
+        "against_usual": {
+            "average": average, "bills": len(counted), "from": dates[0], "to": dates[-1],
+            "difference_pct": round(difference * 100), "named": abs(difference) >= NAMED_FROM,
+        },
+    }
+
+
+def _line_amount(pdf: Mapping[str, Any], carried_tax: bool) -> dict[str, Any]:
+    """The line's amount from the PDF's figures (the owner's Q3 a): its
+    subtotal when it shows a tax and the two add up to its total to the
+    cent; its total when it shows none and the last bills carried none."""
+    subtotal, tax, total = (pdf.get(k) for k in ("subtotal", "tax", "total"))
+    if total is None or total <= 0:
+        return {"ok": False, "code": AMOUNT}
+    if tax is not None and tax < 0:
+        # A negative tax would let a subtotal above the bill's total add up.
+        return {"ok": False, "code": AMOUNT}
+    if tax is None:
+        if carried_tax:
+            return {"ok": False, "code": TAX_MISSING}
+        return {"ok": True, "amount": round(float(total), 2), "from": "total"}
+    if subtotal is None or subtotal <= 0 or _cents(float(subtotal) + float(tax)) != _cents(float(total)):
+        return {"ok": False, "code": AMOUNT}
+    return {"ok": True, "amount": round(float(subtotal), 2), "from": "subtotal"}
+
+
+def history_since(today: date) -> str:
+    """The first day the history read reaches back to: 13 months before
+    (oe_connector's ``add_months(today, -13)``, a short month's last day
+    when the day doesn't exist)."""
+    import calendar
+
+    months = today.year * 12 + today.month - 1 - HISTORY_MONTHS
+    year, month = divmod(months, 12)
+    return date(year, month + 1, min(today.day, calendar.monthrange(year, month + 1)[1])).isoformat()
+
+
+def _field(row: Mapping[str, Any], name: str) -> Any:
+    dotted = f"items.{name}"
+    return row[dotted] if dotted in row else row.get(name)
+
+
+def _code(value: object) -> str | None:
+    """A coding value as listed: a document name, "" for none, or None
+    when it isn't one."""
+    if value is None or value == "":
+        return ""
+    return _name(value) or None
+
+
+def history_bills(result: object, supplier: str) -> tuple[list[dict[str, Any]], bool] | None:
+    """The supplier's bills, newest first, as ``history_rule`` takes them,
+    from the history read, and whether the read was cut; None when it can't
+    be read whole: a row of another supplier, a bill's rows apart, a value of
+    the wrong kind ("the newest bills" can't be told from a list with a
+    gap)."""
+    rows = result.get("rows") if isinstance(result, Mapping) else None
+    if not isinstance(rows, list) or not isinstance(result, Mapping):
+        return None
+    bills: list[dict[str, Any]] = []
+    heads: dict[str, tuple[Any, ...]] = {}
+    for row in rows:
+        if not isinstance(row, Mapping) or row.get("supplier") != supplier:
+            return None
+        name, day = _name(row.get("name")), row.get("posting_date")
+        net, taxes = _amount(row.get("base_net_total")), _amount(row.get("base_total_taxes_and_charges"))
+        currency, modified, stock = row.get("currency"), row.get("modified"), row.get("update_stock")
+        template = _code(row.get("taxes_and_charges"))
+        if (
+            not name or not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day[:10])
+            or net is None or taxes is None or not isinstance(currency, str) or not isinstance(modified, str)
+            or isinstance(stock, bool) or stock not in (0, 1) or template is None
+        ):
+            return None
+        head = (day[:10], currency, net, template, taxes, bool(stock), modified)
+        if name in heads:
+            if heads[name] != head or bills[-1]["name"] != name:
+                return None
+        else:
+            heads[name] = head
+            bills.append({
+                "name": name, "posting_date": day[:10], "currency": currency, "base_net_total": net,
+                "taxes_and_charges": template or None, "total_taxes": taxes, "update_stock": bool(stock),
+                "modified": modified, "lines": [],
+            })
+        coding = {k: _code(_field(row, k)) for k in ("item_code", "uom", "expense_account", "cost_center")}
+        if any(v is None for v in coding.values()):
+            return None
+        bills[-1]["lines"].append({
+            **{k: v or None for k, v in coding.items()},
+            "order": bool(_field(row, "purchase_order")) or bool(_field(row, "po_detail")),
+            "receipt": bool(_field(row, "purchase_receipt")) or bool(_field(row, "pr_detail")),
+            # An item's own stock flag isn't on the bill: oe_connector's
+            # check judges it (the vector's "oe_connector_only" cases).
+            "stock_item": False,
+            "asset_item": bool(_field(row, "is_fixed_asset")),
+        })
+    return bills, result.get("truncated") is True
+
+
+@dataclass(frozen=True)
+class History:
+    """What a mailed bill follows: the counted bills, their one coding, the
+    line's amount and how it compares with their average."""
+
+    bills: tuple[Mapping[str, Any], ...]
+    coding: Mapping[str, Any]
+    amount: float
+    amount_from: str
+    against: Mapping[str, Any]
+
+
+def choose_history(pdf: Pdf, result: object, supplier: str, currency: str) -> tuple[History | None, str, str]:
+    """What a mailed bill with no order or receipt follows (the plan's
+    section 2), or None with the code and, for a disagreement, its field.
+    oe_connector checks it again, at the card and at approval, against the
+    bills its reader may read."""
+    if not isinstance(result, Mapping) or result.get("unread") is True:
+        return None, "history_unread", ""
+    read = history_bills(result, supplier)
+    if read is None:
+        return None, "history_unread", ""
+    bills, cut = read
+    if cut:
+        # The last bill listed may have lost lines to the cut, and older
+        # bills may be missing: only a whole newest six can be followed.
+        bills = bills[:-1]
+        if len(bills) < HISTORY_BILLS:
+            return None, "history_cut", ""
+    got = history_rule(bills, {"subtotal": pdf.subtotal, "tax": pdf.tax, "total": pdf.bill_total}, currency)
+    if not got["ok"]:
+        return None, str(got["code"]), str(got.get("field") or "")
+    counted = tuple(bills[:HISTORY_BILLS])
+    return History(counted, got["coding"], float(got["amount"]), str(got["amount_from"]), got["against_usual"]), "", ""
+
+
+# --------------------------------------------------------------------------- #
 # The reads' arguments
 # --------------------------------------------------------------------------- #
+
+
+def _decided(
+    settings: Settings, today: date, reads: Sequence[Mapping[str, Any]],
+) -> tuple[list[tuple[Draft, Pdf, Open | None, str]], str]:
+    """Each empty draft the gate passes, with its PDF read, and what the two
+    sources decide for it (the source, or why not), from the first five
+    reads; and the company's currency ("" when it can't be told)."""
+    mail_result, pdf_result, po_result, pr_result, company_result = reads[:5]
+    company = _settings_company(settings)
+    found, _cut = drafts(mail_result, company)
+    currency = company_currency(company_result, company)
+    pdfs: dict[str, Pdf] = {}
+    each = pdf_result.get("each") if isinstance(pdf_result, Mapping) else None
+    due = fillable(found)
+    if isinstance(each, list):
+        for draft, result in zip(due[:MAX_PDFS], each, strict=False):
+            # One result per draft asked, in order; one naming another draft
+            # counts as unread.
+            ok = isinstance(result, Mapping) and (result.get("unread") is True or result.get("name") == draft.name)
+            pdfs[draft.name] = read_pdf(result if ok else None)
+    orders = open_documents(po_result, "Purchase Order")
+    receipts = open_documents(pr_result, "Purchase Receipt")
+    out: list[tuple[Draft, Pdf, Open | None, str]] = []
+    for draft in due:
+        pdf = pdfs.get(draft.name)
+        if pdf is None:
+            continue
+        why = pdf.reason
+        source: Open | None = None
+        if not why and not _date_in_range(pdf.day, today):
+            why = "date_out_of_range"
+        if not why and currency:
+            source, why = choose_source(draft, pdf, orders, receipts, currency, receipts_cut=documents_cut(pr_result))
+        out.append((draft, pdf, source, why))
+    return out, currency
+
+
+def _history_suppliers(decided: Sequence[tuple[Draft, Pdf, Open | None, str]]) -> tuple[list[str], bool]:
+    """The suppliers whose last bills are read: those of a bill that names
+    no order and matches no open receipt, at most ``MAX_HISTORIES``."""
+    names = sorted({d.supplier for d, _pdf, _source, why in decided if why == "no_receipt" and d.supplier})
+    return names[:MAX_HISTORIES], len(names) > MAX_HISTORIES
+
+
+def _history_args(settings: Settings, today: date, prior: Prior = ()) -> ReadArguments:
+    if not settings["company"] or not (erpnext_fill.switch_on() and erpnext_fill.history_on()) or len(prior) < 5:
+        return None
+    decided, currency = _decided(settings, today, prior)
+    suppliers, cut = _history_suppliers(decided)
+    if not suppliers or not currency:
+        return None
+    return Repeated(
+        tuple({
+            "doctype": "Purchase Invoice",
+            "fields": list(HISTORY_FIELDS),
+            "filters": {"company": settings["company"], "supplier": s, "docstatus": 1, "is_return": 0,
+                        "posting_date": [">=", history_since(today)]},
+            "order_by": HISTORY_SHAPE["order_by"],
+            "limit": HISTORY_LIMIT,
+        } for s in suppliers),
+        truncated=cut,
+    )
 
 
 def _mail_args(settings: Settings, today: date, prior: Prior = ()) -> ReadArguments:
@@ -559,27 +912,29 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
     its notice for when no card can be left), one notice of the drafts the
     gate keeps from being filled, and one of the drafts a person fills.
     Figures from the reads only."""
-    mail_result, pdf_result, po_result, pr_result, company_result = reads
+    mail_result, pdf_result = reads[0], reads[1]
+    # The sixth read, the suppliers' last bills, only while
+    # ERPNEXT_INVOICE_FILL_HISTORY is on.
+    history_result = reads[5] if len(reads) > 5 else {}
     company = _settings_company(settings)
     if not company:
         return [CardSpec(key=f"no-company{_SEP}{today.isoformat()}", summary="No company to fill invoices for",
                          notes=(NO_COMPANY_LINE,))]
     found, cut = drafts(mail_result, company)
-    currency = company_currency(company_result, company)
+    decided, currency = _decided(settings, today, reads)
     if not currency:
         raise ValueError("no company currency")
-    pdfs: dict[str, Pdf] = {}
-    each = pdf_result.get("each") if isinstance(pdf_result, Mapping) else None
-    due = fillable(found)
-    if isinstance(each, list):
-        for draft, result in zip(due[:MAX_PDFS], each, strict=False):
-            # One result per draft asked, in order; one naming another draft
-            # counts as unread.
-            ok = isinstance(result, Mapping) and (result.get("unread") is True or result.get("name") == draft.name)
-            pdfs[draft.name] = read_pdf(result if ok else None)
+    by_draft = {d.name: (pdf, source, why) for d, pdf, source, why in decided}
     cut = cut or (isinstance(pdf_result, Mapping) and pdf_result.get("truncated") is True)
-    orders = open_documents(po_result, "Purchase Order")
-    receipts = open_documents(pr_result, "Purchase Receipt")
+    # Read and followed only while fills are on at all, and from history.
+    history_on = erpnext_fill.switch_on() and erpnext_fill.history_on()
+    histories: dict[str, object] = {}
+    if history_on:
+        suppliers, history_cut = _history_suppliers(decided)
+        each_history = history_result.get("each") if isinstance(history_result, Mapping) else None
+        if isinstance(each_history, list):
+            histories = dict(zip(suppliers, each_history, strict=False))
+        cut = cut or history_cut
     out: list[CardSpec | DraftSpec] = []
     gated: list[CardSpec] = []
     person: list[CardSpec] = []
@@ -599,18 +954,20 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
             person.append(CardSpec(key=f"person{_SEP}{draft.name}", summary=f"{draft.name}: {WHY[draft.reason]}",
                                    values=_draft_values(draft)))
             continue
-        pdf = pdfs.get(draft.name)
-        if pdf is None:
+        if draft.name not in by_draft:
             # Not read this run (past the run's PDFs): said by the cut line.
             continue
-        why = pdf.reason
-        source: Open | None = None
-        if not why and not _date_in_range(pdf.day, today):
-            why = "date_out_of_range"
-        if not why:
-            source, why = choose_source(draft, pdf, orders, receipts, currency, receipts_cut=documents_cut(pr_result))
+        pdf, source, why = by_draft[draft.name]
+        if why == "no_receipt" and history_on and draft.supplier in histories:
+            history, why, field = choose_history(pdf, histories[draft.supplier], draft.supplier, currency)
+            if history is not None:
+                out.append(_history_spec(draft, pdf, history, company, currency))
+                continue
+            person.append(CardSpec(key=f"person{_SEP}{draft.name}", summary=f"{draft.name}: {why_line(why, field)}",
+                                   values=_draft_values(draft)))
+            continue
         if source is None or why:
-            person.append(CardSpec(key=f"person{_SEP}{draft.name}", summary=f"{draft.name}: {WHY[why]}",
+            person.append(CardSpec(key=f"person{_SEP}{draft.name}", summary=f"{draft.name}: {why_line(why)}",
                                    values=_draft_values(draft)))
             continue
         assert pdf.total is not None
@@ -647,8 +1004,49 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
                             items=tuple(gated), notes=(GATE_LINE, *notes_cut)))
     if person:
         out.append(CardSpec(key=f"person{_SEP}{today.isoformat()}", summary="Mailed invoices a person fills",
-                            items=tuple(person), notes=(PERSON_LINE, *notes_cut)))
+                            items=tuple(person), notes=(PERSON_LINE_HISTORY if history_on else PERSON_LINE, *notes_cut)))
     return out
+
+
+def _history_spec(draft: Draft, pdf: Pdf, history: History, company: str, currency: str) -> DraftSpec:
+    """A fill card for a bill with no order or receipt, following the
+    supplier's last bills: the fields oe_connector checks again, and what
+    the job read itself for the card's echo."""
+    names = [str(b["name"]) for b in history.bills]
+    coding = {k: history.coding.get(k) for k in ("item_code", "uom", "expense_account", "cost_center")}
+    assert pdf.bill_total is not None
+    key = f"fill{_SEP}{draft.name}{_SEP}history{_SEP}{names[0]}{_SEP}{pdf.number}"
+    who = draft.supplier_name or draft.supplier
+    figures = (
+        ("On the supplier's PDF: invoice no.", pdf.number),
+        ("On the supplier's PDF: date", pdf.day),
+        *((("On the supplier's PDF: subtotal", _money(pdf.subtotal, currency)),) if pdf.subtotal is not None else ()),
+        *((("On the supplier's PDF: tax", _money(pdf.tax, currency)),) if pdf.tax is not None else ()),
+        ("On the supplier's PDF: total", _money(pdf.bill_total, currency)),
+    )
+    return DraftSpec(
+        key=key,
+        operation=erpnext_fill.OPERATION,
+        doctype=DOCTYPE,
+        name=draft.name,
+        fields={"history": names, "amount": history.amount, "bill_no": pdf.number, "bill_date": pdf.day},
+        expect={"company": company, "supplier": draft.supplier,
+                "sender_from": str(draft.facts.get("sender_from") or "").lower(),
+                "company_currency": currency, "pdf_total": pdf.bill_total, "history": names, "coding": coding,
+                "amount_from": history.amount_from, "usual_tax_template": history.coding.get("taxes_and_charges")},
+        title=f"Fill {draft.name} from {who}'s last {len(names)} bills",
+        group=draft.supplier,
+        notice=CardSpec(
+            key=key,
+            summary=f"Likely fill for {draft.name}: as {who}'s last {len(names)} bills",
+            # The bills followed and their coding were read as the job's user,
+            # not the reviewer: a notice shows the PDF's figures only.
+            values=(*_draft_values(draft), ("Line amount, before tax", _money(history.amount, currency)),
+                    *figures[:2]),
+            notes=(FILL_HISTORY_LINE,),
+        ),
+        shown=figures,
+    )
 
 
 def check_fields(operation: str, doctype: str, fields: Mapping[str, Any], name: str = "") -> dict[str, Any] | str:
@@ -702,8 +1100,13 @@ def month_notices(settings: Settings, today: date) -> list[CardSpec]:
             values=(
                 ("Supplier", kept["supplier"]),
                 ("Invoice no.", kept["bill_no"]),
-                ("Total", _money(kept["grand_total"], kept["currency"])),
-                ("Bills", f"{kept['source']['doctype']} {kept['source']['name']}"),
+                *((
+                    ("Total on the bill, tax included", _money(kept["bill_total"], kept["currency"])),
+                    ("Bills", f"as the last {len(kept['history'])} bills"),
+                ) if kept.get("shape") == erpnext_fill.HISTORY else (
+                    ("Total", _money(kept["grand_total"], kept["currency"])),
+                    ("Bills", f"{kept['source']['doctype']} {kept['source']['name']}"),
+                )),
                 ("Approved by", approver.full_name if approver is not None else "unknown"),
                 ("Approved on", when[:10]) if made else ("Outcome", UNKNOWN_OUTCOME),
             ),
@@ -735,6 +1138,8 @@ JOB: WatchJob = WatchJob(
         WatchRead("list_records", PR_SHAPE, _documents_args("Purchase Receipt", PR_FIELDS),
                   "the suppliers' open receipts"),
         WatchRead("list_records", COMPANY_SHAPE, _company_args, "the company's currency"),
+        WatchRead("list_records", HISTORY_SHAPE, _history_args, "the suppliers' last bills", repeat=MAX_HISTORIES,
+                  may_fail=True),
     ),
     build=build,
     schedule=SLOTS[0],
@@ -759,5 +1164,8 @@ def listing() -> dict[str, Any]:
         {"tool": "list_records", **json.loads(json.dumps(PO_SHAPE))},
         {"tool": "list_records", **json.loads(json.dumps(PR_SHAPE))},
         {"tool": "list_records", **json.loads(json.dumps(COMPANY_SHAPE))},
+        # Read only while ERPNEXT_INVOICE_FILL_HISTORY is on; listed so the
+        # operator lists it once with oe_connector_fill_history.
+        {"tool": "list_records", **json.loads(json.dumps(HISTORY_SHAPE))},
     ]
     return {"as_job_user": True, "reads": reads}

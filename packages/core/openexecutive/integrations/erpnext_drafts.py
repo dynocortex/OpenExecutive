@@ -2258,11 +2258,18 @@ async def _carry_out(
         }
     elif operation == "fill":
         # draft_fill_purchase_invoice's own fixed set: the draft, the card's
-        # source, lowerings, bill number and date, its key and the job's
-        # identities; never a doctype.
+        # source and lowerings (or, from a supplier's history, the bills
+        # followed and the amount before tax), bill number and date, its key
+        # and the job's identities; never a doctype.
+        from openexecutive.integrations import erpnext_fill
+
         assert wire is not None
+        shape = (
+            {"history": fields["history"], "amount": fields["amount"]} if erpnext_fill.is_history(fields)
+            else {"source": fields["source"], "lower": fields["lower"]}
+        )
         arguments = {
-            "name": payload["name"], "source": fields["source"], "lower": fields["lower"],
+            "name": payload["name"], **shape,
             "bill_no": fields["bill_no"], "bill_date": fields["bill_date"], "idempotency_key": key,
             "asked_by": wire["asked_by"], "configured_by": wire["configured_by"],
         }
