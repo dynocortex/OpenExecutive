@@ -134,6 +134,9 @@ class DraftCardOut(BaseModel):
     asked_in: str = ""
     # A credit-limit raise ERPNext now reads differently: approving is refused.
     changed: bool = False
+    # A Dunning card whose invoice moved in ERPNext: the page asks for its
+    # check (POST /erpnext/drafts/{id}/recheck).
+    flagged: bool = False
     # A watch job's card: the job's title, and its reason line (a model's
     # words, shown as "Why now").
     job_title: str = ""
@@ -178,7 +181,44 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
         await recheck(person, found, api_caller.caller(request))
     except Exception:
         logger.warning("erpnext_drafts: reading the credit raises again failed", exc_info=True)
+    from openexecutive.integrations.erpnext_card_keep_up import annotate
+
+    # Flags only: a flagged card is checked by its own POST, never here.
+    annotate(found)
     return DraftCardsOut(cards=_listed(found))
+
+
+class RecheckOut(BaseModel):
+    # closed, still, kept, or why not: not_flagged, not_yours, not_you,
+    # too_soon, off.
+    outcome: str
+
+
+@router.post("/erpnext/drafts/{decision_id}/recheck", response_model=RecheckOut)
+async def recheck_erpnext_draft(decision_id: int, request: Request) -> RecheckOut:
+    """Check one of the caller's own flagged cards again, as them, on the
+    server, and close it when it no longer applies
+    (``integrations.erpnext_card_keep_up.recheck``). Safe to repeat."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.integrations.erpnext_card_keep_up import recheck as recheck_card
+    from openexecutive.people.store import get_person
+
+    person_id = _resolve_caller_person_id(request)
+    person = get_person(person_id) if person_id is not None else None
+    if person is None or person.id is None or not person.active:
+        return RecheckOut(outcome="not_you")
+    if not person.is_principal:
+        from openexecutive.api.caller import signing_on
+
+        if not signing_on():
+            return RecheckOut(outcome="not_you")
+    try:
+        outcome = await recheck_card(person, decision_id, api_caller.caller(request))
+    except Exception:
+        logger.warning("erpnext_drafts: checking a flagged card failed", exc_info=True)
+        outcome = "kept"
+    return RecheckOut(outcome=outcome)
 
 
 def _listed(found: list[Any]) -> list[DraftCardOut]:

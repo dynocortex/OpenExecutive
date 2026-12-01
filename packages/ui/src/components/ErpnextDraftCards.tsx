@@ -8,6 +8,7 @@ import {
   approveErpnextDraft,
   dismissErpnextDraft,
   getErpnextDraftCards,
+  recheckErpnextDraft,
   type ErpnextDraftCard,
   type ErpnextDraftCreated,
 } from "@/lib/api";
@@ -84,8 +85,10 @@ const readOnServer = () => EMPTY;
 
 function load(): Promise<void> {
   if (!loading) {
+    let flaggedFresh: ErpnextDraftCard[] = [];
     loading = getErpnextDraftCards()
-      .then((fresh) =>
+      .then((fresh) => {
+        flaggedFresh = fresh;
         update((s) => {
           const waiting = new Set(fresh.map((c) => c.decision_id));
           // A card approved or refused here stays on screen with its outcome,
@@ -96,15 +99,29 @@ function load(): Promise<void> {
           const closed = { ...s.closed };
           for (const c of kept) if (!(c.decision_id in s.made)) closed[c.decision_id] = true;
           return { ...s, cards: [...fresh, ...kept], closed };
-        }),
-      )
+        });
+      })
       .catch(() => { /* no card is better than a broken one */ })
       .finally(() => {
         loading = null;
         if (!state.loaded) update((s) => ({ ...s, loaded: true }));
+        void recheckFlagged(flaggedFresh);
       });
   }
   return loading;
+}
+
+// The most flagged cards one load asks to check (the server allows three a
+// minute).
+const RECHECKS_PER_LOAD = 3;
+
+// After a load: ask for each flagged card's check, once, and load again if
+// one closed. The GET only flags; the close is the server's, on this POST.
+async function recheckFlagged(fresh: ErpnextDraftCard[]): Promise<void> {
+  const flagged = fresh.filter((c) => c.flagged).slice(0, RECHECKS_PER_LOAD);
+  if (flagged.length === 0) return;
+  const outcomes = await Promise.all(flagged.map((c) => recheckErpnextDraft(c.decision_id)));
+  if (outcomes.includes("closed")) await load();
 }
 
 // Load the cards again, as after a card was left from outside this store

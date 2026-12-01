@@ -1193,6 +1193,15 @@ closed that applies again is reopened. A person's Reopen holds: a later
   `erpnext_alert_kept_up` row for each alert closed, noted, updated or
   reopened.
 
+Cards keep up with them. A card an alert suggested (a follow-up ToDo, a
+restock, a credit raise) closes with that alert, unless it is being
+approved. With `dunning` also in `ERPNEXT_KEEP_UP`, an answer for an overdue
+invoice flags its waiting Dunning card: when its approver next opens their
+cards, the page asks ERPNext to check it again, as them, and the card closes
+if nothing is outstanding any more or ERPNext now reads it differently.
+Closed cards show in Done for you and, in the oversight export, as "closed:
+no longer needed in ERPNext".
+
 No text crosses: kinds, keys, states, reason codes, a day, a document name,
 a sequence number and figures. Figures and the document that moved go only
 on the principal's own row. At most 100 alerts close an hour; past that,

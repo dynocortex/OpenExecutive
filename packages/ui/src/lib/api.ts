@@ -3102,6 +3102,9 @@ export interface ErpnextDraftCard {
   asked_in?: string;
   // A credit-limit raise the ERP now reads differently: approving is refused.
   changed?: boolean;
+  // A payment reminder whose invoice moved in the ERP: the page asks for its
+  // check (recheckErpnextDraft), which closes it if it no longer applies.
+  flagged?: boolean;
   // A watch job's card: the job's title (e.g. "Collections"), and the job's
   // reason line for it, a model's words shown as "Why now".
   job_title?: string;
@@ -3164,6 +3167,20 @@ export async function getErpnextDraftCards(signal?: AbortSignal): Promise<Erpnex
   if (!res.ok) throw await delegationError(res, "Couldn't load the drafts waiting for you.");
   const body = (await res.json()) as { cards: ErpnextDraftCard[] };
   return body.cards;
+}
+
+// Check one of your flagged cards again, as you, on the server: "closed"
+// when it no longer applies (it leaves the list), else why not. Never throws:
+// a check that couldn't run leaves the card as it was.
+export async function recheckErpnextDraft(decisionId: number): Promise<string> {
+  try {
+    const res = await fetch(`${API_BASE}/erpnext/drafts/${decisionId}/recheck`, { method: "POST" });
+    if (!res.ok) return "kept";
+    const body = (await res.json()) as { outcome?: string };
+    return typeof body.outcome === "string" ? body.outcome : "kept";
+  } catch {
+    return "kept";
+  }
 }
 
 // A bank rule the bank-rules job proposed, waiting for a System Manager

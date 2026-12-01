@@ -229,6 +229,10 @@ class DraftCard:
     # was left (erpnext_credit.recheck, GET /erpnext/drafts only): approving
     # it is refused.
     changed: bool = False
+    # A Dunning card ERPNext's answer for its invoice flagged
+    # (integrations.erpnext_card_keep_up, GET /erpnext/drafts only): the page
+    # asks for its check (POST /erpnext/drafts/{id}/recheck).
+    flagged: bool = False
     # A watch job's card: the job's title (code's), and the reason step's
     # line for it, a model's words shown as "Why now".
     job_title: str = ""
