@@ -1028,6 +1028,15 @@ class Settings(BaseSettings):
     erpnext_draft_comment_doctypes: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="ERPNEXT_DRAFT_COMMENT_DOCTYPES"
     )
+    # L6 (oe_connector's alert-readers plan): the ERPNext alert kinds whose
+    # events may name readers (comma-separated). A kind names readers only
+    # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
+    # neither app alone widens who sees ERPNext's alerts (the owner's Q3 a).
+    # ``none`` names no one: every kind's alert is the principal's alone (an
+    # empty value is ignored, so the default stands).
+    erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["credit_hold"], alias="ERPNEXT_NAMED_KINDS"
+    )
     # Phase 4b: a verified teammate may have drafts prepared too, for
     # themselves, in a conversation nobody else reads, as their own ERPNext
     # user (who may read ERPNext as themselves; erpnext_caller.caller_for).
@@ -1167,7 +1176,8 @@ class Settings(BaseSettings):
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
         "research_specialists", "workflow_file_dirs", "erpnext_draft_doctypes",
-        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", mode="before",
+        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_named_kinds",
+        mode="before",
     )
     @classmethod
     def _parse_domain_list(cls, v: Any) -> list[str]:

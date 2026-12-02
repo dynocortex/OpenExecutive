@@ -369,7 +369,10 @@ async def handle_answer_card(tool_input: dict[str, Any]) -> str:
         return _error(why)
     assert alert_id is not None
     alert = alert_store.get_alert(alert_id)
-    if alert is None or not visible_alert(alert, current_viewer()):
+    from openexecutive.alerts.models import is_readers_only
+
+    # A reader group's copy is cleared on each reader's own copy, on Home.
+    if alert is None or not visible_alert(alert, current_viewer()) or is_readers_only(alert):
         return _error(f"Card {alert_id} not found.")
     who = _speaker(session, alert)
     if isinstance(who, str):
