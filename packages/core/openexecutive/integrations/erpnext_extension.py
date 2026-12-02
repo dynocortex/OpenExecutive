@@ -11,6 +11,10 @@ List this module in ``OPENEXECUTIVE_EXTENSIONS`` to offer them:
   the asker's own ERPNext view, as every ERPNext read does.
 - ``schedule_erp_metric`` and ``cancel_erp_metric`` (``briefing.erp_metrics``):
   the principal's scheduled ERP metrics, on their own chat turns.
+- ``who_decides_in_erp`` (``integrations.erpnext_who_decides``): who on the
+  team may decide a kind of document, by ERPNext's own rules; offered only
+  once that read is live (``ERPNEXT_ROLE_READS`` and its pin). Its dispatch
+  row is private: its answer names people's ERPNext authority.
 
 What each is offered on is its own ``offered``. As extension tools they are
 never offered on an unattended run, a turn private to the principal, a turn
@@ -20,7 +24,7 @@ the turn has read the owner's mail.
 from __future__ import annotations
 
 from openexecutive.briefing import erp_metrics
-from openexecutive.integrations import erpnext_drafts
+from openexecutive.integrations import erpnext_drafts, erpnext_who_decides
 from openexecutive.orchestrator.extensions import ExtraTool, register_tool
 
 
@@ -35,6 +39,16 @@ def register() -> None:
             known_caller=False,
             private_row=True,
             activity_label="Checking the draft with the ERP…",
+        )
+    )
+    register_tool(
+        ExtraTool(
+            definition=erpnext_who_decides.DEFINITION,
+            handler=erpnext_who_decides.handle,
+            offered=erpnext_who_decides.offered,
+            private_row=True,
+            read_only=True,
+            activity_label="Checking who decides in the ERP…",
         )
     )
     for definition in erp_metrics.METRIC_TOOLS:

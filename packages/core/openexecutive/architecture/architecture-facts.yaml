@@ -245,7 +245,10 @@ caching:
         Explain, don't advise works the same way: ADVICE_POLICY=explain
         (a deployment setting, or an eval scenario's advice_policy through
         a ContextVar) appends the constant prompts.advice_policy.
-        EXECUTIVE_ADVICE_ADDENDUM after the identity, and every core
+        EXECUTIVE_ADVICE_ADDENDUM after the identity (followed by the
+        constant WHO_DECIDES_ADDENDUM while integrations.erpnext_who_decides
+        .live(): ERPNEXT_ROLE_READS and may_decide in the pin, both fixed
+        per process), and every core
         specialist's prompt ends with SPECIALIST_ADVICE_ADDENDUM (never
         the internal helpers). On money, tax, law and credit, and on
         spending someone approves (supplier timing, a budget overrun,
@@ -12158,6 +12161,26 @@ integrations:
     other tool of any server. Its uses (the who_decides_in_erp
     tool, the credit raise's approvers, a card's who-submits line, separation
     of duties all) follow in a stacked PR.
+  erpnext_who_decides: |
+    integrations/erpnext_who_decides.py: the chat tool who_decides_in_erp
+    (ERPNext extension, private dispatch row, read only). NOT LIVE until
+    live(): ERPNEXT_ROLE_READS and may_decide in erpnext_tool_pin; until
+    then never offered and its advice-policy line absent. offered: a
+    session, not unattended, not an email turn, not from_host, not
+    ERPNext's panel, and caller_for's own `user` caller resolving to an
+    active, non-demo team member (_speaker; the model's input never names
+    the asker). Input: doctype (DECIDE_DOCTYPES), company, amount (approve
+    only, company currency), action. It checks the asker may open the
+    DocType (erpnext__describe_doctype as the turn's caller; refused -> "You
+    can't open <doctype> ...", nobody named), reads the company's
+    default_currency as them (unreadable -> error), then
+    erp_deciders(want 3, asker_id the speaker, use who_decides,
+    expected_currency). Answer wrapped as untrusted ERPNext content:
+    "<name>: <reason>" for the principal, names only for anyone else; none
+    -> NONE_LINE; a fallback -> FALLBACK_LINE (People's settings apply). 3
+    a turn, 30 a day an asker. Not yet: the principal's line of People
+    scopes ERPNext doesn't back, and the rule's need when nobody qualifies
+    (erp_deciders returns yeses only).
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail
