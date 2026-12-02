@@ -749,8 +749,57 @@ def proposed_rules_as(arguments: dict[str, Any], person: Any) -> Iterator[None]:
         _home_read.reset(token)
 
 
+# A person's own list of the web domains of the customers and suppliers
+# they may read (oe_connector's party_domains, code only): read from code as
+# their own ERPNext user when they open Home, never a turn
+# (people.party_links, connected_systems.ERPNEXT_WITHHELD_TOOLS).
+PARTY_DOMAINS_TOOL = "erpnext__party_domains"
+HOME_READ_TOOLS = frozenset({PROPOSED_RULES_TOOL, PARTY_DOMAINS_TOOL})
+
+
+@contextmanager
+def party_domains_as(arguments: dict[str, Any], person: Any) -> Iterator[None]:
+    """Mark the one ``erpnext__party_domains`` call with exactly
+    ``arguments`` that Home's code makes for ``person``, as their own
+    ERPNext user, with no turn. Code only; the arguments are code's (a party
+    type and a page start). Raises ``WatchRefused`` unless ``person`` is an
+    active, non-demo team member with an email whom party links and Act as
+    me cover, without per-person access, or under a turn or any other
+    marker. Whether the request is theirs is the caller's to prove first
+    (``people.party_links.refresh_for``)."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if current_session.get() is not None:
+        raise WatchRefused("home-read-in-turn")
+    if other_marker_bound() or _watch_call.get() is not None or _home_read.get() is not None:
+        raise WatchRefused("home-read-with-other-marker")
+    email = _email_of(person)
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if set(plain) - {"party_type", "start"} or plain.get("party_type") not in ("Customer", "Supplier") or (
+        type(plain.get("start", 0)) is not int
+    ):
+        raise WatchRefused("party-read-arguments")
+    from openexecutive.people import party_links
+
+    if not email or not party_links.covers(person):
+        raise WatchRefused("party-read-not-covered")
+    setting = signing_setting()
+    if not setting:
+        raise WatchRefused("watch-needs-keys")
+    try:
+        load_private_key(setting)
+    except ValueError:
+        raise WatchRefused("key-malformed") from None
+    token = _home_read.set(HomeRead(PARTY_DOMAINS_TOOL, arguments_digest(plain), ErpnextCaller("user", email)))
+    try:
+        yield
+    finally:
+        _home_read.reset(token)
+
+
 def home_read() -> HomeRead | None:
-    """Home's read being made (``proposed_rules_as``), or None."""
+    """Home's read being made (``proposed_rules_as`` or
+    ``party_domains_as``), or None."""
     return _home_read.get()
 
 

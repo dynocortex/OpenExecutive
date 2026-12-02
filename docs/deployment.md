@@ -1015,6 +1015,17 @@ credit authority role in ERPNext as well, within the site's cap. Keep
 and off here, ERPNext refuses the approval and the card closes; on here and
 off there, only the owner approves raises. Demo people never approve one.
 
+**Party links** (`ERPNEXT_PARTY_LINKS`, off by default; `principal`, or `all`
+for every team member with Act as me) label a person's own correspondents
+with the ERPNext customer or supplier whose web domain they write from, from
+that person's own list read as them (oe_connector's `party_domains`, its
+site's `oe_connector_party_domains: 1`). It needs per-person access (above)
+and does nothing until `party_domains` is pinned. The list is kept for at
+most 7 days and read again at most once a day when they open Home; the
+company's own domains, teammates' and free-mail ones never match. Turning
+it off stops every read and label; the links stay unused, and a person can
+still delete theirs.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow

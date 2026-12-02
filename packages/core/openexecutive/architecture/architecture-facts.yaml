@@ -12110,6 +12110,42 @@ integrations:
     instructions): type supplier, run by evals.runner.run_supplier_scenario
     over the scenario's own documents (supplier_tools fakes oe_connector's
     answers) and judged by judge_supplier.
+  party_links: |
+    people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live
+    until party_domains is pinned, live() = switch on and "party_domains"
+    in TOOL_DIGESTS). Contract: oe_connector's party_domains_vector.json,
+    byte-copied to tests/fixtures/erpnext/ (blob 57b60209, with the
+    refusals list). The read: erpnext_caller.party_domains_as (Home's
+    marker slot, _home_read, HOME_READ_TOOLS), code-built arguments
+    {party_type, start} only, a `user` caller with the person's email,
+    refused under a turn, beside another marker, without the key, or for
+    anyone covers() refuses (switch, active team, not demo, email, Act as
+    me allowed and on). refresh_for(person, caller): live, covered, the
+    request proven theirs (request_is_theirs: verified.caller_refusal; a
+    teammate only signed as `user` with their email), once in READ_EVERY
+    (24 h) whatever came of it, in the background. read_list: Customer then
+    Supplier, at most PAGES_MAX (5) pages each; parse_page checks the
+    contract's exact shape (keys, party type echoed, hosts, paging);
+    outcomes ok (keep() replaces the list), refused (only the vector's
+    ends_links words, REFUSED_TEXTS: no ERPNext user, the service user's
+    email; the list is deleted and confirmed links go stale), failed or
+    cut (the last list stays). keep(): own domains (company_domains plus
+    every teammate's non-free-mail domain), free mail, and domains on more
+    than PARTIES_PER_DOMAIN_MAX (5) parties are dropped. Matching (match,
+    party_for, contact_link, domains_for, listed): the list fresh (read
+    within LIST_DAYS 7, not refused); the address's domain or one under
+    it, most specific wins, never the reverse; never a team member's
+    address (resolve_email_sender), an own domain or free mail; a "no"
+    wins for NO_DAYS (365); a yes confirms (ticked parties only when
+    several); several parties = ambiguous, no link. Answers in party_links
+    (domain:<d> or contact:<id>; yes, no, hand); a yes or hand link whose
+    party left the list is stale, live again if it returns within
+    STALE_DAYS (30), then pruned. forget() on Forget my links and archive;
+    the three tables in the blank-slot wipe list. Audit party_list_read is
+    private to the person, counts and codes only. A test keeps alerts,
+    watch jobs and the credit code from importing it. Uses (Home's
+    trigger, the keeper's pass, labels in Act as me reads), the party_link
+    card and the People page and badge come in later PRs.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

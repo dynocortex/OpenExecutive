@@ -1011,7 +1011,8 @@ def _only_proposal_marker() -> bool:
 
 def _home_reads(normalized: str) -> bool:
     """Whether this withheld tool is Home's own read of it
-    (``erpnext_caller.proposed_rules_as``): exactly this tool bound, with no
+    (``erpnext_caller.proposed_rules_as`` or ``party_domains_as``): exactly
+    this tool bound, with no
     turn and no other marker. Its arguments are checked by
     ``_check_home_read``."""
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -1039,14 +1040,18 @@ def _check_home_read(
     other path is refused."""
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
     marker = erpnext_caller.home_read_for(normalized, plain)
-    refusal = "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
+    refusal = (
+        "it lists the web domains of the customers and suppliers a person may read, and only code reads it "
+        "for them. Do not retry." if normalized == erpnext_caller.PARTY_DOMAINS_TOOL
+        else "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
+    )
     if marker is None or not _home_reads(normalized):
         return _refuse_erpnext_call(tool_name, "home-read-outside-home", refusal), None
     setting = erpnext_caller.signing_setting()
     if not setting:
         return _refuse_erpnext_call(
             tool_name, "home-read-needs-keys",
-            "ERPNext's proposed rules need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+            "This ERPNext read needs per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
         ), None
     try:
         load_private_key(setting)
@@ -4787,7 +4792,7 @@ class MCPGateway:
                 )
             if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
-            elif normalized == erpnext_caller.PROPOSED_RULES_TOOL:
+            elif normalized in erpnext_caller.HOME_READ_TOOLS:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)
             elif erpnext_caller.is_erpnext_write(normalized):
                 blocked, erp_caller = _check_erpnext_draft(tool_name, normalized, arguments)

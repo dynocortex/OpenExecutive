@@ -184,14 +184,17 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # exactly that tool bound, or, for propose_rule, its proposal marker
 # (erpnext_caller.proposal_for_job). The proposed rules waiting for a System
 # Manager (proposed_rules) belong to Home's "Needs you", read by code as the
-# principal's own caller, never by a turn. Tool search never shows them, and
-# the model is never offered one.
+# principal's own caller, never by a turn, and a person's own list of
+# their customers' and suppliers' web domains (party_domains) to party links,
+# read by code as that person's own caller (erpnext_caller.party_domains_as).
+# Tool search never shows them, and the model is never offered one.
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
     "erpnext__customer_payment_record",
     "erpnext__mail_invoices_to_fill",
+    "erpnext__party_domains",
     "erpnext__propose_rule",
     "erpnext__proposed_rules",
     "erpnext__read_attachment",

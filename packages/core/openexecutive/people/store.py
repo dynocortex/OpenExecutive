@@ -1177,6 +1177,12 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the contact note failed", exc_info=True)
+        try:
+            from openexecutive.people import party_links
+
+            party_links.forget(person_id)
+        except Exception:
+            logger.warning("archive_person: dropping the party links failed", exc_info=True)
 
 
 
