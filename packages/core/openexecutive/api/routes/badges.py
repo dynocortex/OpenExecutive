@@ -29,6 +29,7 @@ class BadgeCounts(BaseModel):
 
 
 def _home(request: Request) -> int:
+    from openexecutive.api import caller as api_caller
     from openexecutive.api.principal_gate import caller_is_the_principal
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.api.routes.today import _is_principal, needs_you_count
@@ -40,6 +41,7 @@ def _home(request: Request) -> int:
         return 0
     return needs_you_count(
         caller, principal=principal, now=datetime.now(UTC), all_cards=caller_is_the_principal(request),
+        who=api_caller.caller(request),
     )
 
 

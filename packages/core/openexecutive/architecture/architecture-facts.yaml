@@ -13182,6 +13182,34 @@ watch:
     card is closed or answered (drop_proposals; a card mid-approval
     finishes, its proposal swept later); the sweep closes a waiting card
     whose proposal is gone.
+  erpnext_promises_home: |
+    Home and the Promises page. GET /today: promises (PromiseItem {id,
+    state open|due|missed, kind pay|deliver, party, doctype Sales
+    Invoice|Purchase Order, name, amount|null, currency|null, lines|null,
+    by, outstanding|null, checked_at|null, note|null, href
+    "/promises?id=<id>"}, every field required) and promises_total; the
+    shape is agreed with the ERP's own Home and pinned by a test of the
+    OpenAPI description. The viewer's own only, on a request verified as
+    them (api.routes.promises.home_viewer: erpnext_promise_cards.
+    caller_is_owner(allow_host=True), plus not demo and covered by
+    ERPNEXT_PROMISES), never the principal reading a teammate's. The host
+    surface is accepted here (and for the count): the ERP's own Home shows
+    the signed-in person these read-only rows; /promises routes refuse it. erpnext_promises.home: missed, then
+    due, then open by date, HOME_MAX 10; due = open, past its date, not
+    checked since the day after it (or since its grace ended, once it has).
+    outstanding = outstanding_checked, the invoice outstanding each check
+    that read one keeps (COALESCE in _apply). Missed + due count in Needs
+    you (needs_you_promises, with the request's caller: _attach_home_rules
+    extra_waiting, needs_you_count who=), so GET /badges' home matches. Closes by a check or expiry in the last day are done_for_you
+    rows (kind promise, key promise:<id>, closed_title in code words,
+    detail "Promise on <name>", no party). Read only: a mode=ro connection
+    that never creates the table; no ERPNext call. GET /workspace
+    promises_on (the routes' own owner check + covers) gates Work's
+    Promises tab. Web: Home's Promises block lists missed and due, counts
+    the rest, POSTs /promises/check once when a due one shows; /promises
+    lists open and closed (12 months), Record (source speaker), Check now,
+    Close, Reopen, Prepare follow-up, Forget (confirmed); it checks once on
+    open, the ?id= one first. ?id= is a forwarded desk-redirect key.
   is_erpnext_write: |
     erpnext_caller.is_erpnext_write: every erpnext__draft* tool (by prefix)
     and ERPNEXT_PROPOSAL_TOOLS (erpnext__propose_rule); erpnext_write_tools()

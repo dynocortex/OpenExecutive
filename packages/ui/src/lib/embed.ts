@@ -103,6 +103,7 @@ export const APP_ROUTES = [
   "memories",
   "onboard",
   "people",
+  "promises",
   "review",
   "settings",
   "signin",

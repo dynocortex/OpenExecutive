@@ -26,6 +26,16 @@
                                  card that follows it up, checked in ERPNext
                                  as the caller.
 
+Home shows the viewer's own (GET /today's ``promises`` and
+``promises_total``, built by ``home_for``) to a request verified as them by
+the same rule (``erpnext_promise_cards.caller_is_owner``), a host origin's
+page included (the ERP's own Home shows them), their missed and
+due ones count in its Needs you and GET /badges' Home count
+(``needs_you_promises``), and those a check closed in the last day join its
+Done for you. All of it reads this app's own rows, read only, never ERPNext. GET
+/workspace's ``promises_on`` says whether this page answers the caller, so
+the navigation lists it only then.
+
 Each answers its owner alone, verified as themselves (``api.caller`` and
 ``delegation.verified.caller_refusal``); anyone else gets 404, the principal
 included on a teammate's promise. A teammate only under signed sign-ins
@@ -116,6 +126,8 @@ class PromiseOut(BaseModel):
     checked_at: str | None
     closed_at: str | None
     replaced_by: int | None
+    # To pay: the invoice's outstanding at the last check; None until one.
+    outstanding: float | None = None
 
 
 class PromisesOut(BaseModel):
@@ -162,6 +174,7 @@ def _out(p: Any) -> PromiseOut:
         source=p.source, quote=p.quote, state=p.state, reason=p.reason, outcome_day=p.outcome_day,
         outcome_doc=p.outcome_doc, note=p.note, held=p.held, open=p.live, checked_at=p.checked_at,
         closed_at=p.closed_at, replaced_by=p.replaced_by,
+        outstanding=p.outstanding_checked if p.doctype == "Sales Invoice" else None,
     )
 
 
@@ -191,6 +204,64 @@ def _owner(request: Request) -> tuple[Any, Any]:
     if not person.is_principal and not api_caller.signing_on():
         raise _GONE
     return person, who
+
+
+def promises_on(request: Request) -> bool:
+    """Whether the Promises page answers the caller: they are its owner as
+    the routes verify one, and the switch covers them (GET /workspace's
+    ``promises_on``). Never raises."""
+    from openexecutive.integrations import erpnext_promises as store
+
+    try:
+        person, _ = _owner(request)
+        return store.covers(person)
+    except HTTPException:
+        return False
+    except Exception:
+        logger.warning("promises: couldn't tell whether the page answers the caller")
+        return False
+
+
+def home_viewer(person: Any, who: Any) -> bool:
+    """Whether Home shows ``person``'s own promises to the API caller
+    ``who``: verified as them by the rule every promise route keeps
+    (``erpnext_promise_cards.caller_is_owner``: an active team member with an
+    email who isn't a demo person, ``caller_refusal`` passing, signed
+    sign-ins for a teammate), and covered by the switch. A host origin's
+    page is accepted (``allow_host``): the ERP's own Home shows the
+    signed-in person these read-only rows and their count. The /promises
+    routes still refuse it."""
+    from openexecutive.integrations import erpnext_promises as store
+    from openexecutive.integrations.erpnext_promise_cards import caller_is_owner
+
+    if person is None or getattr(person, "id", None) is None or getattr(person, "demo", False) is not False:
+        return False
+    return caller_is_owner(who, person, allow_host=True) and store.covers(person)
+
+
+def home_for(person: Any, who: Any) -> Any:
+    """``person``'s own promises as Home shows them to ``who``
+    (``erpnext_promises.HomeView``), or None when Home shows none."""
+    from openexecutive.integrations import erpnext_promises as store
+
+    if not home_viewer(person, who):
+        return None
+    return store.home(person.id, store.email_of(person))
+
+
+def needs_you_promises(person_id: int | None, who: Any) -> int:
+    """The viewer's missed and due promises, for Home's Needs you count (GET
+    /today and GET /badges alike). Never raises."""
+    from openexecutive.people.store import get_person
+
+    if person_id is None:
+        return 0
+    try:
+        view = home_for(get_person(person_id), who)
+    except Exception:
+        logger.warning("promises: counting the viewer's promises failed")
+        return 0
+    return view.needs_you if view is not None else 0
 
 
 def _refused(refused: Any) -> HTTPException:

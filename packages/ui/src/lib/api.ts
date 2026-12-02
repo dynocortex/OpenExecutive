@@ -2042,6 +2042,9 @@ export interface WorkspaceSettings extends PrincipalRole {
   // Whether any department exists; the Departments tab shows only then.
   // Optional so an older API build reads as "yes" (the tab stays).
   has_departments?: boolean;
+  // Whether the Promises page answers you (your own promises, with the
+  // switch covering you); the navigation lists it only then.
+  promises_on?: boolean;
 }
 
 // Partial update: only the fields present change. `timezone: null` (or "")
@@ -3150,7 +3153,29 @@ export interface PromiseRow {
   state: string;
   open: boolean;
   note: string;
+  // Optional for older API builds.
+  reason?: string;
+  lines?: { item: string; qty: number }[];
+  made_on?: string;
+  quote?: string | null;
+  outcome_day?: string | null;
+  outcome_doc?: string | null;
+  held?: boolean;
+  checked_at?: string | null;
+  closed_at?: string | null;
+  replaced_by?: number | null;
+  // To pay: the invoice's outstanding at the last check; null until one.
+  outstanding?: number | null;
 }
+
+// The Promises page's list: whether you may record and check promises now,
+// and your open ones and those closed in the last 12 months.
+export interface PromisesPage {
+  enabled: boolean;
+  promises: PromiseRow[];
+}
+
+export type PromiseCloseOutcome = "kept" | "not_needed" | "error" | "new_date";
 
 export async function getRecordablePromises(signal?: AbortSignal): Promise<RecordablePromise[]> {
   const res = await fetch(`${API_BASE}/promises/recordable`, { signal });
@@ -3166,19 +3191,67 @@ export async function getPromises(signal?: AbortSignal): Promise<PromiseRow[]> {
   return body.promises;
 }
 
+// The Promises page. Null when it doesn't answer you (404).
+export async function getPromisesPage(signal?: AbortSignal): Promise<PromisesPage | null> {
+  const res = await fetch(`${API_BASE}/promises`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be loaded.");
+  return (await res.json()) as PromisesPage;
+}
+
+// Check your promises against the ERP as you (a few reads at most), or the
+// one `id` names; the list as it stands after.
+export async function checkPromises(id?: number): Promise<PromisesPage & { reads: number }> {
+  const res = await fetch(`${API_BASE}/promises/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(id === undefined ? {} : { id }),
+  });
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be checked.");
+  return res.json();
+}
+
+// Close one by hand: kept, not needed, recorded in error, or a new date
+// (`by`, which records a new promise in its place).
+export async function closePromise(id: number, outcome: PromiseCloseOutcome, by?: string): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/${id}/close`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(by ? { outcome, by } : { outcome }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be closed.");
+  return res.json();
+}
+
+export async function reopenPromise(id: number): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/${id}/reopen`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be reopened.");
+  return res.json();
+}
+
+// Delete every promise of yours; the counts deleted.
+export async function forgetPromises(): Promise<{ promises: number; proposals: number }> {
+  const res = await fetch(`${API_BASE}/promises/forget`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be forgotten.");
+  return res.json();
+}
+
 // The Record a promise form's submit. `source` is a label only: the server
-// checks every term against the ERP as you.
+// checks every term against the ERP as you. "speaker" when you typed the
+// terms yourself (the Promises page), else "card".
 export async function recordPromise(body: {
   doctype: string;
   name: string;
   maker: string;
   by: string;
   amount?: number;
+  party?: string;
+  source?: "card" | "speaker";
 }): Promise<PromiseRow> {
   const res = await fetch(`${API_BASE}/promises/record`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...body, source: "card" }),
+    body: JSON.stringify({ source: "card", ...body }),
   });
   if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
   return (await res.json()) as PromiseRow;
@@ -6168,6 +6241,31 @@ export interface Today {
   quiet_banner?: boolean;
   handled_rows?: HandledRow[];
   snooze_choices?: SnoozeChoice[];
+  // Your own promises from customers and suppliers, never anyone else's:
+  // missed first, then due, then open by date, at most ten; the total counts
+  // every open one. Empty / 0 when promises aren't on for you. Optional for
+  // older API builds.
+  promises?: PromiseItem[];
+  promises_total?: number;
+}
+
+// One of your promises as Home shows it (GET /today `promises`). "due": past
+// its date and not checked since; "missed": a check found it unkept.
+export interface PromiseItem {
+  id: number;
+  state: "open" | "due" | "missed";
+  kind: "pay" | "deliver";
+  party: string;
+  doctype: "Sales Invoice" | "Purchase Order";
+  name: string;
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+  outstanding: number | null;
+  checked_at: string | null;
+  note: string | null;
+  href: string;
 }
 
 // The zone this browser shows times in, for the snooze times /today offers.

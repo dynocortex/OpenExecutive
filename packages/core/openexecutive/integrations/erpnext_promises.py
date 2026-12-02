@@ -65,7 +65,7 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -214,6 +214,7 @@ CREATE TABLE IF NOT EXISTS {PROMISES_TABLE} (
     checked_seq INTEGER NOT NULL DEFAULT 0,
     checked_at TEXT,
     read_at TEXT,
+    outstanding_checked REAL,
     held INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     closed_at TEXT
@@ -245,7 +246,7 @@ def initialize_db(db_path: Path | None = None) -> None:
     try:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PROMISES_TABLE,)).fetchone():
             have = {row[1] for row in conn.execute(f"PRAGMA table_info({PROMISES_TABLE})")}
-            for column in ("owner_email TEXT NOT NULL DEFAULT ''", "outcome_doc_type TEXT"):
+            for column in ("owner_email TEXT NOT NULL DEFAULT ''", "outcome_doc_type TEXT", "outstanding_checked REAL"):
                 if column.split()[0] not in have:
                     conn.execute(f"ALTER TABLE {PROMISES_TABLE} ADD COLUMN {column}")
             index = conn.execute(
@@ -325,6 +326,9 @@ class Promise:
     held: bool
     created_at: str
     closed_at: str | None
+    # To pay: the invoice's outstanding as the last check read it; None
+    # until one has.
+    outstanding_checked: float | None = None
 
     @property
     def live(self) -> bool:
@@ -356,6 +360,9 @@ def _promise(row: sqlite3.Row) -> Promise:
         closed_by=row["closed_by"], replaced_by=row["replaced_by"], flag_seq=int(row["flag_seq"]),
         checked_seq=int(row["checked_seq"]), checked_at=row["checked_at"], read_at=row["read_at"],
         held=bool(row["held"]), created_at=row["created_at"], closed_at=row["closed_at"],
+        # A read-only reader may meet a table from before the column (Home
+        # never migrates). ``in row`` would test the values, not the names.
+        outstanding_checked=row["outstanding_checked"] if "outstanding_checked" in row.keys() else None,  # noqa: SIM118
     )
 
 
@@ -461,6 +468,147 @@ def open_promises(owner: int, email: str, *, db_path: Path | None = None) -> lis
             (owner, email),
         ).fetchall()
     return [_promise(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Home: the owner's own rows, read only
+# ---------------------------------------------------------------------------
+
+HOME_MAX = 10
+HomeState = Literal["open", "due", "missed"]
+_HOME_ORDER: dict[str, int] = {"missed": 0, "due": 1, "open": 2}
+
+
+def _local_day(moment: str | None) -> date | None:
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    if not moment:
+        return None
+    try:
+        parsed = datetime.fromisoformat(moment)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(get_user_timezone()).date()
+
+
+def home_state(promise: Promise, today: date, grace: int) -> HomeState | None:
+    """How Home shows an open promise: ``missed`` (a check found it unkept
+    past its grace); ``due`` (its date has passed and no check has read it
+    since the day that could change what a check would find: the day after
+    its date, or the day its grace ends once that has come); else ``open``.
+    None for a closed one."""
+    if not promise.live:
+        return None
+    if promise.state == "missed":
+        return "missed"
+    by = date.fromisoformat(promise.by)
+    if today <= by:
+        return "open"
+    since = by + timedelta(days=1)
+    if past_grace(promise.by, today, grace):
+        since = max(since, add_working_days(by, grace))
+    checked = _local_day(promise.checked_at)
+    return "due" if checked is None or checked < since else "open"
+
+
+@dataclass(frozen=True)
+class HomeView:
+    # (promise, how Home shows it), missed first, then due, then open by
+    # date; at most ``HOME_MAX``.
+    shown: tuple[tuple[Promise, HomeState], ...]
+    # Every open, due and missed one, those beyond the shown included.
+    total: int
+    # The missed and due ones: they count in Needs you.
+    needs_you: int
+
+
+def home(owner: int, email: str, *, today: date | None = None, db_path: Path | None = None) -> HomeView:
+    """``owner``'s own open promises recorded under ``email`` (their current
+    People email), as Home shows them. Reads this app's own rows only, read
+    only: never ERPNext, never a write."""
+    empty = HomeView((), 0, 0)
+    if not email:
+        return empty
+    day, grace = today or _today(), grace_days()
+    with _reader(db_path) as conn:
+        if conn is None:
+            return empty
+        rows = conn.execute(
+            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ? AND closed_at IS NULL",
+            (owner, email),
+        ).fetchall()
+    found: list[tuple[Promise, HomeState]] = []
+    for row in rows:
+        promise = _promise(row)
+        state = home_state(promise, day, grace)
+        if state is not None:
+            found.append((promise, state))
+    found.sort(key=lambda pair: (_HOME_ORDER[pair[1]], pair[0].by, pair[0].id))
+    return HomeView(
+        shown=tuple(found[:HOME_MAX]),
+        total=len(found),
+        needs_you=sum(1 for _, state in found if state != "open"),
+    )
+
+
+def closed_since(owner: int, email: str, since: datetime, *, db_path: Path | None = None) -> list[Promise]:
+    """``owner``'s own promises that a check or their expiry closed since
+    ``since`` (never their own hand's, nor the demo reset's), newest first.
+    Read only."""
+    if not email:
+        return []
+    with _reader(db_path) as conn:
+        if conn is None:
+            return []
+        rows = conn.execute(
+            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ? AND closed_at IS NOT NULL"
+            " AND closed_at >= ? AND closed_by IN ('code', 'expiry') ORDER BY closed_at DESC, id DESC",
+            (owner, email, _iso(since)),
+        ).fetchall()
+    return [_promise(r) for r in rows]
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def short_day(day: str | None) -> str:
+    """A YYYY-MM-DD day as "Dec 4"; "" for none."""
+    if not day or not _DAY_RE.fullmatch(day):
+        return ""
+    parsed = date.fromisoformat(day)
+    return f"{_MONTHS[parsed.month - 1]} {parsed.day}"
+
+
+def closed_title(promise: Promise) -> str:
+    """What became of a closed promise, in this code's words and naming no
+    party: "Kept: paid Dec 4", "Not kept by Dec 5"."""
+    pay = promise.doctype == INVOICE
+    did = "paid" if pay else "received"
+    day = short_day(promise.outcome_day)
+    on = f" on {day}" if day else ""
+    by = short_day(promise.by)
+    if promise.state == "kept":
+        return f"Kept: {did} {day}".strip()
+    if promise.state == "kept_late":
+        return f"Kept late: {did} {day}, after {by}" if day else f"Kept late: {did} after {by}"
+    if promise.state == "credited":
+        return f"Credited{on}"
+    if promise.state == "canceled":
+        if promise.reason == "order_closed":
+            return f"Order closed{on}"
+        return f"{'Invoice' if pay else 'Order'} canceled{on}"
+    if promise.state == "gone":
+        return {
+            "not_found": "No longer in the ERP",
+            "no_access": "You can no longer see it in the ERP",
+        }.get(promise.reason, "Changed in the ERP")
+    if promise.state == "missed":
+        return f"Not kept by {by}"
+    if promise.state == "expired":
+        return f"Ended without a check, {EXPIRE_AFTER} days after {by}"
+    return "Closed"
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +839,8 @@ class Outcome:
     doc_type: str | None = None
     note: str = ""
     needs_receipts: bool = False
+    # To pay: the invoice's outstanding as this read found it.
+    outstanding: float | None = None
 
 
 def add_working_days(start: date, days: int) -> date:
@@ -739,7 +889,18 @@ def _unkept(promise: Promise, today: date, grace: int, note: str) -> Outcome:
 
 def outcome_to_pay(promise: Promise, read: Read, today: date, grace: int) -> Outcome | None:
     """A promise to pay, against its invoice as read now; None when the read
-    tells nothing (it failed)."""
+    tells nothing (it failed). Carries the outstanding it read, when it read
+    one."""
+    outcome = _pay_outcome(promise, read, today, grace)
+    if outcome is None or read.kind != "ok":
+        return outcome
+    doc = _doc(INVOICE, promise.name, read.data)
+    if doc is None or doc.outstanding is None:
+        return outcome
+    return replace(outcome, outstanding=doc.outstanding)
+
+
+def _pay_outcome(promise: Promise, read: Read, today: date, grace: int) -> Outcome | None:
     gone = _gone(read)
     if gone is not None:
         return gone
@@ -1173,7 +1334,10 @@ def _apply(promise_id: int, outcome: Outcome, read_at: str, flag_seq: int) -> st
         promise = _promise(row)
         if promise.checked_at is not None and promise.checked_at >= read_at:
             return "stale"
-        seen = ("checked_seq = ?, checked_at = ?", [max(flag_seq, 0), read_at])
+        seen = (
+            "checked_seq = ?, checked_at = ?, outstanding_checked = COALESCE(?, outstanding_checked)",
+            [max(flag_seq, 0), read_at, outcome.outstanding],
+        )
 
         def update(sets: str, values: list[Any]) -> None:
             conn.execute(
