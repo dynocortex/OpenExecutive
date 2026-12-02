@@ -1075,6 +1075,7 @@ def _check_promise_read(
     if (
         marker is None
         or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        or plain.get("doctype") not in erpnext_caller.PROMISE_DOCTYPES
         or current_session.get() is not None
         or erpnext_caller.bound_besides_promise_read()
     ):

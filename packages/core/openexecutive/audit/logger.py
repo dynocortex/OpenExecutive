@@ -154,8 +154,9 @@ EVENT_TYPES: tuple[str, ...] = (
     # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
     # their owner; never a party's name, a quote or an amount.
     "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
+    "promise_refused",    # a record attempt was refused: its reason code only
     "promise_checked",    # a check read its document: the state and a reason code
-    "promise_closed",     # it closed: state, reason, day and the document that moved it
+    "promise_closed",     # it closed: state, reason, day and the type of the document that moved it
     "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
     "promise_forgotten",  # its owner forgot their promises: counts
 )

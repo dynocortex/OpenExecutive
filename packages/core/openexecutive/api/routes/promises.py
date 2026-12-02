@@ -20,9 +20,13 @@
 
 Each answers its owner alone, verified as themselves (``api.caller`` and
 ``delegation.verified.caller_refusal``); anyone else gets 404, the principal
-included on a teammate's promise. With ``ERPNEXT_PROMISES`` off only GET and
-forget answer. None of these is on the host list a host origin's page may
-call.
+included on a teammate's promise. A teammate only under signed sign-ins
+(local login's open mode takes any email at its word), and never a call a
+host origin's page made. A promise shows and is changed only while its
+owner's People email is the one it was recorded under. With
+``ERPNEXT_PROMISES`` off only GET and forget answer. None of these is on the
+host list a host origin's page may call. ``source`` is a label for the owner
+only: nothing trusts it.
 """
 from __future__ import annotations
 
@@ -139,6 +143,8 @@ def _owner(request: Request) -> tuple[Any, Any]:
     from openexecutive.people.store import get_person
 
     who = api_caller.caller(request)
+    if who.surface == api_caller.HOST_SURFACE:
+        raise _GONE
     try:
         person_id = api_caller.person_id_for(who)
         person = get_person(person_id) if person_id is not None else None
@@ -151,6 +157,8 @@ def _owner(request: Request) -> tuple[Any, Any]:
         or "@" not in email or caller_refusal(who, email) is not None
     ):
         raise _GONE
+    if not person.is_principal and not api_caller.signing_on():
+        raise _GONE
     return person, who
 
 
@@ -161,7 +169,10 @@ def _refused(refused: Any) -> HTTPException:
 def _listed(person: Any) -> PromisesOut:
     from openexecutive.integrations import erpnext_promises as store
 
-    return PromisesOut(enabled=store.covers(person), promises=[_out(p) for p in store.listed(person.id)])
+    return PromisesOut(
+        enabled=store.covers(person),
+        promises=[_out(p) for p in store.listed(person.id, store.email_of(person))],
+    )
 
 
 @router.get("/promises", response_model=PromisesOut)

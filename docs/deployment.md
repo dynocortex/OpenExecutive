@@ -1033,8 +1033,11 @@ ERPNEXT_PROMISES=principal       # or "all" for verified teammates too
 ERPNEXT_PROMISE_GRACE_DAYS=1     # working days before an unkept one is missed
 ```
 
-It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`); a teammate also
-needs signed sign-ins. Demo people never get one. Unset again, nothing is
+It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`) and a request the
+API can verify as the person (signed sign-ins, or local login for the
+principal); a teammate always needs signed sign-ins. Demo people never get
+one, and a promise shows only while its owner keeps the People email it was
+recorded under. At most 20 record attempts a day count per person. Unset again, nothing is
 recorded or checked, and people can still list and forget their own. An
 open promise ends 30 days after its date, a quote is dropped 30 days after
 its promise closes, and a closed promise is deleted after 12 months. The

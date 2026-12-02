@@ -20,6 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from openexecutive.api.caller import HOST_SURFACE, Caller
 from openexecutive.integrations import erpnext_promises as ep
 from openexecutive.orchestrator import erpnext_caller, mcp_gateway
 from openexecutive.orchestrator.erpnext_caller import ASSERTION_ARG, PromiseReadRefused
@@ -71,14 +72,16 @@ def audited(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, A
 @pytest.fixture
 def on(erp: FakeErpnext, roster: SimpleNamespace, clock: Clock, audited: list[Any],
        monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Promises on for the principal, ERPNext connected with per-person access."""
+    """Promises on for the principal, ERPNext connected with per-person access,
+    on local login (the principal's requests verified as theirs)."""
     monkeypatch.setenv("ERPNEXT_PROMISES", "principal")
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
     monkeypatch.delenv("ERPNEXT_PROMISE_GRACE_DAYS", raising=False)
     roster.erp, roster.clock, roster.audited = erp, clock, audited
     roster.owner = people_store.get_person(roster.principal)
     roster.mate = people_store.get_person(roster.teammate)
-    roster.caller = SimpleNamespace(kind="open", email=OWNER)
-    roster.mate_caller = SimpleNamespace(kind="user", email=TEAM)
+    roster.caller = Caller("open", OWNER)
+    roster.mate_caller = Caller("user", TEAM)
     return roster
 
 
@@ -157,13 +160,15 @@ def _plain(sent: dict[str, Any]) -> dict[str, Any]:
 def _seed(owner: int, name: str, *, by: str = "2026-12-05", made_on: str = "2026-11-20", flag_seq: int = 0,
           checked_at: str | None = None, closed_at: str | None = None, state: str = "open", quote: str | None = None,
           doctype: str = "Sales Invoice") -> int:
+    person = people_store.get_person(owner)
+    email = ep.email_of(person)
     with ep._conn(immediate=True) as conn:
         cursor = conn.execute(
-            f"INSERT INTO {ep.PROMISES_TABLE} (owner, maker, party, doctype, name, company, currency, amount,"
-            " outstanding_when_made, by_day, made_on, source, state, flag_seq, checked_at, closed_at, quote,"
-            " created_at) VALUES (?, 'customer', ?, ?, ?, ?, 'USD', 100, 100, ?, ?, 'speaker', ?, ?, ?, ?, ?, ?)",
-            (owner, CUSTOMER, doctype, name, COMPANY, by, made_on, state, flag_seq, checked_at, closed_at, quote,
-             "2026-11-20T09:00:00.000000+00:00"),
+            f"INSERT INTO {ep.PROMISES_TABLE} (owner, owner_email, maker, party, doctype, name, company, currency,"
+            " amount, outstanding_when_made, by_day, made_on, source, state, flag_seq, checked_at, closed_at, quote,"
+            " created_at) VALUES (?, ?, 'customer', ?, ?, ?, ?, 'USD', 100, 100, ?, ?, 'speaker', ?, ?, ?, ?, ?, ?)",
+            (owner, email, CUSTOMER, doctype, name, COMPANY, by, made_on, state, flag_seq, checked_at, closed_at,
+             quote, "2026-11-20T09:00:00.000000+00:00"),
         )
         return int(cursor.lastrowid or 0)
 
@@ -201,7 +206,7 @@ def test_a_promise_to_pay_is_read_as_its_owner_and_keeps_only_its_terms(on: Simp
 
 @pytest.mark.parametrize(("reply", "code"), [
     (_error("Sales Invoice 'ACC-SINV-2026-00107' was not found"), "not_found"),
-    (_error("Permission denied: the asker's own access doesn't include Sales Invoice 'X'"), "no_access"),
+    (_error(f"Permission denied: the asker's own access doesn't include Sales Invoice '{INV}'"), "not_found"),
     (_invoice(status="Draft"), "not_submitted"),
     (_invoice(status="Cancelled"), "not_submitted"),
     (_invoice(is_return=1), "return"),
@@ -317,7 +322,10 @@ def test_a_demo_person_or_someone_off_the_switch_never_records(on: SimpleNamespa
 ARGS = {"doctype": "Sales Invoice", "name": INV, "child_rows": False}
 
 
-def _marked(person: Any, caller: Any = None, *, tool: str = "erpnext__get_record",
+PRINCIPAL_CALLER = Caller("open", OWNER)
+
+
+def _marked(person: Any, caller: Any = PRINCIPAL_CALLER, *, tool: str = "erpnext__get_record",
             args: dict[str, Any] | None = None) -> Any:
     return erpnext_caller.promise_check_as(args or ARGS, person, tool=tool, caller=caller)
 
@@ -443,18 +451,18 @@ def test_other_markers_refuse_to_nest_inside_a_promise_read(on: SimpleNamespace)
 
 def _promise(**kw: Any) -> ep.Promise:
     base: dict[str, Any] = dict(
-        id=1, owner=1, maker="customer", party=CUSTOMER, doctype="Sales Invoice", name=INV, company=COMPANY,
+        id=1, owner=1, owner_email=OWNER, maker="customer", party=CUSTOMER, doctype="Sales Invoice", name=INV, company=COMPANY,
         currency="USD", amount=8320.0, outstanding_when_made=8320.0, lines=(), by="2026-12-05",
         made_on="2026-12-01", source="speaker", quote=None, message_id=None, state="open", reason="",
-        outcome_day=None, outcome_doc=None, note="", closed_by=None, replaced_by=None, flag_seq=0,
+        outcome_day=None, outcome_doc=None, outcome_doc_type=None, note="", closed_by=None, replaced_by=None, flag_seq=0,
         checked_seq=0, checked_at=None, read_at=None, held=False, created_at="", closed_at=None,
     )
     base.update(kw)
     return ep.Promise(**base)
 
 
-def _ok(text: str) -> ep.Read:
-    return ep._classify(text)
+def _ok(text: str, doctype: str = "Sales Invoice", name: str = INV) -> ep.Read:
+    return ep._classify(text, doctype, name)
 
 
 def _pay_rule(reply: str, today: date = TODAY, grace: int = 1, **kw: Any) -> ep.Outcome | None:
@@ -490,8 +498,8 @@ def test_credited_canceled_and_gone() -> None:
     canceled = _pay_rule(_invoice(status="Cancelled"))
     assert canceled is not None and (canceled.state, canceled.day) == ("canceled", "2026-12-03")
     for reply, reason in (
-        (_error("Sales Invoice 'X' was not found"), "not_found"),
-        (_error("the asker's own access doesn't include Sales Invoice 'X'"), "no_access"),
+        (_error(f"Sales Invoice '{INV}' was not found"), "not_found"),
+        (_error(f"Permission denied: the asker's own access doesn't include Sales Invoice '{INV}'"), "no_access"),
         (_invoice(customer="Metro Transit Works Ltd"), "changed"),
         (_invoice(company="Other Co"), "changed"),
     ):
@@ -529,7 +537,8 @@ def test_a_journal_entry_counts_as_a_payment_and_another_currency_takes_the_late
 def _deliver_rule(order: str, receipts: str | None = None, today: date = TODAY, **kw: Any) -> ep.Outcome | None:
     promise = _promise(maker="supplier", party=SUPPLIER, doctype="Purchase Order", name=PO, amount=None,
                        outstanding_when_made=None, lines=(ep.Line("BOLT-M8", 100.0), ep.Line("NUT-M8", 50.0)), **kw)
-    return ep.outcome_to_deliver(promise, _ok(order), today, 1, _ok(receipts) if receipts else None)
+    return ep.outcome_to_deliver(promise, _ok(order, "Purchase Order", PO), today, 1,
+                                 ep._classify(receipts) if receipts else None)
 
 
 def test_deliveries_by_line() -> None:
@@ -567,7 +576,7 @@ def test_a_delivery_check_reads_the_order_then_its_receipts_as_the_owner(on: Sim
     tool, sent = on.erp.calls[-1]
     assert tool == "erpnext__list_records" and _plain(sent) == ep._receipts_args(PO)
     assert on.erp.claims(-1)["sub"] == OWNER
-    kept = ep.get(promise.id, on.principal)
+    kept = ep.get(promise.id, on.principal, OWNER)
     assert kept is not None and (kept.state, kept.outcome_doc, kept.closed_by) == ("kept", "MAT-PRE-7", "code")
 
 
@@ -584,12 +593,12 @@ def test_a_check_closes_a_flagged_promise_once_paid(on: SimpleNamespace) -> None
     assert ep.flag(18342, doctype="Sales Invoice", company=COMPANY) == 1
     result = _check(on, _invoice(outstanding=0, payments=[_pay("2026-12-02", 8320.0)]))
     assert result.applied == {promise.id: "closed"}
-    closed = ep.get(promise.id, on.principal)
+    closed = ep.get(promise.id, on.principal, OWNER)
     assert closed is not None and (closed.state, closed.checked_seq, closed.outcome_day) == (
         "kept", 18342, "2026-12-02")
     [event] = [a for a in on.audited if a[0] == "promise_closed"]
     assert event[2]["details"] == {"promise": promise.id, "state": "kept", "reason": "paid", "day": "2026-12-02",
-                                   "doc": "ACC-PAY-2026-00042", "by": "check"}
+                                   "doc_type": "Payment Entry", "by": "check"}
 
 
 def test_an_older_or_replayed_flag_changes_nothing(on: SimpleNamespace) -> None:
@@ -598,7 +607,7 @@ def test_an_older_or_replayed_flag_changes_nothing(on: SimpleNamespace) -> None:
     assert ep.flag(49, doctype="Sales Invoice", name=INV) == 0
     assert ep.flag(51, doctype="Sales Invoice", name=INV) == 1
     assert ep.flag(52, doctype="Purchase Order", name=INV) == 0
-    found = ep.get(pid, on.principal)
+    found = ep.get(pid, on.principal, OWNER)
     assert found is not None and found.flag_seq == 51
 
 
@@ -608,7 +617,7 @@ def test_a_check_that_read_earlier_never_overwrites_one_that_read_later(on: Simp
     earlier = ep.Outcome("kept", "paid", day="2026-12-01", doc="P0")
     assert ep._apply(pid, later, "2026-12-02T10:00:00.000002+00:00", 0) == "unchanged"
     assert ep._apply(pid, earlier, "2026-12-02T10:00:00.000001+00:00", 0) == "stale"
-    found = ep.get(pid, on.principal)
+    found = ep.get(pid, on.principal, OWNER)
     assert found is not None and found.state == "open" and found.note == "Part paid"
 
 
@@ -625,7 +634,7 @@ def test_a_flag_raised_during_a_check_keeps_the_promise_flagged(on: SimpleNamesp
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(ep, "_read", read_then_flag)
         asyncio.run(ep.check(on.owner, on.caller))
-    found = ep.get(pid, on.principal)
+    found = ep.get(pid, on.principal, OWNER)
     assert found is not None and (found.flag_seq, found.checked_seq) == (6, 5)
 
 
@@ -653,7 +662,7 @@ def test_a_hand_close_holds_against_a_later_flag_and_check(on: SimpleNamespace) 
     on.clock.t += timedelta(minutes=2)
     assert _check(on).reads == 0
     assert _check(on, promise_id=promise.id).reads == 0
-    found = ep.get(promise.id, on.principal)
+    found = ep.get(promise.id, on.principal, OWNER)
     assert found is not None and (found.state, found.held) == ("closed_by_owner", True)
 
 
@@ -666,7 +675,7 @@ def test_a_hand_reopen_is_open_and_held_and_a_check_only_notes(on: SimpleNamespa
     ep.flag(7, doctype="Sales Invoice", name=INV)
     result = _check(on, _invoice(outstanding=0, payments=[_pay("2026-12-02", 8320.0)]))
     assert result.applied == {promise.id: "noted"}
-    noted = ep.get(promise.id, on.principal)
+    noted = ep.get(promise.id, on.principal, OWNER)
     assert noted is not None and noted.state == "open" and noted.note.startswith("ERP: Kept: paid 2026-12-02")
 
 
@@ -681,7 +690,7 @@ def test_this_code_reopens_its_own_kept_close_when_the_payment_goes(on: SimpleNa
     assert ep.flag(2, doctype="Sales Invoice", company=COMPANY) == 1
     result = _check(on, _invoice(outstanding=8320.0, payments=[]))
     assert result.applied == {promise.id: "reopened"}
-    again = ep.get(promise.id, on.principal)
+    again = ep.get(promise.id, on.principal, OWNER)
     assert again is not None and (again.state, again.closed_at, again.held) == ("open", None, False)
     assert again.note == "ACC-PAY-2026-00042 was canceled, so the promise is open again."
     assert [a[0] for a in on.audited if a[0] == "promise_reopened"] == ["promise_reopened"]
@@ -693,7 +702,7 @@ def test_never_a_close_its_owner_made(on: SimpleNamespace) -> None:
     on.clock.t += timedelta(minutes=2)
     assert ep.flag(3, doctype="Sales Invoice", name=INV) == 0
     assert _check(on).reads == 0
-    found = ep.get(promise.id, on.principal)
+    found = ep.get(promise.id, on.principal, OWNER)
     assert found is not None and found.state == "closed_by_owner"
 
 
@@ -703,7 +712,7 @@ def test_a_missed_promise_paid_later_closes_as_kept_late(on: SimpleNamespace) ->
     on.clock.t += timedelta(minutes=2)
     ep.flag(4, doctype="Sales Invoice", name=INV)
     _check(on, _invoice(outstanding=0, payments=[_pay("2026-12-02", 8320.0)]))
-    found = ep.get(promise.id, on.principal)
+    found = ep.get(promise.id, on.principal, OWNER)
     assert found is not None and (found.state, found.outcome_day) == ("kept_late", "2026-12-02")
 
 
@@ -711,7 +720,7 @@ def test_new_date_records_a_replacement_and_closes_this_one(on: SimpleNamespace)
     promise = _record(on, _invoice())
     old = ep.close(on.owner, promise.id, "new_date", new_by="2026-12-12")
     assert (old.state, old.held) == ("replaced", True) and old.replaced_by is not None
-    new = ep.get(old.replaced_by, on.principal)
+    new = ep.get(old.replaced_by, on.principal, OWNER)
     assert new is not None and (new.state, new.by, new.amount, new.name) == ("open", "2026-12-12", 8320.0, INV)
     with pytest.raises(ep.PromiseRefused):
         ep.reopen(on.owner, promise.id)
@@ -737,7 +746,7 @@ def test_expiry_and_retention(on: SimpleNamespace) -> None:
         conn.execute(f"INSERT INTO {ep.PROPOSALS_TABLE} (owner, payload, state, created_at)"
                      " VALUES (?, '{}', 'waiting', 'x')", (on.principal,))
     counts = ep.sweep(datetime(2026, 12, 2, tzinfo=UTC), today=TODAY)
-    assert counts == {"missed": 1, "expired": 1, "quotes": 1, "promises": 1, "proposals": 1}
+    assert counts == {"missed": 1, "expired": 1, "quotes": 1, "promises": 1, "proposals": 1, "archived": 0}
     states = {r["id"]: (r["state"], r["reason"], r["closed_at"] is not None) for r in _rows()}
     assert states[never] == ("expired", "never_checked", True)
     assert states[unkept] == ("missed", "expired_unkept", True)
@@ -803,11 +812,20 @@ def test_the_demo_reset_closes_the_demo_companys_open_promises(on: SimpleNamespa
 def client(on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from openexecutive.api.routes import promises as route
 
-    for var in ("OE_LOCAL_LOGIN", "OE_PUBLIC_DEPLOYMENT"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr("openexecutive.delegation.verified.caller_refusal",
-                        lambda caller, email: None if caller.email == email else "not_yours")
+    # The real check (delegation.verified.caller_refusal), on local login:
+    # the API answers this computer only, and a request naming no one is the
+    # principal. A test caller header stands in for a signed one.
+    monkeypatch.delenv("OE_PUBLIC_DEPLOYMENT", raising=False)
     app = FastAPI()
+
+    @app.middleware("http")
+    async def signed(request: Any, call_next: Any) -> Any:
+        raw = request.headers.get("x-test-caller")
+        if raw:
+            kind, email, surface = (raw.split("|") + ["", ""])[:3]
+            request.state.caller = Caller(kind, email, surface)  # type: ignore[arg-type]
+        return await call_next(request)
+
     app.include_router(route.router)
     return TestClient(app)
 
@@ -858,10 +876,10 @@ def test_anyone_but_the_owner_gets_404(on: SimpleNamespace, client: TestClient,
     assert client.post("/promises/check", json={"id": mates}, headers=ME).status_code == 404
     assert client.get("/promises", headers=ME).json()["promises"] == []
     # A caller the API can't prove is the person, and someone not on the roster.
-    monkeypatch.setattr("openexecutive.delegation.verified.caller_refusal", lambda caller, email: "not_yours")
+    # A teammate under local login's open mode: their email is the request's word only.
     assert client.get("/promises", headers=MATE).status_code == 404
     assert client.get("/promises", headers={"x-caller-email": "stranger@else.example"}).status_code == 404
-    found = ep.get(mates, on.teammate)
+    found = ep.get(mates, on.teammate, TEAM)
     assert found is not None and found.state == "open"
 
 
@@ -922,7 +940,8 @@ def test_the_promise_events_are_never_posted_from_outside() -> None:
     from openexecutive.api.routes.audit import CODE_ONLY_EVENT_TYPES
     from openexecutive.audit.logger import EVENT_TYPES
 
-    events = {"promise_recorded", "promise_checked", "promise_closed", "promise_reopened", "promise_forgotten"}
+    events = {"promise_recorded", "promise_refused", "promise_checked", "promise_closed", "promise_reopened",
+              "promise_forgotten"}
     assert events <= set(EVENT_TYPES) and events <= CODE_ONLY_EVENT_TYPES
 
 
@@ -931,6 +950,8 @@ _PKG = Path(ep.__file__).resolve().parents[1]
 # (collections, late deliveries), credit, briefs, scoring.
 _GUARDED = (
     [p for d in ("alerts", "watch", "briefing", "monitoring") for p in (_PKG / d).rglob("*.py")]
+    # The nudge engine and open loops: what is chased, unattended.
+    + [_PKG / "attunement" / "open_loops.py", _PKG / "scheduler" / "nudge_engine.py"]
     + [p for pattern in ("*alert*", "*credit*", "*collection*", "*scor*", "*dunning*", "*rank*")
        for p in _PKG.rglob(f"{pattern}.py")]
 )
@@ -938,6 +959,7 @@ _GUARDED = (
 
 def test_no_alert_scoring_or_collections_module_imports_promises() -> None:
     assert any(p.name == "collections.py" for p in _GUARDED)
+    assert all(p.exists() for p in _GUARDED)
     for path in sorted(set(_GUARDED)):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -947,8 +969,8 @@ def test_no_alert_scoring_or_collections_module_imports_promises() -> None:
             elif isinstance(node, ast.ImportFrom):
                 names = [node.module or "", *(f"{node.module}.{a.name}" for a in node.names)]
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                names = [node.value] if node.value.startswith("openexecutive.") else []
-            assert not any("erpnext_promises" in n for n in names), path
+                names = [node.value]
+            assert not any("erpnext_promise" in n for n in names), path
 
 
 def test_the_switch_reads_off_principal_and_all(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -964,3 +986,193 @@ def test_the_switch_reads_off_principal_and_all(monkeypatch: pytest.MonkeyPatch)
         get_settings()
     monkeypatch.delenv("ERPNEXT_PROMISES")
     assert get_settings().erpnext_promises == "off" and get_settings().erpnext_promise_grace_days == 1
+
+
+# --------------------------------------------------------------------------- #
+# Hardening: attempts, structured answers, caller evidence, email, archive
+# --------------------------------------------------------------------------- #
+
+
+def test_record_attempts_are_capped_a_day_refused_or_not_and_forget_keeps_the_count(on: SimpleNamespace) -> None:
+    for _ in range(ep.ATTEMPT_CAP):
+        with pytest.raises(ep.PromiseRefused):
+            asyncio.run(ep.record(on.owner, on.caller, _terms(by="soon")))
+    ep.forget(on.principal)
+    with pytest.raises(ep.PromiseRefused) as refused:
+        _record(on, _invoice())
+    assert refused.value.code == "attempts" and on.erp.calls == []
+    rows = [a for a in on.audited if a[0] == "promise_refused"]
+    assert len(rows) == ep.ATTEMPT_CAP + 1
+    assert {json.dumps(r[2]["details"]) for r in rows} == {'{"reason": "bad_date"}', '{"reason": "attempts"}'}
+    assert all(r[2]["private_to_person"] == on.principal for r in rows)
+
+
+@pytest.mark.parametrize(("said", "kind"), [
+    (_error(f"Sales Invoice '{INV}' was not found"), "not_found"),
+    (f"Error executing tool get_record: Sales Invoice '{INV}' was not found", "not_found"),
+    (_error(f"Permission denied: this ERPNext user cannot read Sales Invoice '{INV}'"), "no_access"),
+    (_error(f"Permission denied: the asker's own access doesn't include Sales Invoice '{INV}'"), "no_access"),
+    # Not ERPNext's answer about exactly this document: a failed read.
+    (_error("Sales Invoice 'ACC-SINV-2026-00999' was not found"), "failed"),
+    (_error(f"Purchase Order '{INV}' was not found"), "failed"),
+    (_error(f"Report not found; also Sales Invoice '{INV}' was not found"), "failed"),
+    (_error("Permission denied"), "failed"),
+    (_error("the gateway timed out: not found"), "failed"),
+    ("Internal server error", "failed"),
+])
+def test_gone_only_on_erpnexts_own_answer_naming_the_document(said: str, kind: str) -> None:
+    assert ep._classify(said, "Sales Invoice", INV).kind == kind
+    # Without the document it is about (a receipts list), never gone.
+    assert ep._classify(said).kind in ("failed", "refused")
+
+
+def test_a_failed_read_changes_nothing(on: SimpleNamespace) -> None:
+    pid = _seed(on.principal, INV, flag_seq=3)
+    _check(on, _error("Report not found"))
+    found = ep.get(pid, on.principal, OWNER)
+    assert found is not None and (found.state, found.checked_at, found.checked_seq) == ("open", None, 0)
+
+
+def test_the_marker_reads_only_the_three_doctypes(on: SimpleNamespace) -> None:
+    for doctype in ("Customer", "Contact", "Sales Order", ""):
+        with pytest.raises(PromiseReadRefused, match="promise-read-tool"), \
+                _marked(on.owner, args={**ARGS, "doctype": doctype}):
+            pass
+    for doctype in ("Sales Invoice", "Purchase Order", "Purchase Receipt"):
+        with _marked(on.owner, args={**ARGS, "doctype": doctype}):
+            pass
+
+
+def test_the_gateway_reads_only_the_three_doctypes_even_under_a_marker(on: SimpleNamespace) -> None:
+    gateway = mcp_gateway.get_active_gateway()
+    assert gateway is not None
+    args = {"doctype": "Customer", "name": "Metro"}
+    marker = erpnext_caller.PromiseRead(
+        "erpnext__get_record", erpnext_caller.arguments_digest(args), erpnext_caller.ErpnextCaller("user", OWNER),
+        on.principal, api_kind="open", api_email=OWNER, api_caller=on.caller,
+    )
+    token = erpnext_caller._promise_read.set(marker)
+    try:
+        said = asyncio.run(gateway.call_tool({"name": "erpnext__get_record", "arguments": args}))
+    finally:
+        erpnext_caller._promise_read.reset(token)
+    assert "error" in json.loads(said) and on.erp.calls == []
+
+
+def test_the_marker_needs_the_owners_verified_caller_the_principal_included(
+    on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for caller in (None, Caller("open", TEAM), Caller("service", "")):
+        with pytest.raises(PromiseReadRefused, match="promise-read-unverified"), _marked(on.owner, caller):
+            pass
+    # Signing off and no local login: whoever holds the shared secret.
+    monkeypatch.delenv("OE_LOCAL_LOGIN")
+    with pytest.raises(PromiseReadRefused, match="promise-read-unverified"), _marked(on.owner):
+        pass
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    with _marked(on.owner, Caller("user", OWNER)):
+        pass
+    with pytest.raises(PromiseReadRefused, match="promise-read-unverified"), _marked(on.owner, Caller("user", TEAM)):
+        pass
+
+
+def test_the_gateway_verifies_the_caller_again_when_it_signs(
+    on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway = mcp_gateway.get_active_gateway()
+    assert gateway is not None
+
+    async def go() -> str:
+        with _marked(on.owner):
+            monkeypatch.delenv("OE_LOCAL_LOGIN")
+            return await gateway.call_tool({"name": "erpnext__get_record", "arguments": ARGS})
+
+    assert "error" in json.loads(asyncio.run(go())) and on.erp.calls == []
+
+
+def test_a_changed_email_hides_and_stops_its_promises(on: SimpleNamespace, client: TestClient) -> None:
+    promise = _record(on, _invoice())
+    with people_store._get_conn() as conn:
+        conn.execute("UPDATE people SET email = ? WHERE id = ?", ("olivia@new.example", on.principal))
+    moved = people_store.get_person(on.principal)
+    assert ep.listed(on.principal, ep.email_of(moved)) == []
+    on.clock.t += timedelta(minutes=2)
+    ep.flag(9, doctype="Sales Invoice", name=INV)
+    assert asyncio.run(ep.check(moved, Caller("open", "olivia@new.example"))).reads == 0
+    with pytest.raises(ep.PromiseRefused):
+        ep.close(moved, promise.id, "kept")
+    assert client.get("/promises", headers={"x-caller-email": "olivia@new.example"}).json()["promises"] == []
+    with people_store._get_conn() as conn:
+        conn.execute("UPDATE people SET email = ? WHERE id = ?", (OWNER, on.principal))
+    assert [p.id for p in ep.listed(on.principal, OWNER)] == [promise.id]
+
+
+def _as(kind: str, email: str = "", surface: str = "") -> dict[str, str]:
+    return {"x-test-caller": f"{kind}|{email}|{surface}"}
+
+
+def test_the_routes_by_kind_of_caller(on: SimpleNamespace, client: TestClient,
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ERPNEXT_PROMISES", "all")
+    mine = _seed(on.principal, INV)
+    theirs = _seed(on.teammate, "THEIRS")
+
+    def ids(headers: dict[str, str]) -> list[int] | int:
+        got = client.get("/promises", headers=headers)
+        return [p["id"] for p in got.json()["promises"]] if got.status_code == 200 else got.status_code
+
+    # Local login, signing off: the principal; a teammate's email is the request's word only.
+    assert ids(_as("open")) == [mine] and ids(ME) == [mine]
+    assert ids(MATE) == 404
+    # Signed sign-ins: a signed user is themselves; the operator is the principal on local login.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    assert ids(_as("user", OWNER)) == [mine] and ids(_as("user", TEAM)) == [theirs]
+    assert ids(_as("operator")) == [mine]
+    assert ids(_as("service")) == 404
+    # A host origin's page: never, whoever it names.
+    assert ids(_as("user", OWNER, HOST_SURFACE)) == 404
+    # Shared secret only (no signing, no local login): nobody.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    monkeypatch.delenv("OE_LOCAL_LOGIN")
+    assert ids(ME) == 404 and ids(_as("open")) == 404
+
+
+def test_archiving_survives_a_failed_promise_delete_and_the_sweep_finishes_it(
+    on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed(on.teammate, "A")
+
+    def boom(conn: Any, person_id: int) -> None:
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(ep, "forget_archived", boom)
+    assert people_store.archive_person(on.teammate)
+    assert [r["owner"] for r in _rows()] == [on.teammate]
+    assert ep.sweep(datetime(2026, 12, 2, tzinfo=UTC), today=TODAY)["archived"] == 1
+    assert _rows() == []
+
+
+def test_a_waiting_proposal_goes_after_thirty_days(on: SimpleNamespace) -> None:
+    with ep._conn(immediate=True) as conn:
+        conn.execute(f"INSERT INTO {ep.PROPOSALS_TABLE} (owner, payload, created_at) VALUES (?, '{{}}', ?)",
+                     (on.principal, "2026-10-01T00:00:00.000000+00:00"))
+        conn.execute(f"INSERT INTO {ep.PROPOSALS_TABLE} (owner, payload, created_at) VALUES (?, '{{}}', ?)",
+                     (on.principal, "2026-11-25T00:00:00.000000+00:00"))
+    assert ep.sweep(datetime(2026, 12, 2, tzinfo=UTC), today=TODAY)["proposals"] == 1
+
+
+def test_an_older_table_gets_the_new_columns(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(str(path))
+    conn.execute(f"CREATE TABLE {ep.PROMISES_TABLE} (id INTEGER PRIMARY KEY, owner INTEGER, doctype TEXT,"
+                 " name TEXT, closed_at TEXT)")
+    conn.execute(f"CREATE UNIQUE INDEX {ep.PROMISES_TABLE}_one_open ON {ep.PROMISES_TABLE} (owner, doctype, name)"
+                 " WHERE closed_at IS NULL")
+    conn.commit()
+    conn.close()
+    ep.initialize_db(path)
+    conn = sqlite3.connect(str(path))
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({ep.PROMISES_TABLE})")}
+    index = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (f"{ep.PROMISES_TABLE}_one_open",)).fetchone()
+    conn.close()
+    assert {"owner_email", "outcome_doc_type"} <= cols and "owner_email" in index[0]

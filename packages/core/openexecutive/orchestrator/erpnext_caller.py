@@ -102,13 +102,15 @@ a customer or supplier made, and checking it later, reads its one ERPNext
 document as the person who recorded it, in their own verified request with
 no turn. ``promise_check_as`` covers exactly one ``erpnext__get_record`` or
 ``erpnext__list_records`` call with exactly those arguments, once, as that
-person's own ``user`` caller. It is refused under a turn or beside any other
-marker, for a demo person and anyone not an active team member with an
-email, without ``ERPNEXT_CALLER_PRIVATE_KEY``, while ``ERPNEXT_PROMISES``
-doesn't cover the person, and for a teammate unless signed sign-ins are on
-and the request's caller is that teammate's own ``user``. The gateway lets
-only those two reads through under it, and checks the person again when it
-signs.
+person's own ``user`` caller, on a Sales Invoice, Purchase Order or Purchase
+Receipt only. It is refused under a turn or beside any other marker, for a
+demo person and anyone not an active team member with an email, without
+``ERPNEXT_CALLER_PRIVATE_KEY``, while ``ERPNEXT_PROMISES`` doesn't cover the
+person, unless the request's API caller is verified as that person
+(``delegation.verified.caller_refusal``), and for a teammate unless signed
+sign-ins are on and that caller is their own ``user``. The gateway lets only
+those two reads on those DocTypes through under it, and checks the person
+and the caller again when it signs.
 """
 from __future__ import annotations
 
@@ -791,8 +793,10 @@ def home_read_for(tool: str, arguments: dict[str, Any]) -> HomeRead | None:
     return call
 
 
-# The two reads a promise's record and check make (integrations.erpnext_promises).
+# The two reads a promise's record and check make (integrations.erpnext_promises),
+# and the only DocTypes they read.
 PROMISE_READ_TOOLS = frozenset({"erpnext__get_record", "erpnext__list_records"})
+PROMISE_DOCTYPES = frozenset({"Sales Invoice", "Purchase Order", "Purchase Receipt"})
 
 
 @dataclass(frozen=True)
@@ -810,6 +814,8 @@ class PromiseRead:
     api_kind: str = ""
     api_email: str = ""
     spent: list[bool] = field(default_factory=list, compare=False)
+    # The API caller itself, to verify again when the gateway signs.
+    api_caller: Any = field(default=None, compare=False)
 
     def take(self) -> bool:
         """Spend the marker; False when it was spent already."""
@@ -831,13 +837,16 @@ class PromiseReadRefused(Exception):
         self.reason = reason
 
 
-def _promise_person_refusal(person: Any, api_kind: str, api_email: str) -> str | None:
+def _promise_person_refusal(person: Any, api_kind: str, api_email: str, api_caller: Any = None) -> str | None:
     """Why ``person`` may not have a promise read made as them, or None:
     an active team member with an email, not a demo person, covered by
-    ``ERPNEXT_PROMISES``, and a teammate only under signed sign-ins as their
-    own ``user`` caller (local login's open mode passes any email)."""
+    ``ERPNEXT_PROMISES``, whose request's API caller ``api_caller`` is
+    verified as them (the principal included), and a teammate only under
+    signed sign-ins as their own ``user`` caller (local login's open mode
+    passes any email)."""
     from openexecutive.api.caller import signing_on
     from openexecutive.config import get_settings
+    from openexecutive.delegation.verified import caller_refusal
 
     pid = getattr(person, "id", None)
     if (
@@ -856,6 +865,12 @@ def _promise_person_refusal(person: Any, api_kind: str, api_email: str) -> str |
         return "promise-read-off"
     if not principal and not (signing_on() and api_kind == "user" and api_email == email):
         return "promise-read-unsigned"
+    try:
+        verified = api_caller is not None and caller_refusal(api_caller, email) is None
+    except Exception:
+        verified = False
+    if not verified:
+        return "promise-read-unverified"
     return None
 
 
@@ -878,11 +893,11 @@ def promise_check_as(
         raise PromiseReadRefused("promise-read-in-turn")
     if other_marker_bound() or _watch_call.get() is not None:
         raise PromiseReadRefused("promise-read-with-other-marker")
-    if tool not in PROMISE_READ_TOOLS:
+    if tool not in PROMISE_READ_TOOLS or arguments.get("doctype") not in PROMISE_DOCTYPES:
         raise PromiseReadRefused("promise-read-tool")
     api_kind = str(getattr(caller, "kind", "") or "")
     api_email = str(getattr(caller, "email", "") or "").strip().lower()
-    refused = _promise_person_refusal(person, api_kind, api_email)
+    refused = _promise_person_refusal(person, api_kind, api_email, caller)
     if refused is not None:
         raise PromiseReadRefused(refused)
     setting = signing_setting()
@@ -895,7 +910,7 @@ def promise_check_as(
     plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
     token = _promise_read.set(PromiseRead(
         tool, arguments_digest(plain), ErpnextCaller("user", _email_of(person)), int(person.id),
-        api_kind=api_kind, api_email=api_email,
+        api_kind=api_kind, api_email=api_email, api_caller=caller,
     ))
     try:
         yield
@@ -929,7 +944,7 @@ def promise_read_refusal(call: PromiseRead) -> str | None:
     except Exception:
         logger.warning("erpnext_caller: promise owner lookup failed — refusing", exc_info=True)
         return "promise-read-person"
-    refused = _promise_person_refusal(person, call.api_kind, call.api_email)
+    refused = _promise_person_refusal(person, call.api_kind, call.api_email, call.api_caller)
     if refused is None and _email_of(person) != call.caller.email:
         return "promise-read-person"
     return refused

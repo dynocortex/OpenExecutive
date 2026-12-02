@@ -74,8 +74,11 @@ logger = logging.getLogger(__name__)
 
 PROMISES_TABLE = "erpnext_promises"
 PROPOSALS_TABLE = "erpnext_promise_proposals"
-# Children first is not needed (no foreign keys); both go on every wipe list.
-TABLES = (PROPOSALS_TABLE, PROMISES_TABLE)
+# Record attempts per owner and day, refused or not (``ATTEMPT_CAP``). Forget
+# leaves it: it is a budget, not the owner's data.
+ATTEMPTS_TABLE = "erpnext_promise_attempts"
+# Children first is not needed (no foreign keys); all go on every wipe list.
+TABLES = (PROPOSALS_TABLE, PROMISES_TABLE, ATTEMPTS_TABLE)
 
 GET_RECORD = "erpnext__get_record"
 LIST_RECORDS = "erpnext__list_records"
@@ -87,6 +90,9 @@ DOCTYPE_FOR: dict[str, str] = {"customer": INVOICE, "supplier": ORDER}
 PARTY_FIELD: dict[str, str] = {INVOICE: "customer", ORDER: "supplier"}
 
 Maker = Literal["customer", "supplier"]
+# Where the owner says a promise came from. A label for them only: nothing
+# trusts it (a "card" source is whatever the request says; every term is
+# checked against ERPNext as the owner whatever the source).
 Source = Literal["speaker", "card", "mail"]
 SOURCES = ("speaker", "card", "mail")
 LIVE_STATES = ("open", "missed")
@@ -97,6 +103,7 @@ STATES = ("open", *CLOSED_STATES)
 
 OPEN_CAP = 25
 DAY_CAP = 10
+ATTEMPT_CAP = 20
 QUOTE_MAX = 400
 MAX_LINES = 50
 PAST_DAYS = 30
@@ -108,6 +115,7 @@ REOPEN_WITHIN = timedelta(days=30)
 EXPIRE_AFTER = 30
 QUOTE_KEEP = timedelta(days=30)
 CLOSED_KEEP = timedelta(days=365)
+WAITING_PROPOSAL_KEEP = timedelta(days=30)
 PROPOSAL_KEEP = timedelta(days=30)
 LISTED_FOR = timedelta(days=365)
 CALL_TIMEOUT_S = 30.0
@@ -179,6 +187,7 @@ _SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS {PROMISES_TABLE} (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     owner INTEGER NOT NULL,
+    owner_email TEXT NOT NULL DEFAULT '',
     maker TEXT NOT NULL,
     party TEXT NOT NULL,
     doctype TEXT NOT NULL,
@@ -197,6 +206,7 @@ CREATE TABLE IF NOT EXISTS {PROMISES_TABLE} (
     reason TEXT NOT NULL DEFAULT '',
     outcome_day TEXT,
     outcome_doc TEXT,
+    outcome_doc_type TEXT,
     note TEXT NOT NULL DEFAULT '',
     closed_by TEXT,
     replaced_by INTEGER,
@@ -209,7 +219,7 @@ CREATE TABLE IF NOT EXISTS {PROMISES_TABLE} (
     closed_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS {PROMISES_TABLE}_one_open
-    ON {PROMISES_TABLE} (owner, doctype, name) WHERE closed_at IS NULL;
+    ON {PROMISES_TABLE} (owner, owner_email, doctype, name) WHERE closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS {PROMISES_TABLE}_owner ON {PROMISES_TABLE} (owner, closed_at);
 CREATE TABLE IF NOT EXISTS {PROPOSALS_TABLE} (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -221,12 +231,29 @@ CREATE TABLE IF NOT EXISTS {PROPOSALS_TABLE} (
     closed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS {PROPOSALS_TABLE}_owner ON {PROPOSALS_TABLE} (owner);
+CREATE TABLE IF NOT EXISTS {ATTEMPTS_TABLE} (
+    owner INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (owner, day)
+);
 """
 
 
 def initialize_db(db_path: Path | None = None) -> None:
     conn = sqlite3.connect(str(db_path or _db_path()))
     try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PROMISES_TABLE,)).fetchone():
+            have = {row[1] for row in conn.execute(f"PRAGMA table_info({PROMISES_TABLE})")}
+            for column in ("owner_email TEXT NOT NULL DEFAULT ''", "outcome_doc_type TEXT"):
+                if column.split()[0] not in have:
+                    conn.execute(f"ALTER TABLE {PROMISES_TABLE} ADD COLUMN {column}")
+            index = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (f"{PROMISES_TABLE}_one_open",)
+            ).fetchone()
+            if index is not None and "owner_email" not in str(index[0]):
+                conn.execute(f"DROP INDEX {PROMISES_TABLE}_one_open")
+            conn.commit()
         conn.executescript(_SCHEMA)
     finally:
         conn.close()
@@ -266,6 +293,9 @@ class Line:
 class Promise:
     id: int
     owner: int
+    # The owner's People email when it was recorded: a promise shows and is
+    # checked only while it is still their email.
+    owner_email: str
     maker: str
     party: str
     doctype: str
@@ -284,6 +314,7 @@ class Promise:
     reason: str
     outcome_day: str | None
     outcome_doc: str | None
+    outcome_doc_type: str | None
     note: str
     closed_by: str | None
     replaced_by: int | None
@@ -314,36 +345,53 @@ def _lines_from(raw: Any) -> tuple[Line, ...]:
 
 def _promise(row: sqlite3.Row) -> Promise:
     return Promise(
-        id=int(row["id"]), owner=int(row["owner"]), maker=row["maker"], party=row["party"],
+        id=int(row["id"]), owner=int(row["owner"]), owner_email=row["owner_email"] or "",
+        maker=row["maker"], party=row["party"],
         doctype=row["doctype"], name=row["name"], company=row["company"], currency=row["currency"] or "",
         amount=row["amount"], outstanding_when_made=row["outstanding_when_made"], lines=_lines_from(row["lines"]),
         by=row["by_day"], made_on=row["made_on"], source=row["source"], quote=row["quote"],
         message_id=row["message_id"], state=row["state"], reason=row["reason"] or "",
-        outcome_day=row["outcome_day"], outcome_doc=row["outcome_doc"], note=row["note"] or "",
+        outcome_day=row["outcome_day"], outcome_doc=row["outcome_doc"],
+        outcome_doc_type=row["outcome_doc_type"], note=row["note"] or "",
         closed_by=row["closed_by"], replaced_by=row["replaced_by"], flag_seq=int(row["flag_seq"]),
         checked_seq=int(row["checked_seq"]), checked_at=row["checked_at"], read_at=row["read_at"],
         held=bool(row["held"]), created_at=row["created_at"], closed_at=row["closed_at"],
     )
 
 
-def get(promise_id: int, owner: int, db_path: Path | None = None) -> Promise | None:
-    """``owner``'s promise ``promise_id``, or None (anyone else's is None)."""
+def email_of(person: Any) -> str:
+    """``person``'s People email, lowercased; "" for none."""
+    email = getattr(person, "email", None)
+    return email.strip().lower() if isinstance(email, str) and "@" in email else ""
+
+
+def get(promise_id: int, owner: int, email: str, db_path: Path | None = None) -> Promise | None:
+    """``owner``'s promise ``promise_id`` while ``email`` (their current
+    People email) is the one it was recorded under, or None (anyone else's,
+    or one recorded under another email, is None)."""
+    if not email:
+        return None
     with _conn(db_path) as conn:
         row = conn.execute(
-            f"SELECT * FROM {PROMISES_TABLE} WHERE id = ? AND owner = ?", (promise_id, owner)
+            f"SELECT * FROM {PROMISES_TABLE} WHERE id = ? AND owner = ? AND owner_email = ?",
+            (promise_id, owner, email),
         ).fetchone()
     return _promise(row) if row is not None else None
 
 
-def listed(owner: int, *, now: datetime | None = None, db_path: Path | None = None) -> list[Promise]:
-    """``owner``'s own promises: every open one, and those closed in the last
+def listed(owner: int, email: str, *, now: datetime | None = None, db_path: Path | None = None) -> list[Promise]:
+    """``owner``'s own promises recorded under ``email`` (their current
+    People email): every open one, and those closed in the last
     ``LISTED_FOR``. Missed first, then open by date, then closed, newest
     first. Reads OpenExecutive's own rows only, never ERPNext."""
+    if not email:
+        return []
     since = _iso((now or _utcnow()) - LISTED_FOR)
     with _conn(db_path) as conn:
         rows = conn.execute(
-            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND (closed_at IS NULL OR closed_at >= ?)",
-            (owner, since),
+            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ?"
+            " AND (closed_at IS NULL OR closed_at >= ?)",
+            (owner, email, since),
         ).fetchall()
     found = [_promise(r) for r in rows]
     live = sorted((p for p in found if p.live), key=lambda p: (p.state != "missed", p.by, p.id))
@@ -391,14 +439,29 @@ class Read:
     reason: str = ""
 
 
-_NOT_FOUND = re.compile(r"\bwas not found\b|\bnot found\b", re.IGNORECASE)
-_NO_ACCESS = re.compile(
-    r"permission denied|cannot read|can't read|own access doesn't include|not permitted|no erpnext user",
-    re.IGNORECASE,
-)
+# What a tool error may start with before oe_connector's own words.
+_ERROR_PREFIX = r"(?:Error(?: executing tool [\w-]{1,80})?: )?"
 
 
-def _classify(raw: Any) -> Read:
+def _answer_for(doctype: str, name: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """oe_connector's not-found and permission answers for exactly this
+    document (its records.get_record), the second as the gateway words it
+    for the person asking (``erpnext_caller.in_askers_words``) or not."""
+    doc = f"{re.escape(doctype)} '{re.escape(name)}'"
+    return (
+        re.compile(f"{_ERROR_PREFIX}{doc} was not found\\.?"),
+        re.compile(
+            f"{_ERROR_PREFIX}Permission denied: (?:this ERPNext user cannot read|"
+            f"the asker's own access doesn't include) {doc}\\.?"
+        ),
+    )
+
+
+def _classify(raw: Any, doctype: str | None = None, name: str | None = None) -> Read:
+    """The read's answer. ``not_found`` and ``no_access`` only for ERPNext's
+    own answer naming exactly ``doctype`` ``name``, as the whole error;
+    anything else that isn't the record is ``failed`` (no change, read again
+    later)."""
     text = raw if isinstance(raw, str) else ""
     try:
         parsed = json.loads(text)
@@ -406,14 +469,16 @@ def _classify(raw: Any) -> Read:
         parsed = None
     if isinstance(parsed, dict) and "error" not in parsed:
         return Read("ok", parsed)
-    said = str(parsed.get("error")) if isinstance(parsed, dict) else text
+    said = (str(parsed.get("error")) if isinstance(parsed, dict) else text).strip()
     if " is not available here: " in said:
         # The gateway's own refusal (mcp_gateway._refuse_erpnext_call).
         return Read("refused", reason="gateway")
-    if _NO_ACCESS.search(said):
-        return Read("no_access")
-    if _NOT_FOUND.search(said):
-        return Read("not_found")
+    if doctype and name:
+        missing, unreadable = _answer_for(doctype, name)
+        if missing.fullmatch(said):
+            return Read("not_found")
+        if unreadable.fullmatch(said):
+            return Read("no_access")
     return Read("failed")
 
 
@@ -436,6 +501,8 @@ async def _read(person: Any, caller: Any, tool: str, arguments: dict[str, Any]) 
     except Exception:
         logger.warning("erpnext_promises: a read couldn't be made")
         return Read("failed")
+    if tool == GET_RECORD:
+        return _classify(raw, str(arguments.get("doctype") or ""), str(arguments.get("name") or ""))
     return _classify(raw)
 
 
@@ -579,6 +646,8 @@ class Outcome:
     reason: str
     day: str | None = None
     doc: str | None = None
+    # The moving document's type: the audit names it, never its name.
+    doc_type: str | None = None
     note: str = ""
     needs_receipts: bool = False
 
@@ -639,7 +708,7 @@ def outcome_to_pay(promise: Promise, read: Read, today: date, grace: int) -> Out
     if doc is None:
         return None
     if doc.docstatus == "Cancelled":
-        return Outcome("canceled", "canceled", day=doc.changed_on or None, doc=promise.name,
+        return Outcome("canceled", "canceled", day=doc.changed_on or None, doc=promise.name, doc_type=INVOICE,
                        note="The invoice was canceled.")
     if doc.docstatus != "Submitted" or not _matches(promise, doc):
         return Outcome("gone", "changed", note="The invoice's customer or company no longer match the promise.")
@@ -668,12 +737,14 @@ def outcome_to_pay(promise: Promise, read: Read, today: date, grace: int) -> Out
                         break
         day = decisive[0] if decisive else today.isoformat()
         voucher = decisive[2] if decisive else None
+        kind = decisive[1] if decisive else None
         if decisive is not None and decisive[1] == INVOICE:
-            return Outcome("credited", "credited", day=day, doc=voucher, note=f"Credited on {day} ({voucher}).")
+            return Outcome("credited", "credited", day=day, doc=voucher, doc_type=kind,
+                           note=f"Credited on {day} ({voucher}).")
         where = f" ({voucher})" if voucher else ""
         if day <= promise.by:
-            return Outcome("kept", "paid", day=day, doc=voucher, note=f"Kept: paid {day}{where}.")
-        return Outcome("kept_late", "paid_late", day=day, doc=voucher,
+            return Outcome("kept", "paid", day=day, doc=voucher, doc_type=kind, note=f"Kept: paid {day}{where}.")
+        return Outcome("kept_late", "paid_late", day=day, doc=voucher, doc_type=kind,
                        note=f"Kept late: paid {day}{where}, {_late_by(day, promise.by)} days after {promise.by}.")
     note = ""
     if came_in > _CENT:
@@ -699,12 +770,12 @@ def outcome_to_deliver(promise: Promise, read: Read, today: date, grace: int,
     if doc is None:
         return None
     if doc.docstatus == "Cancelled":
-        return Outcome("canceled", "canceled", day=doc.changed_on or None, doc=promise.name,
+        return Outcome("canceled", "canceled", day=doc.changed_on or None, doc=promise.name, doc_type=ORDER,
                        note="The order was canceled.")
     if doc.docstatus != "Submitted" or not _matches(promise, doc):
         return Outcome("gone", "changed", note="The order's supplier or company no longer match the promise.")
     if doc.status == "Closed":
-        return Outcome("canceled", "order_closed", day=doc.changed_on or None, doc=promise.name,
+        return Outcome("canceled", "order_closed", day=doc.changed_on or None, doc=promise.name, doc_type=ORDER,
                        note="The order was closed.")
     remaining: dict[str, float] = {}
     for line in promise.lines:
@@ -722,9 +793,10 @@ def outcome_to_deliver(promise: Promise, read: Read, today: date, grace: int,
         found.sort(key=lambda r: r[0])
         day, receipt = (found[-1][0], found[-1][1]) if found else (today.isoformat(), None)
         where = f" ({receipt})" if receipt else ""
+        kind = RECEIPT if receipt else None
         if day <= promise.by:
-            return Outcome("kept", "received", day=day, doc=receipt, note=f"Kept: received {day}{where}.")
-        return Outcome("kept_late", "received_late", day=day, doc=receipt,
+            return Outcome("kept", "received", day=day, doc=receipt, doc_type=kind, note=f"Kept: received {day}{where}.")
+        return Outcome("kept_late", "received_late", day=day, doc=receipt, doc_type=kind,
                        note=f"Kept late: received {day}{where}, {_late_by(day, promise.by)} days after {promise.by}.")
     promised = sum(line.qty for line in promise.lines)
     left = sum(remaining.values())
@@ -772,11 +844,11 @@ class Terms:
 
 
 def _refusal_for_read(read: Read, name: str) -> PromiseRefused:
-    if read.kind == "not_found":
-        return PromiseRefused(404, "not_found", f"{name} wasn't found in the ERP.")
-    if read.kind == "no_access":
+    if read.kind in ("not_found", "no_access"):
+        # The same answer for both, so it never tells whether a document
+        # someone can't read exists.
         return PromiseRefused(
-            403, "no_access", f"Your ERP access doesn't include {name}, so a promise can't be kept to it.")
+            404, "not_found", f"{name} wasn't found in the ERP, or your access doesn't include it.")
     if read.kind == "refused":
         if read.reason == "promise-read-no-email":
             return PromiseRefused(
@@ -785,7 +857,7 @@ def _refusal_for_read(read: Read, name: str) -> PromiseRefused:
         if read.reason in ("promise-read-needs-keys", "key-malformed"):
             return PromiseRefused(
                 409, "needs_keys", "Promises need per-person access to the ERP, which isn't set up here.")
-        if read.reason == "promise-read-unsigned":
+        if read.reason in ("promise-read-unsigned", "promise-read-unverified"):
             return PromiseRefused(
                 409, "caller_signing_required", "Promises need signed sign-ins on this server.")
         return PromiseRefused(409, "refused", "A promise can't be checked for you here.")
@@ -879,14 +951,48 @@ def _match_refusal(terms: Terms, doc: Doc) -> PromiseRefused | None:
     return None
 
 
+def _take_attempt(owner: int, today: date) -> bool:
+    """Count one record attempt for ``owner`` today; False past
+    ``ATTEMPT_CAP``. In the database, so a restart or Forget never resets it."""
+    with _conn(immediate=True) as conn:
+        conn.execute(
+            f"INSERT INTO {ATTEMPTS_TABLE} (owner, day, count) VALUES (?, ?, 1)"
+            " ON CONFLICT (owner, day) DO UPDATE SET count = count + 1",
+            (owner, today.isoformat()),
+        )
+        count = conn.execute(
+            f"SELECT count FROM {ATTEMPTS_TABLE} WHERE owner = ? AND day = ?", (owner, today.isoformat())
+        ).fetchone()[0]
+        # Yesterday's and older counts are of no more use.
+        conn.execute(f"DELETE FROM {ATTEMPTS_TABLE} WHERE day < ?", ((today - timedelta(days=2)).isoformat(),))
+    return int(count) <= ATTEMPT_CAP
+
+
 async def record(person: Any, caller: Any, terms: Terms) -> Promise:
     """Record ``terms`` for ``person`` (verified as themselves by the route)
-    after reading the document as them. Raises ``PromiseRefused``."""
+    after reading the document as them. Raises ``PromiseRefused``. Every
+    attempt counts against ``ATTEMPT_CAP`` a day, refused or not, and a
+    refusal leaves the owner a private audit row with its reason code."""
     owner = _owner_of(person)
     if getattr(person, "demo", False) is not False:
         raise PromiseRefused(403, "demo", "Promises can't be recorded on a demo account.")
     if not covers(person):
         raise PromiseRefused(404, "promises_off", "Promises aren't turned on here.")
+    try:
+        if not _take_attempt(owner, _today()):
+            raise PromiseRefused(429, "attempts", "That's enough tries for today. Try again tomorrow.")
+        return await _record(person, owner, caller, terms)
+    except PromiseRefused as refused:
+        _audit("promise_refused", "A promise wasn't recorded", owner, {"reason": refused.code})
+        raise
+
+
+async def _record(person: Any, owner: int, caller: Any, terms: Terms) -> Promise:
+    email = email_of(person)
+    if not email:
+        raise PromiseRefused(
+            409, "no_email", "Your People entry has no email, so the ERP can't tell who you are "
+            "and a promise can't be checked.")
     _check_terms(terms)
     today = _today()
     window = _window_refusal(terms.by, today)
@@ -895,8 +1001,9 @@ async def record(person: Any, caller: Any, terms: Terms) -> Promise:
     with _conn() as conn:
         room = _room(conn, owner, today)
         already = conn.execute(
-            f"SELECT 1 FROM {PROMISES_TABLE} WHERE owner = ? AND doctype = ? AND name = ? AND closed_at IS NULL",
-            (owner, terms.doctype, terms.name),
+            f"SELECT 1 FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ? AND doctype = ? AND name = ?"
+            " AND closed_at IS NULL",
+            (owner, email, terms.doctype, terms.name),
         ).fetchone()
     if room is not None:
         raise room
@@ -925,11 +1032,11 @@ async def record(person: Any, caller: Any, terms: Terms) -> Promise:
             raise room
         try:
             cursor = conn.execute(
-                f"INSERT INTO {PROMISES_TABLE} (owner, maker, party, doctype, name, company, currency, amount,"
-                " outstanding_when_made, lines, by_day, made_on, source, quote, message_id, created_at, read_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO {PROMISES_TABLE} (owner, owner_email, maker, party, doctype, name, company, currency,"
+                " amount, outstanding_when_made, lines, by_day, made_on, source, quote, message_id, created_at,"
+                " read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    owner, terms.maker, doc.party, terms.doctype, terms.name, doc.company, doc.currency,
+                    owner, email, terms.maker, doc.party, terms.doctype, terms.name, doc.company, doc.currency,
                     terms.amount if terms.doctype == INVOICE else None,
                     doc.outstanding if terms.doctype == INVOICE else None,
                     json.dumps(lines) if lines else None, terms.by, today.isoformat(), terms.source,
@@ -942,7 +1049,7 @@ async def record(person: Any, caller: Any, terms: Terms) -> Promise:
     _audit("promise_recorded", f"Promise {new_id} recorded", owner, {
         "promise": new_id, "maker": terms.maker, "doctype": terms.doctype, "source": terms.source,
     })
-    promise = get(new_id, owner)
+    promise = get(new_id, owner, email)
     assert promise is not None
     if date.fromisoformat(terms.by) < today:
         # A date already past is checked at once, from the same read.
@@ -950,7 +1057,7 @@ async def record(person: Any, caller: Any, terms: Terms) -> Promise:
             promise, read, today, grace_days())
         if outcome is not None and not outcome.needs_receipts:
             _apply(promise.id, outcome, started, promise.flag_seq)
-            promise = get(new_id, owner) or promise
+            promise = get(new_id, owner, email) or promise
     return promise
 
 
@@ -959,7 +1066,7 @@ async def record(person: Any, caller: Any, terms: Terms) -> Promise:
 # ---------------------------------------------------------------------------
 
 
-def _candidates(owner: int, promise_id: int | None, now: datetime, today: date) -> list[Promise]:
+def _candidates(owner: int, email: str, promise_id: int | None, now: datetime, today: date) -> list[Promise]:
     """What one check request may read, in order: flagged first, then past
     their date and not checked in ``RECHECK_AFTER``. Each read at most once
     every ``READ_EVERY``. With ``promise_id``, that one alone (open, or this
@@ -967,9 +1074,9 @@ def _candidates(owner: int, promise_id: int | None, now: datetime, today: date) 
     reopen_since = _iso(now - REOPEN_WITHIN)
     with _conn() as conn:
         rows = conn.execute(
-            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND (closed_at IS NULL OR (closed_by = 'code'"
-            " AND state IN ('kept', 'kept_late') AND closed_at >= ?))",
-            (owner, reopen_since),
+            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ? AND (closed_at IS NULL"
+            " OR (closed_by = 'code' AND state IN ('kept', 'kept_late') AND closed_at >= ?))",
+            (owner, email, reopen_since),
         ).fetchall()
     found = [_promise(r) for r in rows]
     recent = _iso(now - READ_EVERY)
@@ -1027,9 +1134,9 @@ def _apply(promise_id: int, outcome: Outcome, read_at: str, flag_seq: int) -> st
         elif promise.live:
             if closed_outcome:
                 update(
-                    "state = ?, reason = ?, outcome_day = ?, outcome_doc = ?, note = ?, closed_by = 'code',"
-                    " closed_at = ?",
-                    [outcome.state, outcome.reason, outcome.day, outcome.doc, outcome.note, now],
+                    "state = ?, reason = ?, outcome_day = ?, outcome_doc = ?, outcome_doc_type = ?, note = ?,"
+                    " closed_by = 'code', closed_at = ?",
+                    [outcome.state, outcome.reason, outcome.day, outcome.doc, outcome.doc_type, outcome.note, now],
                 )
                 result = "closed"
             else:
@@ -1046,8 +1153,8 @@ def _apply(promise_id: int, outcome: Outcome, read_at: str, flag_seq: int) -> st
                 note = _REOPENED_NOTE.format(doc=promise.outcome_doc or "The payment or receipt")
                 try:
                     update(
-                        "state = ?, reason = 'reopened', outcome_day = NULL, outcome_doc = NULL, note = ?,"
-                        " closed_by = NULL, closed_at = NULL",
+                        "state = ?, reason = 'reopened', outcome_day = NULL, outcome_doc = NULL,"
+                        " outcome_doc_type = NULL, note = ?, closed_by = NULL, closed_at = NULL",
                         [outcome.state, note],
                     )
                 except sqlite3.IntegrityError:
@@ -1065,12 +1172,12 @@ def _apply(promise_id: int, outcome: Outcome, read_at: str, flag_seq: int) -> st
     if result == "closed":
         _audit("promise_closed", f"Promise {promise_id} closed: {outcome.state}", owner, {
             "promise": promise_id, "state": outcome.state, "reason": outcome.reason, "day": outcome.day,
-            "doc": outcome.doc, "by": "check",
+            "doc_type": outcome.doc_type, "by": "check",
         })
     elif result == "reopened":
         _audit("promise_reopened", f"Promise {promise_id} reopened", owner, {
-            "promise": promise_id, "state": outcome.state, "reason": "reopened", "doc": promise.outcome_doc,
-            "by": "check",
+            "promise": promise_id, "state": outcome.state, "reason": "reopened",
+            "doc_type": promise.outcome_doc_type, "by": "check",
         })
     else:
         _audit("promise_checked", f"Promise {promise_id} checked", owner, {
@@ -1092,12 +1199,13 @@ async def check(person: Any, caller: Any, *, promise_id: int | None = None) -> C
     owner = _owner_of(person)
     if getattr(person, "demo", False) is not False or not covers(person):
         raise PromiseRefused(404, "promises_off", "Promises aren't turned on here.")
-    if promise_id is not None and get(promise_id, owner) is None:
+    email = email_of(person)
+    if promise_id is not None and get(promise_id, owner, email) is None:
         raise PromiseRefused(404, "not_found", "That promise isn't there.")
     now, today, grace = _utcnow(), _today(), grace_days()
     reads = 0
     applied: dict[int, str] = {}
-    for promise in _candidates(owner, promise_id, now, today):
+    for promise in _candidates(owner, email, promise_id, now, today):
         if reads >= READS_PER_CHECK:
             break
         if not _claim(promise.id, now):
@@ -1154,10 +1262,12 @@ def close(person: Any, promise_id: int, how: str, *, new_by: str | None = None) 
         if window is not None:
             raise window
     now = _iso(_utcnow())
+    email = email_of(person)
     new_id: int | None = None
     with _conn(immediate=True) as conn:
         row = conn.execute(
-            f"SELECT * FROM {PROMISES_TABLE} WHERE id = ? AND owner = ?", (promise_id, owner)
+            f"SELECT * FROM {PROMISES_TABLE} WHERE id = ? AND owner = ? AND owner_email = ?",
+            (promise_id, owner, email),
         ).fetchone()
         if row is None:
             raise PromiseRefused(404, "not_found", "That promise isn't there.")
@@ -1174,10 +1284,10 @@ def close(person: Any, promise_id: int, how: str, *, new_by: str | None = None) 
             if room is not None:
                 raise room
             cursor = conn.execute(
-                f"INSERT INTO {PROMISES_TABLE} (owner, maker, party, doctype, name, company, currency, amount,"
-                " outstanding_when_made, lines, by_day, made_on, source, quote, message_id, created_at)"
-                f" SELECT owner, maker, party, doctype, name, company, currency, amount, outstanding_when_made,"
-                f" lines, ?, ?, source, quote, message_id, ? FROM {PROMISES_TABLE} WHERE id = ?",
+                f"INSERT INTO {PROMISES_TABLE} (owner, owner_email, maker, party, doctype, name, company, currency,"
+                " amount, outstanding_when_made, lines, by_day, made_on, source, quote, message_id, created_at)"
+                " SELECT owner, owner_email, maker, party, doctype, name, company, currency, amount,"
+                f" outstanding_when_made, lines, ?, ?, source, quote, message_id, ? FROM {PROMISES_TABLE} WHERE id = ?",
                 (new_by, today.isoformat(), now, promise_id),
             )
             new_id = int(cursor.lastrowid or 0)
@@ -1191,7 +1301,7 @@ def close(person: Any, promise_id: int, how: str, *, new_by: str | None = None) 
                 (state, reason, now, promise_id),
             )
     _audit("promise_closed", f"Promise {promise_id} closed by its owner", owner, {
-        "promise": promise_id, "state": state, "reason": reason, "day": today.isoformat(), "doc": None,
+        "promise": promise_id, "state": state, "reason": reason, "day": today.isoformat(), "doc_type": None,
         "by": "owner",
     })
     if new_id is not None:
@@ -1199,7 +1309,7 @@ def close(person: Any, promise_id: int, how: str, *, new_by: str | None = None) 
             "promise": new_id, "maker": promise.maker, "doctype": promise.doctype, "source": promise.source,
             "replaces": promise_id,
         })
-    closed = get(promise_id, owner)
+    closed = get(promise_id, owner, email)
     assert closed is not None
     return closed
 
@@ -1212,9 +1322,11 @@ def reopen(person: Any, promise_id: int) -> Promise:
     if not covers(person):
         raise PromiseRefused(404, "promises_off", "Promises aren't turned on here.")
     today = _today()
+    email = email_of(person)
     with _conn(immediate=True) as conn:
         row = conn.execute(
-            f"SELECT * FROM {PROMISES_TABLE} WHERE id = ? AND owner = ?", (promise_id, owner)
+            f"SELECT * FROM {PROMISES_TABLE} WHERE id = ? AND owner = ? AND owner_email = ?",
+            (promise_id, owner, email),
         ).fetchone()
         if row is None:
             raise PromiseRefused(404, "not_found", "That promise isn't there.")
@@ -1238,13 +1350,14 @@ def reopen(person: Any, promise_id: int) -> Promise:
     _audit("promise_reopened", f"Promise {promise_id} reopened by its owner", owner, {
         "promise": promise_id, "state": "open", "reason": "reopened_by_owner", "by": "owner",
     })
-    reopened = get(promise_id, owner)
+    reopened = get(promise_id, owner, email)
     assert reopened is not None
     return reopened
 
 
 def forget(owner: int, db_path: Path | None = None, *, audit: bool = True) -> dict[str, int]:
-    """Delete every promise and proposal of ``owner``; the counts."""
+    """Delete every promise and proposal of ``owner``, whatever email they
+    were recorded under; the counts. The day's record attempts stay counted."""
     with _conn(db_path, immediate=True) as conn:
         promises = conn.execute(f"DELETE FROM {PROMISES_TABLE} WHERE owner = ?", (owner,)).rowcount
         proposals = conn.execute(f"DELETE FROM {PROPOSALS_TABLE} WHERE owner = ?", (owner,)).rowcount
@@ -1291,7 +1404,7 @@ def sweep(now: datetime | None = None, *, today: date | None = None, db_path: Pa
     day = today or _today()
     cutoff = (day - timedelta(days=EXPIRE_AFTER)).isoformat()
     stamp = _iso(moment)
-    counts = {"missed": 0, "expired": 0, "quotes": 0, "promises": 0, "proposals": 0}
+    counts = {"missed": 0, "expired": 0, "quotes": 0, "promises": 0, "proposals": 0, "archived": 0}
     path = db_path or _db_path()
     if not path.exists():
         return counts
@@ -1321,9 +1434,21 @@ def sweep(now: datetime | None = None, *, today: date | None = None, db_path: Pa
             f"DELETE FROM {PROPOSALS_TABLE} WHERE state != 'waiting' AND closed_at IS NOT NULL AND closed_at < ?",
             (_iso(moment - PROPOSAL_KEEP),),
         ).rowcount
+        # A proposal nobody answered, past its keep, whatever became of its card.
+        counts["proposals"] += conn.execute(
+            f"DELETE FROM {PROPOSALS_TABLE} WHERE state = 'waiting' AND created_at < ?",
+            (_iso(moment - WAITING_PROPOSAL_KEEP),),
+        ).rowcount
+        # Archived people's rows, should archiving have failed to delete them.
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").fetchone():
+            archived = "SELECT id FROM people WHERE archived = 1"
+            counts["archived"] = sum(
+                conn.execute(f"DELETE FROM {table} WHERE owner IN ({archived})").rowcount
+                for table in (PROMISES_TABLE, PROPOSALS_TABLE)
+            )
     for promise_id, owner, state in ended:
         _audit("promise_closed", f"Promise {promise_id} closed: {state}", owner, {
             "promise": promise_id, "state": state, "reason": "expired_unkept" if state == "missed" else "never_checked",
-            "day": day.isoformat(), "doc": None, "by": "expiry",
+            "day": day.isoformat(), "doc_type": None, "by": "expiry",
         })
     return counts
