@@ -444,6 +444,11 @@ class WatchJob:
     # subject must match in full, so no ERPNext text can stand in one. "":
     # none, every subject is the title and count.
     subject_pattern: str = ""
+    # The ``(DocType, event)`` change notices from ERPNext that may start it
+    # early (``runner.start_on_notice``, ``integrations.erpnext_change_notices``),
+    # each a DocType its reads are about. A woken run makes its usual listed
+    # reads: the notice chooses nothing. Empty: only its slots wake it.
+    wakes: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self) -> None:
         if not JOB_ID.fullmatch(self.id):
@@ -452,6 +457,18 @@ class WatchJob:
             raise ValueError("a job's title is one short line")
         if not self.reads:
             raise ValueError("a job reads something")
+        if self.wakes:
+            from openexecutive.integrations.erpnext_change_notices import (
+                DOCTYPES,
+                EVENTS,
+                EVENTS_BY_DOCTYPE,
+            )
+
+            # Only an event its DocType sends: a wake on one it never
+            # sends would never fire.
+            for doctype, event in self.wakes:
+                if doctype not in DOCTYPES or event not in EVENTS_BY_DOCTYPE.get(doctype, EVENTS):
+                    raise ValueError(f"a job can't be woken by {doctype!r} {event!r}")
         # A withheld tool only by the job that owns it (the gateway's one
         # exception mirrored), any other only from READ_TOOLS.
         from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
@@ -904,13 +921,14 @@ from openexecutive.watch.jobs import collections as _collections  # noqa: E402
 from openexecutive.watch.jobs import invoice_capture as _invoice_capture  # noqa: E402
 from openexecutive.watch.jobs import late_deliveries as _late_deliveries  # noqa: E402
 from openexecutive.watch.jobs import month_end as _month_end  # noqa: E402
+from openexecutive.watch.jobs import orders_at_risk as _orders_at_risk  # noqa: E402
 from openexecutive.watch.jobs import payment_checks as _payment_checks  # noqa: E402
 from openexecutive.watch.jobs import project_status as _project_status  # noqa: E402
 from openexecutive.watch.jobs import quote_follow_up as _quote_follow_up  # noqa: E402
 
 _LISTED: tuple[WatchJob, ...] = (
     _collections.JOB, _payment_checks.JOB, _bank_matching.JOB, _invoice_capture.JOB, _quote_follow_up.JOB,
-    _late_deliveries.JOB, _project_status.JOB, _bank_rules.JOB, _month_end.JOB,
+    _late_deliveries.JOB, _project_status.JOB, _bank_rules.JOB, _month_end.JOB, _orders_at_risk.JOB,
 )
 _JOBS: dict[str, WatchJob] = {job.id: job for job in _LISTED}
 JOBS: Mapping[str, WatchJob] = MappingProxyType(_JOBS)

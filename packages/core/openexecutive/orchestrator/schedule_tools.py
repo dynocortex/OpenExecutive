@@ -3065,8 +3065,11 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.artifact_records import current_viewer
 
     existing = alert_store.get_alert(alert_id)
-    # Someone else's drafted document answers as if it did not exist.
-    if existing is None or not visible_alert(existing, current_viewer()):
+    # Someone else's drafted document answers as if it did not exist, and so
+    # does a reader group's copy (cleared on each reader's own copy, on Home).
+    from openexecutive.alerts.models import is_readers_only
+
+    if existing is None or not visible_alert(existing, current_viewer()) or is_readers_only(existing):
         return json.dumps({"error": f"alert {alert_id} not found"})
     # A team member clears only what is assigned to them; the rest of the
     # board is the owner's to clear, and a dismiss also lowers a watch's trust.

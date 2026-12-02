@@ -63,6 +63,32 @@ def named_for(alert: object, person_id: int | None) -> bool:
     return isinstance(person_id, int) and person_id in named_people(alert)
 
 
+# Topic tag on a reader group's own copy of an ERPNext alert (
+# oe_connector's alert-readers plan): oe_connector checked, as each reader,
+# which of the alert's rows they may read, and sent each group of readers
+# with the same rows an event of its own (``readers_only``). It is never the
+# principal's: the principal's own event carries everything and is their one
+# card for the situation. Such a copy is left out of every shared read
+# (``lifecycle.list_live_alerts``), so it never reaches the principal's Home,
+# the brief, the review or a digest, and reaches only the readers it names,
+# each acting on their own copy (``alerts.readers.reader_copies``). Only
+# code writes it, as ``NAMED_TAG_PREFIX``.
+READERS_ONLY_TAG = "readers_only:erpnext"
+
+
+def is_readers_only(alert: object) -> bool:
+    """Whether ``alert`` is a reader group's own copy (``READERS_ONLY_TAG``),
+    whatever its source: such a tag always keeps it off shared reads."""
+    tags = getattr(alert, "topic_tags", None) or []
+    return any(str(t).lower() == READERS_ONLY_TAG for t in tags)
+
+
+def reader_copy_for(alert: object, person_id: int | None) -> bool:
+    """Whether ``alert`` is a reader group's copy that names ``person_id``:
+    private, from a named source, and naming them."""
+    return is_readers_only(alert) and named_for(alert, person_id)
+
+
 # Source of a document the Executive published (`draft_artifact`). Each one
 # is its owner's alone (``owner_person_id``; none = the principal's): it never
 # reaches a surface that serves anyone else (see ``artifact_visible_to``).
@@ -171,6 +197,10 @@ class AlertEvent(BaseModel):
     # With ``private``: People ids the alert is also for (``NAMED_TAG_PREFIX``),
     # set only by the ERPNext event route from the event's own list.
     named_person_ids: list[int] = Field(default_factory=list)
+    # With ``private`` and ``named_person_ids``: a reader group's own copy
+    # (``READERS_ONLY_TAG``), never routed to the principal. Without a named
+    # reader it is dropped, never given to the principal instead.
+    readers_only: bool = False
     # Set only by the create_alert tool on a team member's chat turn: who
     # raised it, for its "Raised by <name>" label. Such an alert keeps a
     # source and id the server picked (``TEAM_RAISED_SOURCE``), whatever the

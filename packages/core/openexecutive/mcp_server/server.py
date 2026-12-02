@@ -267,6 +267,24 @@ async def _require_principal() -> McpCaller:
     return resolved
 
 
+async def _require_member() -> McpCaller:
+    """The principal, or someone on an active, non-demo People entry: the
+    rule the HTTP twins apply (api.principal_gate.caller_is_member, through
+    today._audience_for). A demo person, a service, an unrostered or
+    suspended caller and a roster that can't be read are refused."""
+    from openexecutive.api.routes.today import _audience_for
+
+    resolved = await current_caller()
+    if resolved.is_principal:
+        return resolved
+    if resolved.person_id is None:
+        raise CallerRefused(ROSTER_ONLY)
+    audience = await asyncio.to_thread(_audience_for, resolved.person_id)
+    if audience is not None and audience.demo:
+        raise CallerRefused(ROSTER_ONLY)
+    return resolved
+
+
 async def _require_person() -> McpCaller:
     """The principal, or someone on the roster; a service or an unrostered
     caller names no one, so reads nothing about the people here."""
@@ -305,21 +323,14 @@ async def company_profile() -> str:
     mime_type="application/json",
 )
 async def today_briefing() -> str:
-    """As ``GET /today`` gives it: the principal's private rows for the
-    principal alone, a drafted artifact's card for its owner, and to a demo
-    person no other demo person (people.demo)."""
-    from openexecutive.api.routes.today import _build_today, _hide_other_demo_people
-    from openexecutive.orchestrator.artifact_records import viewer_for_person
+    """As ``GET /today`` gives it (``today.home_for_person``): the principal's
+    private rows for the principal alone, a drafted artifact's card for its
+    owner, what is in flight and the departments by the caller's own scope,
+    and to a demo person no other demo person (people.demo)."""
+    from openexecutive.api.routes.today import home_for_person
 
     who = await _require_person()
-    viewer = await asyncio.to_thread(viewer_for_person, who.person_id)
-    today = await asyncio.to_thread(
-        _build_today, include_private=who.is_principal, viewer=viewer
-    )
-    await asyncio.to_thread(
-        _hide_other_demo_people, today, caller=who.person_id, principal=who.is_principal
-    )
-    today.caller_person_id = who.person_id
+    today = await asyncio.to_thread(home_for_person, who.person_id, principal=who.is_principal)
     return _json(today.model_dump(mode="json"))
 
 
@@ -359,12 +370,16 @@ async def people_roster() -> str:
 @mcp.resource(
     "oe://departments/state",
     name="Department state",
-    description="Departments with goals, cadences, and current state.",
+    description=(
+        "Departments with goals, cadences, and current state. For the owner and "
+        "the active team, as GET /departments."
+    ),
     mime_type="application/json",
 )
 async def departments_state() -> str:
     from openexecutive.departments.store import list_departments
 
+    await _require_member()
     depts = await asyncio.to_thread(list_departments)
     return _json([d.model_dump(mode="json") for d in depts])
 
@@ -372,13 +387,16 @@ async def departments_state() -> str:
 @mcp.resource(
     "oe://memory/decisions",
     name="Episodic memory: decisions",
-    description="Past decisions recorded in episodic memory. The owner's alone.",
+    description=(
+        "Past decisions recorded in episodic memory. For the owner and the active "
+        "team, as GET /memories/decisions."
+    ),
     mime_type="application/json",
 )
 async def memory_decisions() -> str:
     from openexecutive.memory.episodic import list_decisions
 
-    await _require_principal()
+    await _require_member()
     rows = await asyncio.to_thread(list_decisions)
     return _json([r.model_dump(mode="json") for r in rows])
 
@@ -386,13 +404,16 @@ async def memory_decisions() -> str:
 @mcp.resource(
     "oe://memory/initiatives",
     name="Episodic memory: initiatives",
-    description="Tracked initiatives recorded in episodic memory. The owner's alone.",
+    description=(
+        "Tracked initiatives recorded in episodic memory. For the owner and the "
+        "active team, as GET /memories/initiatives."
+    ),
     mime_type="application/json",
 )
 async def memory_initiatives() -> str:
     from openexecutive.memory.episodic import list_initiatives
 
-    await _require_principal()
+    await _require_member()
     rows = await asyncio.to_thread(list_initiatives)
     return _json([r.model_dump(mode="json") for r in rows])
 
