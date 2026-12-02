@@ -10,6 +10,7 @@ import asyncio
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -696,3 +697,32 @@ def test_the_sweep_closes_an_archived_persons_cards_and_orphans(on: SimpleNamesp
         card = get_decision_instance(card_id)
         assert card is not None and card.status == "closed_externally", card_id
     assert cards.proposal_for_card(theirs, on.teammate) is None
+
+def _schema(path: Path) -> list[Any]:
+    conn = sqlite3.connect(str(path))
+    try:
+        return [tuple(r) for r in conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name")]
+    finally:
+        conn.close()
+
+
+def test_the_promise_line_and_the_offers_read_only(on: SimpleNamespace, app: TestClient, db: Path) -> None:
+    dunning = _job_card(on.principal, "collections", "Dunning", {"sales_invoice": INV})
+    conn = sqlite3.connect(str(db))
+    for table in ep.TABLES:
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+    conn.commit()
+    conn.close()
+    # No table yet: no line, an offer, and the GETs create nothing.
+    before = _schema(db)
+    assert _card_promise(app, dunning, ME) is None
+    assert len(app.get("/promises/recordable", headers=ME).json()["cards"]) == 1
+    assert _schema(db) == before
+    # With a promise: the line, and neither the schema nor the rows move.
+    on.erp.replies.append(_invoice())
+    asyncio.run(ep.record(on.owner, on.caller, ep.Terms(
+        doctype="Sales Invoice", name=INV, maker="customer", by="2026-12-05", source="card", amount=100.0)))
+    before = (_schema(db), _rows())
+    assert _card_promise(app, dunning, ME) is not None
+    assert app.get("/promises/recordable", headers=ME).json()["cards"] == []
+    assert (_schema(db), _rows()) == before
