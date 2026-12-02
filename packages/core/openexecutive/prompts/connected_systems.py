@@ -201,6 +201,11 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__supplier_bank_changed",
 })
 
+# Withheld tools not pinned yet: each waits for its own pin pair, which
+# removes it from here (a test holds the two apart). Until then the gateway
+# refuses it as unpinned too, so nothing reaches it either way.
+ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({"erpnext__party_domains"})
+
 # The one job each withheld tool opens to (watch.registry refuses a job that
 # lists a withheld tool it doesn't own, so the two stay in step).
 JOB_WITHHELD_EXCEPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
