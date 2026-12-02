@@ -144,7 +144,7 @@ async def test_today_briefing_resource_serializes_model() -> None:
     with patch(
         "openexecutive.api.routes.today._build_today",
         return_value=_Dumpable({"departments": [], "people": []}),
-    ):
+    ), patch("openexecutive.api.routes.today._attach_home_rules"):
         out = await mcp_server.today_briefing()
     assert json.loads(out) == {"departments": [], "people": []}
 
@@ -281,7 +281,9 @@ def test_with_no_request_the_caller_is_who_a_request_naming_no_one_would_be(
 # ---------------------------------------------------------------------------
 # Who may read what.
 # ---------------------------------------------------------------------------
-_OWNER_ONLY = ["memory_decisions", "memory_initiatives", "memory_advice", "today_activity"]
+_OWNER_ONLY = ["memory_advice", "today_activity"]
+# The owner and the active team, as their HTTP twins (test_mcp_matches_http).
+_MEMBER_ONLY = ["memory_decisions", "memory_initiatives", "departments_state"]
 _ROSTER_ONLY = ["today_briefing", "people_roster"]
 
 
@@ -302,6 +304,7 @@ def _read(name: str, who: Caller) -> str:
                 "openexecutive.api.routes.today._build_today",
                 return_value=_Dumpable({"people": []}),
             ),
+            patch("openexecutive.api.routes.today._attach_home_rules"),
             patch("openexecutive.departments.store.list_departments", return_value=[]),
         ):
             return str(await getattr(mcp_server, name)())
@@ -344,8 +347,15 @@ def test_a_teammate_reads_the_briefing_and_roster_but_a_service_does_not(
             _read(name, nobody)
 
 
-def test_anyone_reads_the_departments(roster: dict[str, int]) -> None:
-    assert json.loads(_read("departments_state", Caller("service"))) == []
+@pytest.mark.parametrize("name", _MEMBER_ONLY)
+def test_the_owner_and_a_teammate_read_what_the_team_reads(
+    roster: dict[str, int], name: str
+) -> None:
+    for who in (Caller("operator"), Caller("user", OWNER), Caller("user", TEAMMATE)):
+        json.loads(_read(name, who))
+    for nobody in (Caller("service"), Caller("user", "stranger@else.example")):
+        with pytest.raises(mcp_server.CallerRefused):
+            _read(name, nobody)
 
 
 def test_the_briefing_is_narrowed_as_get_today_narrows_it(roster: dict[str, int]) -> None:
@@ -358,7 +368,7 @@ def test_the_briefing_is_narrowed_as_get_today_narrows_it(roster: dict[str, int]
         )
 
         async def _go() -> Any:
-            with _as(who), build as built:
+            with _as(who), build as built, patch("openexecutive.api.routes.today._attach_home_rules"):
                 await mcp_server.today_briefing()
                 return built
 
