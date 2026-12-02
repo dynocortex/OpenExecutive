@@ -13481,7 +13481,9 @@ watch:
     oe_connector's (arguments schema, the nine doctypes, people_max 10, the
     parts requester / assigned / may_act, the result, the refusals).
     WatchRead.result_check = check_result: the result is exactly {company
-    (the call's), truncated (bool), waiting (list <= limit)}, each item
+    (the call's), truncated (bool), waiting (list <= limit), readers
+    ("approvers" when the site lists the job for approvers, else null;
+    checked, not yet used while only the principal is told)}, each item
     exactly {doctype in DOCTYPES, name, currency, amount (finite number,
     not bool), party (text or null), state, action, opened and
     assigned_since ("YYYY-MM-DD HH:MM:SS", assigned_since nullable), people

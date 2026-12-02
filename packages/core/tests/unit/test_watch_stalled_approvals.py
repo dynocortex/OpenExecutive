@@ -224,6 +224,13 @@ def test_anything_off_the_contract_is_a_failed_read(result: dict[str, Any]) -> N
     assert sa.check_result(ARGS, result) is False
 
 
+@pytest.mark.parametrize(("readers", "ok"), [("approvers", True), (None, True), ("everyone", False), ("", False),
+                                              (True, False)])
+def test_readers_is_the_sites_word_or_nothing(readers: Any, ok: bool) -> None:
+    assert sa.check_result(ARGS, {**VECTOR["result"], "readers": readers}) is ok
+    assert sa.check_result(ARGS, {k: v for k, v in VECTOR["result"].items() if k != "readers"}) is False
+
+
 def test_a_null_party_and_no_assignment_are_the_contracts_own() -> None:
     result = _result(waiting=[_item(party=None, assigned_since=None, people=[])])
     assert sa.check_result(ARGS, result) is True

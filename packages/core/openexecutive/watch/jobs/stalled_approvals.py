@@ -198,13 +198,21 @@ def _item_ok(item: object) -> bool:
     return len(requesters) <= 1 and not set(requesters) & others
 
 
+# The read's own word that the site lists the job for them (its ``readers``).
+# Only the principal is told for now, so this is checked and not yet used.
+SITE_READERS = "approvers"
+
+
 def check_result(arguments: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
     """Whether ``result`` is exactly the contract's shape for a call with
     ``arguments``: its company, ``truncated`` and at most ``limit`` waiting
     approvals, each with exactly its fields, of the listed DocTypes, with at
     most ``PEOPLE_MAX`` people, a role on each one who may act and none on
-    the requester. Anything else is a failed read."""
-    if not isinstance(result, Mapping) or set(result) != {"company", "truncated", "waiting"}:
+    the requester, and ``readers``: "approvers" when the site lists the job
+    for approvers, else None. Anything else is a failed read."""
+    if not isinstance(result, Mapping) or set(result) != {"company", "truncated", "waiting", "readers"}:
+        return False
+    if result["readers"] is not None and result["readers"] != SITE_READERS:
         return False
     waiting = result["waiting"]
     limit = arguments.get("limit")
