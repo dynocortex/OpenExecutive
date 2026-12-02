@@ -13630,8 +13630,7 @@ watch:
     builds no reader's notice and sets readers_held 1
     (registry.READERS_HELD), so the runner neither writes nor closes any
     reader's notice that run (but stale ones; never when nothing is
-    stalled, when they close as usual), and PAUSED_LINE "Notices to
-    the people on these approvals are paused: a local read failed." goes on
+    stalled, when they close as usual), and PAUSED_LINE "Nobody else was told about these approvals this time: the rows people had dismissed couldn't be read." goes on
     the principal's notice. A trip with readers on sets
     breaker_closes_readers 1 (their open notices close). CardSpec.audit -> RunOutcome.job_counts
     -> the watch_run row's detail job_counts: waiting, stalled,
