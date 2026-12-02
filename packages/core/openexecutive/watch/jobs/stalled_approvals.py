@@ -160,7 +160,7 @@ NOBODY_SENTENCE = "Nobody else on the team who may act on it is available."
 # Told once to the others on an approval someone took on themselves.
 TOOK_IT = "{name} took it."
 # On the principal's notice while readers' notices are held.
-PAUSED_LINE = "Notices to the people on these approvals are paused: a local read failed."
+PAUSED_LINE = "Nobody else was told about these approvals this time: the rows people had dismissed couldn't be read."
 MORE_LINE = "and {n} more stalled approvals, not shown here."
 CUT_LINE = "The ERP listed only the first 50 approvals waiting, so more may have stalled."
 BREAKER_LINE = (

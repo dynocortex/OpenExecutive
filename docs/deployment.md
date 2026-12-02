@@ -869,8 +869,8 @@ anyone's brief.
 
 A kind names readers only when both sides list it: `oe_connector_alert_readers`
 on the site, and `ERPNEXT_NAMED_KINDS` here (comma-separated, default
-`credit_hold`; `none` names no one). Turn on one kind at a time, on the
-owner's word, by setting both together, and check that each reader sees
+`credit_hold`; `none` names no one). Turn on one kind at a time, by
+setting both together, and check that each reader sees
 only their records.
 
 The same list holds the stalled-approvals watch job: with
@@ -878,7 +878,7 @@ The same list holds the stalled-approvals watch job: with
 `oe_connector_alert_readers` entry, `"approvers"`, on the site), each
 approval's own people get a notice of their own besides the principal's:
 those who may cover for someone away or a slow approval, the people it waits
-on, and whoever asked. Each sees only their own rows, can dismiss one row,
+on, and whoever asked. Each sees only their own rows, can dismiss a row (from Home, once its control ships),
 and gets the notice's title alone in their own chat, outside their quiet
 hours. Until it is listed, the principal alone hears of stalled approvals;
 taking it off the list closes the readers' notices at the job's next run.
