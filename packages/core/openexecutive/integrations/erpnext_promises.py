@@ -908,11 +908,13 @@ def _check_terms(terms: Terms) -> None:
     if terms.quote is not None and len(terms.quote) > QUOTE_MAX:
         raise PromiseRefused(422, "quote", f"A quote is at most {QUOTE_MAX} characters.")
     if terms.doctype == INVOICE:
-        if terms.amount is None or not terms.amount > 0 or terms.items:
-            raise PromiseRefused(422, "amount", "A promise to pay names an amount above zero, and no lines.")
+        # No amount: everything outstanding when it is recorded.
+        if (terms.amount is not None and not terms.amount > 0) or terms.items:
+            raise PromiseRefused(422, "amount", "A promise to pay names an amount above zero, or none, and no lines.")
     else:
+        # No items: every line still to receive when it is recorded.
         items = terms.items
-        if terms.amount is not None or not items or len(items) > MAX_LINES or len(set(items)) != len(items):
+        if terms.amount is not None or len(items) > MAX_LINES or len(set(items)) != len(items):
             raise PromiseRefused(
                 422, "lines", f"A promise to deliver names up to {MAX_LINES} of the order's items, each once.")
 
@@ -1022,9 +1024,13 @@ async def _record(person: Any, owner: int, caller: Any, terms: Terms) -> Promise
         raise refused
     lines: list[dict[str, Any]] = []
     if terms.doctype == ORDER:
-        for item in terms.items:
+        wanted = terms.items or tuple(i for i, (o, r) in doc.items.items() if o - r > 1e-9)[:MAX_LINES]
+        if not wanted:
+            raise PromiseRefused(409, "received", f"{terms.name} is already received in full.")
+        for item in wanted:
             ordered, received = doc.items[item]
             lines.append({"item": item, "qty": round(ordered - received, 6)})
+    amount = (terms.amount if terms.amount is not None else doc.outstanding) if terms.doctype == INVOICE else None
     now = _iso(_utcnow())
     with _conn(immediate=True) as conn:
         room = _room(conn, owner, today)
@@ -1037,7 +1043,7 @@ async def _record(person: Any, owner: int, caller: Any, terms: Terms) -> Promise
                 " read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     owner, email, terms.maker, doc.party, terms.doctype, terms.name, doc.company, doc.currency,
-                    terms.amount if terms.doctype == INVOICE else None,
+                    amount,
                     doc.outstanding if terms.doctype == INVOICE else None,
                     json.dumps(lines) if lines else None, terms.by, today.isoformat(), terms.source,
                     (terms.quote or None), (terms.message_id or None), now, started,
@@ -1357,7 +1363,11 @@ def reopen(person: Any, promise_id: int) -> Promise:
 
 def forget(owner: int, db_path: Path | None = None, *, audit: bool = True) -> dict[str, int]:
     """Delete every promise and proposal of ``owner``, whatever email they
-    were recorded under; the counts. The day's record attempts stay counted."""
+    were recorded under, closing the cards that still wait on a proposal;
+    the counts. The day's record attempts stay counted."""
+    from openexecutive.integrations.erpnext_promise_cards import close_waiting_cards
+
+    close_waiting_cards(owner, reason="forgotten", db_path=db_path)
     with _conn(db_path, immediate=True) as conn:
         promises = conn.execute(f"DELETE FROM {PROMISES_TABLE} WHERE owner = ?", (owner,)).rowcount
         proposals = conn.execute(f"DELETE FROM {PROPOSALS_TABLE} WHERE owner = ?", (owner,)).rowcount
@@ -1446,6 +1456,12 @@ def sweep(now: datetime | None = None, *, today: date | None = None, db_path: Pa
                 conn.execute(f"DELETE FROM {table} WHERE owner IN ({archived})").rowcount
                 for table in (PROMISES_TABLE, PROPOSALS_TABLE)
             )
+    try:
+        from openexecutive.integrations.erpnext_promise_cards import close_stale_cards
+
+        counts["cards"] = close_stale_cards(moment, db_path=path)
+    except Exception:
+        logger.warning("erpnext_promises: couldn't close the promise cards past their time")
     for promise_id, owner, state in ended:
         _audit("promise_closed", f"Promise {promise_id} closed: {state}", owner, {
             "promise": promise_id, "state": state, "reason": "expired_unkept" if state == "missed" else "never_checked",

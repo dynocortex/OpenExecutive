@@ -12993,6 +12993,30 @@ watch:
     promise_reopened, promise_forgotten; never a party name, quote or amount.
     No alert, scoring, credit, collections, nudge or open-loop module
     imports it or names it in a string (a test).
+  erpnext_promise_cards: |
+    integrations.erpnext_promise_cards: the card class erpnext_promise
+    (approver_only, alert_source None, not in CHAT_CARD_CLASSES, stored
+    payload {private: true, proposal: id} only; decisions._served adds the
+    proposal's view for its person), closed auto_no_response after 14 days
+    (sweep, or a late tap); approve = erpnext_promises.record, verified as
+    the owner (teammate only signed, never host surface). Chat tools via
+    erpnext_extension: propose_promise (source speaker, quote verbatim in
+    the speaker's words like assign_open_loop, doctype+name required,
+    party/amount/lines optional, by; leaves a card, no ERPNext read) and
+    list_promises (own rows, quotes in untrusted blocks, mark_carried with
+    CARRIED_EVENT). Offered where caller_for answers user in a private
+    conversation and ERPNEXT_PROMISES covers the speaker: web chat, private
+    chat apps, the desk's host turn; never the panel, another AI app,
+    email, private-to-principal or unattended. Both in
+    MAIL_TOUCHED_ALLOWED_TOOLS. GET /promises/recordable: own collections
+    Dunning, late-deliveries ToDo, principal's overdue alert, with prefill;
+    the form posts /promises/record source card (blank amount = everything
+    outstanding, no lines = every line still to receive). GET
+    /erpnext/drafts cards[].promise {id, kind pay|deliver, amount,
+    currency, lines, by} or null (frozen for the ERP side's pin). POST
+    /promises/{id}/follow-up on a missed promise: the ToDo draft card,
+    worded in code without the party, checked under draft_check_as; a
+    teammate only with ERPNEXT_DRAFTS_TEAMMATES. Audit promise_proposed.
   is_erpnext_write: |
     erpnext_caller.is_erpnext_write: every erpnext__draft* tool (by prefix)
     and ERPNEXT_PROPOSAL_TOOLS (erpnext__propose_rule); erpnext_write_tools()

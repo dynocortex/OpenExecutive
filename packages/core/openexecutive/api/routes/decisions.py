@@ -133,6 +133,8 @@ def _served(instance: DecisionInstance) -> DecisionInstance:
     (``orchestrator.card_details.served``), in what was proposed and in what
     was carried out (``final_payload_json`` copies the input). Approve reads
     the stored row."""
+    if instance.decision_class == "erpnext_promise":
+        return _served_promise(instance)
     if instance.decision_class not in _HELD_CLASSES:
         return instance
     update: dict[str, Any] = {}
@@ -141,6 +143,23 @@ def _served(instance: DecisionInstance) -> DecisionInstance:
         if shown is not None:
             update[field] = shown
     return instance.model_copy(update=update) if update else instance
+
+
+def _served_promise(instance: DecisionInstance) -> DecisionInstance:
+    """A promise card as its person reads it: the stored payload (only the
+    proposal's id) and what the card would record (``view``). Served only to
+    the card's person (``approver_only``)."""
+    from openexecutive.integrations.erpnext_promise_cards import card_view
+
+    try:
+        payload = json.loads(instance.proposed_payload_json or "{}")
+        view = card_view(instance)
+    except Exception:
+        logger.warning("decisions: a promise card's view couldn't be read")
+        return instance
+    if not isinstance(payload, dict) or view is None:
+        return instance
+    return instance.model_copy(update={"proposed_payload_json": json.dumps({**payload, "view": view})})
 
 
 def _payload_diff(original: dict[str, Any], final: dict[str, Any]) -> bool:
@@ -996,11 +1015,51 @@ _ERPNEXT_DRAFT = DecisionClassSpec(
     after_reject=_erpnext_draft_dismissed,
 )
 
+async def _record_promise(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Record a promise card's promise on its person's tap, verified as them,
+    through the same code as POST /promises/record
+    (``integrations.erpnext_promise_cards.approve``)."""
+    from openexecutive.integrations.erpnext_promise_cards import CardRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "A promise card is recorded as it is; dismiss it to change it."},
+        )
+    try:
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except CardRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+async def _promise_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.integrations.erpnext_promise_cards import dismissed
+
+    await dismissed(instance)
+
+
+# A promise a customer or supplier made, to record on its person's tap
+# (integrations.erpnext_promise_cards): theirs alone, never an alert, never
+# in a chat app; its payload holds only the proposal's id.
+_ERPNEXT_PROMISE = DecisionClassSpec(
+    name="erpnext_promise",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_record_promise,
+    after_reject=_promise_dismissed,
+)
+
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
     spec.name: spec
     for spec in (
         _MEETING_BOOKING, _DELEGATED_REPLY, _TAKE_THE_LEAD, _DELEGATED_ACTIONS, _DEPARTMENT_ACTION,
-        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE,
+        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE,
     )
 }
 

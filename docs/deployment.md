@@ -1043,6 +1043,16 @@ open promise ends 30 days after its date, a quote is dropped 30 days after
 its promise closes, and a closed promise is deleted after 12 months. The
 nightly demo reset closes the demo company's open promises.
 
+In chat, someone can say what a customer or supplier promised, and a card
+under the reply shows what would be kept; nothing is recorded until they tap
+Record. Their own reminder (Dunning) and late-delivery cards, and the
+principal's overdue-invoice alerts, offer **Record a promise**, show **Your
+promise** once one is recorded, and offer **Prepare follow-up** (a ToDo draft
+card) once it is missed. The chat tools come with the ERPNext extension, so
+`OPENEXECUTIVE_EXTENSIONS` must list `openexecutive.integrations.erpnext_extension`;
+Prepare follow-up needs ERPNext drafts on (`ERPNEXT_DRAFTS_ENABLED`, with ToDo
+listed), and for teammates `ERPNEXT_DRAFTS_TEAMMATES`.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
