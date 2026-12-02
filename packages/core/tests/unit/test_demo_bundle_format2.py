@@ -221,3 +221,20 @@ async def test_the_principals_notes_on_demo_directory_people_stay(env: SimpleNam
     await dr.demo_reset(_v2(env.tmp), env.settings)
     note = contact_notes.get(visitor)
     assert note is not None and note.note == "Runs the Denver branch"
+
+
+async def test_a_correspondent_on_a_kept_persons_address_is_skipped(env: SimpleNamespace) -> None:
+    from openexecutive.people import store as people_store
+
+    _person("Pat Principal", principal=True)
+    # A team member who happens to have Marcus's address, and an alias with Lorraine's.
+    team = people_store.upsert_person(full_name="Team Mate", email="marcus.bell@harborelectric.example")
+    real = people_store.upsert_person(full_name="Real Client", email="client@realco.com", kind="contact")
+    people_store.add_person_email(real, "lorraine.castillo@metrotransit.example")
+    summary = await dr.demo_reset(_v2(env.tmp), env.settings)
+    assert (summary["correspondents_seeded"], summary["correspondents_skipped"]) == (0, 2)
+    with sqlite3.connect(str(env.db)) as conn:
+        holders = conn.execute(
+            "SELECT COUNT(*) FROM people WHERE email = 'marcus.bell@harborelectric.example'"
+        ).fetchone()[0]
+    assert holders == 1 and people_store.get_person(team) is not None

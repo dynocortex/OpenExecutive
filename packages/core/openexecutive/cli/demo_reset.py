@@ -548,22 +548,50 @@ def check_correspondents(raw: Any, made: datetime, kept_names: set[str]) -> tupl
     return tuple(out)
 
 
-def seed_correspondents(rows: tuple[Correspondent, ...]) -> int:
+def _taken_addresses() -> set[str]:
+    """Every address a Person the reset keeps holds: their email and their
+    aliases, lowercased. Read after the fictional roster is replaced, so
+    yesterday's correspondents are gone from it."""
+    from openexecutive.people import store as people_store
+
+    conn = sqlite3.connect(str(people_store.DB_PATH))
+    try:
+        taken = {str(r[0]).strip().lower() for r in conn.execute(
+            "SELECT email FROM people WHERE COALESCE(email, '') != ''"
+        )}
+        if "person_emails" in _tables(conn):
+            taken |= {str(r[0]).strip().lower() for r in conn.execute("SELECT email_norm FROM person_emails")}
+    finally:
+        conn.close()
+    return taken
+
+
+def seed_correspondents(rows: tuple[Correspondent, ...]) -> tuple[int, int]:
     """Version 2's correspondents as the principal's contacts, with their
     dates and counts in the contact notes (``people.contact_notes``) and
     nothing else. The roster seeding already replaced yesterday's (they are
-    fictional); returns how many."""
+    fictional). One whose address a kept Person already holds is skipped, so
+    no second Person ever has it. Returns (seeded, skipped)."""
     from openexecutive.people import contact_notes
     from openexecutive.people import store as people_store
 
+    taken = _taken_addresses()
+    skipped = 0
+    seeded = 0
     for row in rows:
+        if row.email in taken:
+            skipped += 1
+            continue
+        seeded += 1
         person_id = people_store.upsert_person(full_name=row.full_name, email=row.email, kind="contact")
         contact_notes.put_activity(
             person_id, last_emailed_at=row.last_emailed_at, last_met_at=row.last_met_at,
             next_meeting_at=row.next_meeting_at, next_meeting_title="", emailed_count=row.emailed_count,
             met_count=row.met_count, last_heard_at=row.last_heard_at,
         )
-    return len(rows)
+    if skipped:
+        logger.warning("demo_reset: %d correspondents skipped: their address is a kept person's", skipped)
+    return seeded, skipped
 
 
 # ── The database ─────────────────────────────────────────────────────────────
@@ -977,7 +1005,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
                     staged, settings, demo_reset=True, keep_research=keep_research
                 )
                 cleared = clear_people_state(gone_ids, DB_PATH)
-                correspondents = seed_correspondents(bundle.correspondents)
+                correspondents, correspondents_skipped = seed_correspondents(bundle.correspondents)
                 # Their memory in Honcho too, or the Executive recalls yesterday's demo.
                 peer_memory = await honcho_client.forget_people(gone_ids, gone_sessions)
                 _drop_orphan_alert_rows(DB_PATH)
@@ -1010,6 +1038,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "demo_people": len(demo_ids),
             "people_state_cleared": cleared,
             "correspondents_seeded": correspondents,
+            "correspondents_skipped": correspondents_skipped,
             "peer_memory": peer_memory,
             "job_cards_closed": job_cards["closed"],
             "job_cards_executing_kept": job_cards["executing_kept"],
@@ -1026,6 +1055,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "docs_indexed": summary.get("docs_indexed"),
             "people_seeded": summary.get("people_seeded"),
             "correspondents_seeded": correspondents,
+            "correspondents_skipped": correspondents_skipped,
             "demo_people": len(demo_ids),
             "peer_memory": peer_memory["status"],
             "job_cards_closed": job_cards["closed"],
