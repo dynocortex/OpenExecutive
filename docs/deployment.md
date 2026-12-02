@@ -1021,7 +1021,7 @@ with the ERPNext customer or supplier whose web domain they write from, from
 that person's own list read as them (oe_connector's `party_domains`, its
 site's `oe_connector_party_domains: 1`). It needs per-person access (above)
 and does nothing until `party_domains` is pinned. The list is kept for at
-most 7 days and read again at most once a day; the
+most 7 days and read again at most once a day, when they open Home; the
 company's own domains, teammates' and free-mail ones never match. Turning
 it off stops every read and label; the links stay unused, and a person can
 still delete theirs.
