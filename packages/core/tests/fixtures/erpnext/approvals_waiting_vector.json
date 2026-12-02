@@ -1,0 +1,115 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for approvals_waiting: a job-only read of the approvals waiting in ERPNext's workflows, for the stalled-approvals watch job alone, as its own user. Both repos' tests read this file; a change here changes both. Emails are .example addresses, reserved and reaching no one. A refusal arrives as a tool error whose text is exactly its words; words not listed here never mean anything but a failed read.",
+	"tool": "approvals_waiting",
+	"caller": {
+		"kind": "watch",
+		"job": "stalled-approvals",
+		"_note": "the job's own caller only, through its listing with as_job_user; refused to every other caller and job, and behind the role-reads switch"
+	},
+	"arguments": {
+		"type": "object",
+		"properties": {
+			"company": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 140
+			},
+			"limit": {
+				"type": "integer",
+				"minimum": 1,
+				"maximum": 50
+			}
+		},
+		"required": [
+			"company",
+			"limit"
+		],
+		"additionalProperties": false
+	},
+	"doctypes": [
+		"Purchase Order",
+		"Purchase Invoice",
+		"Purchase Receipt",
+		"Sales Order",
+		"Sales Invoice",
+		"Quotation",
+		"Delivery Note",
+		"Material Request",
+		"Dunning"
+	],
+	"people_max": 10,
+	"parts": [
+		"requester",
+		"assigned",
+		"may_act"
+	],
+	"result": {
+		"company": "Aurora Components (Demo)",
+		"truncated": false,
+		"waiting": [
+			{
+				"doctype": "Purchase Order",
+				"name": "PUR-ORD-2026-00912",
+				"currency": "USD",
+				"amount": 6000.0,
+				"party": "Orion Switchgear",
+				"state": "Pending Approval",
+				"action": "8f1c2e9a7b",
+				"opened": "2026-11-25 10:02:11",
+				"assigned_since": "2026-11-25 10:02:12",
+				"people": [
+					{
+						"email": "nina@aurora.example",
+						"part": "requester"
+					},
+					{
+						"email": "morgan@aurora.example",
+						"part": "assigned",
+						"role": "Purchase Manager"
+					},
+					{
+						"email": "ellen@aurora.example",
+						"part": "may_act",
+						"role": "Purchase Manager"
+					}
+				]
+			}
+		]
+	},
+	"fields": {
+		"doctype": "one of doctypes",
+		"name": "the document's name",
+		"currency": "the company's currency",
+		"amount": "base_grand_total, a number",
+		"party": "the supplier or customer as ERPNext names it, or \"a lead\" or \"a prospect\" for a Quotation to one; may be null",
+		"state": "the document's workflow state, as the workflow names it",
+		"action": "the open Workflow Action's name",
+		"opened": "when the action opened, YYYY-MM-DD HH:MM:SS in the site's time zone",
+		"assigned_since": "the newest open assignment to someone who may act, or null",
+		"people": "at most people_max, each {email, part} with role on assigned and may_act only: the one allowed role of a transition out of this state that the person holds; requester at most once, never also assigned or may_act"
+	},
+	"never": [
+		"anyone's other roles",
+		"a reason, a remark, a comment or the document's text",
+		"a line of the document",
+		"anyone outside the three parts",
+		"Administrator, Guest, the service user or a job's user"
+	],
+	"refusals": [
+		{
+			"case": "role_reads_off",
+			"words": "approvals_waiting reads who may act, so it needs role reads on this site (oe_connector_role_reads).",
+			"_note": "a failed read: nothing is left"
+		},
+		{
+			"case": "not_the_job",
+			"words": "approvals_waiting is the stalled-approvals job's own read; it runs for no other caller.",
+			"_note": "a failed read"
+		},
+		{
+			"case": "unknown_company",
+			"words": "approvals_waiting: no company of that name on this site.",
+			"_note": "a failed read"
+		}
+	]
+}

@@ -340,6 +340,12 @@ def test_the_jobs_and_what_wakes_them() -> None:
         "payment-checks": frozenset({("Purchase Invoice", "submit")}),
         "bank-matching": frozenset({("Bank Transaction", "insert")}),
         "late-deliveries": frozenset({("Purchase Order", "status"), ("Purchase Order", "update_after_submit")}),
+        # An approval opening, and each approval DocType's workflow moving or
+        # its cancelling: the read names no DocType, so they are declared.
+        "stalled-approvals": frozenset(
+            {("Workflow Action", "insert")}
+            | {(d, e) for d in notices.APPROVAL_DOCTYPES for e in ("workflow", "cancel")}
+        ),
     }
 
 

@@ -11180,10 +11180,16 @@ integrations:
     POSTs a minute or 2,000 an hour (the site's own room); 400 only for an
     envelope other than one key, notices, a list of at most 50. Each notice is
     exactly {doctype, name, company, events, status, modified, seq}:
-    doctype in STATUSES (Purchase Invoice, Bank Transaction, Purchase
-    Order), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
-    events unique from EVENTS (any order, kept sorted), status non-null with "status"
-    and from that DocType's list, modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
+    doctype in DOCTYPES: STATUSES' (Purchase Invoice, Bank Transaction,
+    Purchase Order), APPROVAL_DOCTYPES (the nine whose approvals wait in
+    ERPNext's workflows, the stalled-approvals job's contract's list) and
+    Workflow Action (its insert is an approval opening), name
+    [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
+    events unique from EVENTS (any order, kept sorted; "workflow" says the
+    document's workflow state moved, with no state name, since states are
+    free text), status non-null with "status"
+    and from that DocType's list (STATUSES.get: a DocType with no list yet
+    takes no status, so such a notice is dropped), modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
     (kept with six digits), seq a positive int; else dropped, logged by
     DocType only, the batch still 200. record() inserts (doctype, name,
     modified, event) rows (INSERT OR IGNORE, table erpnext_change_notices,
@@ -12424,7 +12430,8 @@ watch:
     (watch.jobs.late_deliveries), project status
     (watch.jobs.project_status), bank matching
     (watch.jobs.bank_matching, phase 2) and invoice capture
-    (watch.jobs.invoice_capture, phase 2).
+    (watch.jobs.invoice_capture, phase 2), bank rules, month-end close and
+    stalled approvals (watch.jobs.stalled_approvals).
   registry: |
     watch.registry: WatchJob(id, title, reads, build, schedule,
     card_cap_day, default_settings, reason_schema=None, ..., slots=(),
@@ -13456,6 +13463,80 @@ watch:
     counts, sums, dates; item_of and check_fields hold it to its item and
     owner); once per item and month (once, periodic_keys, key
     close:<company>:<YYYY-MM>:<item>). No model call.
+  stalled_approvals: |
+    watch.jobs.stalled_approvals: 09:00 and 14:00 company time (slots),
+    weekdays 0-4; card_cap_day 1; check_fields None, reason_schema None,
+    once False, updates_notice True (key stalled:<company>), subject_pattern
+    "Stalled approvals: (\d{1,3}|none now)"; value_chars 400. Settings
+    company (required: an empty one fails the read's build) and wait_days
+    (3, 1-15). Off by default (the master switch and its row).
+    One read, the job-only tool approvals_waiting (gateway
+    erpnext__approvals_waiting): in ERPNEXT_WITHHELD_TOOLS, in
+    JOB_WITHHELD_EXCEPTIONS["stalled-approvals"] only, and in
+    ERPNEXT_WITHHELD_AWAITING_PIN (no TOOL_DIGESTS entry: refused as
+    unpinned until its pin pair, which takes it off that set). Shape
+    {company: $company, limit: $int}; code builds company from settings and
+    limit = READ_LIMIT 50. The contract is
+    tests/fixtures/erpnext/approvals_waiting_vector.json, a byte copy of
+    oe_connector's (arguments schema, the nine doctypes, people_max 10, the
+    parts requester / assigned / may_act, the result, the refusals).
+    WatchRead.result_check = check_result: the result is exactly {company
+    (the call's), truncated (bool), waiting (list <= limit)}, each item
+    exactly {doctype in DOCTYPES, name, currency, amount (finite number,
+    not bool), party (text or null), state, action, opened and
+    assigned_since ("YYYY-MM-DD HH:MM:SS", assigned_since nullable), people
+    (<= 10, each {email, part} for the requester, {email, part, role} for
+    assigned and may_act; the requester at most once and never also one
+    who may act)}; anything else ends the run read_result. WatchJob.refusals
+    = REFUSALS, the vector's three sentences word for word (runner._job_refusal,
+    "Tool error: " prefix allowed) -> approvals_role_reads_off (with a
+    FAIL_LINES sentence naming oe_connector_role_reads),
+    approvals_not_the_job, approvals_unknown_company; any other text is
+    read_refused; the text is never kept (refusal_record only).
+    Wakes (declared beside the read, which names no DocType): (Workflow
+    Action, insert) and (each of the nine, workflow | cancel); the change
+    notices' DOCTYPES and EVENTS were extended for them (APPROVAL_DOCTYPES,
+    "workflow").
+    Availability from People only (no calendar, no ERPNext): team members
+    (kind team, active, not demo) matched by normalized address or alias
+    (team_by_address; an address two people share matches nobody). Unavailable:
+    on_leave_until >= the company's day; or availability windows with none
+    open from max(now, working-hours start) to today's working-hours end
+    (briefing.top_three.working_hours, workspace time zone;
+    channel.is_within_availability and next_window_for on a copy without
+    the leave date); past the working day's end windows judge nothing.
+    Contacts, demo people and unmatched emails count as available and are
+    never named (counted as "N others"). Waits on: assigned, else may_act.
+    Clock: working_days (Mon-Fri after the start, up to and with today) from
+    the later of opened and assigned_since, by date. Stalled: every one it
+    waits on is a team member and unavailable (also when it waits on nobody:
+    NOBODY_NAMED), or the clock >= wait_days. Order: away first, then days,
+    amount, doctype, name.
+    Output: one CardSpec to_principal, summary "Stalled approvals", count =
+    stalled, subject "Stalled approvals: N"; up to NOTICE_MAX 10 rows
+    (summary "<DocType> <name>"; values Amount "6,000.00 USD", Party (or
+    "none named"), State, Stage ("waiting N working days", "assigned to X,
+    who is unavailable", "X, who may act, is unavailable"), Waiting, Waits
+    on, Others who may act: names from People with ", <role>" and ",
+    unavailable", no parentheses since runner.clean drops them, at most 4
+    then a count, plus NOBODY_ELSE when no team member among the others is
+    available); notes MORE_LINE "and N more stalled approvals, not shown
+    here.", CUT_LINE when truncated, BREAKER_LINE. ERPNext's name, currency,
+    party, state and roles are cut at 140 and their control characters made
+    spaces before the runner cleans them inside the untrusted block. With
+    nothing stalled, an open notice (runner._still_open) is rewritten to
+    NONE_LINE with subject "Stalled approvals: none now"; with none open,
+    nothing is left. Breaker: readers() = distinct team members among the
+    stalled documents' people (all three parts) > BREAKER 25 -> the notice
+    still goes, with BREAKER_LINE. CardSpec.audit -> RunOutcome.job_counts
+    -> the watch_run row's detail job_counts: waiting, stalled,
+    stalled_unavailable, stalled_waiting, unavailable, truncated, shown,
+    readers, breaker (counts only, never an email, name or document). One
+    info log line, counts only. Never a reason or a date of absence: a test
+    scans every notice, audit row and log line on its fixtures for the
+    absence date and for leave / vacation / holiday / sick / out of office.
+    Not yet: notices per reader, dismissals, a reader's own ToDo, a calendar
+    source.
   reasons: |
     Only for a job with a reason_schema: one tool-less call to
     get_fast_model() with the constant REASON_SYSTEM; the user turn holds

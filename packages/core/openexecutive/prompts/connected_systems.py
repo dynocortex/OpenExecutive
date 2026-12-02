@@ -184,9 +184,12 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # exactly that tool bound, or, for propose_rule, its proposal marker
 # (erpnext_caller.proposal_for_job). The proposed rules waiting for a System
 # Manager (proposed_rules) belong to Home's "Needs you", read by code as the
-# principal's own caller, never by a turn. Tool search never shows them, and
-# the model is never offered one.
+# principal's own caller, never by a turn, and the approvals waiting in
+# ERPNext's workflows, with who may act on each (approvals_waiting), to the
+# stalled-approvals job. Tool search never shows them, and the model is
+# never offered one.
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    "erpnext__approvals_waiting",
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
@@ -197,6 +200,11 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__read_attachment",
     "erpnext__supplier_bank_changed",
 })
+
+# Withheld tools not pinned yet: each waits for its own pin pair, which
+# removes it from here (a test holds the two apart). Until then the gateway
+# refuses it as unpinned too, so nothing reaches it either way.
+ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({"erpnext__approvals_waiting"})
 
 # The one job each withheld tool opens to (watch.registry refuses a job that
 # lists a withheld tool it doesn't own, so the two stay in step).
@@ -215,6 +223,10 @@ JOB_WITHHELD_EXCEPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
     # the one write a watch job makes, an inert proposal of one: the
     # bank-rules job's alone (propose_rule only under its proposal marker).
     "bank-rules": frozenset({"erpnext__bank_rule_evidence", "erpnext__propose_rule"}),
+    # The approvals waiting in ERPNext's workflows and who may act on each,
+    # by email: the stalled-approvals job's alone (oe_connector refuses it to
+    # every other caller and job, and without its role reads).
+    "stalled-approvals": frozenset({"erpnext__approvals_waiting"}),
 })
 
 # The tool ERPNext's panel uses to open what an answer talks about beside it

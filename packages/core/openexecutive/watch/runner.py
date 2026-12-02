@@ -45,7 +45,10 @@ A run (``run_job``, its own task):
    job's. A repeated read (``WatchRead.repeat``) makes one such call per
    item, each with its own shape check, marker, timeout and ``acting``
    record, at most ``repeat`` a run (more are recorded ``truncated``); a
-   refused call ends the run as any read's would.
+   refused call ends the run as any read's would. A read with a
+   ``result_check`` whose answer isn't exactly its contract's shape ends
+   the run too (``read_result``), and a refusal in one of the job's own
+   contract sentences (``WatchJob.refusals``) is recorded by its code.
 2. **Rules.** ``job.build`` turns the results into notices (``CardSpec``)
    and draft cards (``DraftSpec``), in code; a job's ``extra_notices`` adds
    notices from this install's own records (skipped for the run when they
@@ -167,6 +170,13 @@ REASONS: dict[str, str] = {
     "read_not_listed": "the read isn't listed on ERPNext's side; update the watch listing",
     "read_failed": "the read couldn't be made",
     "acting_job_mismatch": "ERPNext answered the read for a different job",
+    # A read whose answer isn't its contract's shape (WatchRead.result_check).
+    "read_result": "ERPNext's answer to the read wasn't in its agreed shape",
+    # The stalled-approvals job's read, refused in its contract's own words
+    # (WatchJob.refusals).
+    "approvals_role_reads_off": "role reads are off in ERPNext's settings, and the read needs them",
+    "approvals_not_the_job": "ERPNext answered that the read belongs to another job",
+    "approvals_unknown_company": "ERPNext has no company of the name in the job's settings",
     "rules_failed": "the job's rules couldn't use what ERPNext returned",
     "run_stalled": "the run stopped twice before it finished",
     "run_failed": "the run failed",
@@ -227,6 +237,11 @@ FAIL_LINES: dict[str, str] = {
     # ladislav-urban/oe_connector#534: supplier_bank_changed refuses until the
     # site sets oe_connector_bank_facts.
     "bank_facts_off": "Supplier bank checks are off in ERPNext's settings.",
+    # approvals_waiting reads who may act, so it needs the site's role reads.
+    "approvals_role_reads_off": (
+        "Role reads are off in ERPNext's settings (oe_connector_role_reads), and the stalled-approvals read "
+        "needs them: an ERPNext operator turns them on, or the job is turned off here."
+    ),
     # Every read refused as not listed: the job's entry in the site's
     # oe_connector_watch_jobs is missing or out of date.
     "read_not_listed": (
@@ -333,6 +348,8 @@ class RunOutcome:
     updated: int = 0
     # May-fail reads refused as not listed on ERPNext's side (a count).
     not_listed: int = 0
+    # The job's own counts for the audit row (CardSpec.audit), by code's names.
+    job_counts: dict[str, int] = field(default_factory=dict)
 
     def detail(self) -> dict[str, Any]:
         """What ``watch_runs.detail`` keeps: codes and counts only."""
@@ -355,6 +372,8 @@ class RunOutcome:
             out["updated"] = self.updated
         if self.not_listed:
             out["not_listed"] = self.not_listed
+        if self.job_counts:
+            out["job_counts"] = dict(sorted(self.job_counts.items()))
         return out
 
 
@@ -978,12 +997,27 @@ async def _read(job: registry.WatchJob, read: registry.WatchRead, arguments: dic
     except (TypeError, ValueError, RecursionError):
         # A plain-text refusal ("Tool error: …") is not JSON.
         raise _Stop(
-            _refusal_reason(raw), read.label, unreadable_value(raw, job.id, read.tool), refusal_record(raw),
+            _job_refusal(job, raw) or _refusal_reason(raw), read.label, unreadable_value(raw, job.id, read.tool),
+            refusal_record(raw),
         ) from None
     if isinstance(result, dict) and "error" in result:
         said = result.get("error")
-        raise _Stop(_refusal_reason(said), read.label, unreadable_value(said, job.id, read.tool), refusal_record(said))
+        raise _Stop(
+            _job_refusal(job, said) or _refusal_reason(said), read.label, unreadable_value(said, job.id, read.tool),
+            refusal_record(said),
+        )
     return result
+
+
+def _job_refusal(job: registry.WatchJob, said: object) -> str:
+    """The job's own reason code for a refusal in exactly one of its
+    contract's sentences (``WatchJob.refusals``), as the MCP client renders
+    a tool error ("Tool error: " before it) or bare; "" for any other text,
+    which is only compared, never kept."""
+    if not job.refusals or not isinstance(said, str):
+        return ""
+    text = said[len("Tool error: "):] if said.startswith("Tool error: ") else said
+    return job.refusals.get(text.strip(), "")
 
 
 # What a refused read's text is, by oe_connector's own fixed words
@@ -1250,6 +1284,7 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     # anything is checked as the reviewer.
     run_route = cards.route(job, row, reads)
     outcome = RunOutcome("done", findings=len(specs), unread=unread, not_listed=len(not_listed))
+    outcome.job_counts = _job_counts(notices)
     outcome.routed = "reviewer" if run_route.reviewer is not None else "principal"
     outcome.routed_principal = run_route.reason
     shown = _reasoned(notices)
@@ -1639,6 +1674,7 @@ async def _one_read(
     if not isinstance(arguments, dict) or registry.shape_mismatch(read.shape, arguments, today):
         raise _Stop("read_shape", read.label)
     dropped = 0
+    sent = arguments
     try:
         result = await _read(job, read, arguments, today)
     except _Stop as refused:
@@ -1651,6 +1687,7 @@ async def _one_read(
             raise
         logger.warning("watch: job %s dropped one unreadable value from a read", job.id)
         dropped = 1
+        sent = again
         result = await _read(job, read, again, today)
     if not isinstance(result, dict) or "error" in result:
         raise _Stop("read_refused", read.label)
@@ -1667,8 +1704,17 @@ async def _one_read(
     if dropped:
         # A count only: never the value.
         entry["dropped"] = dropped
+    answer = {k: v for k, v in result.items() if k != "acting"}
+    if read.result_check is not None:
+        # The answer held to its contract's shape before any rule sees it.
+        try:
+            fits = read.result_check(sent, answer) is True
+        except Exception:
+            fits = False
+        if not fits:
+            raise _Stop("read_result", read.label)
     reads.append(entry)
-    return {k: v for k, v in result.items() if k != "acting"}
+    return answer
 
 
 def _retry_arguments(
@@ -1691,6 +1737,20 @@ def _reasoned(notices: Sequence[registry.CardSpec]) -> list[registry.CardSpec]:
     """What the reason step is shown: each notice's rows, or the notice,
     those with facts only (with none, the model has nothing to sum up)."""
     return [item for spec in notices for item in (spec.items or (spec,)) if item.facts]
+
+
+def _job_counts(notices: Sequence[registry.CardSpec]) -> dict[str, int]:
+    """The run's own counts from its notices (``CardSpec.audit``), added up:
+    code's names and whole numbers only, anything else dropped."""
+    out: dict[str, int] = {}
+    for spec in notices:
+        for name, value in spec.audit.items():
+            if (
+                isinstance(name, str) and registry.AUDIT_KEY.fullmatch(name)
+                and isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 1_000_000
+            ):
+                out[name] = out.get(name, 0) + value
+    return out
 
 
 def _found(notices: Sequence[registry.CardSpec]) -> int:

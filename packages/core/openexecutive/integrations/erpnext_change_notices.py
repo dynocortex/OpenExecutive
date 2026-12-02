@@ -91,7 +91,9 @@ KEEP_DAYS = 7
 # old rows age out.
 MAX_ROWS = 100_000
 
-EVENTS = frozenset({"insert", "submit", "cancel", "update_after_submit", "status"})
+# "workflow": a document's workflow state moved, with no state name (a
+# workflow's states are free text).
+EVENTS = frozenset({"insert", "submit", "cancel", "update_after_submit", "status", "workflow"})
 # The DocTypes a notice may name, each with its status list (ERPNext's own
 # statuses for it). A party DocType is never one. Kept in step with
 # oe_connector's CHANGE_DOCTYPES by the shared vector
@@ -109,7 +111,16 @@ STATUSES: Mapping[str, frozenset[str]] = {
         "Delivered",
     }),
 }
-DOCTYPES = frozenset(STATUSES)
+# The DocTypes whose approvals wait in ERPNext's workflows (the
+# stalled-approvals job's, as its contract lists them), notified with no
+# status list of their own yet, so a notice of theirs carries no status; and
+# Workflow Action, whose insert is an approval opening.
+APPROVAL_DOCTYPES = frozenset({
+    "Purchase Order", "Purchase Invoice", "Purchase Receipt", "Sales Order", "Sales Invoice", "Quotation",
+    "Delivery Note", "Material Request", "Dunning",
+})
+WORKFLOW_ACTION = "Workflow Action"
+DOCTYPES = frozenset(STATUSES) | APPROVAL_DOCTYPES | {WORKFLOW_ACTION}
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}")
 _MAX_COMPANY = 140
@@ -211,7 +222,7 @@ def parse_notice(raw: Any) -> Notice | None:
         return None
     if ("status" in events) != (status is not None):
         return None
-    if status is not None and (not isinstance(status, str) or status not in STATUSES[doctype]):
+    if status is not None and (not isinstance(status, str) or status not in STATUSES.get(doctype, ())):
         return None
     when = _MODIFIED_RE.fullmatch(modified) if isinstance(modified, str) else None
     if when is None:
