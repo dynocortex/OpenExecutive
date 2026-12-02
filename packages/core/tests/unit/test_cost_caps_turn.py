@@ -555,7 +555,7 @@ def test_the_other_entry_paths_bind_a_turn() -> None:
     scheduler = (PACKAGE / "scheduler/runner.py").read_text(encoding="utf-8")
     assert "cost_caps.run_as_turn(_execute_action(row, gateway))" in scheduler
     # Every periodic sweep runs under _sweep (its job and one turn).
-    assert scheduler.count('with _sweep("') == 9
+    assert scheduler.count('with _sweep("') == 10
     # The other unattended and asked-for runs: one turn each.
     for module, binding in [
         ("api/routes/delegation.py", "cost_caps.run_as_turn(inbox.scan_person(person))"),
