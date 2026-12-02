@@ -138,7 +138,7 @@ def _bundle(root: Path, **changes: Any) -> Path:
     parts: dict[str, Any] = {
         "bundle.json": {
             "format": dr.BUNDLE_FORMAT,
-            "format_version": dr.BUNDLE_FORMAT_VERSION,
+            "format_version": 1,
             "company": COMPANY,
             "made_at": "2026-10-27T00:05:00+00:00",
             "erpnext_site": "erp.example",
@@ -259,7 +259,7 @@ async def test_reset_twice_leaves_one_copy(env: SimpleNamespace) -> None:
     ("changes", "settings_company", "reason"),
     [
         ({"bundle.json": None}, COMPANY, "bundle.json is missing"),
-        ({"bundle.json": {"format": dr.BUNDLE_FORMAT, "format_version": 2, "company": COMPANY,
+        ({"bundle.json": {"format": dr.BUNDLE_FORMAT, "format_version": 3, "company": COMPANY,
                           "made_at": "2026-10-27T00:00:00+00:00", "erpnext_site": "s"}}, COMPANY, "format_version"),
         ({"bundle.json": {"format": "other", "format_version": 1, "company": COMPANY,
                           "made_at": "2026-10-27T00:00:00+00:00", "erpnext_site": "s"}}, COMPANY, "format"),
@@ -292,7 +292,7 @@ async def test_refused_bundle_changes_nothing(
     assert env.audited == []
 
 
-@pytest.mark.parametrize("target", ["docs/leak.md", "memory.json", "docs"])
+@pytest.mark.parametrize("target", ["docs/leak.md", "memory.json", "docs", "correspondents.yaml"])
 def test_a_link_is_refused_when_staging(env: SimpleNamespace, target: str) -> None:
     bundle = _bundle(env.tmp)
     secret = env.tmp / ("secret_dir" if target == "docs" else "secret.txt")
