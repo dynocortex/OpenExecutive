@@ -16,7 +16,7 @@ import {
   type PromiseRow,
   type PromisesPage,
 } from "@/lib/api";
-import { checkedLabel, focusedId, money, promiseStateLabel, promiseTerms, shortDay } from "@/lib/promiseWords";
+import { checkedLabel, focusedId, money, promiseStateLabel, promiseTerms, promiseWho, shortDay } from "@/lib/promiseWords";
 
 // Your promises: what a customer promised to pay on an invoice, or a supplier
 // to deliver on an order, each kept to that ERP document and checked against
@@ -206,7 +206,7 @@ function PromiseCard({
     >
       <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-medium text-fg break-words">{row.party}</p>
+          <p className="text-[15px] font-medium text-fg break-words">{promiseWho(row)}</p>
           <p className="text-[15px] text-fg break-words">{promiseTerms(row)}</p>
           {pay && row.outstanding != null && row.checked_at && (
             <p className="text-sm text-fg-muted">
@@ -334,7 +334,7 @@ function Forget({ onForgotten }: { onForgotten: (count: number) => void }) {
       setAsking(false);
       onForgotten(counts.promises);
     } catch (err) {
-      setError(errorText(err, "Your promises couldn't be forgotten."));
+      setError(errorText(err, "Promises couldn't be forgotten."));
     } finally {
       setBusy(false);
     }
@@ -385,7 +385,7 @@ function PromisesInner() {
       setPage(await getPromisesPage());
       setError(null);
     } catch (err) {
-      setError(errorText(err, "Your promises couldn't be loaded."));
+      setError(errorText(err, "Promises couldn't be loaded."));
     }
   }, []);
 
@@ -439,7 +439,7 @@ function PromisesInner() {
       )}
       {page === null && (
         <p className="rounded-2xl border border-dashed border-line px-4 py-5 text-[15px] text-fg-muted">
-          Promises aren&apos;t on for you.
+          Promises aren&apos;t available to you on this server yet; ask whoever runs it.
         </p>
       )}
 
@@ -456,7 +456,8 @@ function PromisesInner() {
             </div>
           ) : (
             <p className="mb-6 text-sm text-fg-muted">
-              Promises are turned off here: your promises are listed, and nothing is checked or recorded.
+              Recording and checking promises isn&apos;t available to you on this server yet; ask whoever runs
+              it. The promises you recorded are listed below.
             </p>
           )}
           {checking && <p className="mb-3 text-sm text-fg-muted">Checking against the ERP…</p>}

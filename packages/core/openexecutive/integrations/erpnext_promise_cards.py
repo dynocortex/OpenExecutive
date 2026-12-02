@@ -355,13 +355,13 @@ def _person_for(owner: Any, caller: Any) -> Any:
     if person is None or not person.active or person.kind != "team" or "@" not in email:
         raise CardRefused(404, "not_found", "That isn't there.")
     if getattr(caller, "surface", "") == HOST_SURFACE or (not person.is_principal and not signing_on()):
-        raise CardRefused(409, "caller_signing_required", "Recording a promise needs signed sign-ins on this server.")
+        raise CardRefused(409, "caller_signing_required", "Recording a promise isn't available to you on this server yet; ask whoever runs it.")
     why_not = caller_refusal(caller, email)
     if why_not == NOT_YOURS:
         raise CardRefused(403, "not_yours", "Only the person this card is for can answer it.")
     if why_not is not None:
         raise CardRefused(
-            409, "caller_signing_required", "Recording a promise needs signed sign-ins on this server.")
+            409, "caller_signing_required", "Recording a promise isn't available to you on this server yet; ask whoever runs it.")
     return person
 
 

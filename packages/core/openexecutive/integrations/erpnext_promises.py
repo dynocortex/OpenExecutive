@@ -1039,7 +1039,7 @@ def _refusal_for_read(read: Read, name: str) -> PromiseRefused:
                 409, "needs_keys", "Promises need per-person access to the ERP, which isn't set up here.")
         if read.reason in ("promise-read-unsigned", "promise-read-unverified"):
             return PromiseRefused(
-                409, "caller_signing_required", "Promises need signed sign-ins on this server.")
+                409, "caller_signing_required", "Promises aren't available to you on this server yet; ask whoever runs it.")
         return PromiseRefused(409, "refused", "A promise can't be checked for you here.")
     return PromiseRefused(502, "check_failed", "The ERP didn't answer. Try again in a moment.")
 

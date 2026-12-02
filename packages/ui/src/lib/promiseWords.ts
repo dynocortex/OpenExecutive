@@ -29,10 +29,10 @@ export function money(amount: number, currency: string | null): string {
 export function yourPromiseLine(p: PromiseLineInput): string {
   const by = shortDay(p.by);
   if (p.kind === "pay") {
-    return p.amount !== null ? `Your promise: ${money(p.amount, p.currency)} by ${by}` : `Your promise: paid by ${by}`;
+    return p.amount !== null ? `Customer promised: ${money(p.amount, p.currency)} by ${by}` : `Customer promised: paid by ${by}`;
   }
   const n = p.lines ?? 0;
-  return `Your promise: ${n} ${n === 1 ? "line" : "lines"} delivered by ${by}`;
+  return `Supplier promised: ${n} ${n === 1 ? "line" : "lines"} delivered by ${by}`;
 }
 
 /** What a promise card would keep, as label and value pairs. */
@@ -60,7 +60,7 @@ export function promiseCardRows(view: {
     rows.push({ label: "Lines", value: lines.length ? lines.join(", ") : "Every line still to receive" });
   }
   if (view.by) rows.push({ label: "By", value: shortDay(view.by) });
-  rows.push({ label: "From", value: view.source === "speaker" ? "What you said" : "A card" });
+  rows.push({ label: "From", value: view.source === "speaker" ? "What you said" : "The Record a promise form" });
   return rows;
 }
 
@@ -107,11 +107,16 @@ export function checkedLabel(iso: string, timeZone?: string): string {
   return `${part("month")} ${part("day")}, ${part("hour")}:${part("minute")}`;
 }
 
-/** A promise's line on Home: what was promised, on which document, by when,
- *  led by "Not kept" or "Due" when it waits on you. */
+/** Who promised, and on which document: "Metro Transit Works, ACC-SINV-1". */
+export function promiseWho(p: { party: string; name: string }): string {
+  return p.party ? `${p.party}, ${p.name}` : p.name;
+}
+
+/** A promise's line on Home, the same words as on its cards
+ *  ("Customer promised: 8,320.00 USD by Dec 5"); the chip beside it says
+ *  whether it is due or not kept. */
 export function promiseHomeLine(p: PromiseHomeInput): string {
-  const lead = p.state === "missed" ? "Not kept: " : p.state === "due" ? "Due: " : "";
-  return `${lead}${p.party} promised ${promisedWhat(p)} on ${p.name} by ${shortDay(p.by)}.`;
+  return yourPromiseLine(p);
 }
 
 /** What the last check found still to come, or that none has run. */
@@ -172,20 +177,23 @@ export function promiseStateLabel(p: { state: string; reason?: string; doctype?:
   }
 }
 
-/** The Promises page's terms line: "8,320.00 USD by Dec 5 on ACC-SINV-1". */
+/** The Promises page's terms line, the same words as on its cards
+ *  ("Customer promised: 8,320.00 USD by Dec 5"). */
 export function promiseTerms(p: {
   doctype: string;
-  name: string;
   amount: number | null;
   currency: string;
   lines?: { item: string; qty: number }[];
   by: string;
 }): string {
   const pay = p.doctype === "Sales Invoice";
-  const what = pay
-    ? promisedWhat({ kind: "pay", amount: p.amount, currency: p.currency || null, lines: null })
-    : promisedWhat({ kind: "deliver", amount: null, currency: null, lines: p.lines?.length ?? 0 });
-  return `${what} by ${shortDay(p.by)} on ${p.name}`;
+  return yourPromiseLine({
+    kind: pay ? "pay" : "deliver",
+    amount: pay ? p.amount : null,
+    currency: pay ? p.currency || null : null,
+    lines: pay ? null : (p.lines?.length ?? 0),
+    by: p.by,
+  });
 }
 
 /** The ?id= a link to the Promises page names, or null. */

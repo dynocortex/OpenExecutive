@@ -11,6 +11,7 @@ import {
   promiseHomeLine,
   promiseStateLabel,
   promiseTerms,
+  promiseWho,
   promisedWhat,
   recordLabel,
   restLine,
@@ -26,7 +27,7 @@ test("a day reads as month and day, anything else as it is", () => {
 test("your promise to pay names the amount and the day", () => {
   assert.equal(
     yourPromiseLine({ kind: "pay", amount: 8320, currency: "USD", lines: null, by: "2026-12-05" }),
-    "Your promise: 8,320.00 USD by Dec 5",
+    "Customer promised: 8,320.00 USD by Dec 5",
   );
   assert.equal(money(3200.5, null), "3,200.50");
 });
@@ -34,11 +35,11 @@ test("your promise to pay names the amount and the day", () => {
 test("your promise to deliver counts its lines", () => {
   assert.equal(
     yourPromiseLine({ kind: "deliver", amount: null, currency: null, lines: 1, by: "2026-12-06" }),
-    "Your promise: 1 line delivered by Dec 6",
+    "Supplier promised: 1 line delivered by Dec 6",
   );
   assert.equal(
     yourPromiseLine({ kind: "deliver", amount: null, currency: null, lines: 3, by: "2026-12-06" }),
-    "Your promise: 3 lines delivered by Dec 6",
+    "Supplier promised: 3 lines delivered by Dec 6",
   );
 });
 
@@ -58,15 +59,12 @@ const PAY = {
   currency: "USD", lines: null, by: "2026-12-05", outstanding: 8320, checked_at: "2026-12-08T09:14:00+00:00",
 };
 
-test("Home's line says what was promised, on what, by when, led by where it stands", () => {
-  assert.equal(
-    promiseHomeLine(PAY),
-    "Not kept: Metro Transit Works promised 8,320.00 USD on ACC-SINV-2026-00107 by Dec 5.",
-  );
-  assert.equal(promiseHomeLine({ ...PAY, state: "due" }).slice(0, 5), "Due: ");
+test("Home's line names who and the document, then the cards' own words", () => {
+  assert.equal(promiseWho(PAY), "Metro Transit Works, ACC-SINV-2026-00107");
+  assert.equal(promiseHomeLine(PAY), "Customer promised: 8,320.00 USD by Dec 5");
   assert.equal(
     promiseHomeLine({ ...PAY, state: "open", kind: "deliver", amount: null, currency: null, lines: 2 }),
-    "Metro Transit Works promised 2 lines on ACC-SINV-2026-00107 by Dec 5.",
+    "Supplier promised: 2 lines delivered by Dec 5",
   );
   assert.equal(promisedWhat({ kind: "deliver", amount: null, currency: null, lines: 1 }), "1 line");
 });
@@ -98,15 +96,15 @@ test("the Promises page's words for where one stands and its terms", () => {
   assert.equal(promiseStateLabel({ state: "closed_by_owner", reason: "owner_kept" }), "You closed it: kept");
   assert.equal(promiseStateLabel({ state: "replaced" }), "Replaced by a new date");
   assert.equal(
-    promiseTerms({ doctype: "Sales Invoice", name: "ACC-SINV-1", amount: 3200.5, currency: "USD", by: "2026-12-05" }),
-    "3,200.50 USD by Dec 5 on ACC-SINV-1",
+    promiseTerms({ doctype: "Sales Invoice", amount: 3200.5, currency: "USD", by: "2026-12-05" }),
+    "Customer promised: 3,200.50 USD by Dec 5",
   );
   assert.equal(
     promiseTerms({
-      doctype: "Purchase Order", name: "PO-1", amount: null, currency: "", by: "2026-12-05",
+      doctype: "Purchase Order", amount: null, currency: "", by: "2026-12-05",
       lines: [{ item: "BOLT", qty: 100 }],
     }),
-    "1 line by Dec 5 on PO-1",
+    "Supplier promised: 1 line delivered by Dec 5",
   );
 });
 

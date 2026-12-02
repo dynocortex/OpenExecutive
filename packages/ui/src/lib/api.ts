@@ -3195,7 +3195,7 @@ export async function getPromises(signal?: AbortSignal): Promise<PromiseRow[]> {
 export async function getPromisesPage(signal?: AbortSignal): Promise<PromisesPage | null> {
   const res = await fetch(`${API_BASE}/promises`, { cache: "no-store", signal });
   if (res.status === 404) return null;
-  if (!res.ok) throw await delegationError(res, "Your promises couldn't be loaded.");
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be loaded.");
   return (await res.json()) as PromisesPage;
 }
 
@@ -3207,7 +3207,7 @@ export async function checkPromises(id?: number): Promise<PromisesPage & { reads
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(id === undefined ? {} : { id }),
   });
-  if (!res.ok) throw await delegationError(res, "Your promises couldn't be checked.");
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be checked.");
   return res.json();
 }
 
@@ -3232,7 +3232,7 @@ export async function reopenPromise(id: number): Promise<PromiseRow> {
 // Delete every promise of yours; the counts deleted.
 export async function forgetPromises(): Promise<{ promises: number; proposals: number }> {
   const res = await fetch(`${API_BASE}/promises/forget`, { method: "POST" });
-  if (!res.ok) throw await delegationError(res, "Your promises couldn't be forgotten.");
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be forgotten.");
   return res.json();
 }
 

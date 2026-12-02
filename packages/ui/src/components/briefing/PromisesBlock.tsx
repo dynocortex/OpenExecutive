@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef } from "react";
 
 import { checkPromises, type PromiseItem } from "@/lib/api";
-import { homePromises, promiseCheckLine, promiseHomeLine, restLine } from "@/lib/promiseWords";
+import { homePromises, promiseCheckLine, promiseHomeLine, promiseWho, restLine } from "@/lib/promiseWords";
 
 // Your promises on Home (GET /today `promises`): what a customer promised to
 // pay, or a supplier to deliver, that is missed or past its date, each
@@ -68,9 +68,10 @@ export default function PromisesBlock({
             <li key={p.id} className="border-t border-line py-3 first:border-t-0">
               <Link href={p.href} className="flex flex-wrap items-start gap-x-3 gap-y-1 group">
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] text-fg break-words group-hover:underline underline-offset-4">
-                    {promiseHomeLine(p)}
+                  <span className="block text-[15px] font-medium text-fg break-words group-hover:underline underline-offset-4">
+                    {promiseWho(p)}
                   </span>
+                  <span className="block text-[15px] text-fg break-words">{promiseHomeLine(p)}</span>
                   {check && <span className="block text-sm text-fg-muted break-words">{check}</span>}
                   {p.note && <span className="block text-sm text-fg-muted break-words">{p.note}</span>}
                 </span>
