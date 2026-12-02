@@ -84,10 +84,13 @@ A run (``run_job``, its own task):
    number (``settings.take_run_number``); a reader's notice is written only
    by a run whose number is at least the one that last wrote it
    (``settings.stamp_notice``). A reader's notice this run didn't write is
-   closed (no row left for them, or readers turned off). Each reader whose
-   notice was left or changed gets its title alone in their own chat
-   (``alerts.dispatcher.push_title``): quiet hours apply, and it never goes
-   to anyone else instead.
+   closed (no row left for them, or readers turned off), unless the job
+   said to hold them as they are (``registry.READERS_HELD`` in its audit
+   counts); a job found off closes them too. Each reader whose notice was
+   left or changed gets its title alone in their own chat
+   (``alerts.dispatcher.push_title``), at most ``READER_PUSHES_DAY`` a day,
+   while the job is listed: quiet hours apply, and it never goes to anyone
+   else instead.
 """
 from __future__ import annotations
 
@@ -121,6 +124,7 @@ from openexecutive.watch.settings import (
     stamp_notice,
     take_day,
     take_failure_notice,
+    take_reader_push,
     take_run_number,
 )
 
@@ -1183,6 +1187,9 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     today = date.fromisoformat(day)
     row = get_row(job.id)
     if not master_on() or not row.enabled:
+        if job.readers:
+            # Off: its readers' notices close, rather than stand unrefreshed.
+            _close_all_readers(job)
         raise _Stop("watch-job-off")
     settings = effective_settings(job, row)
     results: list[Mapping[str, Any]] = []
@@ -1386,7 +1393,10 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
             continue
         reader = spec.reader
         dest = reader if reader is not None else (_principal_id() if spec.to_principal else to)
-        if reader is not None and (run_number is None or not _stamped(job, key, run_number)):
+        if reader is not None and (
+            run_number is None or not _may_tell_reader(job, reader)
+            or not _stamped(job, key, run_number, rows=spec.rows)
+        ):
             # A run with a higher number wrote it already: this write is dropped.
             readers_counts["dropped"] += 1
             continue
@@ -1426,8 +1436,38 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
             # Not left after all: the next one due takes the lines.
             target = _lines_target(due[due.index(spec) + 1:])
     if job.readers and run_number is not None:
-        await _readers_done(job, ordered, run_number, pushes, readers_counts, outcome)
+        held = any(spec.audit.get(registry.READERS_HELD, 0) for spec in notices)
+        await _readers_done(job, day, ordered, run_number, pushes, readers_counts, outcome, held=held)
     return outcome
+
+
+# The most chat lines a reader gets from one job's notices a day; later
+# changes still rewrite their notice, without a line.
+READER_PUSHES_DAY = 3
+
+
+def _may_tell_reader(job: registry.WatchJob, reader: object) -> bool:
+    """Whether a reader's notice of ``job`` may be written for ``reader``:
+    the job listed for readers (``cards.readers_on``), and the reader a
+    People id that isn't the principal's. Fails closed."""
+    from openexecutive.watch import cards
+
+    try:
+        return cards.readers_on(job) and _a_reader(reader, _principal_id())
+    except Exception:
+        return False
+
+
+def _close_all_readers(job: registry.WatchJob) -> None:
+    """Close every open reader's notice of ``job`` (the job found off), with
+    a run number of its own so no older run's write comes after."""
+    try:
+        closed = _close_readers_notices(job, set(), take_run_number(job.id))
+    except Exception:
+        logger.warning("watch: job %s couldn't close its readers' notices", job.id)
+        return
+    if closed:
+        logger.info("watch: job %s is off; closed %d readers' notices", job.id, closed)
 
 
 def _a_reader(person_id: object, principal_id: int | None) -> bool:
@@ -1439,34 +1479,52 @@ def _a_reader(person_id: object, principal_id: int | None) -> bool:
     )
 
 
-def _stamped(job: registry.WatchJob, key: str, run_number: int) -> bool:
+def _stamped(
+    job: registry.WatchJob, key: str, run_number: int, *, rows: Sequence[str] | None = None,
+) -> bool:
     """Whether this run may write the reader's notice ``key``
-    (``settings.stamp_notice``); one that can't be told isn't written."""
+    (``settings.stamp_notice``, with its ``rows`` when given); one that
+    can't be told isn't written."""
     try:
-        return stamp_notice(job.id, key, run_number)
+        return stamp_notice(job.id, key, run_number, rows=rows)
     except Exception:
         logger.warning("watch: job %s couldn't record which run wrote a reader's notice", job.id)
         return False
 
 
 async def _readers_done(
-    job: registry.WatchJob, ordered: Sequence[registry.CardSpec], run_number: int,
-    pushes: Sequence[tuple[int, str]], counts: Mapping[str, int], outcome: RunOutcome,
+    job: registry.WatchJob, day: str, ordered: Sequence[registry.CardSpec], run_number: int,
+    pushes: Sequence[tuple[int, str]], counts: Mapping[str, int], outcome: RunOutcome, *, held: bool = False,
 ) -> None:
     """After a run of a job with readers: close each reader's notice this
-    run didn't build (no row left for them, or readers off), tell each reader
-    whose notice was left or changed its title in their own chat, and count
-    it all for the run's audit row (counts only)."""
+    run didn't build (no row left for them, or readers off), unless the job
+    holds them as they are (``held``); tell each reader whose notice was
+    left or changed its title in their own chat, while the job is listed
+    and within ``READER_PUSHES_DAY``; and count it all for the run's audit
+    row (counts only)."""
     from openexecutive.alerts.dispatcher import push_title
+    from openexecutive.watch import cards
 
     kept = {f"private:{dedup_key(job.id, spec.key)}" for spec in ordered if spec.reader is not None}
-    try:
-        closed = _close_readers_notices(job, kept, run_number)
-    except Exception:
-        logger.warning("watch: job %s couldn't close its readers' notices", job.id)
-        closed = 0
-    sent = 0
+    closed = 0
+    if not held:
+        try:
+            closed = _close_readers_notices(job, kept, run_number)
+        except Exception:
+            logger.warning("watch: job %s couldn't close its readers' notices", job.id)
+    sent = capped = 0
+    listed = cards.readers_on(job)
     for person_id, title in pushes:
+        if not listed or not _a_reader(person_id, _principal_id()):
+            continue
+        try:
+            room = take_reader_push(job.id, person_id, day, READER_PUSHES_DAY)
+        except Exception:
+            logger.warning("watch: job %s couldn't count a reader's chat lines; none sent", job.id)
+            room = False
+        if not room:
+            capped += 1
+            continue
         sent += int(await push_title(person_id, title))
     outcome.job_counts.update({
         "reader_notices_left": counts.get("left", 0),
@@ -1474,6 +1532,7 @@ async def _readers_done(
         "reader_notices_closed": closed,
         "reader_writes_dropped": counts.get("dropped", 0),
         "reader_chat_sent": sent,
+        "reader_chat_capped": capped,
     })
 
 
@@ -2467,7 +2526,9 @@ def _leave_notice(
 
     tags = [PRIVATE_ALERT_TAG]
     if reader is not None:
-        if to != reader:
+        # Only for a job listed for readers, never the principal, and only
+        # routed to that reader.
+        if to != reader or not _may_tell_reader(job, reader):
             return None
         tags += [READERS_ONLY_TAG, f"{NAMED_TAG_PREFIX}{reader}"]
     try:

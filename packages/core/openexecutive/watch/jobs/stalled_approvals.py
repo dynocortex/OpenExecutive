@@ -58,14 +58,18 @@ A cover reader's and a reminded person's rows make their "Approvals you may
 act on"; a requester's, their "Your requests waiting". Each row shows the
 document, its amount in the company's currency, the party and the state,
 never why or until when, and never a role. At most ``NOTICE_MAX`` rows a
-notice, then a count. These go out only once the job is listed for readers
-(``ERPNEXT_NAMED_KINDS``, ``watch.cards.readers_on``), through the runner's
+notice, then a count. These go out only with both apps' word: the read's
+own ``readers`` is "approvers" (the site lists the job for them) and this
+install lists the job (``ERPNEXT_NAMED_KINDS``, ``watch.cards.readers_on``),
+through the runner's
 readers' notices (``CardSpec.reader``): private to each reader, in their
 "Needs you", with the title alone in their own chat. oe_connector named
 each person as one who may read and act on the document, checked as them,
 so no reader is checked again. A row its reader dismissed
 (``watch.dismissals``, by the digest of its Workflow Action's name) is left
-out of their notice, and a notice with none left isn't left.
+out of their notice, and a notice with none left isn't left. Dismissals that
+can't be read hold every reader's notice as it is that run
+(``registry.READERS_HELD``).
 
 No card, no model, no reason step: every line is code's. A run that would
 leave more than ``BREAKER`` people a notice leaves only the principal's,
@@ -84,6 +88,7 @@ from typing import TYPE_CHECKING, Any
 
 from openexecutive.watch.dismissals import row_digest
 from openexecutive.watch.registry import (
+    READERS_HELD,
     CardSpec,
     DraftSpec,
     Prior,
@@ -143,6 +148,8 @@ ASKED_TITLE = "Your requests waiting"
 SUBJECTS = r"Stalled approvals: (?:\d{1,3}|none now)|Approvals you may act on|Your requests waiting"
 # Who besides the principal its notices reach: each document's own people.
 READERS = "approvers"
+# The read's own word that the site lists the job for them (its ``readers``).
+SITE_READERS = "approvers"
 # Cover readers a document, at most.
 COVER_MAX = 3
 # New notices a day across its runs: the principal's, and two a reader.
@@ -244,8 +251,11 @@ def check_result(arguments: Mapping[str, Any], result: Mapping[str, Any]) -> boo
     ``arguments``: its company, ``truncated`` and at most ``limit`` waiting
     approvals, each with exactly its fields, of the listed DocTypes, with at
     most ``PEOPLE_MAX`` people, a role on each one who may act and none on
-    the requester. Anything else is a failed read."""
-    if not isinstance(result, Mapping) or set(result) != {"company", "truncated", "waiting"}:
+    the requester, and ``readers``: "approvers" when the site lists the job
+    for approvers, else None. Anything else is a failed read."""
+    if not isinstance(result, Mapping) or set(result) != {"company", "truncated", "waiting", "readers"}:
+        return False
+    if result["readers"] is not None and result["readers"] != SITE_READERS:
         return False
     waiting = result["waiting"]
     limit = arguments.get("limit")
@@ -611,6 +621,9 @@ def reader_notices(
             count=len(kept),
             subject=title,
             reader=reader,
+            # Every row of theirs, dismissed ones too: the rows they may
+            # dismiss or reopen on it.
+            rows=tuple(row_digest(r.found.item.action) for r in mine),
         ))
     return out, left_out
 
@@ -623,14 +636,20 @@ def build(
     reads: Sequence[Mapping[str, Any]], settings: Settings, today: date, *, roster: Sequence[Person] = (),
     now: datetime | None = None, zone: tzinfo = UTC, hours: tuple[time, time] = (time(9), time(18)),
     still_open: bool = False, readers_on: bool = False, dismissed: Mapping[int, frozenset[str]] | None = None,
+    readers_held: bool = False,
 ) -> list[CardSpec | DraftSpec]:
     """The principal's "Stalled approvals" notice from the read and People
     (``roster``: the active team). ``still_open``: whether last run's notice
     is still open, so a run with nothing stalled rewrites it to say so
-    rather than leave it standing. With ``readers_on``, and the breaker not
-    tripped, each reader's own notices too (``reader_notices``), less the
-    rows they ``dismissed``."""
+    rather than leave it standing. With ``readers_on`` (this install's
+    switch) and the read's own ``readers`` "approvers" (the site's), and the
+    breaker not tripped, each reader's own notices too (``reader_notices``),
+    less the rows they ``dismissed``. ``readers_held``: their dismissals
+    couldn't be read, so none is built and the runner leaves their notices
+    as they are (``registry.READERS_HELD``)."""
     [result] = reads
+    readers_on = readers_on and result.get("readers") == SITE_READERS and not readers_held
+    held = {READERS_HELD: int(readers_held)}
     items = waiting(result)
     team = team_by_address(roster)
     at = now if now is not None else datetime.combine(today, hours[0], tzinfo=zone)
@@ -650,7 +669,7 @@ def build(
         return [CardSpec(
             key=notice_key(settings), summary=TITLE, notes=(NONE_LINE,), subject=SUBJECT_NONE,
             to_principal=True,
-            audit={**counts, "readers": 0, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0},
+            audit={**counts, "readers": 0, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0, **held},
         )]
     rows = reader_rows(found, team, away)
     told = readers(rows)
@@ -675,7 +694,9 @@ def build(
         to_principal=True,
         audit={
             **counts, "shown": min(len(found), NOTICE_MAX), "readers": told, "breaker": int(tripped),
-            "reader_notices": len(theirs), "rows_dismissed": left_out,
+            "reader_notices": len(theirs), "rows_dismissed": left_out, **held,
+            # Readers on, but past the breaker: their open notices close.
+            "breaker_closes_readers": int(tripped and readers_on),
         },
     ), *theirs]
 
@@ -706,17 +727,21 @@ def _build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) 
         dismissals.prune(JOB_ID, still, now=now)
     except Exception:
         logger.warning("watch: job %s couldn't forget its readers' old dismissals this run", JOB_ID)
-    on = readers_on(JOB)
+    # Both apps' word: this install's switch and the site's (the read's readers).
+    on = readers_on(JOB) and result.get("readers") == SITE_READERS
     marks: dict[int, frozenset[str]] = {}
+    held = False
     if on:
         try:
             marks = dismissals.dismissed(JOB_ID)
         except Exception:
-            logger.warning("watch: job %s couldn't read its readers' dismissals; only the principal is told", JOB_ID)
-            on = False
+            # Readers' notices stay exactly as they are: none written or closed.
+            logger.warning("watch: job %s couldn't read its readers' dismissals; their notices are held", JOB_ID)
+            on, held = False, True
     out = build(
         reads, settings, today, roster=list_people(), now=now, zone=get_user_timezone(), hours=working_hours(),
         still_open=_still_open(dedup_key(JOB_ID, notice_key(settings))), readers_on=on, dismissed=marks,
+        readers_held=held,
     )
     counts = next((dict(s.audit) for s in out if isinstance(s, CardSpec) and s.audit), {})
     # Counts only: never a name, an address or a document.

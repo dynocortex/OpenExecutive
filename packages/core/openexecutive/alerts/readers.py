@@ -57,13 +57,16 @@ def is_reader(alert: Any, person_id: int | None) -> bool:
 
 def _watch_notice_for(alert: Any, person_id: int) -> bool:
     """Whether a watch job's reader notice is still ``person_id``'s: routed
-    to them, by a job still listed for readers. Fails closed."""
+    to them, by a job still listed for readers and on, with signed callers
+    on, as a watch job's reviewer's notices need (``watch.cards.route``),
+    so whoever reads it as them is them. Fails closed."""
+    from openexecutive.api.caller import signing_on
     from openexecutive.watch.cards import reader_notice_on
 
     if getattr(alert, "routed_to_person_id", None) != person_id:
         return False
     try:
-        return reader_notice_on(alert)
+        return signing_on() and reader_notice_on(alert)
     except Exception:
         logger.warning("alerts.readers: couldn't tell whether a watch job's readers are on; its notice stays hidden")
         return False

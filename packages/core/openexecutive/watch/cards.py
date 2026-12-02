@@ -289,10 +289,14 @@ def readers_on(job: registry.WatchJob) -> bool:
 
 def reader_notice_on(alert: Any) -> bool:
     """Whether a reader's notice (``alert``) of a watch job still reaches
-    its reader: its job has readers and is listed (``readers_on``)."""
+    its reader: its job has readers and is listed (``readers_on``), and is
+    on, under the master switch (``settings.job_enabled``), so a notice no
+    run keeps current isn't shown."""
+    from openexecutive.watch.settings import job_enabled
+
     job_id = notice_job(alert)
     job = registry.get(job_id) if job_id is not None else None
-    return job is not None and readers_on(job)
+    return job is not None and readers_on(job) and job_enabled(job.id)
 
 
 def _principal_id() -> int | None:

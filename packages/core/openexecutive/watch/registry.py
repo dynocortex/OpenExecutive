@@ -139,6 +139,10 @@ Settings = Mapping[str, Any]
 AUDIT_KEY = re.compile(r"[a-z_]{1,40}")
 # A job's readers (``WatchJob.readers``): none, or each document's own people.
 READER_AUDIENCES = frozenset({"", "approvers"})
+# A count in a notice's ``CardSpec.audit`` by which a job with readers tells
+# the runner to leave its readers' notices exactly as they are this run (it
+# couldn't build them): none is written or closed.
+READERS_HELD = "readers_held"
 
 
 class SettingsError(ValueError):
@@ -260,6 +264,10 @@ class CardSpec:
     # of every shared read, and dropped unless the job is listed for readers
     # (``watch.cards.readers_on``). None: the run's route decides.
     reader: int | None = None
+    # A reader's notice's rows, as ids (digests), shown or left out as
+    # dismissed: kept with the notice (``settings.stamp_notice``), the only
+    # rows its reader may dismiss or reopen. Never shown.
+    rows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

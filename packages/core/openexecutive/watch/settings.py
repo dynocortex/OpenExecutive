@@ -12,7 +12,10 @@ digests (``runner.dedup_key``), never ERPNext's text.
 counter here rather than the clock (which can step back), and
 ``watch_notice_runs`` keeps, per reader's notice (its dedupe key), the number
 of the run that last wrote it: a write from a lower number is dropped
-(``stamp_notice``), a backstop, since a job's runs never overlap.
+(``stamp_notice``), a backstop, since a job's runs never overlap. It also
+keeps the notice's rows (their digests, ``notice_rows``), the only ones its
+reader may dismiss or reopen. ``watch_reader_pushes`` counts the chat lines
+each reader got from a job a day (``take_reader_push``).
 
 One row per job: ``enabled`` (off until the principal turns it on), who
 configured it last and when, ``settings`` (JSON, exactly the job's
@@ -69,6 +72,7 @@ TOLD_TABLE = "watch_told"
 TOLD_KEEP_DAYS = 400
 RUN_NUMBERS_TABLE = "watch_run_numbers"
 NOTICE_RUNS_TABLE = "watch_notice_runs"
+READER_PUSHES_TABLE = "watch_reader_pushes"
 
 _DDL = (
     f"""CREATE TABLE IF NOT EXISTS {JOBS_TABLE} (
@@ -142,11 +146,21 @@ _DDL = (
         number INTEGER PRIMARY KEY AUTOINCREMENT,
         job TEXT NOT NULL
     )""",
-    # Per reader's notice (its dedupe key), the run that last wrote it.
+    # Per reader's notice (its dedupe key), the run that last wrote it and
+    # its rows' digests (JSON), shown or dismissed.
     f"""CREATE TABLE IF NOT EXISTS {NOTICE_RUNS_TABLE} (
         key TEXT PRIMARY KEY,
         job TEXT NOT NULL,
-        run INTEGER NOT NULL
+        run INTEGER NOT NULL,
+        rows TEXT NOT NULL DEFAULT '[]'
+    )""",
+    # The chat lines a reader got from a job's notices, per company day.
+    f"""CREATE TABLE IF NOT EXISTS {READER_PUSHES_TABLE} (
+        job TEXT NOT NULL,
+        person_id INTEGER NOT NULL,
+        day TEXT NOT NULL,
+        pushes INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (job, person_id, day)
     )""",
 )
 # Columns added after the table first shipped: name -> its definition.
@@ -237,6 +251,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 conn.execute(f"ALTER TABLE {HEADS_TABLE} ADD COLUMN {column} {definition}")
             except sqlite3.OperationalError:
                 logger.debug("watch: column %s already added", column)
+    notice_runs = {row[1] for row in conn.execute(f"PRAGMA table_info({NOTICE_RUNS_TABLE})")}
+    if "rows" not in notice_runs:
+        try:
+            conn.execute(f"ALTER TABLE {NOTICE_RUNS_TABLE} ADD COLUMN rows TEXT NOT NULL DEFAULT '[]'")
+        except sqlite3.OperationalError:
+            logger.debug("watch: column rows already added")
     days = {row[1] for row in conn.execute(f"PRAGMA table_info({DAYS_TABLE})")}
     for column, definition in _DAY_COLUMNS.items():
         if column not in days:
@@ -452,19 +472,66 @@ def take_run_number(job_id: str, *, path: Path | None = None) -> int:
     return number
 
 
-def stamp_notice(job_id: str, key: str, run: int, *, path: Path | None = None) -> bool:
+def stamp_notice(
+    job_id: str, key: str, run: int, *, rows: Sequence[str] | None = None, path: Path | None = None,
+) -> bool:
     """Record that run ``run`` writes the reader's notice ``key`` (its
-    dedupe key), unless a run with a higher number wrote it already: then
-    False, and this run's write is dropped. One statement, so two writers
-    never both pass."""
+    dedupe key), with its ``rows`` (their digests) when given, unless a run
+    with a higher number wrote it already: then False, and this run's write
+    is dropped. One statement, so two writers never both pass."""
+    kept = json.dumps(sorted(set(rows))) if rows is not None else None
     conn = connect(path)
     try:
         cursor = conn.execute(
-            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run) VALUES (?, ?, ?) "  # noqa: S608
-            "ON CONFLICT(key) DO UPDATE SET run = excluded.run, job = excluded.job WHERE excluded.run >= run",
-            (key, job_id, run),
+            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run, rows) VALUES (?, ?, ?, COALESCE(?, '[]')) "  # noqa: S608
+            "ON CONFLICT(key) DO UPDATE SET run = excluded.run, job = excluded.job, "
+            "rows = CASE WHEN ? IS NULL THEN rows ELSE excluded.rows END WHERE excluded.run >= run",
+            (key, job_id, run, kept, kept),
         )
         return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def notice_rows(key: str, *, path: Path | None = None) -> frozenset[str]:
+    """The rows (digests) the run that last wrote the reader's notice ``key``
+    put on it, shown or dismissed; none when it was never written."""
+    conn = connect(path)
+    try:
+        row = conn.execute(f"SELECT rows FROM {NOTICE_RUNS_TABLE} WHERE key = ?", (key,)).fetchone()  # noqa: S608
+    finally:
+        conn.close()
+    if row is None:
+        return frozenset()
+    try:
+        rows = json.loads(row[0] or "[]")
+    except ValueError:
+        return frozenset()
+    return frozenset(r for r in rows if isinstance(r, str)) if isinstance(rows, list) else frozenset()
+
+
+def take_reader_push(job_id: str, person_id: int, day: str, cap: int, *, path: Path | None = None) -> bool:
+    """Take one of ``person_id``'s ``cap`` chat lines from ``job_id`` on
+    ``day``, read and counted in one transaction; False when none is left."""
+    conn = connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            f"INSERT OR IGNORE INTO {READER_PUSHES_TABLE} (job, person_id, day) VALUES (?, ?, ?)",  # noqa: S608
+            (job_id, person_id, day),
+        )
+        taken = conn.execute(
+            f"UPDATE {READER_PUSHES_TABLE} SET pushes = pushes + 1 "  # noqa: S608
+            "WHERE job = ? AND person_id = ? AND day = ? AND pushes < ?",
+            (job_id, person_id, day, cap),
+        ).rowcount > 0
+        conn.execute(f"DELETE FROM {READER_PUSHES_TABLE} WHERE job = ? AND day < ?", (job_id, day))  # noqa: S608
+        conn.execute("COMMIT")
+        return taken
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
     finally:
         conn.close()
 

@@ -798,20 +798,25 @@ class RowOut(BaseModel):
 
 def _readers_row(alert_id: int, row: str, request: Request) -> tuple[int, str]:
     """For a row's dismiss and reopen: the caller, when ``alert_id`` is
-    their own notice of a watch job with readers, which they read as its
-    reader (``_clearable_alert``, ``alerts.readers.is_reader``), and the
-    job's id. Anyone else, the principal included, and a row that isn't a
-    digest get a 404."""
+    their own notice of a watch job with readers, still open, which they
+    read as its reader (``_clearable_alert``, ``alerts.readers.is_reader``),
+    and the job's id. Anyone else, the principal included, a closed notice
+    and a row that isn't one of that notice's own (``settings.notice_rows``,
+    kept by the run that wrote it) get a 404."""
     from openexecutive.watch import registry as watch_registry
     from openexecutive.watch.cards import notice_job
     from openexecutive.watch.dismissals import ROW_RE
+    from openexecutive.watch.settings import notice_rows
 
     existing, reader = _clearable_alert(alert_id, request)
     job_id = notice_job(existing)
     job = watch_registry.get(job_id) if job_id is not None else None
-    if reader is None or not is_readers_only(existing) or job is None or not job.readers:
+    if (
+        reader is None or not is_readers_only(existing) or job is None or not job.readers
+        or existing.status not in ("unread", "read") or not existing.dedup_key.startswith("private:")
+    ):
         raise HTTPException(status_code=404, detail="Alert not found")
-    if ROW_RE.fullmatch(row) is None:
+    if ROW_RE.fullmatch(row) is None or row not in notice_rows(existing.dedup_key[len("private:"):]):
         raise HTTPException(status_code=404, detail="Row not found")
     return reader, job.id
 

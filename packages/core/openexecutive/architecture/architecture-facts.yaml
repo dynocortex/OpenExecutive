@@ -13533,7 +13533,9 @@ watch:
     oe_connector's (arguments schema, the nine doctypes, people_max 10, the
     parts requester / assigned / may_act, the result, the refusals).
     WatchRead.result_check = check_result: the result is exactly {company
-    (the call's), truncated (bool), waiting (list <= limit)}, each item
+    (the call's), truncated (bool), waiting (list <= limit), readers
+    ("approvers" when the site lists the job for approvers, else null;
+    anything else fails)}, each item
     exactly {doctype in DOCTYPES, name, currency, amount (finite number,
     not bool), party (text or null), state, action, opened and
     assigned_since ("YYYY-MM-DD HH:MM:SS", assigned_since nullable), people
@@ -13599,20 +13601,26 @@ watch:
     READER_MORE_LINE "and N more, not shown here."; each row key
     approval:<sha256 of the action name>, summary "<DocType> <name>",
     values Amount, Party, State, Stalled (the line); never a role, a reason
-    or a date. Rows the reader dismissed (watch.dismissals) are left out,
-    and a notice with none left isn't built. Built only with readers_on
-    (watch.cards.readers_on: the job's id in ERPNEXT_NAMED_KINDS) and the
+    or a date; CardSpec.rows holds every row's digest of theirs, dismissed
+    ones too. Rows the reader dismissed (watch.dismissals) are left out,
+    and a notice with none left isn't built. Built only with both apps'
+    word (the read's readers == SITE_READERS "approvers" and
+    watch.cards.readers_on: the job's id in ERPNEXT_NAMED_KINDS) and the
     breaker not tripped. Breaker: readers(rows) = distinct people with a
     row (whether or not readers are on) > BREAKER 25 -> only the
     principal's notice, with BREAKER_LINE. _build prunes dismissals first
     (prune: older than KEEP_DAYS 30; and, from a read not truncated, rows
     whose action no longer waits), then reads them; a read that fails
-    leaves readers off for that run. CardSpec.audit -> RunOutcome.job_counts
+    builds no reader's notice and sets readers_held 1
+    (registry.READERS_HELD), so the runner neither writes nor closes any
+    reader's notice that run. A trip with readers on sets
+    breaker_closes_readers 1 (their open notices close). CardSpec.audit -> RunOutcome.job_counts
     -> the watch_run row's detail job_counts: waiting, stalled,
     stalled_unavailable, stalled_waiting, truncated, shown, readers,
-    breaker, reader_notices, rows_dismissed, plus the runner's
-    reader_notices_left, reader_notices_updated, reader_notices_closed,
-    reader_writes_dropped, reader_chat_sent (counts only, never an email,
+    breaker, reader_notices, rows_dismissed, readers_held,
+    breaker_closes_readers, plus the runner's reader_notices_left,
+    reader_notices_updated, reader_notices_closed, reader_writes_dropped,
+    reader_chat_sent, reader_chat_capped (counts only, never an email,
     name or document). One info log line, counts only. Never a reason or a
     date of absence: a test scans every notice, chat line, audit row and log
     line on its fixtures for the absence date and for leave / vacation /
@@ -13622,26 +13630,37 @@ watch:
     job's last kept); reader specs are dropped unless readers_on, a number
     was taken, and the reader is a People id that isn't the principal's.
     Each reader's notice is stamped before it is written
-    (settings.stamp_notice, table watch_notice_runs: key -> run; an upsert
-    that only raises the run) and a write from a lower number is dropped.
-    _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
+    (settings.stamp_notice, table watch_notice_runs: key -> run and rows,
+    the notice's row digests; an upsert that only raises the run) and a
+    write from a lower number is dropped. _may_tell_reader (readers_on and
+    not the principal) is checked again before any write and in
+    _leave_notice. A run that finds the job or the master switch off
+    closes every open reader's notice (_close_all_readers, with a run
+    number of its own). _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
     named:<id>] and routes it to the reader (NAMED_SOURCES now has "watch";
     create_alert can't use the source). _lines_target never picks a
     reader's notice. After the loop, _readers_done closes (resolved) each
-    open readers-only notice of the job whose key the run didn't build, and
-    pushes each left or changed reader's notice title alone to that reader
+    open readers-only notice of the job whose key the run didn't build
+    (not when a notice's audit holds READERS_HELD), and, while the job is
+    still listed, pushes each left or changed reader's notice title alone
+    to that reader, at most READER_PUSHES_DAY 3 a reader a day
+    (settings.take_reader_push, table watch_reader_pushes (job, person_id,
+    day), older days dropped; past it the notice is rewritten with no line)
     (alerts.dispatcher.push_title: active non-demo teammate who isn't the
     principal, is_within_availability with quiet hours, deliver_to_person
     chat_only; never anyone else). The reader reads it through
     alerts.readers.reader_copies / is_reader, which for source watch also
-    require it routed to them and watch.cards.reader_notice_on (the job
-    still listed); reviewer_notice_ids skips readers-only notices.
+    require it routed to them, signing_on() (as the reviewer path does) and
+    watch.cards.reader_notice_on (the job still listed, and job_enabled:
+    its row and the master switch on); reviewer_notice_ids skips
+    readers-only notices.
     Dismissals: watch.dismissals, table watch_row_dismissals (person_id,
     row = sha256 hex of the action name, job, dismissed_at; PK person_id,
     row), in the episodic DB; POST /alerts/{id}/rows/{row}/dismiss and
     /reopen (api.routes.alerts, _readers_row: _clearable_alert's reader of a
-    readers-only notice of a job with readers, else 404; a row not 64 hex
-    is a 404; reopen 409 when not marked; audited watch_row_dismissed /
+    readers-only notice of a job with readers, still open (unread or read),
+    else 404; a row not among settings.notice_rows of that notice is a 404;
+    reopen 409 when not marked; audited watch_row_dismissed /
     watch_row_reopened with alert_id, person_id and row). Marks go on
     archive_person (_after_archive, forget_person) and are on
     clients.slots._BLANK_WIPE_TABLES before people.
