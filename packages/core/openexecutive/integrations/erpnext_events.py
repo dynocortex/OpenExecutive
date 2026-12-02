@@ -141,7 +141,7 @@ _recent: deque[float] = deque()
 def named_kinds() -> frozenset[str]:
     """The kinds whose events may name readers on this install:
     ``ERPNEXT_NAMED_KINDS``, of the kinds there are. A kind names readers only
-    when oe_connector lists it too (the owner's choice). Settings that can't
+    when oe_connector lists it too. Settings that can't
     be read name none."""
     from openexecutive.config import get_settings
 

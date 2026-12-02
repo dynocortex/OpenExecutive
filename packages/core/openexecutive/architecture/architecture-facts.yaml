@@ -11218,7 +11218,7 @@ integrations:
     push, a department or anyone's brief, digest or reflection. The pipeline
     strips any named: tag the triage model writes, so only the event's own
     list names anyone. No match: private to the principal, as before.
-    Reader groups (oe_connector's alert readers, as the owner chose). A kind names readers only when both apps list it, oe_connector's
+    Reader groups (oe_connector's alert readers). A kind names readers only when both apps list it, oe_connector's
     oe_connector_alert_readers and ERPNEXT_NAMED_KINDS here
     (erpnext_events.named_kinds, default credit_hold, "none" names no one;
     any other kind's for_users is ignored). oe_connector sends the
@@ -12598,7 +12598,7 @@ watch:
     with watch.cards.reviewer_notices (newest per finding still open:
     unread, read or dismissed by the principal, not resolved or past TTL,
     the principal's snooze ignored), so the principal's dismiss and snooze
-    never change theirs either (the owner's L6 Q5 a). Approve, answer and
+    never change theirs either (by design). Approve, answer and
     the chat-app message don't change (the message still goes to the
     principal).
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need

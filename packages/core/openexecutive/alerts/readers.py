@@ -14,7 +14,7 @@ reads it here, as their own copy: unread unless they dismissed it, with
 their own snooze (``store.reader_states``) and routed to them, so it sits in
 their "Needs you" (they are the owner of the work it is about). Their
 dismiss, snooze and reopen change only their own copy, never the row the
-rest of their group reads (the owner's choice).
+rest of their group reads.
 
 A reader is someone it names who is still an active team member, never a
 demo person or the principal. Fails closed.

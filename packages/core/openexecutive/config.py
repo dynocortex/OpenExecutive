@@ -1031,7 +1031,7 @@ class Settings(BaseSettings):
     # oe_connector's alert readers: the ERPNext alert kinds whose
     # events may name readers (comma-separated). A kind names readers only
     # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
-    # neither app alone widens who sees ERPNext's alerts (the owner's choice).
+    # neither app alone widens who sees ERPNext's alerts.
     # ``none`` names no one: every kind's alert is the principal's alone (an
     # empty value is ignored, so the default stands).
     erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
