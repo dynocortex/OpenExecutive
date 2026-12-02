@@ -22,7 +22,7 @@ surrogate; runs of whitespace are folded to one space) is dropped whole and the 
 **Which alert it belongs to.** Evidence is kept for exactly the readers its
 event's alert has: its ref and the people it names (``named_person_ids``,
 the ``:named:<ids>`` suffix the pipeline gives a different set of readers),
-and, for a reader group's own copy (L6, ``readers_only``), the group, apart
+and, for a reader group's own copy (``readers_only``), the group, apart
 from a named alert's (``:readers:<ids>``): oe_connector checked that
 group's rows as each of its readers.
 So an alert never shows figures the site sent for other readers, and an

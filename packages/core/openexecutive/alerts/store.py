@@ -229,7 +229,7 @@ def update_delivery(
 # A named reader's own state on an alert they share with its owner (a watch
 # job's notice and its reviewer, watch.cards.reviewer_notices): their dismiss
 # and snooze, which change only their own copy, never the row the principal
-# and the job's runner read (the owner's L6 decision Q5 a).
+# and the job's runner read (by design).
 _READER_STATE_DDL = """
     CREATE TABLE IF NOT EXISTS alert_reader_state (
         alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
