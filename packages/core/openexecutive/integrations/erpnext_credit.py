@@ -347,12 +347,12 @@ async def erp_approver(
         if ok is None:
             return RULES_UNREAD
         person = get_person(int(listed.id))
-        if not ok or not _people_gate(person):
+        if person is None or not ok or not _people_gate(person):
             continue
         checked = await accept(person)
         fresh = get_person(int(listed.id))
         if (
-            checked is not None and _people_gate(fresh)
+            checked is not None and fresh is not None and _people_gate(fresh)
             # The address the check ran as is still theirs.
             and (fresh.email or "").strip().lower() == (person.email or "").strip().lower()
         ):
