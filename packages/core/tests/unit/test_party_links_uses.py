@@ -149,5 +149,19 @@ def test_home_queues_the_days_read_after_it_answers(roster: SimpleNamespace, mon
         monkeypatch.delenv(var, raising=False)
     app = FastAPI()
     app.include_router(today_route.router)
-    TestClient(app).get("/today", headers={"x-caller-email": OWNER})
-    assert [pid for pid, _c in queued] == [roster.principal]
+    # Home's own work isn't under test here: it is worked out once.
+    real, made = today_route._today_for, {}
+
+    def once(*args: Any, **kwargs: Any) -> Any:
+        if "home" not in made:
+            made["home"] = real(*args, **kwargs)
+        return made["home"]
+
+    monkeypatch.setattr(today_route, "_today_for", once)
+    client = TestClient(app)
+    client.get("/today", headers={"x-caller-email": OWNER})
+    client.get("/today", headers={"x-caller-email": OWNER, "sec-fetch-site": "same-origin"})
+    # Another site's page never spends the person's day's read.
+    client.get("/today", headers={"x-caller-email": OWNER, "sec-fetch-site": "cross-site"})
+    client.get("/today", headers={"x-caller-email": OWNER, "sec-fetch-site": "same-site"})
+    assert [pid for pid, _c in queued] == [roster.principal, roster.principal]

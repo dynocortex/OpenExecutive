@@ -2851,6 +2851,12 @@ def _is_principal(caller_person_id: int | None) -> bool:
         return False
 
 
+def _own_page_fetch_sites() -> frozenset[str]:
+    from openexecutive.api.main import _OWN_PAGE_FETCH_SITES
+
+    return _OWN_PAGE_FETCH_SITES
+
+
 @router.get("/today", response_model=TodayResponse, tags=["today"])
 async def get_today(
     request: Request, background_tasks: BackgroundTasks, tz: TzQuery = None,
@@ -2858,9 +2864,11 @@ async def get_today(
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     caller = _resolve_caller_person_id(request)
-    if caller is not None:
+    fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if caller is not None and (not fetch_site or fetch_site in _own_page_fetch_sites()):
         # Party links: the person's own list, read as them after Home answers
-        # (people.party_links; at most once a day, never waiting).
+        # (people.party_links; at most once a day, never waiting). Never for
+        # another site's page, whose request would spend their day's read.
         from openexecutive.api import caller as api_caller
         from openexecutive.people import party_links
 
