@@ -11256,6 +11256,45 @@ integrations:
     push, a department or anyone's brief, digest or reflection. The pipeline
     strips any named: tag the triage model writes, so only the event's own
     list names anyone. No match: private to the principal, as before.
+    Reader groups (oe_connector's alert readers). A kind names readers only when both apps list it, oe_connector's
+    oe_connector_alert_readers and ERPNEXT_NAMED_KINDS here
+    (erpnext_events.named_kinds, default credit_hold, "none" names no one;
+    any other kind's for_users is ignored). oe_connector sends the
+    principal's event with everything and no for_users (credit_hold keeps
+    its old for_users until its switch is on), and one more event per group
+    of readers with the same readable rows, readers_only true, the
+    principal's key unchanged, for_users 1 to 5 sorted, that group's rows as
+    evidence and, where a reader's reach is narrowed, its totals withheld in
+    the text. A readers_only event whose kind isn't listed here, or whose
+    users match no team member, is dropped whole, never given to the
+    principal; its suggest is ignored (Prepare reads the principal's
+    event's, by ref). The pipeline stores it private with its named tags
+    and READERS_ONLY_TAG (code-only, stripped from triage), routed to its
+    first reader, needs fyi, keyed private plus the ref plus
+    readers and the sorted ids (external id the same), and pushes it to each
+    reader's own chat; the pipeline drops a readers_only event with no
+    readers, and its triage never sees the principal's private alerts.
+    lifecycle.list_live_alerts leaves every such copy out, so it reaches no
+    Home, brief, review or digest of anyone's, the principal's included (one
+    card per situation for them). alerts.readers.reader_copies gives each
+    reader their own copies (newest per key, still open, they still an
+    active non-demo team member, not the principal), routed to them so they
+    sit in Needs you, less those they dismissed or have snoozed
+    (alert_reader_state); _board_alerts adds them for a teammate as it adds
+    a reviewer's notices. The alert routes open a copy only to its readers
+    (alerts._reader_of, 404 to anyone else, the principal included), whose
+    dismiss, snooze and reopen change their own copy only, and approve and
+    answer refuse it (409). Evidence is kept per group apart from a named
+    alert's (erpnext_evidence identity ref#r plus ids); record_for drops the
+    readers from the key, and an event whose own key ends like a reader set
+    is dropped. Copies are left out in SQL (store._not_a_reader_copy) of
+    list_live_alerts, recent_alerts, search_alerts (so find_alerts never
+    trusts one) and bulk_set_status; chat's ack_alert and answer_card refuse
+    one, and Prepare on a copy is its readers' only (alerts.readers.is_reader,
+    in the route, open_suggestions and erpnext_credit.prepare). A named
+    alert's triage, like a copy's, never sees the principal's private
+    alerts. A repeat folded into a copy clears its readers' dismissals
+    (store.clear_reader_dismissals).
     Finance extras (A13, owner-approved Nov 17, 2026) add three kinds.
     overnight_postings: one a day per site, only when one of ERPNext's own
     scheduled jobs failed overnight or a result looks wrong; key

@@ -462,6 +462,7 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         # never for a teammate, and never in the morning brief, the
         # end-of-day digest or the reflection, which all read this default.
         from openexecutive.alerts.models import is_private_alert, named_for
+        from openexecutive.alerts.readers import reader_copies
         from openexecutive.watch.cards import reviewer_notices
 
         # A private alert that names the viewer (models.named_people, an
@@ -470,8 +471,10 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         raw_alerts = [a for a in raw_alerts if not is_private_alert(a) or named_for(a, person_id)]
         # And a watch job's notices left for them as its reviewer, as their
         # own copies: their dismiss and snooze, not the principal's
-        # (watch.cards.reviewer_notices).
-        own = reviewer_notices(person_id, now)
+        # (watch.cards.reviewer_notices). And the reader groups' copies of
+        # ERPNext alerts that name them, as their own copies too
+        # (alerts.readers.reader_copies).
+        own = [*reviewer_notices(person_id, now), *reader_copies(person_id, now)]
         if own:
             seen = {getattr(a, "id", None) for a in raw_alerts}
             raw_alerts = sorted(

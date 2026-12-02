@@ -854,6 +854,25 @@ Profit). Each stays off until its own key is set in `oe_connector_alerts`
 (`budget_variance`, `weekly_margin`; the options are in oe_connector's
 `alerts.py`). OpenExecutive accepts both kinds from this release on.
 
+**Alerts to the people who own the work.** An alert can also go to the
+people whose work it is: a credit hold to the order's owner and the credit
+authority, an overdue invoice to the credit controller, low stock to the
+Stock Manager, and so on. oe_connector checks, as each of them, which of the
+alert's records they may read, and sends each group with the same records
+an alert of its own, holding only those records; where someone's access is
+narrowed, its totals read "a total that includes records you can't see".
+Each reader sees their group's copy on their own Home, under Needs you, and
+gets a message in their own private chat. Dismissing or snoozing it changes
+only their own copy. The principal still sees every alert, as one card per
+situation, and a reader's copy never reaches the principal, a team room or
+anyone's brief.
+
+A kind names readers only when both sides list it: `oe_connector_alert_readers`
+on the site, and `ERPNEXT_NAMED_KINDS` here (comma-separated, default
+`credit_hold`; `none` names no one). Turn on one kind at a time, by
+setting both together, and check that each reader sees
+only their records.
+
 **ERPNext drafts (phase 4).** The owner can ask the Executive to prepare a
 ToDo (a follow-up assigned to someone) or a Material Request (a restock) in
 ERPNext, and, once listed (below), a Quotation for a customer or a Purchase
@@ -1367,6 +1386,10 @@ Each setting below is read at start, so restart the API after changing it.
 - **No Open Executive in the desk:** remove ERPNext's origin from
   `OE_HOST_ORIGINS` and restart the UI ([Inside ERPNext's desk](#inside-erpnexts-desk-the-single-ui),
   "Stopping it"). Both apps go on working on their own.
+- **No ERPNext alert to anyone but the principal:** `ERPNEXT_NAMED_KINDS=none`.
+  Every reader is dropped from new alerts, and a reader group's alert is
+  dropped whole, never given to the principal instead. Copies already sent
+  stay on their readers' Home until they dismiss them or they expire.
 - **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
   The route answers 503, the site keeps its notices, and every watch job
   keeps its schedule.
