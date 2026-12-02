@@ -233,6 +233,11 @@ class NoticeRow(BaseModel):
     shown: bool
     # The reader dismissed it: shown greyed with Reopen.
     dismissed: bool
+    # They may take it on themselves: "I'll take it" (a cover row, with
+    # ToDo drafts offered to them; POST /alerts/{id}/rows/{row}/take).
+    take: bool = False
+    # Their card for it, when one waits: the tap opens it.
+    card_id: int | None = None
 
 
 def _reader_rows(alert: Any, person_id: int | None) -> list[NoticeRow] | None:
@@ -252,9 +257,11 @@ def _reader_rows(alert: Any, person_id: int | None) -> list[NoticeRow] | None:
     ):
         return None
     from openexecutive.alerts.readers import is_reader
+    from openexecutive.integrations import erpnext_cover
+    from openexecutive.people.store import get_person
     from openexecutive.watch.cards import notice_job
     from openexecutive.watch.dismissals import ROW_RE, dismissed_by
-    from openexecutive.watch.settings import notice_row_list
+    from openexecutive.watch.settings import notice_covers, notice_row_list
 
     try:
         job_id = notice_job(alert)
@@ -264,12 +271,29 @@ def _reader_rows(alert: Any, person_id: int | None) -> list[NoticeRow] | None:
         # Only row digests, never anything else stored there.
         rows = [r for r in notice_row_list(key[len("private:"):]) if ROW_RE.fullmatch(r[0])]
         marks = dismissed_by(person_id, job_id)
+        # "I'll take it" on their cover rows, while it is offered to them.
+        covers = (
+            set(notice_covers(key[len("private:"):])) if erpnext_cover.offered(get_person(person_id)) else set()
+        )
+        cards = {r: erpnext_cover.card_for(person_id, r, tidy=False) for r, _label, _shown in rows if r in covers}
     except Exception:
         logger.warning("today: couldn't read a reader's notice rows; none listed")
         return None
-    shown = [NoticeRow(row=r, label=label, shown=True, dismissed=r in marks) for r, label, s in rows if s]
-    gone = [NoticeRow(row=r, label=label, shown=False, dismissed=True) for r, label, s in rows if not s and r in marks]
-    return shown + gone
+
+    def take(r: str) -> tuple[bool, int | None]:
+        card = cards.get(r)
+        if r not in covers or (card is not None and card.status not in ("proposed", "executing")):
+            return False, None
+        return True, int(card.id) if card is not None else None
+
+    out: list[NoticeRow] = []
+    for r, label, s in rows:
+        if not s and r not in marks:
+            continue
+        can, card_id = take(r)
+        out.append(NoticeRow(row=r, label=label, shown=s, dismissed=r in marks, take=can, card_id=card_id))
+    # The numbered rows first, in their order; then the dismissed ones.
+    return [n for n in out if n.shown] + [n for n in out if not n.shown]
 
 
 class ProposalItem(BaseModel):

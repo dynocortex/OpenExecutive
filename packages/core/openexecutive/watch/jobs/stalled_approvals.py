@@ -157,6 +157,8 @@ COVER_MAX = 3
 CARD_CAP_DAY = 50
 READER_MORE_LINE = "and {n} more, not shown here."
 NOBODY_SENTENCE = "Nobody else on the team who may act on it is available."
+# Told once to the others on an approval someone took on themselves.
+TOOK_IT = "{name} took it."
 # On the principal's notice while readers' notices are held.
 PAUSED_LINE = "Notices to the people on these approvals are paused: a local read failed."
 MORE_LINE = "and {n} more stalled approvals, not shown here."
@@ -508,12 +510,14 @@ def stalled(
 @dataclass(frozen=True)
 class ReaderRow:
     """One line in one reader's notice: ``notice`` "act" (theirs to act on)
-    or "asked" (their own request)."""
+    or "asked" (their own request). ``cover``: a cover reader's row, which
+    they may take on themselves ("I'll take it")."""
 
     reader: int
     notice: str
     found: Stalled
     line: str
+    cover: bool = False
 
 
 def _name(person: Person) -> str:
@@ -557,7 +561,7 @@ def reader_rows(found: Sequence[Stalled], team: Mapping[str, Person], away: set[
                 line = f"Assigned to {_names(f.waits_on, team)}, who {verb} unavailable. You may act on it."
             else:
                 line = f"{_names(f.waits_on, team)}, who may act, {verb} unavailable. You may act on it."
-            out.append(ReaderRow(person.id, "act", f, line))
+            out.append(ReaderRow(person.id, "act", f, line, cover=True))
         if not f.away:
             for person in _available(f.waits_on, team, away):
                 if not person.is_principal and person.id is not None:
@@ -630,8 +634,35 @@ def reader_notices(
                 (row_digest(r.found.item.action), _reader_item(r).summary, n < min(len(kept), NOTICE_MAX))
                 for n, r in enumerate([*kept, *(r for r in mine if r not in kept)])
             ),
+            # Their cover rows, dismissed ones too: the ones they may take
+            # on themselves ("I'll take it").
+            covers=tuple(
+                (row_digest(r.found.item.action), r.found.item.action, r.found.item.doctype, r.found.item.name)
+                for r in mine if r.cover
+            ),
         ))
     return out, left_out
+
+
+def took_rows(
+    took: Sequence[tuple[int, str, str, str]], items: Sequence[Waiting], found: Sequence[Stalled], today: date,
+) -> list[ReaderRow]:
+    """The "<name> took it." lines for the others on an approval someone
+    took on themselves (``took``: each reader, their notice, the row and the
+    taker's name), for an approval still waiting that has no stalled row this
+    run (a stalled one's own rows say where it stands now). Never to the
+    taker."""
+    stalled_rows = {row_digest(f.item.action) for f in found}
+    by_row = {row_digest(item.action): item for item in items}
+    out: list[ReaderRow] = []
+    for reader, notice, row, taker in took:
+        item = by_row.get(row)
+        if item is None or row in stalled_rows or notice not in ("act", "asked"):
+            continue
+        days = working_days(item.since, today)
+        name = " ".join(taker.split())[:NAME_MAX] or "Someone on the team"
+        out.append(ReaderRow(reader, notice, Stalled(item, days, False, (), ()), TOOK_IT.format(name=name)))
+    return out
 
 
 def notice_key(settings: Settings) -> str:
@@ -642,7 +673,8 @@ def build(
     reads: Sequence[Mapping[str, Any]], settings: Settings, today: date, *, roster: Sequence[Person] = (),
     now: datetime | None = None, zone: tzinfo = UTC, hours: tuple[time, time] = (time(9), time(18)),
     still_open: bool = False, readers_on: bool = False, dismissed: Mapping[int, frozenset[str]] | None = None,
-    readers_held: bool = False,
+    readers_held: bool = False, calendar_away: frozenset[int] = frozenset(),
+    took: Sequence[tuple[int, str, str, str]] = (),
 ) -> list[CardSpec | DraftSpec]:
     """The principal's "Stalled approvals" notice from the read and People
     (``roster``: the active team). ``still_open``: whether last run's notice
@@ -652,14 +684,20 @@ def build(
     breaker not tripped, each reader's own notices too (``reader_notices``),
     less the rows they ``dismissed``. ``readers_held``: their dismissals
     couldn't be read, so none is built and the runner leaves their notices
-    as they are (``registry.READERS_HELD``)."""
+    as they are (``registry.READERS_HELD``). ``calendar_away``: the People
+    ids their own calendar says are out for the rest of today's working
+    hours (``delegation.calendar_away``). ``took``: the others to tell that
+    someone took an approval on themselves (``took_rows``)."""
     [result] = reads
     readers_on = readers_on and result.get("readers") == SITE_READERS and not readers_held
     items = waiting(result)
     team = team_by_address(roster)
     at = now if now is not None else datetime.combine(today, hours[0], tzinfo=zone)
     involved = {s.email for item in items for s in item.people if s.email in team}
-    away = {e for e in involved if unavailable(team[e], today=today, now=at, zone=zone, hours=hours)}
+    away = {
+        e for e in involved
+        if team[e].id in calendar_away or unavailable(team[e], today=today, now=at, zone=zone, hours=hours)
+    }
     found = stalled(items, settings, today, team, away)
     counts = {
         "waiting": len(items),
@@ -668,7 +706,8 @@ def build(
         "stalled_waiting": sum(1 for f in found if not f.away),
         "truncated": int(result.get("truncated") is True),
     }
-    if not found:
+    took_now = took_rows(took, items, found, today) if readers_on else []
+    if not found and not took_now:
         # Nothing stalled: nobody has a row, so their notices close whatever
         # their dismissals say; nothing is held.
         if not still_open:
@@ -678,8 +717,21 @@ def build(
             to_principal=True,
             audit={**counts, "readers": 0, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0, READERS_HELD: 0},
         )]
+    if not found:
+        # Only someone's take to tell the others: their notices, and the
+        # principal's says nothing has stalled.
+        theirs, _ = reader_notices(took_now, settings, dismissed or {})
+        principal = [CardSpec(
+            key=notice_key(settings), summary=TITLE, notes=(NONE_LINE,), subject=SUBJECT_NONE,
+            to_principal=True,
+            audit={
+                **counts, "readers": 0, "breaker": 0, "reader_notices": len(theirs), "rows_dismissed": 0,
+                READERS_HELD: 0, "took_told": len(took_now),
+            },
+        )] if still_open or theirs else []
+        return [*principal, *theirs]
     held = {READERS_HELD: int(readers_held)}
-    rows = reader_rows(found, team, away)
+    rows = [*reader_rows(found, team, away), *took_now]
     told = readers(rows)
     tripped = told > BREAKER
     theirs, left_out = (
@@ -704,7 +756,7 @@ def build(
         to_principal=True,
         audit={
             **counts, "shown": min(len(found), NOTICE_MAX), "readers": told, "breaker": int(tripped),
-            "reader_notices": len(theirs), "rows_dismissed": left_out, **held,
+            "reader_notices": len(theirs), "rows_dismissed": left_out, **held, "took_told": len(took_now),
             # Readers on, but past the breaker: their open notices close.
             "breaker_closes_readers": int(tripped and readers_on),
         },
@@ -748,17 +800,111 @@ def _build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) 
             # Readers' notices stay exactly as they are: none written or closed.
             logger.warning("watch: job %s couldn't read its readers' dismissals; their notices are held", JOB_ID)
             on, held = False, True
+    roster = list_people()
+    zone = get_user_timezone()
+    team = team_by_address(roster)
+    away = _calendar_away(team, (now.astimezone(zone)).date())
+    took, taken = _took(settings, team) if on else ([], [])
     out = build(
-        reads, settings, today, roster=list_people(), now=now, zone=get_user_timezone(), hours=working_hours(),
+        reads, settings, today, roster=roster, now=now, zone=zone, hours=working_hours(),
         still_open=_still_open(dedup_key(JOB_ID, notice_key(settings))), readers_on=on, dismissed=marks,
-        readers_held=held,
+        readers_held=held, calendar_away=away, took=took,
     )
+    if taken:
+        from openexecutive.watch import takes
+
+        try:
+            takes.mark_told(JOB_ID, taken)
+        except Exception:
+            logger.warning("watch: job %s couldn't record that its takes were told", JOB_ID)
     counts = next((dict(s.audit) for s in out if isinstance(s, CardSpec) and s.audit), {})
     # Counts only: never a name, an address or a document.
     logger.info(
         "watch: job %s found %d stalled of %d waiting", JOB_ID, counts.get("stalled", 0), counts.get("waiting", 0),
     )
     return out
+
+
+def _calendar_away(team: Mapping[str, Person], today: date) -> frozenset[int]:
+    """The team members' People ids their own calendar says are out now, as
+    the run's prefetch kept it (``delegation.calendar_away``); none on an
+    install that doesn't offer it. Never raises."""
+    from openexecutive.delegation import calendar_away
+
+    try:
+        if not calendar_away.offered():
+            return frozenset()
+        people = {p.id: p for p in team.values() if p.id is not None}
+        return frozenset(calendar_away.away_now(people.values(), today))
+    except Exception:
+        logger.warning("watch: job %s couldn't read its calendar answers; none counted", JOB_ID)
+        return frozenset()
+
+
+def _took(
+    settings: Settings, team: Mapping[str, Person],
+) -> tuple[list[tuple[int, str, str, str]], list[tuple[str, int]]]:
+    """Who to tell that someone took an approval on themselves: each
+    (reader, their notice, row, taker's name), for the others whose notice
+    last listed that row; and the takes this covers (told this run, or with
+    nobody to tell). Never raises."""
+    from openexecutive.watch import takes
+    from openexecutive.watch.runner import dedup_key
+    from openexecutive.watch.settings import readers_with_row
+
+    try:
+        taken = takes.untold(JOB_ID)
+        if not taken:
+            return [], []
+        from openexecutive.people.store import get_person
+
+        people = {p.id: p for p in team.values() if p.id is not None and not p.is_principal}
+        keys = {
+            dedup_key(JOB_ID, f"{notice_key(settings)}:{notice}:{pid}"): (pid, notice)
+            for pid in people for notice in ("act", "asked")
+        }
+        out: list[tuple[int, str, str, str]] = []
+        for row, taker_id in taken:
+            taker = get_person(taker_id)
+            name = _name(taker) if taker is not None else ""
+            for pid, notice in readers_with_row(keys, row):
+                if pid != taker_id:
+                    out.append((pid, notice, row, name))
+        return out, taken
+    except Exception:
+        logger.warning("watch: job %s couldn't read who took an approval; nothing told this run", JOB_ID)
+        return [], []
+
+
+async def _prefetch(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -> None:
+    """Before the rules: read, through their own mailbox client, the
+    calendars of the team members on these approvals who turned on "Tell
+    approvers when my calendar says I'm out" and whom People don't already
+    count away, at most ``calendar_away.READS_PER_RUN``, each answer kept an
+    hour (``delegation.calendar_away.refresh``). Nothing on an install that
+    doesn't offer it."""
+    from openexecutive.briefing.top_three import working_hours
+    from openexecutive.delegation import calendar_away
+    from openexecutive.memory.workspace_settings import get_user_timezone
+    from openexecutive.people.store import list_people
+
+    if not calendar_away.offered():
+        return
+    [result] = reads
+    items = waiting(result)
+    team = team_by_address(list_people())
+    now, zone, hours = _now(), get_user_timezone(), working_hours()
+    local = now.astimezone(zone)
+    people: dict[int, Person] = {}
+    for item in items:
+        for someone in item.people:
+            person = team.get(someone.email)
+            if (
+                person is not None and person.id is not None and person.id not in people
+                and not unavailable(person, today=local.date(), now=local, zone=zone, hours=hours)
+            ):
+                people[person.id] = person
+    await calendar_away.refresh(people.values(), now=now, zone=zone, hours=hours)
 
 
 # What wakes it, declared beside its read (which names no DocType): an
@@ -789,4 +935,5 @@ JOB: WatchJob = WatchJob(
     subject_pattern=SUBJECTS,
     refusals=REFUSALS,
     readers=READERS,
+    prefetch=_prefetch,
 )

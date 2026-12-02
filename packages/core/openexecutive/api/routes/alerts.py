@@ -837,6 +837,38 @@ def dismiss_row(alert_id: int, row: str, request: Request) -> RowOut:
     return RowOut(row=row, dismissed=True)
 
 
+class TakeOut(BaseModel):
+    # The card that covers it, theirs to approve; ``new`` False when it
+    # already waited (a second tap opens the same card).
+    decision_id: int
+    new: bool
+
+
+@router.post("/alerts/{alert_id}/rows/{row}/take", response_model=TakeOut)
+async def take_row(alert_id: int, row: str, request: Request) -> TakeOut:
+    """"I'll take it" on a cover row of the caller's own open notice: a
+    ToDo for them alone, on the document, checked by the ERP as them and
+    left as their own card (``integrations.erpnext_cover``). Gated as a
+    row's dismiss is; anyone else gets a 404."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.integrations import erpnext_cover
+    from openexecutive.integrations.erpnext_drafts import ApproveRefused
+    from openexecutive.people.store import get_person
+
+    reader, _job_id = _readers_row(alert_id, row, request)
+    existing = store.get_alert(alert_id)
+    person = get_person(reader)
+    if existing is None or person is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    try:
+        decision_id, new = await erpnext_cover.take(existing, row, person=person, caller=api_caller.caller(request))
+    except ApproveRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return TakeOut(decision_id=decision_id, new=new)
+
+
 @router.post("/alerts/{alert_id}/rows/{row}/reopen", response_model=RowOut)
 def reopen_row(alert_id: int, row: str, request: Request) -> RowOut:
     """Undo a row's dismiss: it is back in the caller's notice from the

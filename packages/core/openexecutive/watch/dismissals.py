@@ -158,7 +158,7 @@ def prune(
 
 # The watch tables keyed by a reader too (watch.settings' NOTICE_RUNS_TABLE
 # and READER_PUSHES_TABLE), named here so archiving needn't load the jobs.
-READER_TABLES = (TABLE, "watch_notice_runs", "watch_reader_pushes")
+READER_TABLES = (TABLE, "watch_notice_runs", "watch_reader_pushes", "watch_cover_takes")
 
 
 def forget_person(conn: sqlite3.Connection, person_id: int) -> None:

@@ -1039,6 +1039,12 @@ class Settings(BaseSettings):
     erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["credit_hold"], alias="ERPNEXT_NAMED_KINDS"
     )
+    # The stalled-approvals watch job may also count someone as away when
+    # their own calendar's out-of-office covers the rest of today's working
+    # hours, only once they turn on "Tell approvers when my calendar says I'm
+    # out" (delegation.calendar_away). Unset: nobody is offered the switch
+    # and no calendar is read for it; People's leave and hours still count.
+    erpnext_approvals_calendar: bool = Field(False, alias="ERPNEXT_APPROVALS_CALENDAR")
     # Phase 4b: a verified teammate may have drafts prepared too, for
     # themselves, in a conversation nobody else reads, as their own ERPNext
     # user (who may read ERPNext as themselves; erpnext_caller.caller_for).

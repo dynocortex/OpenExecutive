@@ -60,7 +60,7 @@ from __future__ import annotations
 
 import re
 import string
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, time, timedelta
 from types import MappingProxyType
@@ -272,6 +272,10 @@ class CardSpec:
     # dismiss or reopen, and the rows their Home lists with a Dismiss or a
     # Reopen beside each (``today.ProposalItem.rows``).
     rows: tuple[tuple[str, str, bool], ...] = ()
+    # Of ``rows``, those its reader may cover themselves ("I'll take it",
+    # ``integrations.erpnext_cover``): each (id, Workflow Action, DocType,
+    # document), kept with the notice, never shown.
+    covers: tuple[tuple[str, str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -357,6 +361,11 @@ ExtraNotices = Callable[[Settings, date], Sequence[CardSpec]]
 # records (the bank-rules job's chain head): (each read's result, the run's
 # settings, its day) -> notices. Called after ``build``.
 ReadNotices = Callable[[Sequence[Mapping[str, Any]], Settings, date], Sequence[CardSpec]]
+# What a job reads beyond ERPNext before its rules run, from its reads, for
+# its rules to use from this install's own memory (stalled approvals' people's
+# calendars): awaited once per run, before ``build``. It never changes what
+# the run read, and one that fails is logged and the rules run without it.
+Prefetch = Callable[[Sequence[Mapping[str, Any]], Settings, date], Awaitable[None]]
 
 # The proposals a job may try to leave in a day (``watch_days.proposals``),
 # each counted before its call, whatever ERPNext answers.
@@ -486,6 +495,8 @@ class WatchJob:
     # reason code (``runner.REASONS``): a refusal in exactly these words
     # stops the run with its own code; any other text is ``read_refused``.
     refusals: Mapping[str, str] = field(default_factory=dict)
+    # Its prefetch (``Prefetch``), if any.
+    prefetch: Prefetch | None = None
     # Who besides the principal its notices may reach, each as their own
     # copy (``CardSpec.reader``): "" nobody; "approvers", each document's own
     # people, as the job's one read names them (oe_connector checked each as

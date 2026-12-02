@@ -26,7 +26,14 @@ Routes:
                                     (delegation.calendar); on needs Act as me
                                     on and a calendar read that works (409
                                     calendar_not_granted when their sign-in
-                                    lacks it, 503 when it can't be reached)
+                                    lacks it, 503 when it can't be reached);
+                                    off turns the next one off too
+  PUT    /delegation/calendar-away — {enabled}: "Tell approvers when my
+                                    calendar says I'm out"
+                                    (delegation.calendar_away); offered only
+                                    with ERPNEXT_APPROVALS_CALENDAR (409
+                                    not_offered); on needs a signed caller,
+                                    Act as me and Read my calendar on
   PUT    /delegation/reach        — {step}: How far it goes as you, one dial
                                     over Act as me, the inbox watcher, Handle
                                     it for me and its level, and Everything
@@ -370,6 +377,11 @@ class CalendarOut(BaseModel):
     enabled: bool
     granted: bool | None = None
     connect_command: str
+    # "Tell approvers when my calendar says I'm out"
+    # (delegation.calendar_away): whether this install offers it, and their
+    # switch (on only while Read my calendar is). Absent on older backends.
+    away_offered: bool = False
+    away: bool = False
 
 
 class CalendarUpdate(BaseModel):
@@ -751,7 +763,13 @@ async def _calendar_out(person: Person, status: str) -> CalendarOut:
     # so with none the switch would read On while nothing can be read. The
     # stored choice stays, and shows again once the mailbox is back.
     enabled = calendar.enabled(person.id) and status == "connected"
-    return CalendarOut(enabled=enabled, granted=granted, connect_command=f"{command} --calendar")
+    from openexecutive.delegation import calendar_away
+
+    offered = calendar_away.offered()
+    return CalendarOut(
+        enabled=enabled, granted=granted, connect_command=f"{command} --calendar",
+        away_offered=offered, away=offered and enabled and calendar_away.stored(person.id),
+    )
 
 
 def _inbox_out(person_id: int) -> InboxOut:
@@ -1559,6 +1577,9 @@ async def update_delegation_handle_it(request: Request, body: HandleItUpdate) ->
 def _set_calendar(person_id: int, enabled: bool) -> None:
     from openexecutive.delegation import calendar
 
+    if not enabled:
+        # "Tell approvers when my calendar says I'm out" needs it.
+        _set_calendar_away(person_id, False)
     if calendar.enabled(person_id) == enabled:
         return
     calendar.set_enabled(person_id, enabled, updated_by=f"person:{person_id}")
@@ -1567,6 +1588,39 @@ def _set_calendar(person_id: int, enabled: bool) -> None:
         f"Read my calendar turned {'on' if enabled else 'off'} by person {person_id}",
         {"person_id": person_id, "enabled": enabled},
     )
+
+
+def _set_calendar_away(person_id: int, enabled: bool) -> None:
+    from openexecutive.delegation import calendar_away
+
+    if calendar_away.stored(person_id) == enabled:
+        return
+    calendar_away.set_enabled(person_id, enabled, updated_by=f"person:{person_id}")
+    _audit(
+        "delegation_calendar_away_changed",
+        f"Tell approvers when my calendar says I'm out turned {'on' if enabled else 'off'} by person {person_id}",
+        {"person_id": person_id, "enabled": enabled},
+    )
+
+
+@router.put("/delegation/calendar-away", response_model=DelegationOut)
+async def update_delegation_calendar_away(request: Request, body: CalendarUpdate) -> DelegationOut:
+    """"Tell approvers when my calendar says I'm out", for the caller alone:
+    on needs this install to offer it, signed sign-ins, Act as me and Read my
+    calendar on; off always works."""
+    from openexecutive.delegation import calendar, calendar_away
+
+    person = _signed_caller(request, narrowing=not body.enabled)
+    person_id = _person_id(person)
+    if body.enabled:
+        if not calendar_away.offered():
+            raise _refuse(409, "not_offered", "This isn't offered on this server.")
+        if not is_enabled(person_id):
+            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+        if not calendar.enabled(person_id):
+            raise _refuse(409, "calendar_off", "Turn Read my calendar on first.")
+    _set_calendar_away(person_id, body.enabled)
+    return await _state(person)
 
 
 @router.put("/delegation/calendar", response_model=DelegationOut)

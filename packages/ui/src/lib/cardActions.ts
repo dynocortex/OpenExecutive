@@ -54,6 +54,7 @@ const NAMED_CHANGES: readonly (readonly [RegExp, string])[] = [
   [/^\/departments(\/|$)/, "Change a department or who leads it."],
   [/^\/(settings|workspace|notifications)(\/|$)/, "Change a setting."],
   [/^\/(documents|knowledge)(\/|$)/, `Change the company knowledge ${PRODUCT} relies on.`],
+  [/^\/alerts\/\d+\/rows\/[0-9a-f]{64}\/take$/, "Prepare a task for you to cover this approval: a card you approve before anything is made."],
 ];
 // Writes a frame may make without asking: they change nothing anyone acts on.
 const HARMLESS = /^\/sessions\/[^/]+\/typing$/;

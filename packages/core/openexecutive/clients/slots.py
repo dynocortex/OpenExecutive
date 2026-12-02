@@ -192,6 +192,8 @@ _BLANK_WIPE_TABLES = (
     # with its reader's People id) and the chat lines readers got a day.
     "watch_notice_runs",
     "watch_reader_pushes",
+    # Approvals a reader took on themselves (watch.takes), by People id.
+    "watch_cover_takes",
     "people",
     "department_goals",
     "departments",

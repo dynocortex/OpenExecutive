@@ -12,6 +12,8 @@ export type NoticeRowView = {
   label: string;
   shown: boolean;
   dismissed: boolean;
+  take?: boolean;
+  card_id?: number | null;
 };
 
 export type RowOutcome = "done" | "gone" | "refresh" | "error";
@@ -25,6 +27,16 @@ export const REOPEN_TITLE = "Remind me about this one again";
 // same words whatever the reason, so they say nothing about anyone else's.
 export const ROW_GONE = "This isn't on your list any more.";
 export const ROW_FAILED = "That didn't go through. Try again.";
+// "I'll take it" on a row you may act on: a task for you alone, on your
+// own card to approve.
+export const TAKE_LABEL = "I'll take it";
+export const TAKE_TITLE = "Prepare a task for you to approve this one";
+export const OPEN_CARD_LABEL = "Open your card";
+
+/** The card a take opens: your own card's page. */
+export function cardPage(decisionId: number): string {
+  return `/cards/${decisionId}`;
+}
 
 /** What a dismiss or reopen's HTTP status means for the card: done, gone
  * (404), out of date (409: refresh the card), or failed. */

@@ -13697,9 +13697,53 @@ watch:
     watch_row_reopened with alert_id, person_id and row). Marks go on
     archive_person (_after_archive, forget_person) and are on
     clients.slots._BLANK_WIPE_TABLES before people.
-    Not yet: a reader's own ToDo ("I'll take it"), a calendar source; the
-    Home has no per-row control yet, and nothing gives the client a row's
-    digest.
+    Calendar source (delegation.calendar_away): a person's own switch
+    "Tell approvers when my calendar says I'm out" (table
+    delegation_calendar_away, PUT /delegation/calendar-away; offered only
+    with ERPNEXT_APPROVALS_CALENDAR; on needs a signed caller, Act as me and
+    Read my calendar; _set_calendar(False), and so Act as me off, turns it
+    off; calendar_away.on() also requires all of them at read time, so off
+    is off at the next run). CalendarEvent.out_of_office is the provider's
+    own mark only (Google eventType outOfOffice, Outlook showAs oof). The
+    job's prefetch (WatchJob.prefetch, awaited by the runner before build,
+    a failure logged and the rules run without it) calls
+    calendar_away.refresh for the team members on the read's approvals
+    whom People don't count away: their own client (gmail_for), list_events
+    from now to today's working-hours end, READ_TIMEOUT_S 10 each, at most
+    READS_PER_RUN 20 a run, each yes or no kept KEEP_S an hour per address
+    and company day (in memory). covers(): out_of_office, start <= now and
+    end >= working-hours end, or an all-day one through today; never the
+    title. A failed or slow read is not away and logs only its error's
+    type. _build passes calendar_away.away_now (People ids, switch still
+    on) to build(calendar_away=...), which counts them unavailable.
+    I'll take it (integrations.erpnext_cover): ReaderRow.cover marks cover
+    rows; CardSpec.covers (digest, action, DocType, name) of every cover
+    row of theirs is kept in watch_notice_runs.covers (replaced with rows).
+    today._reader_rows sets NoticeRow.take (a cover row, offered(person):
+    ToDo in ERPNEXT_DRAFT_DOCTYPES, drafts on, teammates' drafts for a
+    non-principal) and card_id (a waiting card, read without tidying).
+    POST /alerts/{id}/rows/{row}/take (_readers_row's gate) -> take(): a
+    signed caller, the row in notice_covers, once per person and row
+    (card_for: decision_instances with $.cover.row; a waiting card answers,
+    a made one is 409 already_taken), fields {description "Cover the
+    approval of <DocType> <name>", allocated_to their email, date the
+    company's today, reference_type/name}, draft_check as them with
+    waiting=<action> beside doctype and fields, drafts.propose with extra
+    cover {job, notice, row, waiting} and scope cover:<row>; audited
+    erpnext_cover_proposed (person, card, row). approve(): a cover card's
+    approval_refusal needs the taker's notice open and notice_covers still
+    holding the row with the same action, else close_externally
+    not_a_cover (409); _carry_out adds waiting to draft_todo, closes
+    no_longer_waiting on "This approval is no longer waiting." (409), and
+    on success records the take (watch.takes, table watch_cover_takes:
+    job, row, person_id, taken_at, told; 30 days). _build reads untold
+    takes, finds the other readers whose act/asked notice's stored rows
+    hold that row (settings.readers_with_row), passes them to build(took=)
+    and marks them told: took_rows gives each a row "<Name> took it." for
+    an approval still in the read with no stalled row (audit took_told).
+    watch_cover_takes and delegation_calendar_away are on the blank slot's
+    wipe list (the latter with the delegation tables) and go with an
+    archived person (forget_person; demo_reset's per-person list).
   reasons: |
     Only for a job with a reason_schema: one tool-less call to
     get_fast_model() with the constant REASON_SYSTEM; the user turn holds

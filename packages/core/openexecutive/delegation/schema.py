@@ -24,6 +24,7 @@ MAIL_READ_TABLE = "delegation_mail_read"
 TRAINING_TABLE = "delegation_training"
 DISCLOSURE_TABLE = "delegation_disclosure"
 CALENDAR_TABLE = "delegation_calendar"
+CALENDAR_AWAY_TABLE = "delegation_calendar_away"
 SAVED_FILES_TABLE = "delegation_saved_files"
 SAVED_FOLDER_TABLE = "delegation_saved_folder"
 
@@ -43,6 +44,7 @@ TABLES: tuple[str, ...] = (
     TRAINING_TABLE,
     DISCLOSURE_TABLE,
     CALENDAR_TABLE,
+    CALENDAR_AWAY_TABLE,
     SAVED_FILES_TABLE,
     SAVED_FOLDER_TABLE,
 )
@@ -237,6 +239,14 @@ _DDL: tuple[str, ...] = (
     # Read my calendar (delegation.calendar): one row per person who set it.
     # Absent means off.
     f"CREATE TABLE IF NOT EXISTS {CALENDAR_TABLE} ("
+    "  person_id INTEGER PRIMARY KEY,"
+    "  enabled INTEGER NOT NULL DEFAULT 0,"
+    "  updated_at TEXT,"
+    "  updated_by TEXT"
+    ")",
+    # "Tell approvers when my calendar says I'm out"
+    # (delegation.calendar_away): one row per person who set it. Absent means off.
+    f"CREATE TABLE IF NOT EXISTS {CALENDAR_AWAY_TABLE} ("
     "  person_id INTEGER PRIMARY KEY,"
     "  enabled INTEGER NOT NULL DEFAULT 0,"
     "  updated_at TEXT,"

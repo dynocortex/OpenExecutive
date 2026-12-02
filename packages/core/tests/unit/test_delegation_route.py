@@ -456,6 +456,7 @@ def test_read_my_calendar_turns_on_only_once_the_calendar_opens(
     # Not connected: whether the sign-in includes the calendar isn't known.
     assert body["calendar"] == {
         "enabled": False, "granted": None, "connect_command": body["gmail"]["connect_command"] + " --calendar",
+        "away_offered": False, "away": False,
     }
     resp = client.put("/delegation/calendar", json={"enabled": True}, headers=OWNER)
     assert resp.status_code == 409 and resp.json()["detail"]["code"] == "act_as_me_off"
@@ -488,6 +489,39 @@ def test_read_my_calendar_turns_on_only_once_the_calendar_opens(
     # Off never needs the calendar.
     box.outcome = CalendarNotGranted("no")
     assert client.put("/delegation/calendar", json={"enabled": False}, headers=OWNER).status_code == 200
+
+
+def test_tell_approvers_when_my_calendar_says_im_out_needs_the_offer_act_as_me_and_read_my_calendar(
+    signed: None,
+    client: TestClient,
+    ids: dict[str, int],
+    gmail: dict[str, str],
+    audit: list[tuple[str, dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation import calendar_away
+
+    box = _Calendar(granted=True)
+    monkeypatch.setattr(route, "gmail_for", lambda email: box)
+    gmail["status"] = "connected"
+    away = lambda on: client.put("/delegation/calendar-away", json={"enabled": on}, headers=OWNER)  # noqa: E731
+    assert away(True).json()["detail"]["code"] == "not_offered"
+    monkeypatch.setenv("ERPNEXT_APPROVALS_CALENDAR", "true")
+    assert away(True).json()["detail"]["code"] == "act_as_me_off"
+    client.put("/delegation", json={"enabled": True}, headers=OWNER)
+    assert away(True).json()["detail"]["code"] == "calendar_off"
+    client.put("/delegation/calendar", json={"enabled": True}, headers=OWNER)
+    body = away(True).json()
+    assert (body["calendar"]["away_offered"], body["calendar"]["away"]) == (True, True)
+    assert calendar_away.on(ids["principal"]) is True
+    # Read my calendar off takes it with it; so does Act as me off.
+    client.put("/delegation/calendar", json={"enabled": False}, headers=OWNER)
+    assert calendar_away.stored(ids["principal"]) is False
+    changed = [kw for et, kw in audit if et == "delegation_calendar_away_changed"]
+    assert [kw["details"]["enabled"] for kw in changed] == [True, False]
+    # Off always works, offered or not.
+    monkeypatch.delenv("ERPNEXT_APPROVALS_CALENDAR")
+    assert away(False).status_code == 200
 
 
 # ── How far it goes as you (PUT /delegation/reach) ────────────────────────────

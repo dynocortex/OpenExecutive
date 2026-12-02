@@ -883,6 +883,21 @@ and gets the notice's title alone in their own chat, outside their quiet
 hours. Until it is listed, the principal alone hears of stalled approvals;
 taking it off the list closes the readers' notices at the job's next run.
 
+On a row they may approve themselves, a reader also gets **I'll take it**: a
+task for them alone on that document ("Cover the approval of ..."), on their
+own card to approve, checked by the ERP as them. It needs ToDo in
+`ERPNEXT_DRAFT_DOCTYPES` and, for a teammate, `ERPNEXT_DRAFTS_TEAMMATES`; the
+ERP refuses it once the approval has moved on, and the card closes saying so.
+Once it's made, the others on that approval hear who took it.
+
+`ERPNEXT_APPROVALS_CALENDAR=true` offers each person "Tell approvers when my
+calendar says I'm out" beside Read my calendar, off until they turn it on.
+With it on, an out-of-office on their own calendar (the provider's own mark,
+covering the rest of the working day) counts them as unavailable. At most 20
+calendars are read a run, 10 seconds each, and each answer is kept an hour; a
+calendar that can't be read counts as available. Unset, no calendar is read
+for it.
+
 **ERPNext drafts (phase 4).** The owner can ask the Executive to prepare a
 ToDo (a follow-up assigned to someone) or a Material Request (a restock) in
 ERPNext, and, once listed (below), a Quotation for a customer or a Purchase

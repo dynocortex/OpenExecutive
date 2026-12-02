@@ -136,6 +136,7 @@ PERSON_STATE: tuple[tuple[str, str], ...] = (
     ("delegation_training", "person_id"),
     ("delegation_disclosure", "person_id"),
     ("delegation_calendar", "person_id"),
+    ("delegation_calendar_away", "person_id"),
     ("delegation_saved_files", "person_id"),
     ("demo_questions", "person_id"),
 )

@@ -111,6 +111,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "delegation_actions_held",      # a card of allowed actions waited for them after all; details.reason says why
     "delegation_training_changed",  # a person put Act as me settings in or out of training (PUT /delegation/training)
     "delegation_disclosure_changed",  # a person changed the AI line on replies sent as them (PUT /delegation/disclosure)
+    "delegation_calendar_away_changed",  # a person turned "Tell approvers when my calendar says I'm out" on or off
     "delegation_calendar_changed",  # a person turned Read my calendar on or off (PUT /delegation/calendar, or off with Act as me)
     "delegation_invite_carded",     # an invite from someone they know became a card to accept or decline (delegation.invites)
     "delegation_invite_answered",   # the person tapped Accept or Decline; it answered in their own calendar
@@ -141,6 +142,8 @@ EVENT_TYPES: tuple[str, ...] = (
     # ERPNext drafts (integrations/erpnext_drafts.py) — written private to the card's person.
     "erpnext_draft_proposed",   # propose_erpnext_draft left a card; details name the DocType and card, never its fields
     "erpnext_draft_created",    # the person approved a card and ERPNext made the unsubmitted draft (details.name)
+    "erpnext_cover_proposed",   # "I'll take it": a reader's own ToDo card covering a stalled approval (row digest only)
+    "erpnext_cover_closed",     # such a card closed: the approval no longer waited, or they no longer may act on it
     "erpnext_draft_failed",     # an approved card's draft wasn't made; the card waits again, retried with the same key
     "erpnext_draft_dismissed",  # the person dismissed a draft card
     "erpnext_oversight_exported",  # the principal exported the drafts' oversight record (range, format, count); private

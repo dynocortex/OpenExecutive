@@ -156,7 +156,8 @@ _DDL = (
         run INTEGER NOT NULL,
         rows TEXT NOT NULL DEFAULT '[]',
         person_id INTEGER,
-        stamped_at TEXT NOT NULL DEFAULT ''
+        stamped_at TEXT NOT NULL DEFAULT '',
+        covers TEXT NOT NULL DEFAULT '{{}}'
     )""",
     # The chat lines a reader got from a job's notices, per company day.
     f"""CREATE TABLE IF NOT EXISTS {READER_PUSHES_TABLE} (
@@ -180,6 +181,7 @@ _NOTICE_RUN_COLUMNS = {
     "rows": "TEXT NOT NULL DEFAULT '[]'",
     "person_id": "INTEGER",
     "stamped_at": "TEXT NOT NULL DEFAULT ''",
+    "covers": "TEXT NOT NULL DEFAULT '{}'",
 }
 # A reader's notice no run stamped (wrote, kept or closed after a good read)
 # for more than this many of the job's working days is stale: hidden from
@@ -516,13 +518,23 @@ def take_run_number(job_id: str, *, path: Path | None = None) -> int:
 def stamp_notice(
     job_id: str, key: str, run: int, *, rows: Sequence[tuple[str, str, bool]] | None = None,
     person_id: int | None = None, fresh: bool = True, now: datetime | None = None, path: Path | None = None,
+    covers: Sequence[tuple[str, str, str, str]] | None = None,
 ) -> bool:
     """Record that run ``run`` writes the reader's notice ``key`` (its
     dedupe key), with its ``rows`` (each id, label and whether it is shown,
     in order) and its reader when given, unless a run with a higher number
     wrote it already: then False, and this run's write is dropped. ``fresh``
     marks it stamped now; a close for being off or stale passes False, so it
-    stays as old as it was. One statement, so two writers never both pass."""
+    stays as old as it was. ``covers``: the rows its reader may cover
+    ("I'll take it"), each (id, Workflow Action, DocType, document); kept
+    with ``rows``, replaced together. One statement, so two writers never
+    both pass."""
+    covered = None
+    if rows is not None:
+        covered = json.dumps({
+            str(row): {"action": str(action), "doctype": str(doctype), "name": str(name)}
+            for row, action, doctype, name in (covers or ())
+        })
     kept = None
     if rows is not None:
         seen: dict[str, dict[str, Any]] = {}
@@ -533,14 +545,15 @@ def stamp_notice(
     conn = connect(path)
     try:
         cursor = conn.execute(
-            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run, rows, person_id, stamped_at) "  # noqa: S608
-            "VALUES (?, ?, ?, COALESCE(?, '[]'), ?, COALESCE(?, '')) "
+            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run, rows, person_id, stamped_at, covers) "  # noqa: S608
+            "VALUES (?, ?, ?, COALESCE(?, '[]'), ?, COALESCE(?, ''), COALESCE(?, '{}')) "
             "ON CONFLICT(key) DO UPDATE SET run = excluded.run, job = excluded.job, "
             "rows = CASE WHEN ? IS NULL THEN rows ELSE excluded.rows END, "
+            "covers = CASE WHEN ? IS NULL THEN covers ELSE excluded.covers END, "
             "person_id = COALESCE(excluded.person_id, person_id), "
             "stamped_at = CASE WHEN ? IS NULL THEN stamped_at ELSE excluded.stamped_at END "
             "WHERE excluded.run >= run",
-            (key, job_id, run, kept, person_id, when, kept, when),
+            (key, job_id, run, kept, person_id, when, covered, kept, covered, when),
         )
         return cursor.rowcount > 0
     finally:
@@ -616,6 +629,51 @@ def notice_row_list(key: str, *, path: Path | None = None) -> list[tuple[str, st
             out.append((entry, "", False))
         elif isinstance(entry, dict) and isinstance(entry.get("row"), str):
             out.append((entry["row"], str(entry.get("label") or ""), entry.get("shown") is True))
+    return out
+
+
+def notice_covers(key: str, *, path: Path | None = None) -> dict[str, tuple[str, str, str]]:
+    """The rows of the reader's notice ``key`` its reader may cover, as the
+    run that last wrote it kept them: id -> (Workflow Action, DocType,
+    document). None kept, or unreadable: none."""
+    conn = connect(path)
+    try:
+        row = conn.execute(f"SELECT covers FROM {NOTICE_RUNS_TABLE} WHERE key = ?", (key,)).fetchone()  # noqa: S608
+    finally:
+        conn.close()
+    try:
+        found = json.loads(row[0] or "{}") if row is not None else {}
+    except ValueError:
+        return {}
+    out: dict[str, tuple[str, str, str]] = {}
+    for digest, entry in found.items() if isinstance(found, dict) else ():
+        if isinstance(entry, dict) and all(isinstance(entry.get(k), str) for k in ("action", "doctype", "name")):
+            out[str(digest)] = (entry["action"], entry["doctype"], entry["name"])
+    return out
+
+
+def readers_with_row(keys: Mapping[str, Any], row: str, *, path: Path | None = None) -> list[Any]:
+    """Of ``keys`` (a reader's notice's key -> what the caller names it by),
+    the values of those whose last written rows hold ``row``."""
+    if not keys:
+        return []
+    conn = connect(path)
+    try:
+        found = conn.execute(
+            f"SELECT key, rows FROM {NOTICE_RUNS_TABLE} WHERE key IN ({','.join('?' * len(keys))})",  # noqa: S608
+            tuple(keys),
+        ).fetchall()
+    finally:
+        conn.close()
+    out: list[Any] = []
+    for key, raw in found:
+        try:
+            rows = json.loads(raw or "[]")
+        except ValueError:
+            continue
+        ids = {e.get("row") if isinstance(e, dict) else e for e in rows} if isinstance(rows, list) else set()
+        if row in ids:
+            out.append(keys[key])
     return out
 
 

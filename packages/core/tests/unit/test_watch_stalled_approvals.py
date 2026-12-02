@@ -338,7 +338,7 @@ def test_waiting_past_wait_days_is_stalled_and_told_with_roles() -> None:
     assert notice.audit == {
         "waiting": 1, "stalled": 1, "stalled_unavailable": 0, "stalled_waiting": 1,
         "truncated": 0, "shown": 1, "readers": 3, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0,
-        "readers_held": 0, "breaker_closes_readers": 0,
+        "readers_held": 0, "breaker_closes_readers": 0, "took_told": 0,
     }
 
 
@@ -555,7 +555,7 @@ def test_a_run_reads_once_and_leaves_the_principal_one_notice_with_no_card_or_mo
         "breaker": 0, "readers": 2, "shown": 1, "stalled": 1, "stalled_unavailable": 1, "stalled_waiting": 0,
         "truncated": 0, "waiting": 1, "reader_notices": 0, "rows_dismissed": 0, "reader_notices_left": 0,
         "reader_notices_updated": 0, "reader_notices_closed": 0, "reader_writes_dropped": 0, "reader_chat_sent": 0,
-        "reader_chat_capped": 0, "readers_held": 0, "breaker_closes_readers": 0,
+        "reader_chat_capped": 0, "readers_held": 0, "breaker_closes_readers": 0, "took_told": 0,
     }
 
 

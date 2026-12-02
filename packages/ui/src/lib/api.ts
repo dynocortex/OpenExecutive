@@ -2210,6 +2210,11 @@ export interface ReadMyCalendar {
   enabled: boolean;
   granted?: boolean | null;
   connect_command: string;
+  // "Tell approvers when my calendar says I'm out"
+  // (delegation/calendar_away.py): whether this server offers it, and your
+  // switch. Absent on an older backend.
+  away_offered?: boolean;
+  away?: boolean;
 }
 
 // The AI line on replies sent as you (delegation/disclosure.py): on replies
@@ -2711,6 +2716,16 @@ export async function setReadMyCalendar(enabled: boolean): Promise<DelegationSet
     body: JSON.stringify({ enabled }),
   });
   if (!res.ok) throw await delegationError(res, "Couldn't change Read my calendar.");
+  return res.json();
+}
+
+export async function setCalendarAway(enabled: boolean): Promise<DelegationSettings> {
+  const res = await fetch(`${API_BASE}/delegation/calendar-away`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw await delegationError(res, "Couldn't change it.");
   return res.json();
 }
 
@@ -5803,6 +5818,10 @@ export interface NoticeRow {
   // One of the notice's numbered rows; a row left out as dismissed isn't.
   shown: boolean;
   dismissed: boolean;
+  // You may take it on yourself ("I'll take it"); card_id: your card for it,
+  // when one waits. Absent on an older backend.
+  take?: boolean;
+  card_id?: number | null;
 }
 
 export type EvidenceCell = string | number | { doctype: string; name: string } | null;
@@ -6269,6 +6288,20 @@ export async function rerunWorkflowRun(runId: string): Promise<void> {
 export async function dismissNoticeRow(alertId: number, row: string): Promise<number> {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/rows/${encodeURIComponent(row)}/dismiss`, { method: "POST" });
   return res.status;
+}
+
+// "I'll take it": a task for you alone that covers this approval, left as
+// your own card to approve. `decision_id` is that card (an earlier one when
+// it already waited); otherwise the status and our message.
+export async function takeNoticeRow(
+  alertId: number,
+  row: string,
+): Promise<{ status: number; decision_id?: number; message?: string }> {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/rows/${encodeURIComponent(row)}/take`, { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (res.ok && typeof body?.decision_id === "number") return { status: res.status, decision_id: body.decision_id };
+  const message = typeof body?.detail?.message === "string" ? body.detail.message : undefined;
+  return { status: res.ok ? 500 : res.status, message };
 }
 
 export async function reopenNoticeRow(alertId: number, row: string): Promise<number> {

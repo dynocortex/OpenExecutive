@@ -237,6 +237,9 @@ class CalendarEvent:
     attendees: tuple[str, ...] = ()
     # Their own answer: accepted, declined, tentative, needs_action, organizer.
     response: str = ""
+    # The provider's own out-of-office mark (Google's eventType outOfOffice,
+    # Outlook's showAs oof): never inferred from the title or any words.
+    out_of_office: bool = False
 
 
 _ATTENDEES_MAX = 25
@@ -287,6 +290,7 @@ def parse_google_event(raw: dict[str, Any]) -> CalendarEvent | None:
         organizer=_google_who(organizer),
         attendees=tuple(w for w in (_google_who(a) for a in attendees[:_ATTENDEES_MAX] if not a.get("self")) if w),
         response=response,
+        out_of_office=raw.get("eventType") == "outOfOffice",
     )
 
 

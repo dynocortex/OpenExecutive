@@ -1042,6 +1042,12 @@ _CLOSED_SAYS: dict[str, str] = {
     CLOSED_ALREADY_OPEN: (
         "closed when they approved it: a task for this was already open in the ERP, so nothing new was made"
     ),
+    # A ToDo covering a stalled approval (erpnext_cover).
+    "no_longer_waiting": "closed when they approved it: the approval it covered was no longer waiting, so nothing was made",
+    "not_a_cover": (
+        "closed when they approved it: they were no longer one of those who may act on that approval, "
+        "so nothing was made"
+    ),
 }
 _REPLACED_SAYS = "closed: replaced by a newer card because the ERP now reads the draft differently"
 _UNKNOWN_CLOSE_SAYS = "closed; the reason wasn't recorded; don't guess one"
@@ -2100,6 +2106,12 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
         raise ApproveRefused(409, "drafts_off", f"ERP {what} on {payload.get('doctype')} are turned off here.")
     if not _live(instance, datetime.now(UTC)):
         raise ApproveRefused(409, "expired", "This card is more than three days old. Ask again if it's still needed.")
+    if "cover" in payload:
+        # A ToDo covering a stalled approval (erpnext_cover): its taker must
+        # still be one who may cover it; if not, the card is closed.
+        from openexecutive.integrations import erpnext_cover
+
+        erpnext_cover.approval_refusal(instance, payload, person)
     doctype, fields, key = payload.get("doctype"), payload.get("fields"), payload.get("card_key")
     target = payload.get("name")
     rechecked: Any
@@ -2274,6 +2286,17 @@ async def _carry_out(
     expected = payload.get("fingerprint")
     if isinstance(expected, str) and _FINGERPRINT_RE.fullmatch(expected):
         arguments["expected_fingerprint"] = expected
+    cover: dict[str, str] | None = None
+    if "cover" in payload:
+        from openexecutive.integrations.erpnext_cover import cover_payload
+
+        cover = cover_payload(payload)
+        if cover is None or operation != "create" or doctype != "ToDo":
+            release_claim(instance.id)
+            raise ApproveRefused(409, "malformed", "This card can't be carried out. Dismiss it.")
+        # Made only while the approval it covers still waits (draft_todo's
+        # waiting, the shared vector).
+        arguments["waiting"] = cover["waiting"]
     raw: Any = None
     try:
         with erpnext_caller.draft_executor_run(tool, arguments, email):
@@ -2335,6 +2358,10 @@ async def _carry_out(
             # The claim was lost meanwhile; the card waits again, and approving
             # it once more returns this same draft (already_created).
             logger.warning("erpnext_drafts: card %d's draft was made but the card wasn't closed", instance.id)
+        if cover is not None:
+            from openexecutive.integrations.erpnext_cover import made as cover_made
+
+            cover_made(payload, person)
         audit("erpnext_draft_created", f"Person {person.id} approved an ERPNext {doctype} {_noun(operation)}", {
             "person_id": person.id, "decision_id": instance.id, "doctype": doctype, "name": name,
             **({"operation": operation} if operation != "create" else {}),
@@ -2411,6 +2438,20 @@ async def _carry_out(
                 "reason": filled[0], **_identities(payload),
             })
             raise ApproveRefused(409, filled[0], filled[1])
+    if cover is not None:
+        from openexecutive.integrations import erpnext_cover
+
+        if erpnext_cover.NO_LONGER_WAITING in reason:
+            # The approval moved on: final, and the card says why.
+            finish_execution(
+                instance.id, STATUS_FAILED,
+                final_payload={**payload, "last_error": reason, "closed_code": erpnext_cover.CLOSED_NOT_WAITING},
+            )
+            audit("erpnext_cover_closed", f"Person {person.id}'s ToDo card covering an approval closed", {
+                "person_id": person.id, "decision_id": instance.id, "row": cover["row"],
+                "reason": erpnext_cover.CLOSED_NOT_WAITING,
+            })
+            raise ApproveRefused(409, erpnext_cover.CLOSED_NOT_WAITING, erpnext_cover.NO_LONGER_WAITING)
     if wire is not None and doctype == "ToDo" and operation == "create" and already_open(reason):
         # A ToDo for this is already open in the ERP: handled, not failed.
         # No attempt is counted and nothing is retried; ERPNext's words are

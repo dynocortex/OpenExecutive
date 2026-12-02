@@ -1,18 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 import Button from "@/components/ui/Button";
-import { dismissNoticeRow, reopenNoticeRow, type NoticeRow } from "@/lib/api";
+import { dismissNoticeRow, reopenNoticeRow, takeNoticeRow, type NoticeRow } from "@/lib/api";
 import {
+  cardPage,
   DISMISS_LABEL,
   DISMISS_TITLE,
   DISMISSED_LABEL,
+  OPEN_CARD_LABEL,
   REOPEN_LABEL,
   REOPEN_TITLE,
   ROW_FAILED,
   ROW_GONE,
   rowOutcome,
+  TAKE_LABEL,
+  TAKE_TITLE,
   withLocal,
 } from "@/lib/noticeRows";
 
@@ -33,6 +38,24 @@ export default function NoticeRows({
   const [local, setLocal] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // The card a take left (or found waiting), by row.
+  const [cards, setCards] = useState<Record<string, number>>({});
+
+  async function take(row: string) {
+    setBusy(row);
+    setNote(null);
+    try {
+      const { status, decision_id, message } = await takeNoticeRow(alertId, row);
+      if (decision_id !== undefined) setCards((prev) => ({ ...prev, [row]: decision_id }));
+      else if (status === 404) setNote(ROW_GONE);
+      else if (status === 409 && !message) onChanged?.();
+      else setNote(message ?? ROW_FAILED);
+    } catch {
+      setNote(ROW_FAILED);
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function change(row: string, dismiss: boolean) {
     setBusy(row);
@@ -73,15 +96,34 @@ export default function NoticeRows({
                 </Button>
               </span>
             ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                title={DISMISS_TITLE}
-                disabled={busy !== null}
-                onClick={() => change(r.row, true)}
-              >
-                {DISMISS_LABEL}
-              </Button>
+              <span className="inline-flex items-center gap-1.5">
+                {(cards[r.row] ?? r.card_id) != null ? (
+                  <Link className="text-sm font-semibold text-accent hover:underline" href={cardPage((cards[r.row] ?? r.card_id) as number)}>
+                    {OPEN_CARD_LABEL}
+                  </Link>
+                ) : (
+                  r.take && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      title={TAKE_TITLE}
+                      disabled={busy !== null}
+                      onClick={() => take(r.row)}
+                    >
+                      {TAKE_LABEL}
+                    </Button>
+                  )
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title={DISMISS_TITLE}
+                  disabled={busy !== null}
+                  onClick={() => change(r.row, true)}
+                >
+                  {DISMISS_LABEL}
+                </Button>
+              </span>
             )}
           </li>
         ))}

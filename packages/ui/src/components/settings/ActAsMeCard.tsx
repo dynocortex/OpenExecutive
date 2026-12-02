@@ -17,6 +17,7 @@ import {
   learnVoiceProfile,
   refreshVoiceSignature,
   resetVoiceProfile,
+  setCalendarAway,
   setDelegationTeam,
   setInboxWatch,
   setReadMyCalendar,
@@ -480,8 +481,54 @@ function CalendarSection({
           </pre>
         </div>
       )}
+      {on && calendar.away_offered && <CalendarAwaySwitch calendar={calendar} onSettings={onSettings} />}
       {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
     </SettingsCard>
+  );
+}
+
+// "Tell approvers when my calendar says I'm out" (PUT
+// /delegation/calendar-away): offered by the server, beside Read my
+// calendar, and on only while it is. Only an out-of-office on your calendar
+// counts, never a meeting; nobody is told why.
+function CalendarAwaySwitch({
+  calendar,
+  onSettings,
+}: {
+  calendar: ReadMyCalendar;
+  onSettings: (next: DelegationSettings) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = calendar.away === true;
+
+  const toggle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSettings(await setCalendarAway(!on));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the setting.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div>
+        <p id="act-as-me-calendar-away-label" className="text-sm font-medium text-fg">
+          Tell approvers when my calendar says I&apos;m out
+        </p>
+        <p className="mt-0.5 text-sm text-fg-muted leading-relaxed">
+          When an approval in the ERP waits on you and your calendar has an out-of-office for the rest of the
+          working day, the others who may approve it are told you&apos;re unavailable. Never why, and never your
+          meetings.
+        </p>
+        {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      </div>
+      <Switch checked={on} onChange={() => void toggle()} disabled={busy} labelledBy="act-as-me-calendar-away-label" />
+    </div>
   );
 }
 

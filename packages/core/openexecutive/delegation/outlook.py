@@ -345,6 +345,7 @@ def parse_event(raw: dict[str, Any], tz: tzinfo = UTC) -> CalendarEvent | None:
         organizer=_who(raw.get("organizer")),
         attendees=tuple(w for w in (_who(a) for a in attendees[:25]) if w),
         response=response,
+        out_of_office=raw.get("showAs") == "oof",
     )
 
 

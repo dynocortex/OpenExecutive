@@ -9,11 +9,14 @@ import {
   DISMISS_TITLE,
   DISMISSED_LABEL,
   REOPEN_LABEL,
+  OPEN_CARD_LABEL,
   ROW_GONE,
+  TAKE_LABEL,
+  cardPage,
   rowOutcome,
   withLocal,
 } from "../src/lib/noticeRows.ts";
-import { cardActionFor } from "../src/lib/cardActions.ts";
+import { cardActionFor, frameActionFor } from "../src/lib/cardActions.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -60,4 +63,22 @@ test("Home's card lists the rows only when the payload has them", () => {
   assert.match(rows, /outcome === "gone"\) setNote\(ROW_GONE\)/);
   const home = read("../src/components/Briefing.tsx");
   assert.equal((home.match(/onRowsChanged=\{refreshToday\}/g) ?? []).length, 2);
+});
+
+test("I'll take it: plain words, its own card, through the proxy, asking first in a frame", () => {
+  assert.equal(TAKE_LABEL, "I'll take it");
+  assert.equal(OPEN_CARD_LABEL, "Open your card");
+  assert.equal(cardPage(12), "/cards/12");
+  const api = read("../src/lib/api.ts");
+  assert.match(api, /fetch\(`\$\{API_BASE\}\/alerts\/\$\{alertId\}\/rows\/\$\{encodeURIComponent\(row\)\}\/take`, \{ method: "POST" \}\)/);
+  const url = `/api/backend/alerts/7/rows/${"a".repeat(64)}/take`;
+  // Not a card's approval (the card it leaves is approved on its own page),
+  // and never on the host list: in a frame it asks, naming what it does.
+  assert.equal(cardActionFor("POST", url), null);
+  const asked = frameActionFor("POST", url, null, [], "Dynocortex");
+  assert.ok(asked && /cover this approval/.test(asked.what));
+  const hosts = JSON.parse(read("../src/lib/host-list.json")).calls;
+  assert.ok(!hosts.some(([, path]) => path.endsWith("/take")));
+  const rows = read("../src/components/briefing/NoticeRows.tsx");
+  assert.match(rows, /r\.take && \(/);
 });

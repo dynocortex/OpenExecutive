@@ -1319,6 +1319,13 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         for entry in reads:
             if "as_job_user" in entry:
                 entry["as_job_user"] = False
+    if job.prefetch is not None:
+        # This install's own reads its rules use (a person's calendar): one
+        # that fails leaves the rules to run without it.
+        try:
+            await job.prefetch(tuple(results), settings, today)
+        except Exception:
+            logger.warning("watch: job %s's own reads before its rules failed", job.id)
     try:
         specs = list(job.build(tuple(results), settings, today))
     except Exception:
@@ -1447,6 +1454,7 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
                 job, key, run_number, person_id=reader,
                 # Labels are ERPNext's names: cleaned as the body's are.
                 rows=[(row, clean(label), shown) for row, label, shown in spec.rows],
+                covers=spec.covers,
             )
         ):
             # A run with a higher number wrote it already: this write is dropped.
@@ -1564,13 +1572,13 @@ def _a_reader(person_id: object, principal_id: int | None) -> bool:
 
 def _stamped(
     job: registry.WatchJob, key: str, run_number: int, *, rows: Sequence[tuple[str, str, bool]] | None = None,
-    person_id: int | None = None, fresh: bool = True,
+    person_id: int | None = None, fresh: bool = True, covers: Sequence[tuple[str, str, str, str]] | None = None,
 ) -> bool:
     """Whether this run may write the reader's notice ``key``
     (``settings.stamp_notice``, with its ``rows`` and reader when given);
     one that can't be told isn't written."""
     try:
-        return stamp_notice(job.id, key, run_number, rows=rows, person_id=person_id, fresh=fresh)
+        return stamp_notice(job.id, key, run_number, rows=rows, person_id=person_id, fresh=fresh, covers=covers)
     except Exception:
         logger.warning("watch: job %s couldn't record which run wrote a reader's notice", job.id)
         return False
