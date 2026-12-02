@@ -458,7 +458,11 @@ class AuditLogRequest(BaseModel):
     details: dict[str, Any] | None = None
 
 
-CODE_ONLY_EVENT_TYPES = frozenset({"watch_proposal", "watch_run", "watch_job_configured", "watch_job_run_notice"})
+CODE_ONLY_EVENT_TYPES = frozenset({
+    "watch_proposal", "watch_run", "watch_job_configured", "watch_job_run_notice",
+    # A promise's record of what moved it: written by its own code only.
+    "promise_recorded", "promise_refused", "promise_checked", "promise_closed", "promise_reopened", "promise_forgotten",
+})
 
 
 @router.post("/audit/log", status_code=201)

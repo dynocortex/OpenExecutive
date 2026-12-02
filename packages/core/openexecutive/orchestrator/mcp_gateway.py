@@ -1060,6 +1060,50 @@ def _check_home_read(
     return None, marker.caller
 
 
+def _check_promise_read(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a promise's read runs as: only inside its marker
+    (``erpnext_caller.promise_check_as``) for exactly this tool and these
+    arguments, once, with no turn and no other marker, as the owner it
+    names, checked again in People now. Every other path is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.promise_read_for(normalized, plain)
+    refusal = "it reads one promise's document for its owner, and only that check makes it. Do not retry."
+    if (
+        marker is None
+        or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        or plain.get("doctype") not in erpnext_caller.PROMISE_DOCTYPES
+        or current_session.get() is not None
+        or erpnext_caller.bound_besides_promise_read()
+    ):
+        return _refuse_erpnext_call(tool_name, "promise-read-outside-check", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "promise-read-needs-keys",
+            "Promises are checked only with per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.promise_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    # One call per marker: a second one under it is refused.
+    if not marker.take():
+        return _refuse_erpnext_call(tool_name, "promise-read-spent", refusal), None
+    return None, marker.caller
+
+
 def _job_proposes(normalized: str) -> bool:
     """Whether this withheld tool is the proposal its own watch job is
     leaving: inside ``erpnext_caller.proposal_for_job`` with exactly this tool
@@ -4713,6 +4757,15 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-home-read",
                 "Home's read makes only the one call its code set up. Do not retry.",
             )
+        # And a promise's read: its one ERPNext read and nothing else.
+        promise = erpnext_caller.promise_read()
+        if promise is not None and (
+            normalized != promise.tool or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        ):
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-promise-read",
+                "a promise's check makes only the one read its code set up. Do not retry.",
+            )
         # Files saved from someone's own mail are theirs alone, and their
         # folder is no model's to name (see `_saved_files_hidden`). The save's
         # own code-built calls are the one exception.
@@ -4785,7 +4838,9 @@ class MCPGateway:
                     "it opens a place in ERPNext beside ERPNext's own panel, and "
                     "only a turn from that panel has one. Do not retry.",
                 )
-            if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
+            if erpnext_caller.promise_read() is not None:
+                blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
+            elif normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
             elif normalized == erpnext_caller.PROPOSED_RULES_TOOL:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)

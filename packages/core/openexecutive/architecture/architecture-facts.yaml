@@ -13082,6 +13082,65 @@ watch:
     "erpnext_rules") uses the last read and never calls ERPNext. The UI
     (components/ProposedRules.tsx) shows one card each, "To decide", linking
     to the proposal in the desk; nothing is decided in this app.
+  erpnext_promises: |
+    integrations.erpnext_promises: promises a customer made to pay one
+    submitted Sales Invoice, or a supplier to deliver one submitted Purchase
+    Order, recorded and checked as the team member who recorded them (the
+    owner) and theirs alone. Its own tables beside People (erpnext_promises,
+    erpnext_promise_proposals), never an open loop: no party, amount or
+    invoice rides an unattended turn, a nudge or another person's view.
+    Switch ERPNEXT_PROMISES (off | principal | all; off leaves GET /promises
+    and POST /promises/forget only) and ERPNEXT_PROMISE_GRACE_DAYS (working
+    days, default 1). Reads only under erpnext_caller.promise_check_as: one
+    erpnext__get_record or erpnext__list_records call with exactly those
+    arguments, once, as the owner's own user caller, no turn, no other
+    marker (and none nests inside it), an active team member with an email,
+    not demo, with the caller key, covered by the switch, on a Sales
+    Invoice, Purchase Order or Purchase Receipt only (PROMISE_DOCTYPES), and
+    only with the request's API caller verified as the owner
+    (verified.caller_refusal, the principal included); a teammate only under
+    signing_on() as their own user caller. The gateway's _check_promise_read
+    checks the DocType, re-reads the owner, the switch and the caller's
+    verification, and spends the marker. Routes: 404 to a host origin's
+    call, and to a teammate without signed sign-ins. Record: submitted, party by ERPNext's name, invoice not a return
+    with outstanding >= amount, order not fully received / Closed / On Hold
+    with each item still to receive, date from 30 days ago to 60 ahead (a
+    past one checked at once from the same read); the rest of get_record's
+    answer is dropped. One open per owner per document (unique index), 25
+    open and 10 a day per owner, 20 record attempts a day refused or not
+    (erpnext_promise_attempts, kept through Forget); a refusal leaves a
+    private promise_refused row (reason code only); missing and unreadable
+    documents get the same 404. Each row keeps owner_email; a promise shows
+    and is checked only while it is the owner's People email. source is a
+    label nothing trusts. Rules: kept / kept_late by the posting date
+    of the entry that brought the outstanding down by the amount (Journal
+    Entry counts; another currency takes the latest entry's day), part paid
+    a note, credited by a credit note, canceled, gone (only on ERPNext's own
+    not-found or permission answer naming exactly that document as the whole
+    error; any other error is a failed read, no change; or party or company
+    changed); deliveries by the order's lines,
+    then list_records of submitted Purchase Receipts on it for the day;
+    missed past the date plus the grace in working days, and still open so a
+    later payment closes it as kept late. Checks on the owner's own POST
+    /promises/check only: flagged first (flag_seq > checked_seq; flag()
+    ignores a seq that isn't larger), then past-date ones unchecked for 6
+    hours; 3 reads a request, each promise once a minute (read_at). Applied
+    in one BEGIN IMMEDIATE transaction only while open, not held and no later
+    read applied; checked_seq is the flag_seq read at the start. A hand close
+    holds (held); a hand reopen is open and held, checks only note; the code
+    reopens only its own kept close whose payment or receipt went within 30
+    days. sweep() on the scheduler's alert sweep: open promises end 30 days
+    past their date (missed when last check found them unkept, else
+    expired), quotes go 30 days after close, closed promises after 12 months,
+    closed proposals after 30 days, waiting ones 30 days after made, and
+    archived people's rows. Forget and archive delete the owner's rows (an
+    archive's failure is logged, the sweep finishes it); both tables on _BLANK_WIPE_TABLES and reset_all_state; the demo
+    reset closes the demo company's open ones as gone. Audit private to the
+    owner and code-only: promise_recorded, promise_refused, promise_checked,
+    promise_closed (the moving document's type, never its name),
+    promise_reopened, promise_forgotten; never a party name, quote or amount.
+    No alert, scoring, credit, collections, nudge or open-loop module
+    imports it or names it in a string (a test).
   is_erpnext_write: |
     erpnext_caller.is_erpnext_write: every erpnext__draft* tool (by prefix)
     and ERPNEXT_PROPOSAL_TOOLS (erpnext__propose_rule); erpnext_write_tools()

@@ -1034,6 +1034,34 @@ credit authority role in ERPNext as well, within the site's cap. Keep
 and off here, ERPNext refuses the approval and the card closes; on here and
 off there, only the owner approves raises. Demo people never approve one.
 
+**Promises from customers and suppliers.** A person can record what a
+customer promised to pay on a Sales Invoice, or what a supplier promised to
+deliver on a Purchase Order, and have it checked against that document. The
+promise is theirs alone: nobody else lists, checks or closes it, the
+principal included. Recording reads the document in ERPNext as that person,
+and keeps it only when it is submitted, belongs to the party, still has
+something to pay or receive, and the date is from 30 days ago to 60 days
+ahead. Checks also read as that person, only on their own request (at most
+three reads a request, each promise at most once a minute), and close a
+promise as kept, kept late, credited, canceled or gone. One still unkept a
+working day after its date shows as missed. Nothing is ever written to
+ERPNext, and no message is sent. Off by default:
+
+```bash
+ERPNEXT_PROMISES=principal       # or "all" for verified teammates too
+ERPNEXT_PROMISE_GRACE_DAYS=1     # working days before an unkept one is missed
+```
+
+It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`) and a request the
+API can verify as the person (signed sign-ins, or local login for the
+principal); a teammate always needs signed sign-ins. Demo people never get
+one, and a promise shows only while its owner keeps the People email it was
+recorded under. At most 20 record attempts a day count per person. Unset again, nothing is
+recorded or checked, and people can still list and forget their own. An
+open promise ends 30 days after its date, a quote is dropped 30 days after
+its promise closes, and a closed promise is deleted after 12 months. The
+nightly demo reset closes the demo company's open promises.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
