@@ -515,10 +515,16 @@ class WatchJob:
         if not self.reads:
             raise ValueError("a job reads something")
         if self.wakes:
-            from openexecutive.integrations.erpnext_change_notices import DOCTYPES, EVENTS
+            from openexecutive.integrations.erpnext_change_notices import (
+                DOCTYPES,
+                EVENTS,
+                EVENTS_BY_DOCTYPE,
+            )
 
+            # Only an event its DocType sends: a wake on one it never
+            # sends would never fire.
             for doctype, event in self.wakes:
-                if doctype not in DOCTYPES or event not in EVENTS:
+                if doctype not in DOCTYPES or event not in EVENTS_BY_DOCTYPE.get(doctype, EVENTS):
                     raise ValueError(f"a job can't be woken by {doctype!r} {event!r}")
         for words, code in self.refusals.items():
             if (
