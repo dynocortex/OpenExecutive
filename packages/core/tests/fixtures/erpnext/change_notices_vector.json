@@ -1,5 +1,5 @@
 {
-	"_comment": "Change notices, as oe_connector sends them (change_notices.merge) and OpenExecutive receives them on POST /webhook/erpnext/changes, signed with the panel's site key for its own audience. Agreed Nov 30, 2026: `events` holds each event once, in the sender's fixed order (insert, submit, cancel, update_after_submit, status), not alphabetical; `status` is non-null exactly when \"status\" is among the events; `modified` always has six digits of microseconds; `seq` is strictly increasing per site. OpenExecutive copies this file byte for byte; a change here changes both sides' tests.",
+	"_comment": "Change notices, as oe_connector sends them (change_notices.merge) and OpenExecutive receives them on POST /webhook/erpnext/changes, signed with the panel's site key for its own audience. Agreed Nov 30, 2026: `events` holds each event once, in the sender's fixed order (insert, submit, cancel, update_after_submit, status, workflow), not alphabetical; `status` is non-null exactly when \"status\" is among the events; `modified` always has six digits of microseconds; `seq` is strictly increasing per site. OpenExecutive copies this file byte for byte; a change here changes both sides' tests. `events_by_doctype` is what each DocType may send. `workflow` means the document's workflow state field moved on a save, and names no state. A Workflow Action sends only `insert`, for an action whose document is one of the workflow DocTypes, under that document's company; its `name` is the action's.",
 	"audience": "openexecutive-erpnext-changes",
 	"path": "/webhook/erpnext/changes",
 	"statuses": {
@@ -26,6 +26,60 @@
 			"Cancelled",
 			"Closed",
 			"Delivered"
+		],
+		"Purchase Receipt": [],
+		"Sales Order": [],
+		"Sales Invoice": [],
+		"Quotation": [],
+		"Delivery Note": [],
+		"Material Request": [],
+		"Dunning": [],
+		"Workflow Action": []
+	},
+	"events_by_doctype": {
+		"Purchase Invoice": [
+			"insert",
+			"submit",
+			"cancel",
+			"status",
+			"workflow"
+		],
+		"Purchase Order": [
+			"cancel",
+			"update_after_submit",
+			"status",
+			"workflow"
+		],
+		"Purchase Receipt": [
+			"cancel",
+			"workflow"
+		],
+		"Sales Order": [
+			"cancel",
+			"workflow"
+		],
+		"Sales Invoice": [
+			"cancel",
+			"workflow"
+		],
+		"Quotation": [
+			"cancel",
+			"workflow"
+		],
+		"Delivery Note": [
+			"cancel",
+			"workflow"
+		],
+		"Material Request": [
+			"cancel",
+			"workflow"
+		],
+		"Dunning": [
+			"cancel",
+			"workflow"
+		],
+		"Workflow Action": [
+			"insert"
 		]
 	},
 	"body": {
@@ -63,6 +117,28 @@
 				"status": null,
 				"modified": "2026-11-30 09:16:30.250000",
 				"seq": 18234
+			},
+			{
+				"doctype": "Sales Order",
+				"name": "SAL-ORD-2026-00218",
+				"company": "Aurora Components (Demo)",
+				"events": [
+					"workflow"
+				],
+				"status": null,
+				"modified": "2026-11-30 09:17:02.000000",
+				"seq": 18235
+			},
+			{
+				"doctype": "Workflow Action",
+				"name": "8f1c2e9a7b",
+				"company": "Aurora Components (Demo)",
+				"events": [
+					"insert"
+				],
+				"status": null,
+				"modified": "2026-11-30 09:17:02.100000",
+				"seq": 18236
 			}
 		]
 	}
