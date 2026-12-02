@@ -72,7 +72,7 @@ _WHY: dict[str, str] = {
     FILE_PLACE: "the folder it goes in is shared outside the company",
 }
 
-# A step the owner approved on a card is being carried out
+# A step approved on a card is being carried out
 # (``take_the_lead.carry_out``): their tap is the OK, so nothing waits again.
 # Skills that run further steps of their own: approving one doesn't relax
 # the checks for those.
@@ -84,7 +84,7 @@ _APPROVED: contextvars.ContextVar[bool] = contextvars.ContextVar("levels_approve
 
 @contextlib.contextmanager
 def approved() -> Iterator[None]:
-    """Carry out a step the owner approved: inside it, ``relaxed`` is true."""
+    """Carry out a step approved on a card: inside it, ``relaxed`` is true."""
     token = _APPROVED.set(True)
     try:
         yield

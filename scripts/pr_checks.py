@@ -18,6 +18,13 @@ Checks (see CLAUDE.md -> "Architecture Docs" and "PR Requirements"):
 - tests-present   WARN  openexecutive/ code changed with no tests/ change
 - pinned-actions  FAIL  a workflow line added under .github/ uses an action by
                         tag or branch instead of a full commit SHA
+- decision-attribution
+                  FAIL  an added line of public text (packages/, docs/,
+                        README.md) says who decided a rule or when ("the
+                        owner, Nov 8, 2026", "owner-approved") or carries a
+                        planning id (114.a, A13, P-07); state the rule
+                        itself, or end a deliberate line with
+                        "# public-text: ok"
 
 A release-please version bump is not a code change: when a file release-please
 manages only has the version number rewritten on its marked lines (the release
@@ -173,10 +180,45 @@ SEMVER_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 # current.
 _USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?(?P<ref>[^\s'\"#]+)")
 _SHA_RE = re.compile(r"@[0-9a-f]{40}$")
+# The repository is public: text in it states what the system does, never who
+# decided a rule or when, and carries no planning or decision ids. Only the
+# lines a PR adds are read, in the files people read as text.
+PUBLIC_TEXT_EXT = (".py", ".md", ".yaml", ".yml", ".json", ".ts", ".tsx")
+PUBLIC_TEXT_ROOTS = ("packages/", "docs/")
+PUBLIC_TEXT_FILES = {"README.md"}
+PUBLIC_TEXT_OK = "public-text: ok"
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
+ATTRIBUTION_RE = re.compile(
+    r"(?i:owner-approved"
+    r"|decided by the owner"
+    r"|\bowner (?:asked|accepted|approved|chose|decided)\b"
+    r"|\bowner's (?:choice|decision|answers?|ask|gate|words?|wording)\b"
+    rf"|\((?:the )?owner,\s*{_MONTH}\s+\d{{1,2}}\b)"
+    # "the owner's 114.a", "owner's L6": a decision named by its id
+    r"|\b[Oo]wner's (?:\d{1,3}\.[a-z]|[A-Z]{1,2}-?\d{1,3}[a-z]?)\b"
+    # bare planning or decision ids, kept narrow: case-sensitive, never
+    # inside a hyphenated or underscored name (MiniLM-L6-v2, PI-L1, x_A13)
+    r"|(?<![-\w])P-\d{2}\b"
+    r"|(?<![-\w])L\d(?=[ )])"
+    r"|(?<![-\w])Q\d a\b"
+    r"|(?<![-\w.])\d{3}\.[a-z]\b(?![-\w.])"
+    r"|(?<![-\w])A1\d\b(?!-)"
+)
+# Known false positives, blanked out of a line before it is read.
+ATTRIBUTION_ALLOW = (
+    re.compile(r"\bQ[1-4] budget\b"),
+    re.compile(r"\bfor Q[1-4]\b"),
+    re.compile(r"\bend of Q[1-4]\b"),
+    re.compile(r"\b\d{4}-W\d{2}\b"),  # an ISO week
+    re.compile(r"`[^`\n]*`"),  # inline code in Markdown
+    re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"),  # a dotted name: people.demo
+)
 
 
 # These files name the stub patterns themselves.
 STUB_EXEMPT = {"scripts/pr_checks.py", TESTS + "unit/test_pr_checks.py"}
+# And this one the attribution patterns.
+ATTRIBUTION_EXEMPT = {TESTS + "unit/test_pr_checks.py"}
 
 
 @dataclass
@@ -192,6 +234,9 @@ class Change:
     # path -> lines the diff removes from that file
     removed_lines: dict[str, list[str]] = field(default_factory=dict)
     waiver_text: str = ""
+    # path -> each added line's number in the new file (same order as
+    # added_lines); absent, the lines count from 1, as in a new file
+    added_numbers: dict[str, list[int]] = field(default_factory=dict)
 
     def version_bump_only(self, path: str) -> bool:
         """True when the diff to path only rewrites marked version numbers.
@@ -401,7 +446,53 @@ def check_pinned_actions(c: Change) -> Result:
     return Result("pinned-actions", "PASS", "added workflow steps pin actions by SHA")
 
 
-CHECKS = (check_arch_drift, check_guide_drift, check_no_stubs, check_eval_scenarios, check_tests_present, check_pinned_actions)
+def _public_text(path: str) -> bool:
+    return path not in ATTRIBUTION_EXEMPT and (
+        path in PUBLIC_TEXT_FILES
+        or (path.startswith(PUBLIC_TEXT_ROOTS) and path.endswith(PUBLIC_TEXT_EXT))
+    )
+
+
+def attribution_hits(line: str) -> list[str]:
+    """What in one line says who decided or when, after the allowlist."""
+    if PUBLIC_TEXT_OK in line:
+        return []
+    for allowed in ATTRIBUTION_ALLOW:
+        line = allowed.sub(lambda m: " " * len(m.group(0)), line)
+    return [m.group(0) for m in ATTRIBUTION_RE.finditer(line)]
+
+
+def check_decision_attribution(c: Change) -> Result:
+    hits: list[str] = []
+    for path, lines in sorted(c.added_lines.items()):
+        if not _public_text(path):
+            continue
+        numbers = c.added_numbers.get(path)
+        if numbers is None or len(numbers) != len(lines):
+            numbers = list(range(1, len(lines) + 1))
+        for number, line in zip(numbers, lines, strict=True):
+            hits.extend(f'{path}:{number}: "{hit}"' for hit in attribution_hits(line))
+    if hits:
+        more = f" (+{len(hits) - 20} more)" if len(hits) > 20 else ""
+        return Result(
+            "decision-attribution",
+            "FAIL",
+            "added lines say who decided a rule or when, or carry a planning id; "
+            "state the rule itself (or end a deliberate line with "
+            f"'# {PUBLIC_TEXT_OK}'): " + " | ".join(hits[:20]) + more,
+        )
+    return Result("decision-attribution", "PASS", "added text states rules without attributing them")
+
+
+CHECKS = (
+    check_arch_drift,
+    check_guide_drift,
+    check_no_stubs,
+    check_eval_scenarios,
+    check_tests_present,
+    check_pinned_actions,
+    check_decision_attribution,
+)
 
 
 def run_checks(c: Change) -> list[Result]:
@@ -438,9 +529,30 @@ def _parse_removed_lines(diff: str) -> dict[str, list[str]]:
 
 
 def _parse_diff_lines(diff: str, sign: str) -> dict[str, list[str]]:
-    out: dict[str, list[str]] = {}
+    return {
+        path: [text for _, text in lines]
+        for path, lines in _parse_diff_numbered(diff, sign).items()
+    }
+
+
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def _parse_added_numbers(diff: str) -> dict[str, list[int]]:
+    """Each added line's number in the new file, keyed like _parse_added_lines."""
+    return {
+        path: [number for number, _ in lines]
+        for path, lines in _parse_diff_numbered(diff, "+").items()
+    }
+
+
+def _parse_diff_numbered(diff: str, sign: str) -> dict[str, list[tuple[int, str]]]:
+    """Lines starting with sign, with their new-file line numbers (removed
+    lines carry the number of the new line they sit before)."""
+    out: dict[str, list[tuple[int, str]]] = {}
     current: str | None = None
     in_header = False
+    number = 0
     for line in diff.splitlines():
         if line.startswith("diff --git "):
             in_header, current = True, None
@@ -450,8 +562,13 @@ def _parse_diff_lines(diff: str, sign: str) -> dict[str, list[str]]:
             current = target[2:] if target.startswith("b/") else None
         elif line.startswith("@@"):
             in_header = False
-        elif current and not in_header and line.startswith(sign):
-            out.setdefault(current, []).append(line[1:])
+            hunk = _HUNK_RE.match(line)
+            number = int(hunk.group(1)) if hunk else 0
+        elif current and not in_header:
+            if line.startswith(sign):
+                out.setdefault(current, []).append((number, line[1:]))
+            if line.startswith((" ", "+")):
+                number += 1
     return out
 
 
@@ -478,6 +595,7 @@ def collect(base: str, extra_waiver: Iterable[str] = ()) -> Change:
         "--src-prefix=a/", "--dst-prefix=b/", merge_base,
     )
     added_lines = _parse_added_lines(diff)
+    added_numbers = _parse_added_numbers(diff)
     removed_lines = _parse_removed_lines(diff)
 
     for path in _git("ls-files", "-z", "--others", "--exclude-standard").split("\0"):
@@ -488,12 +606,19 @@ def collect(base: str, extra_waiver: Iterable[str] = ()) -> Change:
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
                 added_lines[path] = fh.read().splitlines()
+            added_numbers[path] = list(range(1, len(added_lines[path]) + 1))
         except OSError:
             pass
 
     waiver = _git("log", "--format=%B", f"{merge_base}..HEAD")
     return Change(
-        changed, added, renamed, added_lines, removed_lines, "\n".join([waiver, *extra_waiver])
+        changed,
+        added,
+        renamed,
+        added_lines,
+        removed_lines,
+        "\n".join([waiver, *extra_waiver]),
+        added_numbers,
     )
 
 

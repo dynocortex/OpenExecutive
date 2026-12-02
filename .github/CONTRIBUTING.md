@@ -22,7 +22,9 @@
 
 All PRs must:
 1. Pass CI (ruff, mypy, unit and integration tests, and `scripts/pr_checks.py` — the no-stubs,
-   eval-scenario and architecture-docs rules below)
+   eval-scenario and architecture-docs rules below, and decision-attribution: added text in
+   `packages/`, `docs/` and `README.md` states each rule itself, never who decided it or when,
+   and carries no planning ids; a deliberate line ends with `# public-text: ok`)
 2. Include working code — no stubs, no placeholders
 3. Include tests for new behavior
 4. For new or modified agents: include at least 2 eval scenarios

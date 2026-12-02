@@ -242,7 +242,7 @@ def _someone_else(session: Any) -> bool:
         return True
     # Nobody is there to see an unattended run (a schedule, a workflow, a
     # watch): what it sends or writes waits on a card at every level.
-    # A step the owner approved still runs
+    # A step approved on a card still runs
     # (``levels.approved``), and a message only to them never waits.
     if getattr(session, "unattended", False) is True:
         return True

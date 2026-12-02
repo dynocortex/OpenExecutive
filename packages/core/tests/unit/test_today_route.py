@@ -3190,7 +3190,7 @@ def test_a_quiet_header_earlier_today_counts_for_right_now_pings() -> None:
 def test_an_approved_card_leaves_needs_you_and_is_one_row_in_done_for_you(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Home keeps every item in one place: a card the owner approved leaves
+    """Home keeps every item in one place: a card approved by the owner leaves
     the proposals and shows once in Done for you, its status changing in
     place, and a retry replaces the failed try instead of adding a row."""
     from openexecutive.alerts import approvals

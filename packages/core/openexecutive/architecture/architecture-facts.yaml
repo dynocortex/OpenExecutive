@@ -13563,7 +13563,7 @@ watch:
     accounts_frozen_till_date, Account type Bank (R11); then General Ledger
     per foreign account (["$account"], repeat 10; closing_balance keeps
     only the "'Closing (Opening + Total)'" row's number: security_reviewer's
-    L2 on #644, vouchers name parties and remarks) and Bank Reconciliation
+    low finding on #644, vouchers name parties and remarks) and Bank Reconciliation
     Statement per bank account ($bank_account, repeat 10; a row with no
     posting_date is a summary, never an entry). listing(foreign, banks)
     prints oe_connector's entry with the accounts as literals; an account

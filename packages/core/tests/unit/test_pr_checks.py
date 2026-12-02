@@ -540,3 +540,148 @@ def test_main_reports_missing_base(
     monkeypatch.chdir(tmp_path)
     assert pr_checks.main(["--base", "origin/nope"]) == 2
     assert "is 'origin/nope' fetched?" in capsys.readouterr().out
+
+
+# --- decision-attribution ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# a file open to outsiders is not written into (the owner, Nov 8, 2026).",
+        "    Fork rules on top of the one gate (owner, Oct 29).",
+        "Finance extras (owner-approved Nov 17, 2026) add three kinds.",
+        "What it does (decided by the owner):",
+        "Why - the owner asked for a tap instead of say go.",
+        "The trade the owner accepted.",
+        "Why - the Owner chose three levels.",
+        "fill_allowed is the owner's gate: sender_checked",
+        "under the owner's answer a rate is confirmed",
+        "as the owner's wording has it",
+        "Desk drafting (owner's 114.a): a from_host turn",
+        "per the owner's L6, the panel may propose",
+        "the P-07 contract, agreed final",
+        "the panel round (L5 who decides)",
+        "an id like (L2) in prose",
+        "the Q5 a answer",
+        "drafts from the desk (114.a)",
+        "finance extras (A13) add three kinds",
+    ],
+)
+def test_decision_attribution_fails_on_each_pattern(line: str) -> None:
+    lines = {PKG + "orchestrator/levels.py": ["x = 1", line]}
+    result = pr_checks.check_decision_attribution(Change(changed=set(lines), added_lines=lines))
+    assert result.level == "FAIL"
+    assert result.detail.count(PKG + "orchestrator/levels.py:2: ") >= 1
+    assert "state the rule itself" in result.detail
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "the Q3 budget is set",
+        "the plan for Q2 a quarter early",
+        "close the books by the end of Q4.",
+        "the week 2026-W48 report",
+        "the owner of the conversation can rename it",
+        "same rules as in chat (the owner, and teammates only with",
+        "(owner, PROMPT_TOPICS),",
+        "Take the lead as you (the owner's only for now)",
+        "a step approved by the owner runs",
+        "all-MiniLM-L6-v2 ONNX",
+        'PI_L1 = _pi("PI-L1", "Low Co", "A1", "2026-10-01")',
+        "the class `A13Report` and `L2 cache`",
+        "people.A13 and x_A13 and A13_x",
+        "an invoice dated Nov 8, 2026 for 114.50",
+        "version 1.2.3 of setup.py",
+    ],
+)
+def test_decision_attribution_passes_allowlisted_and_product_meanings(line: str) -> None:
+    lines = {"docs/deployment.md": [line]}
+    assert _level(pr_checks.check_decision_attribution, changed=set(lines), added_lines=lines) == "PASS"
+
+
+def test_decision_attribution_honours_the_marker() -> None:
+    lines = {
+        PKG + "memory/store.py": ["x = 1  # the owner, Nov 8, 2026 quote  # public-text: ok"],
+        "docs/history.md": ["Decided by the owner. <!-- public-text: ok -->"],
+    }
+    assert _level(pr_checks.check_decision_attribution, changed=set(lines), added_lines=lines) == "PASS"
+
+
+def test_decision_attribution_reads_only_public_text_files() -> None:
+    lines = {
+        ".github/workflows/ci.yml": ["# the owner, Nov 8, 2026"],
+        "scripts/deploy.sh": ["# owner-approved"],
+        "packages/ui/src/app/page.css": ["/* owner-approved */"],
+        PKG + "tests/fixture.txt": ["decided by the owner"],
+        "packages/core/tests/unit/test_pr_checks.py": ["owner-approved"],
+    }
+    assert _level(pr_checks.check_decision_attribution, changed=set(lines), added_lines=lines) == "PASS"
+    for path in ("README.md", "docs/x.md", PKG + "a.yaml", PKG + "a.json", "packages/ui/src/a.tsx"):
+        one = {path: ["owner-approved"]}
+        assert _level(pr_checks.check_decision_attribution, changed=set(one), added_lines=one) == "FAIL", path
+
+
+def test_decision_attribution_ignores_removed_lines() -> None:
+    path = PKG + "orchestrator/levels.py"
+    change = Change(
+        changed={path},
+        added_lines={path: ["# Fork rules on top of the one gate."]},
+        removed_lines={path: ["# Fork rules on top of the one gate (the owner, Nov 8, 2026)."]},
+    )
+    assert pr_checks.check_decision_attribution(change).level == "PASS"
+
+
+def test_decision_attribution_names_the_new_line_number() -> None:
+    path = "docs/auth.md"
+    change = Change(
+        changed={path},
+        added_lines={path: ["fine", "decided by the owner"]},
+        added_numbers={path: [40, 41]},
+    )
+    assert 'docs/auth.md:41: "decided by the owner"' in pr_checks.check_decision_attribution(change).detail
+
+
+def test_parse_added_numbers_follows_hunk_headers() -> None:
+    diff = "\n".join(
+        [
+            "diff --git a/d.md b/d.md",
+            "--- a/d.md",
+            "+++ b/d.md",
+            "@@ -3 +3,2 @@",
+            "-old",
+            "+new three",
+            "+new four",
+            "@@ -20,0 +22 @@",
+            "+twenty-two",
+        ]
+    )
+    assert pr_checks._parse_added_numbers(diff) == {"d.md": [3, 4, 22]}
+    assert pr_checks._parse_added_lines(diff) == {"d.md": ["new three", "new four", "twenty-two"]}
+
+
+def test_main_reports_an_attribution_with_its_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    doc = repo / "docs" / "rules.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("one\ntwo\nthree\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    _git(repo, "checkout", "-qb", "feature")
+    doc.write_text("one\ntwo (the owner, Nov 2, 2026)\nthree\n")
+    (repo / "README.md").write_text("# x\n\nThe owner asked for it.\n")  # untracked
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("PR_BODY", raising=False)
+
+    assert pr_checks.main(["--base", "main"]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  decision-attribution" in out
+    assert 'docs/rules.md:2: "(the owner, Nov 2"' in out
+    assert 'README.md:3: "owner asked"' in out
+
