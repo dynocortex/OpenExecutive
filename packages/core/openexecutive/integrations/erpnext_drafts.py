@@ -1435,6 +1435,15 @@ def job_card_waiting(dedup_key: str) -> bool:
     return False
 
 
+def _is_routed(card: Any) -> bool:
+    """A card someone else's ask routed here (erpnext_sod_all); anything
+    unreadable counts as the reviewer's own, so the room never grows."""
+    try:
+        return _payload(card).get("routed") is True
+    except Exception:
+        return False
+
+
 def job_room(job_id: str, reviewer_id: int) -> str | None:
     """Why a job may leave no more cards now, or None: at most
     ``JOB_OPEN_MAX`` of its own waiting, and never its reviewer past
@@ -1443,7 +1452,7 @@ def job_room(job_id: str, reviewer_id: int) -> str | None:
         return "job_full"
     # Cards others' asks routed to the reviewer (erpnext_sod_all) never use
     # up a job's room: they have their own cap.
-    own = [c for c in open_cards(reviewer_id) if _payload(c).get("routed") is not True]
+    own = [c for c in open_cards(reviewer_id) if not _is_routed(c)]
     if len(own) >= OPEN_CARDS_MAX - JOB_HEADROOM:
         return "reviewer_full"
     return None
