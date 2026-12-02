@@ -1,0 +1,143 @@
+# ruff: noqa: F811 — pytest fixtures imported from other test modules share their names with the test parameters.
+"""The demo bundle's format 2 (cli/demo_reset.py): the demo parties'
+fictional correspondents, as the shared vector has them, loaded as the
+principal's contacts with dates only, replaced every night, and every
+refused entry refusing the whole bundle."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from openexecutive.cli import demo_reset as dr
+
+from .test_demo_reset import COMPANY, _bundle, _count, _person, env  # noqa: F401
+
+VECTOR = json.loads((Path(__file__).parents[1] / "fixtures" / "demo_bundle_format2_vector.json").read_text("utf8"))
+EXAMPLE = VECTOR["example"]
+MADE = datetime.fromisoformat(EXAMPLE["bundle.json"]["made_at"])
+
+
+def test_the_vector_is_the_agreed_contract() -> None:
+    assert (VECTOR["format"], VECTOR["format_version"]) == (dr.BUNDLE_FORMAT, dr.BUNDLE_FORMAT_VERSION)
+    assert VECTOR["files"] == [*dr.BUNDLE_FILES, dr.CORRESPONDENTS_FILE]
+    assert VECTOR["correspondents"]["max"] == dr.CORRESPONDENTS_MAX
+    rows = dr.check_correspondents(EXAMPLE["correspondents.yaml"], MADE, set())
+    assert [(r.full_name, r.email) for r in rows] == [
+        ("Lorraine Castillo", "lorraine.castillo@metrotransit.example"),
+        ("Marcus Bell", "marcus.bell@harborelectric.example"),
+    ]
+
+
+@pytest.mark.parametrize("case", VECTOR["refused"], ids=lambda c: c["case"])
+def test_every_refused_case_refuses(case: dict[str, Any]) -> None:
+    entries = case["entries"] if "entries" in case else [case["entry"]]
+    with pytest.raises(dr.BundleError):
+        dr.check_correspondents({"correspondents": entries}, MADE, set())
+
+
+def test_more_than_the_cap_or_another_key_refuses() -> None:
+    one = EXAMPLE["correspondents.yaml"]["correspondents"][1]
+    many = [{**one, "email": f"p{i}@harborelectric.example"} for i in range(dr.CORRESPONDENTS_MAX + 1)]
+    for raw in ({"correspondents": many}, {"correspondents": [one], "notes": []}, [one]):
+        with pytest.raises(dr.BundleError):
+            dr.check_correspondents(raw, MADE, set())
+
+
+def test_a_kept_persons_name_refuses() -> None:
+    with pytest.raises(dr.BundleError, match="keeps"):
+        dr.check_correspondents(EXAMPLE["correspondents.yaml"], MADE, {dr._name_key("Marcus Bell")})
+
+
+def test_dates_compare_with_made_ats_utc_day() -> None:
+    # made_at late on Dec 1 in New York is Dec 2 in UTC: a meeting on Dec 2 is in range.
+    late = datetime.fromisoformat("2026-12-01T22:30:00-05:00")
+    entry = {"full_name": "Ann Same", "email": "ann@metrotransit.example", "last_met_at": "2026-12-02",
+             "next_meeting_at": "2026-12-02"}
+    assert dr.check_correspondents({"correspondents": [entry]}, late, set())
+
+
+def _v2(root: Path, correspondents: Any = None) -> Path:
+    return _bundle(
+        root,
+        **{
+            "bundle.json": {**EXAMPLE["bundle.json"], "company": COMPANY},
+            "correspondents.yaml": correspondents if correspondents is not None else EXAMPLE["correspondents.yaml"],
+        },
+    )
+
+
+def _contacts(db: Path) -> list[tuple[str, str]]:
+    with sqlite3.connect(str(db)) as conn:
+        return sorted(conn.execute("SELECT full_name, email FROM people WHERE kind = 'contact'").fetchall())
+
+
+async def test_a_version_2_bundle_loads_and_replaces_the_correspondents(env: SimpleNamespace) -> None:
+    from openexecutive.people import contact_notes
+    from openexecutive.people import store as people_store
+
+    _person("Pat Principal", principal=True)
+    kept = people_store.upsert_person(full_name="Real Client", email="client@realco.com", kind="contact")
+    summary = await dr.demo_reset(_v2(env.tmp), env.settings)
+    assert summary["correspondents_seeded"] == 2
+    assert _contacts(env.db) == [
+        ("Lorraine Castillo", "lorraine.castillo@metrotransit.example"),
+        ("Marcus Bell", "marcus.bell@harborelectric.example"),
+        ("Real Client", "client@realco.com"),
+    ]
+    lorraine = people_store.find_person_by_address("lorraine.castillo@metrotransit.example", include_contacts=True)
+    assert lorraine is not None
+    note = contact_notes.get(int(lorraine.id))
+    assert note is not None and (note.last_emailed_at, note.next_meeting_at, note.emailed_count) == (
+        "2026-11-27", "2026-12-09", 6)
+    assert note.note == "" and note.next_meeting_title == ""
+    # A party link set by hand on a correspondent goes with them.
+    with sqlite3.connect(str(env.db)) as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS party_links (person_id INTEGER, key TEXT, party_type TEXT, party_name TEXT,"
+            " title TEXT, answer TEXT, answered_at TEXT, stale_since TEXT)"
+        )
+        conn.execute("INSERT INTO party_links VALUES (1, ?, 'Customer', 'Metro', 'Metro', 'hand', 'now', NULL)",
+                     (f"contact:{lorraine.id}",))
+    (env.tmp / "bundle").rename(env.tmp / "first")
+    await dr.demo_reset(_v2(env.tmp), env.settings)
+    assert len(_contacts(env.db)) == 3  # replaced, not added
+    assert _count(env.db, "SELECT COUNT(*) FROM party_links WHERE key = ?", f"contact:{lorraine.id}") == 0
+    assert _count(env.db, "SELECT COUNT(*) FROM contact_notes WHERE person_id = ?", lorraine.id) == 0
+    assert people_store.get_person(kept) is not None
+
+
+async def test_a_bad_correspondent_changes_nothing(env: SimpleNamespace) -> None:
+    _person("Pat Principal", principal=True)
+    fictional = _person("Old Head")
+    bad = {"correspondents": [{"full_name": "Ann Real", "email": "ann@metrotransit.com", "last_met_at": "2026-11-20"}]}
+    with pytest.raises(dr.BundleError, match=".example"):
+        await dr.demo_reset(_v2(env.tmp, bad), env.settings)
+    assert _count(env.db, "SELECT COUNT(*) FROM people WHERE id = ?", fictional) == 1
+
+
+async def test_version_2_needs_the_file_and_version_1_refuses_it(env: SimpleNamespace) -> None:
+    _person("Pat Principal", principal=True)
+    without = _bundle(env.tmp, **{"bundle.json": {**EXAMPLE["bundle.json"], "company": COMPANY}})
+    with pytest.raises(dr.BundleError, match="version 2 bundle has"):
+        await dr.demo_reset(without, env.settings)
+    (env.tmp / "bundle").rename(env.tmp / "first")
+    v1 = _bundle(env.tmp, **{"correspondents.yaml": EXAMPLE["correspondents.yaml"]})
+    with pytest.raises(dr.BundleError, match="version 2's"):
+        await dr.demo_reset(v1, env.settings)
+
+
+def test_a_principal_or_a_contact_with_a_real_address_is_never_fictional(env: SimpleNamespace) -> None:
+    from openexecutive.people import store as people_store
+
+    real = people_store.upsert_person(full_name="Real Client", email="client@realco.com", kind="contact")
+    team = people_store.upsert_person(full_name="Ex Ample", email="ex@demo.example")
+    fake = people_store.upsert_person(full_name="Fake Corr", email="fake@metro.example", kind="contact")
+    with sqlite3.connect(str(env.db)) as conn:
+        fictional = {r[0] for r in conn.execute(f"SELECT id FROM people WHERE {dr.FICTIONAL_PEOPLE}")}  # noqa: S608
+    assert fake in fictional and real not in fictional and team not in fictional

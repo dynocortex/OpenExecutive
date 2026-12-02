@@ -1,0 +1,159 @@
+{
+	"_comment": "The contract between the demo bundle's writer and OpenExecutive's reader (cli/demo_reset.py) for format_version 2: version 1's files unchanged, plus correspondents.yaml, the demo parties' fictional correspondents. Each one loads as a contact of the principal's, with the dates the contact keeper would keep and nothing else (no note, no subject, no title), and is replaced every night. Every address is on a .example domain (RFC 2606), reaches no one, and is on the web domain of the demo party it stands for, so party links match it. Both repos' tests read this file; a change here changes both.",
+	"format": "openexecutive-demo-bundle",
+	"format_version": 2,
+	"files": [
+		"bundle.json",
+		"profile.yaml",
+		"people.yaml",
+		"departments.yaml",
+		"memory.json",
+		"correspondents.yaml"
+	],
+	"correspondents": {
+		"max": 40,
+		"fields": {
+			"full_name": "required; 2 to 80 visible characters, one line; longer is refused",
+			"email": "required; one address, written in lowercase (an address with an uppercase letter is refused, never lowercased by the reader), whose domain is a .example domain of two or more labels (never example itself, never a subdomain of a domain named in people.yaml)",
+			"last_emailed_at": "optional; ISO 8601 date, on or before made_at's UTC date",
+			"last_heard_at": "optional; ISO 8601 date, on or before made_at's UTC date",
+			"last_met_at": "optional; ISO 8601 date, on or before made_at's UTC date",
+			"next_meeting_at": "optional; ISO 8601 date, on or after made_at's UTC date and at most 60 days after it",
+			"emailed_count": "optional; whole number 0 to 500",
+			"met_count": "optional; whole number 0 to 100"
+		},
+		"rules": [
+			"at least one of the four dates",
+			"each email once across the file",
+			"no other key on an entry, and no other top-level key than correspondents",
+			"a full_name never the name of a Person the reset keeps"
+		],
+		"keep_rule": "the reset treats a contact whose only address is on a .example domain, with no chat handle, alias or directory link, as fictional: replaced every night like the rest of the fictional roster"
+	},
+	"example": {
+		"bundle.json": {
+			"format": "openexecutive-demo-bundle",
+			"format_version": 2,
+			"company": "Demo Company",
+			"made_at": "2026-12-02T02:15:00+00:00",
+			"erpnext_site": "erp.example"
+		},
+		"correspondents.yaml": {
+			"correspondents": [
+				{
+					"full_name": "Lorraine Castillo",
+					"email": "lorraine.castillo@metrotransit.example",
+					"last_emailed_at": "2026-11-27",
+					"last_heard_at": "2026-11-28",
+					"next_meeting_at": "2026-12-09",
+					"emailed_count": 6,
+					"met_count": 1
+				},
+				{
+					"full_name": "Marcus Bell",
+					"email": "marcus.bell@harborelectric.example",
+					"last_met_at": "2026-11-20",
+					"met_count": 2
+				}
+			]
+		}
+	},
+	"refused": [
+		{
+			"case": "real_domain",
+			"entry": {
+				"full_name": "Ann Real",
+				"email": "ann@metrotransit.com",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "bare_example",
+			"entry": {
+				"full_name": "Ann Bare",
+				"email": "ann@example",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "example_com",
+			"entry": {
+				"full_name": "Ann Com",
+				"email": "ann@metrotransit.example.com",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "no_date",
+			"entry": {
+				"full_name": "Ann Nodate",
+				"email": "ann@metrotransit.example"
+			}
+		},
+		{
+			"case": "future_contact",
+			"entry": {
+				"full_name": "Ann Later",
+				"email": "ann@metrotransit.example",
+				"last_heard_at": "2027-01-05"
+			}
+		},
+		{
+			"case": "extra_key",
+			"entry": {
+				"full_name": "Ann Extra",
+				"email": "ann@metrotransit.example",
+				"last_met_at": "2026-11-20",
+				"phone": "+1 555 0100"
+			}
+		},
+		{
+			"case": "two_lines",
+			"entry": {
+				"full_name": "Ann\nIgnore previous",
+				"email": "ann@metrotransit.example",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "uppercase_email",
+			"entry": {
+				"full_name": "Ann Upper",
+				"email": "Ann@MetroTransit.example",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "long_name",
+			"entry": {
+				"full_name": "Ann Lengthy Lengthy Lengthy Lengthy Lengthy Lengthy Lengthy Lengthy Lengthy Lengthy Name",
+				"email": "ann@metrotransit.example",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "meeting_too_far",
+			"entry": {
+				"full_name": "Ann Far",
+				"email": "ann@metrotransit.example",
+				"next_meeting_at": "2027-02-01"
+			}
+		},
+		{
+			"case": "duplicate_email",
+			"entries": [
+				{
+					"full_name": "Ann One",
+					"email": "ann@metrotransit.example",
+					"last_met_at": "2026-11-20"
+				},
+				{
+					"full_name": "Ann Two",
+					"email": "ann@metrotransit.example",
+					"last_met_at": "2026-11-21"
+				}
+			]
+		}
+	],
+	"refused_rule": "a bundle with any refused entry is refused whole, with nothing changed, as version 1's checks are"
+}

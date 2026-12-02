@@ -5,14 +5,20 @@ writes OpenExecutive's half of the same company as a bundle in the curated
 fixtures' format (oe_connector's ``docs/demo/openexecutive-demo-data-plan.md``):
 ``profile.yaml``, ``people.yaml``, ``departments.yaml``, ``memory.json``,
 ``docs/*.md`` and a ``bundle.json`` naming the format, the company, when it was
-made and ERPNext's site. This applies it.
+made and ERPNext's site. This applies it. Format version 2 adds
+``correspondents.yaml``: the demo parties' fictional correspondents, loaded
+as the principal's contacts with dates only (no note, subject or title), on
+``.example`` addresses that reach no one, so party links can show on the demo
+(the shared contract is ``tests/fixtures/demo_bundle_format2_vector.json``).
 
 What it does (decided by the owner, Oct 27, 2026):
 
 - **Replaces the company:** the profile, ``company/docs/`` and their
   collection, departments and goals, decisions, initiatives, advice, briefing
   alerts, scheduled actions, the watch list, and the fictional roster
-  (``FICTIONAL_PEOPLE``: no contact handle, email alias or directory link).
+  (``FICTIONAL_PEOPLE``: no contact handle, email alias or directory link,
+  and no email but, for a contact, one on a ``.example`` domain), with the
+  correspondents' contact notes and any party link set by hand on them.
 - **Deletes demo people's own state** (``Person.demo``): their chats, cards,
   memory and question count, through ``PERSON_STATE`` / ``SESSION_STATE``,
   and what Honcho holds of them (``honcho_client.forget_people``).
@@ -49,14 +55,16 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 import stat
 import tempfile
 import time
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
@@ -71,9 +79,14 @@ logger = logging.getLogger(__name__)
 BUNDLE_FORMAT = "openexecutive-demo-bundle"
 # Raised only for a change an older reader would misread; oe_connector's writer
 # (``oe_connector/demo_data/openexecutive.py``) sets the same number.
-BUNDLE_FORMAT_VERSION = 1
+BUNDLE_FORMAT_VERSION = 2
+BUNDLE_FORMAT_VERSIONS = (1, 2)
 
 BUNDLE_FILES = ("bundle.json", "profile.yaml", "people.yaml", "departments.yaml", "memory.json")
+# Version 2's file, staged when there; required by a version 2 bundle.
+CORRESPONDENTS_FILE = "correspondents.yaml"
+CORRESPONDENTS_MAX = 40
+NEXT_MEETING_DAYS = 60
 MAX_FILE_BYTES = 1024 * 1024
 MAX_DOCS = 200
 MAX_DOC_BYTES = 1024 * 1024
@@ -86,7 +99,11 @@ LOCK_NAME = ".demo_reset.lock"
 # contact handle, an email alias or a directory subject.
 FICTIONAL_PEOPLE = (
     "directory_managed = 0 AND is_principal = 0 AND directory_subject IS NULL"
-    " AND COALESCE(email, '') = '' AND COALESCE(slack_user_id, '') = ''"
+    # No email, or (a correspondent) a contact's own on a .example domain,
+    # which reaches no one: replaced every night with the rest.
+    " AND (COALESCE(email, '') = ''"
+    " OR (kind = 'contact' AND email = lower(email) AND email GLOB '?*@?*.example'))"
+    " AND COALESCE(slack_user_id, '') = ''"
     " AND COALESCE(telegram_chat_id, '') = '' AND COALESCE(discord_user_id, '') = ''"
     " AND id NOT IN (SELECT person_id FROM person_emails)"
 )
@@ -95,6 +112,8 @@ FICTIONAL_PEOPLE = (
 # table that isn't there (created on first use) is skipped.
 PERSON_STATE: tuple[tuple[str, str], ...] = (
     ("chat_topics", "owner_person_id"),
+    # A correspondent's dates (people.contact_notes).
+    ("contact_notes", "person_id"),
     ("session_shares", "person_id"),
     ("session_drive_files", "person_id"),
     ("session_drive_searches", "person_id"),
@@ -159,11 +178,25 @@ class BundleError(ValueError):
 
 
 @dataclass(frozen=True)
+class Correspondent:
+    full_name: str
+    email: str
+    last_emailed_at: str | None = None
+    last_heard_at: str | None = None
+    last_met_at: str | None = None
+    next_meeting_at: str | None = None
+    emailed_count: int = 0
+    met_count: int = 0
+
+
+@dataclass(frozen=True)
 class Bundle:
     directory: Path
     company: str
     made_at: str
     erpnext_site: str
+    format_version: int = 1
+    correspondents: tuple[Correspondent, ...] = ()
 
 
 class _BundlePerson(PersonSpec):
@@ -229,6 +262,10 @@ def stage_bundle(source: Path, dest: Path) -> Path:
     try:
         for name in BUNDLE_FILES:
             _copy_fd(_open_in(src_fd, source, name, os.O_RDONLY), name, MAX_FILE_BYTES, dest / name)
+        # Version 2's file, when there (a link at it is refused as any is).
+        if os.path.lexists(source / CORRESPONDENTS_FILE):
+            optional = _open_in(src_fd, source, CORRESPONDENTS_FILE, os.O_RDONLY)
+            _copy_fd(optional, CORRESPONDENTS_FILE, MAX_FILE_BYTES, dest / CORRESPONDENTS_FILE)
         docs_fd: int | None = None
         if _DIR_FD:
             try:
@@ -322,10 +359,11 @@ def _check_bundle(directory: Path, expected_company: str, kept_names: set[str] |
         raise BundleError("bundle.json must be an object")
     if meta.get("format") != BUNDLE_FORMAT:
         raise BundleError(f"bundle.json's format is not {BUNDLE_FORMAT!r}")
-    if meta.get("format_version") != BUNDLE_FORMAT_VERSION:
+    version = meta.get("format_version")
+    if type(version) is not int or version not in BUNDLE_FORMAT_VERSIONS:
         raise BundleError(
-            f"bundle.json's format_version is {meta.get('format_version')!r};"
-            f" this OpenExecutive reads {BUNDLE_FORMAT_VERSION}"
+            f"bundle.json's format_version is {version!r};"
+            f" this OpenExecutive reads {', '.join(map(str, BUNDLE_FORMAT_VERSIONS))}"
         )
     company, made_at, site = meta.get("company"), meta.get("made_at"), meta.get("erpnext_site")
     if not isinstance(company, str) or not company.strip():
@@ -333,7 +371,7 @@ def _check_bundle(directory: Path, expected_company: str, kept_names: set[str] |
     if not isinstance(site, str) or not site.strip() or len(site) > 200:
         raise BundleError("bundle.json names no ERPNext site")
     try:
-        datetime.fromisoformat(str(made_at))
+        made = datetime.fromisoformat(str(made_at))
     except ValueError:
         raise BundleError("bundle.json's made_at is not an ISO 8601 time") from None
     if not expected_company.strip():
@@ -381,7 +419,115 @@ def _check_bundle(directory: Path, expected_company: str, kept_names: set[str] |
     for alert in memory.alerts:
         if alert.routed_to_person and alert.routed_to_person.strip() not in names:
             raise BundleError(f"alert {alert.headline!r} goes to someone not in people.yaml")
-    return Bundle(directory=directory, company=company.strip(), made_at=str(made_at), erpnext_site=site.strip())
+    correspondents: tuple[Correspondent, ...] = ()
+    if version == 2:
+        path = directory / CORRESPONDENTS_FILE
+        if not path.is_file():
+            raise BundleError(f"a version 2 bundle has {CORRESPONDENTS_FILE}")
+        correspondents = check_correspondents(_safe_yaml(path), made, kept_names or set())
+    elif (directory / CORRESPONDENTS_FILE).exists():
+        raise BundleError(f"{CORRESPONDENTS_FILE} is version 2's; bundle.json says version 1")
+    return Bundle(
+        directory=directory, company=company.strip(), made_at=str(made_at), erpnext_site=site.strip(),
+        format_version=version, correspondents=correspondents,
+    )
+
+
+_CORRESPONDENT_KEYS = frozenset({
+    "full_name", "email", "last_emailed_at", "last_heard_at", "last_met_at", "next_meeting_at",
+    "emailed_count", "met_count",
+})
+_PAST_DATES = ("last_emailed_at", "last_heard_at", "last_met_at")
+_EXAMPLE_EMAIL = re.compile(r"[a-z0-9._%+-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+example")
+
+
+def _one_visible_line(text: str) -> bool:
+    return text == text.strip() and all(
+        ch == " " or unicodedata.category(ch)[0] not in "CZ" for ch in text
+    )
+
+
+def _a_date(value: Any, field: str) -> date | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) != 10:
+        raise BundleError(f"{CORRESPONDENTS_FILE}: {field} is not an ISO 8601 date")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise BundleError(f"{CORRESPONDENTS_FILE}: {field} is not an ISO 8601 date") from None
+
+
+def _a_count(value: Any, field: str, most: int) -> int:
+    if value is None:
+        return 0
+    if type(value) is not int or not 0 <= value <= most:
+        raise BundleError(f"{CORRESPONDENTS_FILE}: {field} is a whole number from 0 to {most}")
+    return value
+
+
+def check_correspondents(raw: Any, made: datetime, kept_names: set[str]) -> tuple[Correspondent, ...]:
+    """Version 2's correspondents, as the shared vector has them, or
+    ``BundleError`` for the whole bundle: one visible line of 2 to 80 for a
+    name never a kept Person's; a lowercase address on a ``.example`` domain
+    of two labels or more, each once; dates only, past ones on or before
+    made_at's UTC date and the next meeting from it to 60 days after; at least
+    one date; small counts; no other key."""
+    made_day = (made if made.tzinfo else made.replace(tzinfo=UTC)).astimezone(UTC).date()
+    if not isinstance(raw, dict) or set(raw) != {"correspondents"} or not isinstance(raw["correspondents"], list):
+        raise BundleError(f"{CORRESPONDENTS_FILE} holds one list, correspondents")
+    rows = raw["correspondents"]
+    if len(rows) > CORRESPONDENTS_MAX:
+        raise BundleError(f"{CORRESPONDENTS_FILE} has more than {CORRESPONDENTS_MAX} correspondents")
+    out: list[Correspondent] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or not set(row) <= _CORRESPONDENT_KEYS:
+            raise BundleError(f"{CORRESPONDENTS_FILE}: an entry has a key the format doesn't")
+        name, email = row.get("full_name"), row.get("email")
+        if not isinstance(name, str) or not 2 <= len(name) <= 80 or not _one_visible_line(name):
+            raise BundleError(f"{CORRESPONDENTS_FILE}: a full_name isn't one line of 2 to 80 visible characters")
+        if _name_key(name) in kept_names:
+            raise BundleError(f"{CORRESPONDENTS_FILE} names someone this install keeps: {name}")
+        if not isinstance(email, str) or email != email.lower() or not _EXAMPLE_EMAIL.fullmatch(email):
+            raise BundleError(f"{CORRESPONDENTS_FILE}: {name}'s email isn't a lowercase .example address")
+        if email in seen:
+            raise BundleError(f"{CORRESPONDENTS_FILE}: an email is there twice")
+        seen.add(email)
+        past = {field: _a_date(row.get(field), field) for field in _PAST_DATES}
+        upcoming = _a_date(row.get("next_meeting_at"), "next_meeting_at")
+        if all(d is None for d in past.values()) and upcoming is None:
+            raise BundleError(f"{CORRESPONDENTS_FILE}: {name} has no date")
+        if any(d is not None and d > made_day for d in past.values()):
+            raise BundleError(f"{CORRESPONDENTS_FILE}: {name} has a past date after the bundle was made")
+        if upcoming is not None and not made_day <= upcoming <= made_day + timedelta(days=NEXT_MEETING_DAYS):
+            raise BundleError(f"{CORRESPONDENTS_FILE}: {name}'s next meeting isn't within {NEXT_MEETING_DAYS} days")
+        out.append(Correspondent(
+            full_name=name, email=email,
+            last_emailed_at=row.get("last_emailed_at"), last_heard_at=row.get("last_heard_at"),
+            last_met_at=row.get("last_met_at"), next_meeting_at=row.get("next_meeting_at"),
+            emailed_count=_a_count(row.get("emailed_count"), "emailed_count", 500),
+            met_count=_a_count(row.get("met_count"), "met_count", 100),
+        ))
+    return tuple(out)
+
+
+def seed_correspondents(rows: tuple[Correspondent, ...]) -> int:
+    """Version 2's correspondents as the principal's contacts, with their
+    dates and counts in the contact notes (``people.contact_notes``) and
+    nothing else. The roster seeding already replaced yesterday's (they are
+    fictional); returns how many."""
+    from openexecutive.people import contact_notes
+    from openexecutive.people import store as people_store
+
+    for row in rows:
+        person_id = people_store.upsert_person(full_name=row.full_name, email=row.email, kind="contact")
+        contact_notes.put_activity(
+            person_id, last_emailed_at=row.last_emailed_at, last_met_at=row.last_met_at,
+            next_meeting_at=row.next_meeting_at, next_meeting_title="", emailed_count=row.emailed_count,
+            met_count=row.met_count, last_heard_at=row.last_heard_at,
+        )
+    return len(rows)
 
 
 # ── The database ─────────────────────────────────────────────────────────────
@@ -547,6 +693,14 @@ def seed_demo_people(people_path: Path) -> int:
         for table in ("person_authority_scope", "person_availability"):
             _delete_in(conn, tables, table, "person_id", gone)
         _drop_roster_requests_of(conn, tables, gone)
+        if "party_links" in tables:
+            # A party link set by hand on a replaced correspondent.
+            for start in range(0, len(gone), 500):
+                keys = [f"contact:{pid}" for pid in gone[start:start + 500]]
+                conn.execute(
+                    f"DELETE FROM party_links WHERE key IN ({','.join('?' * len(keys))})",  # noqa: S608 — placeholders only
+                    keys,
+                )
         if gone:
             for start in range(0, len(gone), 500):
                 chunk = gone[start:start + 500]
@@ -784,6 +938,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
                     staged, settings, demo_reset=True, keep_research=keep_research
                 )
                 cleared = clear_people_state(gone_ids, DB_PATH)
+                correspondents = seed_correspondents(bundle.correspondents)
                 # Their memory in Honcho too, or the Executive recalls yesterday's demo.
                 peer_memory = await honcho_client.forget_people(gone_ids, gone_sessions)
                 _drop_orphan_alert_rows(DB_PATH)
@@ -815,6 +970,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "erpnext_site": bundle.erpnext_site,
             "demo_people": len(demo_ids),
             "people_state_cleared": cleared,
+            "correspondents_seeded": correspondents,
             "peer_memory": peer_memory,
             "job_cards_closed": job_cards["closed"],
             "job_cards_executing_kept": job_cards["executing_kept"],
@@ -830,6 +986,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "company": bundle.company,
             "docs_indexed": summary.get("docs_indexed"),
             "people_seeded": summary.get("people_seeded"),
+            "correspondents_seeded": correspondents,
             "demo_people": len(demo_ids),
             "peer_memory": peer_memory["status"],
             "job_cards_closed": job_cards["closed"],
