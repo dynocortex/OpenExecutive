@@ -47,6 +47,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
@@ -117,6 +118,11 @@ NOBODY_ELSE = "nobody else on the team who may act on it is available"
 NOBODY_NAMED = "nobody who may act on it could be named"
 _STAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# A role as ERPNext names one: words only, never a separator the notice uses
+# (a comma or a semicolon), so a role can't pass for code's "unavailable" or
+# add a name of its own.
+_ROLE = re.compile(r"[\w &/.\-]{1,140}")
+_CURRENCY = re.compile(r"[A-Z]{3}")
 
 
 # --------------------------------------------------------------------------- #
@@ -147,7 +153,7 @@ def _text(value: object, *, empty: bool = False) -> bool:
 
 
 def _email(value: object) -> bool:
-    return isinstance(value, str) and 3 <= len(value) <= 254 and "@" in value and value == value.strip()
+    return isinstance(value, str) and 3 <= len(value) <= 320 and "@" in value and value == value.strip()
 
 
 def _person_ok(person: object) -> bool:
@@ -155,7 +161,13 @@ def _person_ok(person: object) -> bool:
         return False
     if person["part"] == "requester":
         return set(person) == {"email", "part"}
-    return set(person) == {"email", "part", "role"} and _text(person.get("role"))
+    role = person.get("role")
+    # Checked as it will be shown: NFKC-folded text equal to itself, so no
+    # character turns into a separator after the check.
+    return (
+        set(person) == {"email", "part", "role"} and isinstance(role, str) and bool(role.strip())
+        and unicodedata.normalize("NFKC", role) == role and bool(_ROLE.fullmatch(role))
+    )
 
 
 def _item_ok(item: object) -> bool:
@@ -166,9 +178,13 @@ def _item_ok(item: object) -> bool:
         return False
     amount = item["amount"]
     if (
-        item["doctype"] not in DOCTYPES or not _text(item["name"]) or not _text(item["currency"])
-        or isinstance(amount, bool) or not isinstance(amount, int | float) or not math.isfinite(amount)
-        or not (item["party"] is None or _text(item["party"], empty=True)) or not _text(item["state"])
+        item["doctype"] not in DOCTYPES or not _text(item["name"])
+        or not isinstance(item["currency"], str) or not _CURRENCY.fullmatch(item["currency"])
+        or not (amount is None or (
+            not isinstance(amount, bool) and isinstance(amount, int | float) and math.isfinite(amount)
+        ))
+        # None when there's none, never "" (the contract).
+        or not (item["party"] is None or _text(item["party"])) or not _text(item["state"])
         or not _text(item["action"]) or _stamp(item["opened"]) is None
         or not (item["assigned_since"] is None or _stamp(item["assigned_since"]) is not None)
     ):
@@ -218,7 +234,8 @@ class Waiting:
     doctype: str
     name: str
     currency: str
-    amount: float
+    # None where the DocType has none (a Material Request).
+    amount: float | None
     party: str
     state: str
     action: str
@@ -249,7 +266,8 @@ def waiting(result: Mapping[str, Any]) -> list[Waiting]:
         since = max(opened, assigned) if assigned is not None else opened
         out.append(Waiting(
             doctype=item["doctype"], name=_capped(item["name"]), currency=_capped(item["currency"]),
-            amount=float(item["amount"]), party=_capped(item["party"]), state=_capped(item["state"]),
+            amount=None if item["amount"] is None else float(item["amount"]),
+            party=_capped(item["party"]), state=_capped(item["state"]),
             action=str(item["action"]), since=since.date(),
             people=tuple(
                 Someone(email=str(p["email"]).strip().lower(), part=p["part"], role=_capped(p.get("role")))
@@ -339,14 +357,18 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def _money(amount: float, currency: str) -> str:
+def _money(amount: float | None, currency: str) -> str:
+    if amount is None:
+        return "none on this document"
     return f"{amount:,.2f}{f' {currency}' if currency else ''}"
 
 
 def _who(someone: Someone, team: Mapping[str, Person], away: set[str]) -> str:
     person = team[someone.email]
     name = " ".join(person.full_name.split())[:NAME_MAX] or "a team member"
-    role = someone.role[:NAME_MAX]
+    # The role in its own labelled slot: ERPNext's words never stand where
+    # code's "unavailable" does.
+    role = f"role {someone.role[:NAME_MAX]}" if someone.role else ""
     marks = ", ".join(m for m in (role, "unavailable" if someone.email in away else "") if m)
     # No parentheses: the notice's cleaning drops them.
     return f"{name}, {marks}" if marks else name
@@ -421,7 +443,7 @@ def stalled(
         everyone_away = all(s.email in team and s.email in away for s in waits_on)
         if everyone_away or days >= wait_days:
             out.append(Stalled(item, days, everyone_away, waits_on, others))
-    return sorted(out, key=lambda s: (not s.away, -s.days, -s.item.amount, s.item.doctype, s.item.name))
+    return sorted(out, key=lambda s: (not s.away, -s.days, -(s.item.amount or 0.0), s.item.doctype, s.item.name))
 
 
 def readers(found: Sequence[Stalled], team: Mapping[str, Person]) -> int:
@@ -456,7 +478,6 @@ def build(
         "stalled": len(found),
         "stalled_unavailable": sum(1 for f in found if f.away),
         "stalled_waiting": sum(1 for f in found if not f.away),
-        "unavailable": len(away),
         "truncated": int(result.get("truncated") is True),
     }
     if not found:

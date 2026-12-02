@@ -54,7 +54,10 @@ ABSENCE_WORDS = re.compile(r"\b(?:leave|vacation|holiday|sick)\b|out of office",
 
 
 def _result(**changes: Any) -> dict[str, Any]:
+    """The vector's result with its first approval only (the Purchase Order);
+    the contract's own test reads every one."""
     out = copy.deepcopy(VECTOR["result"])
+    out["waiting"] = out["waiting"][:1]
     out.update(changes)
     return out
 
@@ -165,7 +168,8 @@ def test_the_arguments_are_built_in_code_and_fit_the_contract() -> None:
 
 def test_the_contracts_result_is_read() -> None:
     assert sa.check_result(ARGS, VECTOR["result"]) is True
-    [item] = sa.waiting(VECTOR["result"])
+    item, material = sa.waiting(VECTOR["result"])
+    assert (material.doctype, material.amount, material.party) == ("Material Request", None, "")
     assert (item.doctype, item.name, item.amount, item.currency, item.party, item.state) == (
         "Purchase Order", "PUR-ORD-2026-00912", 6000.0, "USD", "Orion Switchgear", "Pending Approval")
     # The later of its opening and its assignment.
@@ -307,11 +311,11 @@ def test_waiting_past_wait_days_is_stalled_and_told_with_roles() -> None:
         "State": "Pending Approval",
         "Stage": "waiting 5 working days",
         "Waiting": "5 working days",
-        "Waits on": "Morgan Hale, Purchase Manager",
-        "Others who may act": "Ellen Brooks, Purchase Manager",
+        "Waits on": "Morgan Hale, role Purchase Manager",
+        "Others who may act": "Ellen Brooks, role Purchase Manager",
     }
     assert notice.audit == {
-        "waiting": 1, "stalled": 1, "stalled_unavailable": 0, "stalled_waiting": 1, "unavailable": 0,
+        "waiting": 1, "stalled": 1, "stalled_unavailable": 0, "stalled_waiting": 1,
         "truncated": 0, "shown": 1, "readers": 3, "breaker": 0,
     }
 
@@ -325,9 +329,9 @@ def test_everyone_it_waits_on_away_is_stalled_at_once_never_saying_why() -> None
     notice = _notice(roster=[away, ELLEN, NINA], settings={**SETTINGS, "wait_days": 15})
     values = _values(notice.items[0])
     assert values["Stage"] == "assigned to Morgan Hale, who is unavailable"
-    assert values["Waits on"] == "Morgan Hale, Purchase Manager, unavailable"
-    assert values["Others who may act"] == "Ellen Brooks, Purchase Manager"
-    assert notice.audit["stalled_unavailable"] == 1 and notice.audit["unavailable"] == 1
+    assert values["Waits on"] == "Morgan Hale, role Purchase Manager, unavailable"
+    assert values["Others who may act"] == "Ellen Brooks, role Purchase Manager"
+    assert notice.audit["stalled_unavailable"] == 1 and "unavailable" not in notice.audit
     assert BACK.isoformat() not in repr(notice) and not ABSENCE_WORDS.search(repr(notice))
 
 
@@ -352,7 +356,7 @@ def test_contacts_demo_people_and_unmatched_addresses_count_as_there_and_are_nev
     assert values["Stage"] == "waiting 5 working days"
     assert values["Waits on"] == "1 other"
     assert values["Others who may act"] == f"1 other; {sa.NOBODY_ELSE}"
-    assert notice.audit["unavailable"] == 0 and notice.audit["readers"] == 1
+    assert "unavailable" not in notice.audit and notice.audit["readers"] == 1
     # Nobody on the team at all: nothing away, never named, and no addresses anywhere.
     alone = _notice(roster=[])
     assert "@" not in repr(alone)
@@ -520,12 +524,12 @@ def test_a_run_reads_once_and_leaves_the_principal_one_notice_with_no_card_or_mo
     body = notice.body
     assert body.index("<untrusted_content") < body.index("Party: Orion Switchgear")
     assert "Stage: assigned to Morgan Hale, who is unavailable" in body
-    assert "Waits on: Morgan Hale, Purchase Manager, unavailable" in body
-    assert "Others who may act: Ellen Brooks, Purchase Manager" in body
+    assert "Waits on: Morgan Hale, role Purchase Manager, unavailable" in body
+    assert "Others who may act: Ellen Brooks, role Purchase Manager" in body
     [row] = _runs()
     assert row.private and row.details["job_counts"] == {
         "breaker": 0, "readers": 3, "shown": 1, "stalled": 1, "stalled_unavailable": 1, "stalled_waiting": 0,
-        "truncated": 0, "unavailable": 1, "waiting": 1,
+        "truncated": 0, "waiting": 1,
     }
 
 
@@ -615,3 +619,45 @@ def test_no_notice_audit_row_or_log_line_says_why_or_until_when(
         details = json.dumps(row.details)
         for word in ("@", "Morgan", "Ellen", "Nina", "PUR-ORD", "Orion"):
             assert word not in details, (word, details)
+
+
+@pytest.mark.parametrize("role", [
+    "Purchase Manager, unavailable", "Buyer; Dana Fox, Finance Director", "on holiday\nuntil 12 Dec", "", " ",
+    "Purchase Manager \U0001F102 unavailable",
+])
+def test_a_role_that_could_pass_for_codes_words_fails_the_read(role: str) -> None:
+    item = json.loads(json.dumps(VECTOR["result"]["waiting"][0]))
+    item["people"][1]["role"] = role
+    assert not sa._item_ok(item)
+
+
+@pytest.mark.parametrize("currency", ["usd", "US Dollar", "USD, unavailable", ""])
+def test_a_currency_is_three_capitals(currency: str) -> None:
+    item = json.loads(json.dumps(VECTOR["result"]["waiting"][0]))
+    item["currency"] = currency
+    assert not sa._item_ok(item)
+
+
+def test_the_vectors_roles_pass() -> None:
+    assert sa._item_ok(json.loads(json.dumps(VECTOR["result"]["waiting"][0])))
+
+
+def test_a_document_with_no_party_or_amount_reads_and_an_empty_party_fails() -> None:
+    material = json.loads(json.dumps(VECTOR["result"]["waiting"][1]))
+    assert material["amount"] is None and material["party"] is None
+    assert sa._item_ok(material)
+    material["party"] = ""
+    assert not sa._item_ok(material)
+
+
+def test_a_role_named_like_codes_word_stays_in_its_own_slot() -> None:
+    item = json.loads(json.dumps(VECTOR["result"]["waiting"][0]))
+    item["people"][2]["role"] = "unavailable"
+    assert sa._item_ok(item)
+    [found] = sa.waiting({**VECTOR["result"], "waiting": [item]})
+    ellen = found.people[2]
+    team = {ellen.email: SimpleNamespace(full_name="Ellen Brooks")}
+    assert sa._who(ellen, team, set()) == "Ellen Brooks, role unavailable"
+    # A role ERPNext would send with dots at its end reads too.
+    item["people"][2]["role"] = "Sr. Mgr."
+    assert sa._item_ok(item)

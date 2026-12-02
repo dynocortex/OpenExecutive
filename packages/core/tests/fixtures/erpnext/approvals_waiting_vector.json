@@ -73,20 +73,43 @@
 						"role": "Purchase Manager"
 					}
 				]
+			},
+			{
+				"doctype": "Material Request",
+				"name": "MAT-MR-2026-00311",
+				"currency": "USD",
+				"amount": null,
+				"party": null,
+				"state": "Pending Approval",
+				"action": "3d9e71b0c4",
+				"opened": "2026-11-26 15:40:02",
+				"assigned_since": null,
+				"people": [
+					{
+						"email": "nina@aurora.example",
+						"part": "requester"
+					},
+					{
+						"email": "ellen@aurora.example",
+						"part": "may_act",
+						"role": "Purchase Manager"
+					}
+				]
 			}
 		]
 	},
 	"fields": {
 		"doctype": "one of doctypes",
-		"name": "the document's name",
-		"currency": "the company's currency",
-		"amount": "base_grand_total, a number",
-		"party": "the supplier or customer as ERPNext names it, or \"a lead\" or \"a prospect\" for a Quotation to one; may be null",
-		"state": "the document's workflow state, as the workflow names it",
+		"name": "the document's name; maxLength 140",
+		"currency": "the company's currency, three capital letters; a document whose currency isn't is left out of waiting",
+		"amount": "base_grand_total, a number, or null where the DocType has none (Material Request)",
+		"party": "the supplier or customer as ERPNext names it, or \"a lead\" or \"a prospect\" for a Quotation to one; null when there is none, never an empty string; maxLength 140",
+		"state": "the document's workflow state, as the workflow names it; maxLength 140",
 		"action": "the open Workflow Action's name",
 		"opened": "when the action opened, YYYY-MM-DD HH:MM:SS in the site's time zone",
 		"assigned_since": "the newest open assignment to someone who may act, or null",
-		"people": "at most people_max, each {email, part} with role on assigned and may_act only: the one allowed role of a transition out of this state that the person holds; requester at most once, never also assigned or may_act"
+		"people": "at most people_max, ordered requester, then assigned, then may_act, then by email; one entry per email: a person both assigned and able to act appears once, as assigned; each {email (maxLength 320), part}, with role on assigned and may_act only: the one allowed role of a transition out of this state that the person holds, sent only if it matches [\\w &/.-]{1,140}; a person whose role doesn't is left out of people; requester at most once, never also assigned or may_act",
+		"text": "every other text value is cut to its maxLength and masked server-side as alert cells are, before it is sent; currency and role are never masked, since what doesn't match their pattern isn't sent"
 	},
 	"never": [
 		"anyone's other roles",
@@ -111,5 +134,6 @@
 			"words": "approvals_waiting: no company of that name on this site.",
 			"_note": "a failed read"
 		}
-	]
+	],
+	"refusals_pinned": "oe_connector's tests assert each refusal's words exactly"
 }
