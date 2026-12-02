@@ -425,6 +425,70 @@ def test_get_today_always_has_the_field(tmp_path: Path, monkeypatch: pytest.Monk
     assert body["meetings_to_prepare"] == []
 
 
+@pytest.fixture()
+def queued(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """GET /today for the principal with a narrative to rewrite and a list
+    to read, every queued job replaced by one that notes it ran, and the
+    tasks object _today_for was handed."""
+    from openexecutive.people import store as people_store
+    from tests.unit.test_today_route import _seed_live_action_alert, _setup_isolated_db
+
+    db = tmp_path / "queue.db"
+    _setup_isolated_db(db, monkeypatch)
+    people_store.upsert_person(full_name="Pat Principal", is_principal=True, email="pat@acme.com", db_path=db)
+    _seed_live_action_alert(db)
+    ran: dict[str, Any] = {"jobs": [], "tasks": None}
+
+    def _job(name: str) -> Any:
+        async def _run(*_a: object, **_k: object) -> None:
+            ran["jobs"].append(name)
+
+        return _run
+
+    monkeypatch.setattr(meeting_brief, "home_person", lambda pid, request: PRINCIPAL)
+    monkeypatch.setattr(meeting_brief, "refresh", _job("meetings"))
+    monkeypatch.setattr(today_route, "_regen_briefing_narrative", _job("narrative"))
+    monkeypatch.setattr(today_route, "_regen_stale_insights", _job("insights"))
+    monkeypatch.setattr(today_route, "refresh_principal_narrative", _job("settle"))
+    monkeypatch.setattr(today_route, "_view_settled_at", None)
+    monkeypatch.setattr(today_route, "_regen_pending", set())
+    monkeypatch.setattr(today_route, "_regen_failed_at", {})
+    real = today_route._today_for
+
+    def _spy(caller: Any, tasks: Any, *a: Any) -> Any:
+        ran["tasks"] = tasks
+        return real(caller, tasks, *a)
+
+    monkeypatch.setattr(today_route, "_today_for", _spy)
+    return ran
+
+
+def test_a_cross_site_get_of_today_queues_nothing(queued: dict[str, Any]) -> None:
+    res = _client().get("/today", headers={"sec-fetch-site": "cross-site"})
+    assert res.status_code == 200 and "meetings_to_prepare" in res.json()
+    assert queued["jobs"] == []
+    assert isinstance(queued["tasks"], today_route._NoQueue)
+
+
+@pytest.mark.parametrize("headers", [
+    {"sec-fetch-site": "same-origin"},
+    {"sec-fetch-site": "none"},
+    {},
+    {"sec-fetch-site": "cross-site", "x-caller-surface": "host"},
+], ids=["same-origin", "typed-address", "no-header", "host-surface"])
+def test_own_pages_and_the_host_still_queue_the_read(queued: dict[str, Any], headers: dict[str, str]) -> None:
+    res = _client().get("/today", headers=headers)
+    assert res.status_code == 200
+    assert "meetings" in queued["jobs"] and "narrative" in queued["jobs"]
+    assert not isinstance(queued["tasks"], today_route._NoQueue)
+
+
+def test_the_guard_reads_the_apps_own_fetch_sites() -> None:
+    from openexecutive.api import main
+
+    assert today_route._own_page_fetch_sites() is main._OWN_PAGE_FETCH_SITES
+
+
 async def test_the_scheduler_tick_never_reads_a_calendar_for_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gates: dict[str, Any]
 ) -> None:

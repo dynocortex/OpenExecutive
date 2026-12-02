@@ -2920,7 +2920,39 @@ async def get_today(
     # disk (Nov 3, 2026: WSL on /mnt/c). On the event loop that stalled every
     # other request, so an ERPNext panel question signed for 60 s was read
     # after its assertion had expired. A worker thread keeps the loop free.
-    return await asyncio.to_thread(_today_for, caller, background_tasks, tz, request)
+    return await asyncio.to_thread(_today_for, caller, _queue_for(request, background_tasks), tz, request)
+
+
+class _NoQueue(BackgroundTasks):
+    """Background tasks that are dropped: what a cross-site GET of /today
+    gets, so a page elsewhere carrying the person's cookie can't make it
+    read their calendar or rewrite a header."""
+
+    def add_task(self, func: Any, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _own_page_fetch_sites() -> frozenset[str]:
+    """The ``sec-fetch-site`` values a page of this app sends
+    (``api.main._OWN_PAGE_FETCH_SITES``)."""
+    from openexecutive.api.main import _OWN_PAGE_FETCH_SITES
+
+    return _OWN_PAGE_FETCH_SITES
+
+
+def _queue_for(request: Request, background_tasks: BackgroundTasks) -> BackgroundTasks:
+    """Where GET /today's work after the response goes: ``background_tasks``
+    for this app's own pages (no ``sec-fetch-site``, or one in
+    ``_own_page_fetch_sites``) and for the desk's verified host origin,
+    whose Home reads /today; anything else (a cross-site no-cors GET with
+    the person's cookie) is still answered, but queues nothing: no calendar
+    read for the meetings list, no narrative rewrite, no insight notes."""
+    from openexecutive.api import caller as api_caller
+
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if not site or site in _own_page_fetch_sites() or api_caller.from_host(request):
+        return background_tasks
+    return _NoQueue()
 
 
 def _today_for(
