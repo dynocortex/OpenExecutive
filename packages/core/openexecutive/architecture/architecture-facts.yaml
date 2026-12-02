@@ -12146,7 +12146,16 @@ integrations:
     not demo, with an email; others first, the principal last, then
     response_sla_hours, id), minus exclude, at most 25, until want say
     yes, and stops at the first fallback, which it returns so the caller
-    uses People's scopes and says so. Its uses (the who_decides_in_erp
+    uses People's scopes and says so. A lookup takes the asked person's
+    People id (read fresh), needs an asker (asker_id: an active team member,
+    not demo, else fallback no_asker) and a use from USES (who_decides,
+    route, credit, card_line), is refused in an unattended run (fallback
+    unattended) and without ERPNEXT_CALLER_PRIVATE_KEY (authority_run
+    refuses unsigned), needs expected_currency, and paces 100 calls an hour
+    an asker inside the 500 (its own pacing refusals logged, not audited;
+    a cache hit is audited). The reason must be printable with no invisible
+    or direction characters. Inside the marker the gateway refuses every
+    other tool of any server. Its uses (the who_decides_in_erp
     tool, the credit raise's approvers, a card's who-submits line, separation
     of duties all) follow in a stacked PR.
   own_gmail: |

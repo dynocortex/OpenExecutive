@@ -15,12 +15,20 @@ the marker, and never offers the tool to a model. The person is always a
 People row on the team (active, not a contact, not a demo person, with an
 email): nothing a model or a message writes names them.
 
+**Who it is asked for.** A lookup names its asker, a People row on the
+team (``asker_id``), and its use (``USES``); it is refused in a run nobody is
+watching, and without the caller key (the call is always signed). The
+callers decide whose turns may ask; this module holds the floor.
+
 **When.** Only with ``ERPNEXT_ROLE_READS`` on here and
 ``oe_connector_role_reads`` on the site, and only once the tool's pin lists
 it; until then every lookup falls back to People's scopes, and says so.
-Answers are cached ten minutes per person and arguments, and this install
-asks at most ``CALLS_PER_HOUR`` times an hour (the site allows 600). Each
-call leaves one private audit row with ids and the verdict, never the reason.
+Answers are cached ten minutes per person, email and arguments. This
+install asks at most ``CALLS_PER_HOUR`` times an hour (the site allows 600),
+and one asker at most ``CALLS_PER_ASKER_HOUR``, so nobody can use up the hour
+for everyone. Each lookup leaves one private audit row with ids and the
+verdict (a cache hit too), never the reason or an email; this side's own
+pacing refusals are counted in the log, not audited.
 
 **What it trusts.** The reason names roles, workflows and states a System
 Manager wrote: callers show it wrapped as ERPNext's content, to the
@@ -32,6 +40,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -58,21 +67,32 @@ REASON_MAX = 400
 EMAIL_MAX = 320
 CACHE_S = 600.0
 CALLS_PER_HOUR = 500
+CALLS_PER_ASKER_HOUR = 100
+# What a lookup is for (the audit row's ``use``).
+USES = frozenset({"who_decides", "route", "credit", "card_line"})
 # The most people one lookup asks (erp_deciders).
 ASK_MAX = 25
 
 _RESULT_KEYS = frozenset({"decides", "code", "reason", "doctype", "company", "currency", "amount", "action"})
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Invisible characters isprintable() lets through: variation selectors, the
+# grapheme joiner, Hangul fillers, the blank Braille pattern (and, kept for
+# clarity, the format and direction characters it already refuses).
+_HIDDEN_RE = re.compile("[\u17b4\u17b5\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef\u034f\u115f\u1160\u3164\uffa0\u2800]")
+_FORMAT_RE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]")
 _calls: deque[float] = deque()
+_asker_calls: dict[int, deque[float]] = {}
 _cache: dict[tuple[Any, ...], tuple[float, Verdict]] = {}
+# The cache hits audited this cache period, by asker and key: one row each.
+_hits_audited: dict[tuple[Any, ...], float] = {}
 
 
 @dataclass(frozen=True)
 class Verdict:
     """One answer about one person. ``decides`` is yes, no or depends; when
     the read didn't run, ``decides`` is "" and ``fallback`` says why (off,
-    limited, error, no_person, not_connected)."""
+    limited, error, no_person, no_asker, unattended)."""
 
     decides: str
     code: str = ""
@@ -113,11 +133,17 @@ def arguments(email: str, *, doctype: str, company: str, amount: float | None, a
         raise ValueError("doctype")
     if action not in ACTIONS or (action == "raise_credit" and doctype != "Customer"):
         raise ValueError("action")
-    if not isinstance(company, str) or not company.strip() or len(company) > 140:
+    if not isinstance(company, str) or not company.strip() or len(company) > 140 or not company.isprintable():
         raise ValueError("company")
+    if not isinstance(own, bool):
+        raise ValueError("own")
     args: dict[str, Any] = {"person": email, "doctype": doctype, "company": company, "action": action, "own": own}
     if action == "approve":
-        if isinstance(amount, bool) or not isinstance(amount, int | float) or not math.isfinite(amount) or amount < 0:
+        try:
+            finite = isinstance(amount, int | float) and not isinstance(amount, bool) and math.isfinite(amount)
+        except OverflowError:
+            finite = False
+        if not finite or amount is None or amount < 0:
             raise ValueError("amount")
         args["amount"] = float(amount)
     elif amount is not None:
@@ -125,9 +151,9 @@ def arguments(email: str, *, doctype: str, company: str, amount: float | None, a
     return args
 
 
-def parse_result(raw: Any, args: dict[str, Any], expected_currency: str = "") -> Verdict | None:
-    """An answer in the contract's exact shape that echoes ``args`` (and, when
-    given, ``expected_currency``), else None."""
+def parse_result(raw: Any, args: dict[str, Any], expected_currency: str) -> Verdict | None:
+    """An answer in the contract's exact shape that echoes ``args`` and
+    ``expected_currency`` (the company's), else None."""
     if not isinstance(raw, dict) or set(raw) != _RESULT_KEYS:
         return None
     decides, code, reason, currency = raw["decides"], raw["code"], raw["reason"], raw["currency"]
@@ -135,31 +161,84 @@ def parse_result(raw: Any, args: dict[str, Any], expected_currency: str = "") ->
         return None
     if (
         not isinstance(reason, str) or not reason or len(reason) > REASON_MAX or _CONTROL_RE.search(reason)
-        or reason != reason.strip()
+        or reason != reason.strip() or not reason.isprintable() or _FORMAT_RE.search(reason)
+        or _HIDDEN_RE.search(reason) or _stray_marks(reason)
     ):
         return None
     if raw["doctype"] != args["doctype"] or raw["company"] != args["company"] or raw["action"] != args["action"]:
         return None
     if not isinstance(currency, str) or not _CURRENCY_RE.fullmatch(currency):
         return None
-    if expected_currency and currency != expected_currency:
+    if currency != expected_currency:
         return None
     amount = raw["amount"]
     if args["action"] == "raise_credit":
         if amount is not None:
             return None
-    elif isinstance(amount, bool) or not isinstance(amount, int | float) or float(amount) != args["amount"]:
+    elif isinstance(amount, bool) or not isinstance(amount, int | float) or amount != args["amount"]:
         return None
     return Verdict(decides=str(decides), code=str(code), reason=reason, currency=currency)
 
 
-def _room(now: float) -> bool:
-    while _calls and now - _calls[0] > 3600:
-        _calls.popleft()
-    if len(_calls) >= CALLS_PER_HOUR:
+def _stray_marks(text: str) -> bool:
+    """Whether a combining mark follows anything but a letter, or marks
+    stack past three: text that renders as nothing, or hides bytes."""
+    run = 0
+    for i, ch in enumerate(text):
+        if unicodedata.category(ch) in ("Mn", "Me"):
+            run += 1
+            # After a letter, or a spacing vowel sign (Devanagari's), only.
+            before = unicodedata.category(text[i - 1]) if i else ""
+            if run > 3 or i == 0 or (run == 1 and not (before.startswith("L") or before == "Mc")):
+                return True
+        else:
+            run = 0
+    return False
+
+
+def _room(asker_id: int, now: float) -> bool:
+    mine = _asker_calls.setdefault(asker_id, deque())
+    for held in (_calls, mine):
+        while held and now - held[0] > 3600:
+            held.popleft()
+    if len(_calls) >= CALLS_PER_HOUR or len(mine) >= CALLS_PER_ASKER_HOUR:
         return False
     _calls.append(now)
+    mine.append(now)
     return True
+
+
+def _prune(now: float) -> None:
+    for key in [k for k, (at, _v) in _cache.items() if now - at >= CACHE_S]:
+        _cache.pop(key, None)
+    for key in [k for k, at in _hits_audited.items() if now - at >= CACHE_S]:
+        _hits_audited.pop(key, None)
+
+
+def _asker_ok(asker_id: object) -> bool:
+    """A People row on the team, active and not a demo person."""
+    from openexecutive.people.store import get_person
+
+    if not isinstance(asker_id, int) or isinstance(asker_id, bool):
+        return False
+    person = get_person(asker_id)
+    return (
+        person is not None and person.active and getattr(person, "kind", "") == "team"
+        and not getattr(person, "demo", False)
+    )
+
+
+def _unattended() -> bool:
+    """A scheduled run's turn (a session flagged unattended). A watch read
+    bound is refused by authority_run itself; other session-less code is
+    the caller's to keep out (the second PR admits only attended uses)."""
+    from openexecutive.orchestrator import erpnext_caller
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    session = current_session.get()
+    return (
+        session is not None and getattr(session, "unattended", False) is True
+    ) or erpnext_caller.watch_call() is not None
 
 
 def _audit(use: str, asker_id: int | None, person_id: int, args: dict[str, Any], verdict: Verdict) -> None:
@@ -180,38 +259,57 @@ def _audit(use: str, asker_id: int | None, person_id: int, args: dict[str, Any],
 
 
 async def may_decide(
-    person: Any, *, doctype: str, company: str, amount: float | None = None, action: str = "approve",
-    own: bool = False, use: str = "who_decides", asker_id: int | None = None, expected_currency: str = "",
+    person_id: int, *, doctype: str, company: str, expected_currency: str, asker_id: int, use: str,
+    amount: float | None = None, action: str = "approve", own: bool = False,
 ) -> Verdict:
-    """Whether ``person`` (a People row) may decide this in ERPNext. Never
+    """Whether the People row ``person_id`` (read fresh) may decide this in
+    ERPNext, asked for ``asker_id`` (a team member) for ``use``. Never
     raises: a lookup that can't run says why (``Verdict.fallback``), and the
-    caller falls back to People's scopes."""
+    caller falls back to People's scopes. ``expected_currency`` is the
+    company's: an answer in any other is dropped."""
     from openexecutive.integrations import erpnext_drafts as drafts
     from openexecutive.orchestrator import erpnext_caller
+    from openexecutive.people.store import get_person
 
     if not role_reads_on():
         return Verdict("", fallback="off")
+    if not all(isinstance(v, str) for v in (doctype, company, action, use, expected_currency)):
+        return Verdict("", fallback="error")
+    if use not in USES or not _asker_ok(asker_id):
+        return Verdict("", fallback="no_asker")
+    if _unattended():
+        return Verdict("", fallback="unattended")
+    if not erpnext_caller.signing_setting() or not _CURRENCY_RE.fullmatch(expected_currency or ""):
+        return Verdict("", fallback="error")
+    person = get_person(person_id) if isinstance(person_id, int) and not isinstance(person_id, bool) else None
     email = _team_email(person)
-    if not email:
+    if person is None or not email:
         return Verdict("", fallback="no_person")
     try:
         args = arguments(email, doctype=doctype, company=company, amount=amount, action=action, own=own)
     except ValueError:
         return Verdict("", fallback="error")
-    key = (person.id, doctype, company, args.get("amount"), action, own, expected_currency)
+    key = (person.id, email, doctype, company, args.get("amount"), action, own, expected_currency)
     now = time.monotonic()
+    _prune(now)
     held = _cache.get(key)
-    if held is not None and now - held[0] < CACHE_S:
+    if held is not None:
+        # One audit row per asker and question a cache period, not per hit.
+        # Keyed by the entry's own time, so a refreshed answer is audited again.
+        if _hits_audited.get((asker_id, key)) != held[0]:
+            _hits_audited[(asker_id, key)] = held[0]
+            _audit(use, asker_id, person_id, args, held[1])
         return held[1]
-    if not _room(now):
-        verdict = Verdict("", fallback="limited")
-        _audit(use, asker_id, int(person.id), args, verdict)
-        return verdict
+    if not _room(asker_id, now):
+        # Counted in the log, not audited: a flood can't bury the audit log.
+        logger.warning("erpnext_authority: this side's hourly reads are used up")
+        return Verdict("", fallback="limited")
     try:
         with erpnext_caller.authority_run(args):
             raw = await drafts._call(TOOL, args)
-    except Exception:
-        logger.warning("erpnext_authority: the who-decides read failed", exc_info=True)
+    except Exception as exc:
+        # The type only: an error that echoed its input would carry the email.
+        logger.warning("erpnext_authority: the who-decides read failed (%s)", type(exc).__name__)
         raw = None
     checked = drafts._result(raw) if raw is not None else {}
     if "decides" in checked:
@@ -226,9 +324,13 @@ async def may_decide(
             # Any other refusal is this side's bug: logged by code, never shown.
             logger.warning("erpnext_authority: may_decide refused a call this side built")
             verdict = Verdict("", fallback="error")
+    if verdict.decides and _team_email(get_person(person_id)) != email:
+        # Deactivated, or another email, while the call was out: not them.
+        verdict = Verdict("", fallback="no_person")
     if verdict.decides:
         _cache[key] = (now, verdict)
-    _audit(use, asker_id, int(person.id), args, verdict)
+        _hits_audited[(asker_id, key)] = now
+    _audit(use, asker_id, person_id, args, verdict)
     return verdict
 
 
@@ -243,22 +345,30 @@ def team() -> list[Any]:
 
 
 async def erp_deciders(
-    *, doctype: str, company: str, amount: float | None = None, action: str = "approve", own: bool = False,
-    exclude: frozenset[int] = frozenset(), want: int = 1, use: str = "who_decides", asker_id: int | None = None,
-    expected_currency: str = "",
+    *, doctype: str, company: str, expected_currency: str, asker_id: int, use: str, amount: float | None = None,
+    action: str = "approve", own: bool = False, exclude: frozenset[int] = frozenset(), want: int = 1,
 ) -> tuple[list[tuple[Any, Verdict]], str]:
     """Up to ``want`` team members ERPNext says may decide this, asked in
-    order, at most ``ASK_MAX``; and the fallback that stopped the lookup ("",
-    off, limited, error) so the caller uses People's scopes and says so."""
+    order, at most ``ASK_MAX``; and the fallback that stopped the lookup (""
+    or one of off, limited, error, no_asker, unattended) so the caller uses
+    People's scopes and says so. Someone changed or gone mid-lookup is
+    skipped. ``asker_id`` must be the verified speaker, never an id a model
+    gave."""
     found: list[tuple[Any, Verdict]] = []
-    for person in [p for p in team() if p.id not in exclude][:ASK_MAX]:
+    from openexecutive.people.store import get_person
+
+    for listed in [p for p in team() if p.id not in exclude][:ASK_MAX]:
         verdict = await may_decide(
-            person, doctype=doctype, company=company, amount=amount, action=action, own=own, use=use,
+            int(listed.id), doctype=doctype, company=company, amount=amount, action=action, own=own, use=use,
             asker_id=asker_id, expected_currency=expected_currency,
         )
-        if verdict.fallback in ("off", "limited", "error"):
+        if verdict.fallback == "no_person":
+            # Changed or gone since the list was read: never named.
+            continue
+        if verdict.fallback:
             return found, verdict.fallback
-        if verdict.yes:
+        person = get_person(int(listed.id))
+        if verdict.yes and person is not None:
             found.append((person, verdict))
             if len(found) >= want:
                 break

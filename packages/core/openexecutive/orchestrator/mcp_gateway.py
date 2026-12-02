@@ -4708,6 +4708,12 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-proposal",
                 "a watch job's proposal makes only the one call its runner set up. Do not retry.",
             )
+        # And the who-decides lookup: may_decide and nothing else, any server's.
+        if erpnext_caller.in_authority_run() and normalized != erpnext_caller.AUTHORITY_TOOL:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-authority-lookup",
+                "This is OpenExecutive's own who-decides lookup, not a tool to call here.",
+            )
         # And Home's read: its one tool and nothing else.
         home = erpnext_caller.home_read()
         if home is not None and normalized != home.tool:

@@ -265,6 +265,9 @@ def authority_run(arguments: dict[str, Any]) -> Iterator[None]:
     it."""
     if _watch_call.get() is not None or other_marker_bound():
         raise ValueError("a who-decides read runs on its own, inside no other run")
+    if not signing_setting():
+        # Always a signed `service` call: never the principal's unsigned path.
+        raise ValueError("a who-decides read needs the caller key")
     token = _authority_call.set(arguments_digest(arguments))
     try:
         yield
