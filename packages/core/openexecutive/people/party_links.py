@@ -728,6 +728,8 @@ def forget(person_id: int, db_path: Path | None = None) -> None:
 
 
 _last_prune: list[datetime] = []
+# The prune tasks running, held so none is collected mid-run.
+_prune_tasks: set[asyncio.Task[Any]] = set()
 PRUNE_EVERY = timedelta(hours=6)
 
 
@@ -738,7 +740,9 @@ def maybe_prune(now: datetime) -> bool:
         return False
     _last_prune[:] = [now]
     try:
-        asyncio.get_running_loop().create_task(asyncio.to_thread(prune))
+        task = asyncio.get_running_loop().create_task(asyncio.to_thread(prune))
+        _prune_tasks.add(task)
+        task.add_done_callback(_prune_tasks.discard)
     except Exception:
         logger.warning("party_links: couldn't start the prune", exc_info=True)
         return False
@@ -847,6 +851,11 @@ async def _page(person: Any, party_type: str, start: int) -> Any:
     except Exception:
         logger.warning("party_links: a page couldn't be read")
         return "failed"
+    # oe_connector sends a refusal as a tool error whose text is the bare
+    # sentence, and the gateway hands that text back as it is: the whole
+    # text, matched against the vector's words, ends links.
+    if isinstance(raw, str) and raw.strip() in REFUSED_TEXTS:
+        return "refused"
     try:
         result = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
