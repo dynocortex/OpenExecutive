@@ -430,18 +430,14 @@ def flag(seq: int, *, doctype: str, name: str | None = None, company: str | None
 
 
 # ---------------------------------------------------------------------------
-# Home: the owner's own rows, read only
+# Read only: what GETs read
 # ---------------------------------------------------------------------------
-
-HOME_MAX = 10
-HomeState = Literal["open", "due", "missed"]
-_HOME_ORDER: dict[str, int] = {"missed": 0, "due": 1, "open": 2}
 
 
 @contextmanager
 def _reader(db_path: Path | None = None) -> Iterator[sqlite3.Connection | None]:
     """A read-only connection, or None when there is no promises table yet:
-    Home and its badge never create, migrate or change anything."""
+    what a GET reads never creates, migrates or changes anything."""
     path = db_path or _db_path()
     if not path.exists():
         yield None
@@ -455,6 +451,32 @@ def _reader(db_path: Path | None = None) -> Iterator[sqlite3.Connection | None]:
         yield conn if found is not None else None
     finally:
         conn.close()
+
+
+def open_promises(owner: int, email: str, *, db_path: Path | None = None) -> list[Promise]:
+    """``owner``'s open and missed promises recorded under ``email`` (their
+    current People email), read only: the cards' promise line and the
+    Record a promise offers (GET /erpnext/drafts, GET /promises/recordable).
+    [] when there is no table yet."""
+    if not email:
+        return []
+    with _reader(db_path) as conn:
+        if conn is None:
+            return []
+        rows = conn.execute(
+            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ? AND closed_at IS NULL",
+            (owner, email),
+        ).fetchall()
+    return [_promise(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Home: the owner's own rows, read only
+# ---------------------------------------------------------------------------
+
+HOME_MAX = 10
+HomeState = Literal["open", "due", "missed"]
+_HOME_ORDER: dict[str, int] = {"missed": 0, "due": 1, "open": 2}
 
 
 def _local_day(moment: str | None) -> date | None:
@@ -855,7 +877,7 @@ def _gone(read: Read) -> Outcome | None:
     if read.kind == "not_found":
         return Outcome("gone", "not_found", note="The document is no longer in the ERP.")
     if read.kind == "no_access":
-        return Outcome("gone", "no_access", note="Your ERP access no longer includes the document.")
+        return Outcome("gone", "no_access", note="You can no longer see it in the ERP.")
     return None
 
 

@@ -710,7 +710,9 @@ def card_document(card: Any) -> tuple[str, str] | None:
 
 
 def _open_on(person: Any) -> dict[tuple[str, str], Any]:
-    return {(p.doctype, p.name): p for p in store.listed(person.id, store.email_of(person)) if p.live}
+    """The viewer's open and missed promises by document, read only (a GET
+    never creates or migrates the table)."""
+    return {(p.doctype, p.name): p for p in store.open_promises(person.id, store.email_of(person))}
 
 
 def recordable(person: Any) -> list[dict[str, Any]]:

@@ -13024,7 +13024,10 @@ watch:
     also only while the switch covers them. cards[].promise alone passes
     allow_host=True: the ERP's own Dunning and late-deliveries cards show
     the signed-in person that read-only line; the view, Dismiss, approval
-    and every /promises route still refuse a host origin's page. Quotes are at least 12 characters and two words; after a mail
+    and every /promises route still refuse a host origin's page. The
+    promise line and the Record a promise offers read through
+    erpnext_promises.open_promises, a mode=ro reader that never creates or
+    migrates the table (no table, no line). Quotes are at least 12 characters and two words; after a mail
     read the document must be in the speaker's own words; 10 cards a turn
     (TurnDelegation.promise_cards). A proposal and its card are made
     together. Forget, archive and the sweep drop a proposal only once its
