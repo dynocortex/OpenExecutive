@@ -12195,8 +12195,9 @@ integrations:
     (dismissed() writes nothing). offer() is serialized (_OFFER_LOCK).
     Forget my links and archiving also delete the person's party_link
     decision rows (party_cards.forget). Expired cards (CARD_TTL 14 days) -> auto_no_response. Sources:
-    contact_keeper._party_cards after gather (seen addresses with
-    emailed, met or wrote, busiest first; principal only; to_thread) and
+    contact_keeper._party_cards after gather (seen addresses the
+    principal emailed or that wrote authenticated mail, never a meeting's
+    attendee alone; busiest first; principal only; to_thread) and
     after_home_read (the principal's contacts, after a complete Home
     read). Routes api/routes/party_links.py; badge `people` =
     party_cards.waiting(caller). UI: PartyLinksCard on /people,

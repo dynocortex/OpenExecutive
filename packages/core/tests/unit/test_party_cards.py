@@ -148,6 +148,8 @@ def test_the_keepers_pass_counts_received_mail_only_when_authenticated(linked: S
 
     seen = {
         "nobody@metrotransit.example": Seen(),  # nothing they did: not a correspondent
+        # Only on a meeting: its author wrote the address, so no card.
+        "guest@metrotransit.example": Seen(met=3),
         "jo@brightline.example": Seen(wrote=1),
     }
     everyone = people_store.list_people(include_contacts=True)

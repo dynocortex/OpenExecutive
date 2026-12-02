@@ -752,10 +752,11 @@ async def run_once(*, client: Any = None, now: datetime | None = None) -> RunRes
 
 async def _party_cards(principal_id: int, seen: dict[str, Seen], everyone: list[Any]) -> int:
     """Party link cards from this pass (people.party_cards), matched in code
-    against the principal's kept list: calls nothing. Received mail counts
-    only when authenticated (``Seen.wrote``); their own mail and meetings
-    count as theirs. The busiest correspondents first; a contact's card names
-    them, anyone else's only the domain. Never raises."""
+    against the principal's kept list: calls nothing. Only correspondents the
+    principal mailed (``Seen.emailed``) or whose mail the mail service
+    authenticated (``Seen.wrote``): never a meeting's attendee alone, whose
+    address is whatever the event's author wrote. The busiest first; a
+    contact's card names them, anyone else's only the domain. Never raises."""
     import asyncio
 
     from openexecutive.people import party_cards
@@ -763,7 +764,7 @@ async def _party_cards(principal_id: int, seen: dict[str, Seen], everyone: list[
     names = {changes.norm(a): p.full_name for p in everyone if p.kind == "contact" and p.active
              for a in [p.email, *p.email_aliases] if a}
     ranked = sorted(
-        ((a, e) for a, e in seen.items() if e.emailed or e.met or e.wrote),
+        ((a, e) for a, e in seen.items() if e.emailed or e.wrote),
         key=lambda item: item[1].emailed + 2 * item[1].met + item[1].wrote, reverse=True,
     )
     candidates = [(address, names.get(address, "")) for address, _e in ranked]
