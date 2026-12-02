@@ -16,7 +16,8 @@ theirs: ``GET`` returns it only to a caller that ``PUT`` would let through,
 and reads it back as nulls for anyone else (a teammate on a team install).
 So are the company's email domains (``company_domains``, empty for anyone
 else): they decide which addresses match a teammate by local part
-(``people.identity``).
+(``people.identity``). ``promises_on`` is the caller's own: whether the
+Promises page answers them (``api.routes.promises.promises_on``).
 
 Both routes work before onboarding: nothing here needs a company profile.
 """
@@ -31,7 +32,7 @@ from openexecutive.memory import workspace_settings
 router = APIRouter()
 
 
-def _response(*, with_role: bool = True) -> WorkspaceResponse:
+def _response(*, with_role: bool = True, promises_on: bool = False) -> WorkspaceResponse:
     ws = workspace_settings.get_workspace()
     role = ws.principal_role() if with_role else workspace_settings.PrincipalRole()
     domains: list[str] = []
@@ -46,6 +47,7 @@ def _response(*, with_role: bool = True) -> WorkspaceResponse:
         company_domains=domains,
         company_domains_custom=with_role and bool(ws.company_domains),
         has_departments=_has_departments(),
+        promises_on=promises_on,
         **role.model_dump(),
     )
 
@@ -62,8 +64,9 @@ def _has_departments() -> bool:
 @router.get("/workspace", response_model=WorkspaceResponse)
 def get_workspace(request: Request) -> WorkspaceResponse:
     from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+    from openexecutive.api.routes.promises import promises_on
 
-    return _response(with_role=_caller_is_principal_or_unclaimed(request))
+    return _response(with_role=_caller_is_principal_or_unclaimed(request), promises_on=promises_on(request))
 
 
 @router.put("/workspace", response_model=WorkspaceResponse)
@@ -94,7 +97,9 @@ def update_workspace(request: Request, body: WorkspaceUpdateRequest) -> Workspac
         workspace_settings.set_company_domains(body.company_domains)
         domains_changed = workspace_settings.get_workspace().company_domains != stored_before
 
-    after = _response()
+    from openexecutive.api.routes.promises import promises_on
+
+    after = _response(promises_on=promises_on(request))
     mode_or_zone_changed = (after.mode, after.timezone) != (before.mode, before.timezone)
     # Names only: the role is the principal's own free text (and may name
     # their manager), so the audit trail records which fields changed, not

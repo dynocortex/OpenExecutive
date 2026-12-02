@@ -68,3 +68,128 @@ export function promiseCardRows(view: {
 export function recordLabel(maker: string): string {
   return maker === "supplier" ? "Record a promise to deliver" : "Record a promise to pay";
 }
+
+// ── Home and the Promises page ─────────────────────────────────────────────
+
+export interface PromiseHomeInput {
+  state: "open" | "due" | "missed";
+  kind: "pay" | "deliver";
+  party: string;
+  name: string;
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+  outstanding: number | null;
+  checked_at: string | null;
+}
+
+/** "8,320.00 USD" to pay, "2 lines" to deliver. */
+export function promisedWhat(p: { kind: "pay" | "deliver"; amount: number | null; currency: string | null; lines: number | null }): string {
+  if (p.kind === "pay") return p.amount !== null ? money(p.amount, p.currency) : "what is outstanding";
+  const n = p.lines ?? 0;
+  return `${n} ${n === 1 ? "line" : "lines"}`;
+}
+
+/** An ISO time as "Dec 8, 09:14" in `timeZone` (the browser's when left out). */
+export function checkedLabel(iso: string, timeZone?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).formatToParts(at);
+  const part = (type: string) => parts.find((x) => x.type === type)?.value ?? "";
+  return `${part("month")} ${part("day")}, ${part("hour")}:${part("minute")}`;
+}
+
+/** A promise's line on Home: what was promised, on which document, by when,
+ *  led by "Not kept" or "Due" when it waits on you. */
+export function promiseHomeLine(p: PromiseHomeInput): string {
+  const lead = p.state === "missed" ? "Not kept: " : p.state === "due" ? "Due: " : "";
+  return `${lead}${p.party} promised ${promisedWhat(p)} on ${p.name} by ${shortDay(p.by)}.`;
+}
+
+/** What the last check found still to come, or that none has run. */
+export function promiseCheckLine(p: PromiseHomeInput, timeZone?: string): string {
+  if (!p.checked_at) return p.state === "open" ? "" : "Not checked yet.";
+  const when = checkedLabel(p.checked_at, timeZone);
+  if (p.kind === "pay" && p.outstanding !== null) {
+    return `${money(p.outstanding, p.currency)} still outstanding (checked ${when}).`;
+  }
+  return `Checked ${when}.`;
+}
+
+/** Home's split: the missed and due ones to list, and how many open ones
+ *  wait on nobody yet (the total counts those beyond the ten listed). */
+export function homePromises<T extends { state: string }>(items: T[], total: number): { listed: T[]; rest: number } {
+  const listed = items.filter((p) => p.state === "missed" || p.state === "due");
+  return { listed, rest: Math.max(0, total - listed.length) };
+}
+
+/** "1 more open promise", "3 more open promises", or "" for none. When
+ *  nothing is listed above it, without "more". */
+export function restLine(rest: number, listedAny: boolean): string {
+  if (rest <= 0) return "";
+  const noun = rest === 1 ? "promise" : "promises";
+  return listedAny ? `${rest} more open ${noun}` : `${rest} open ${noun}, none due yet`;
+}
+
+/** The Promises page's word for where a promise stands. */
+export function promiseStateLabel(p: { state: string; reason?: string; doctype?: string }): string {
+  switch (p.state) {
+    case "open":
+      return "Open";
+    case "missed":
+      return "Not kept";
+    case "kept":
+      return "Kept";
+    case "kept_late":
+      return "Kept late";
+    case "credited":
+      return "Credited";
+    case "canceled":
+      if (p.reason === "order_closed") return "Order closed";
+      return p.doctype === "Purchase Order" ? "Order canceled" : "Invoice canceled";
+    case "gone":
+      return p.reason === "demo_reset" ? "Demo reset" : "Gone from the ERP";
+    case "closed_by_owner":
+      return p.reason === "owner_kept"
+        ? "You closed it: kept"
+        : p.reason === "recorded_in_error"
+          ? "You closed it: recorded in error"
+          : "You closed it: not needed";
+    case "replaced":
+      return "Replaced by a new date";
+    case "expired":
+      return "Ended without a check";
+    default:
+      return p.state;
+  }
+}
+
+/** The Promises page's terms line: "8,320.00 USD by Dec 5 on ACC-SINV-1". */
+export function promiseTerms(p: {
+  doctype: string;
+  name: string;
+  amount: number | null;
+  currency: string;
+  lines?: { item: string; qty: number }[];
+  by: string;
+}): string {
+  const pay = p.doctype === "Sales Invoice";
+  const what = pay
+    ? promisedWhat({ kind: "pay", amount: p.amount, currency: p.currency || null, lines: null })
+    : promisedWhat({ kind: "deliver", amount: null, currency: null, lines: p.lines?.length ?? 0 });
+  return `${what} by ${shortDay(p.by)} on ${p.name}`;
+}
+
+/** The ?id= a link to the Promises page names, or null. */
+export function focusedId(raw: string | null): number | null {
+  if (!raw || !/^[1-9][0-9]{0,15}$/.test(raw)) return null;
+  return Number(raw);
+}

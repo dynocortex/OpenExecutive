@@ -817,6 +817,36 @@ class DoneRow(BaseModel):
     artifact_id: str | None = None
 
 
+class PromiseItem(BaseModel):
+    """One of the viewer's own promises from a customer or supplier
+    (``integrations.erpnext_promises``), as Home shows it. Its shape is
+    agreed with the ERP's own Home, which shows the same rows: change it
+    only in step with that side. ``state``: ``missed`` (a check found it
+    unkept past its grace), ``due`` (past its date and not checked since),
+    else ``open``. ``note`` is this code's own words, never a model's."""
+
+    id: int
+    state: Literal["open", "due", "missed"]
+    kind: Literal["pay", "deliver"]
+    party: str
+    doctype: Literal["Sales Invoice", "Purchase Order"]
+    name: str
+    # To pay: the amount promised and its currency; None to deliver.
+    amount: float | None
+    currency: str | None
+    # To deliver: how many of the order's lines it covers; None to pay.
+    lines: int | None
+    # The day promised, YYYY-MM-DD.
+    by: str
+    # To pay: the invoice's outstanding at the last check; None until one.
+    outstanding: float | None
+    # When it was last checked (ISO 8601, UTC); None until it was.
+    checked_at: str | None
+    note: str | None
+    # Its own place on the Promises page: "/promises?id=<id>".
+    href: str
+
+
 class TodayResponse(BaseModel):
     departments: list[DepartmentBriefItem]
     people: list[PersonBriefItem]
@@ -862,6 +892,14 @@ class TodayResponse(BaseModel):
     # the last day, one row per thing (``_done_for_you``). Home's only place
     # for it, so nothing in Needs you repeats it.
     done_for_you: list[DoneRow] = Field(default_factory=list)
+    # The viewer's own promises from customers and suppliers, never anyone
+    # else's (the principal's included): missed first, then due, then open
+    # by date, at most ten. ``promises_total`` counts every open, due and
+    # missed one, those beyond the ten included. [] / 0 when the switch
+    # (``ERPNEXT_PROMISES``) doesn't cover the viewer. The missed and due
+    # ones count in ``needs_you_count``. Read from this app's own rows only.
+    promises: list[PromiseItem] = Field(default_factory=list)
+    promises_total: int = 0
     # The principal's own: today's delivered morning brief and the meetings
     # still ahead today. Additive; None / empty for anyone else.
     morning_brief: MorningBriefItem | None = None
@@ -2773,8 +2811,81 @@ def _today_for(
         response.calendar_next = _calendar_next(datetime.now(UTC))
         response.right_now = _right_now_rows()
     response.done_for_you = _done_for_you(request, caller, datetime.now(UTC))
+    _attach_promises(response, caller)
     _attach_home_rules(response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz)
     return response
+
+
+def _promise_viewer(caller: int | None) -> Any:
+    """The caller's People entry when Home shows their own promises, else
+    None. Never raises."""
+    from openexecutive.api.routes.promises import home_viewer
+    from openexecutive.people.store import get_person
+
+    if caller is None:
+        return None
+    try:
+        person = get_person(caller)
+        return person if home_viewer(person) else None
+    except Exception:
+        logger.warning("today: reading the caller for promises failed", exc_info=True)
+        return None
+
+
+def promise_items(view: Any) -> list[PromiseItem]:
+    """Home's promise rows from an ``erpnext_promises.HomeView``."""
+    items = []
+    for promise, state in view.shown:
+        pay = promise.doctype == "Sales Invoice"
+        items.append(PromiseItem(
+            id=promise.id, state=state, kind="pay" if pay else "deliver", party=promise.party,
+            doctype=promise.doctype, name=promise.name,
+            amount=promise.amount if pay else None,
+            currency=(promise.currency or None) if pay else None,
+            lines=None if pay else len(promise.lines),
+            by=promise.by,
+            outstanding=promise.outstanding_checked if pay else None,
+            checked_at=promise.checked_at, note=promise.note or None,
+            href=f"/promises?id={promise.id}",
+        ))
+    return items
+
+
+def _attach_promises(response: TodayResponse, caller: int | None) -> None:
+    """The caller's own promises on Home: read only, this app's own rows."""
+    from openexecutive.integrations import erpnext_promises as store
+
+    person = _promise_viewer(caller)
+    if person is None:
+        return
+    try:
+        view = store.home(person.id, store.email_of(person))
+        response.promises = promise_items(view)
+        response.promises_total = view.total
+    except Exception:
+        logger.warning("today: reading the caller's promises failed", exc_info=True)
+
+
+def _promise_done_rows(caller: int | None, since: datetime) -> list[DoneRow]:
+    """The caller's own promises a check or their expiry closed since
+    ``since``: what became of each, in this code's words, naming no party."""
+    from openexecutive.integrations import erpnext_promises as store
+
+    person = _promise_viewer(caller)
+    if person is None:
+        return []
+    try:
+        closed = store.closed_since(person.id, store.email_of(person), since)
+    except Exception:
+        logger.warning("today: reading the caller's closed promises failed", exc_info=True)
+        return []
+    return [
+        DoneRow(
+            key=f"promise:{p.id}", kind="promise", title=store.closed_title(p),
+            detail=f"Promise on {p.name}", at=p.closed_at or "",
+        )
+        for p in closed
+    ]
 
 
 def _workspace_solo() -> bool:
@@ -3140,6 +3251,7 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
                 ))
         except Exception:
             logger.warning("today: reading approvals for Done for you failed", exc_info=True)
+    rows.extend(_promise_done_rows(caller, since))
     try:
         # The shared feed is what the Executive did for the company, so it
         # is "done for you" only to the principal; anyone else gets their

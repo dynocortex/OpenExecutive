@@ -1053,6 +1053,15 @@ card) once it is missed. The chat tools come with the ERPNext extension, so
 Prepare follow-up needs ERPNext drafts on (`ERPNEXT_DRAFTS_ENABLED`, with ToDo
 listed), and for teammates `ERPNEXT_DRAFTS_TEAMMATES`.
 
+Home lists each person's own missed promises, and those past their date and
+not checked since, and counts them in its Needs you; the rest are counted.
+**Work → Promises** (`/promises`) lists their open promises and those closed
+in the last 12 months, and records, checks, closes, reopens and forgets them;
+it shows in the navigation only for someone the switch covers. Opening Home
+with a promise past its date, or the Promises page, checks it against
+ERPNext as that person (at most three reads each time). Nothing on Home reads
+ERPNext or writes: `GET /today` and `GET /badges` read the app's own rows.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
