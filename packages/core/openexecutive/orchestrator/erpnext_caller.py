@@ -65,8 +65,9 @@ and the digest of its exact arguments:
 - ``draft_check_run``: the proposal path validating a draft for its card,
   asked as the turn's own caller (``caller_for``), ``draft_check`` only;
 - ``draft_check_as``: a person's own verified tap preparing the card an
-  ERPNext alert suggests, ``draft_check`` only, asked as that person (an API
-  request, with no session);
+  ERPNext alert suggests, or the follow-up ToDo of their own missed promise
+  (``integrations.erpnext_promise_cards.follow_up``), ``draft_check`` only,
+  asked as that person (an API request, with no session);
 - ``draft_recheck_as``: the card list reading a waiting credit-raise card
   again for its approver (``integrations.erpnext_credit.recheck``, after
   ``verified.caller_refusal`` proved the viewer is that approver),
@@ -352,8 +353,9 @@ def draft_check_as(arguments: dict[str, Any], email: str) -> Any:
     """Mark the one ``erpnext__draft_check`` call with exactly ``arguments``
     that a person's own verified tap makes, asked as ``email`` with no turn:
     preparing the card an ERPNext alert suggests
-    (``integrations.erpnext_alert_drafts``, after ``verified.caller_refusal``
-    proved the tapper is that person). Code only."""
+    (``integrations.erpnext_alert_drafts``) or the follow-up of their own
+    missed promise (``integrations.erpnext_promise_cards``), after
+    ``verified.caller_refusal`` proved the tapper is that person. Code only."""
     asker = email.strip().lower()
     if "@" not in asker:
         raise ValueError("a draft is checked as a person's own ERPNext user")

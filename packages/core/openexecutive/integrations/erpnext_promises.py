@@ -423,6 +423,47 @@ def flag(seq: int, *, doctype: str, name: str | None = None, company: str | None
 
 
 # ---------------------------------------------------------------------------
+# Read only: what GETs read
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _reader(db_path: Path | None = None) -> Iterator[sqlite3.Connection | None]:
+    """A read-only connection, or None when there is no promises table yet:
+    what a GET reads never creates, migrates or changes anything."""
+    path = db_path or _db_path()
+    if not path.exists():
+        yield None
+        return
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        found = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (PROMISES_TABLE,)
+        ).fetchone()
+        yield conn if found is not None else None
+    finally:
+        conn.close()
+
+
+def open_promises(owner: int, email: str, *, db_path: Path | None = None) -> list[Promise]:
+    """``owner``'s open and missed promises recorded under ``email`` (their
+    current People email), read only: the cards' promise line and the
+    Record a promise offers (GET /erpnext/drafts, GET /promises/recordable).
+    [] when there is no table yet."""
+    if not email:
+        return []
+    with _reader(db_path) as conn:
+        if conn is None:
+            return []
+        rows = conn.execute(
+            f"SELECT * FROM {PROMISES_TABLE} WHERE owner = ? AND owner_email = ? AND closed_at IS NULL",
+            (owner, email),
+        ).fetchall()
+    return [_promise(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
 # Reading ERPNext as the owner
 # ---------------------------------------------------------------------------
 
@@ -908,11 +949,13 @@ def _check_terms(terms: Terms) -> None:
     if terms.quote is not None and len(terms.quote) > QUOTE_MAX:
         raise PromiseRefused(422, "quote", f"A quote is at most {QUOTE_MAX} characters.")
     if terms.doctype == INVOICE:
-        if terms.amount is None or not terms.amount > 0 or terms.items:
-            raise PromiseRefused(422, "amount", "A promise to pay names an amount above zero, and no lines.")
+        # No amount: everything outstanding when it is recorded.
+        if (terms.amount is not None and not terms.amount > 0) or terms.items:
+            raise PromiseRefused(422, "amount", "A promise to pay names an amount above zero, or none, and no lines.")
     else:
+        # No items: every line still to receive when it is recorded.
         items = terms.items
-        if terms.amount is not None or not items or len(items) > MAX_LINES or len(set(items)) != len(items):
+        if terms.amount is not None or len(items) > MAX_LINES or len(set(items)) != len(items):
             raise PromiseRefused(
                 422, "lines", f"A promise to deliver names up to {MAX_LINES} of the order's items, each once.")
 
@@ -1028,9 +1071,13 @@ async def _record(person: Any, owner: int, caller: Any, terms: Terms) -> Promise
         raise refused
     lines: list[dict[str, Any]] = []
     if terms.doctype == ORDER:
-        for item in terms.items:
+        wanted = terms.items or tuple(i for i, (o, r) in doc.items.items() if o - r > 1e-9)[:MAX_LINES]
+        if not wanted:
+            raise PromiseRefused(409, "received", f"{terms.name} is already received in full.")
+        for item in wanted:
             ordered, received = doc.items[item]
             lines.append({"item": item, "qty": round(ordered - received, 6)})
+    amount = (terms.amount if terms.amount is not None else doc.outstanding) if terms.doctype == INVOICE else None
     now = _iso(_utcnow())
     with _conn(immediate=True) as conn:
         room = _room(conn, owner, today)
@@ -1043,7 +1090,7 @@ async def _record(person: Any, owner: int, caller: Any, terms: Terms) -> Promise
                 " read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     owner, email, terms.maker, doc.party, terms.doctype, terms.name, doc.company, doc.currency,
-                    terms.amount if terms.doctype == INVOICE else None,
+                    amount,
                     doc.outstanding if terms.doctype == INVOICE else None,
                     json.dumps(lines) if lines else None, terms.by, today.isoformat(), terms.source,
                     (terms.quote or None), (terms.message_id or None), now, started,
@@ -1362,22 +1409,31 @@ def reopen(person: Any, promise_id: int) -> Promise:
 
 
 def forget(owner: int, db_path: Path | None = None, *, audit: bool = True) -> dict[str, int]:
-    """Delete every promise and proposal of ``owner``, whatever email they
-    were recorded under; the counts. The day's record attempts stay counted."""
+    """Delete every promise of ``owner``, whatever email they were recorded
+    under, and their proposals, each once its card is closed
+    (``erpnext_promise_cards.drop_proposals``: a card being approved right
+    now is left to finish, and its proposal swept later); the counts. The
+    day's record attempts stay counted."""
+    from openexecutive.integrations.erpnext_promise_cards import drop_proposals
+
+    proposals = drop_proposals(owner, reason="forgotten", db_path=db_path)
     with _conn(db_path, immediate=True) as conn:
         promises = conn.execute(f"DELETE FROM {PROMISES_TABLE} WHERE owner = ?", (owner,)).rowcount
-        proposals = conn.execute(f"DELETE FROM {PROPOSALS_TABLE} WHERE owner = ?", (owner,)).rowcount
     counts = {"promises": promises, "proposals": proposals}
     if audit:
         _audit("promise_forgotten", "Promises forgotten", owner, counts)
     return counts
 
 
-def forget_archived(conn: sqlite3.Connection, person_id: int) -> None:
-    """Delete an archived person's promises and proposals inside the
-    archive's own transaction (``people.store._after_archive``)."""
-    for table in TABLES:
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+def forget_archived(person_id: int, db_path: Path | None = None) -> None:
+    """Delete an archived person's promises, attempts and proposals, closing
+    each proposal's card first (``people.store._after_archive``, after the
+    archive's own transaction)."""
+    from openexecutive.integrations.erpnext_promise_cards import drop_proposals
+
+    drop_proposals(person_id, reason="owner_archived", db_path=db_path)
+    with _conn(db_path, immediate=True) as conn:
+        for table in (PROMISES_TABLE, ATTEMPTS_TABLE):
             conn.execute(f"DELETE FROM {table} WHERE owner = ?", (person_id,))
 
 
@@ -1446,12 +1502,31 @@ def sweep(now: datetime | None = None, *, today: date | None = None, db_path: Pa
             (_iso(moment - WAITING_PROPOSAL_KEEP),),
         ).rowcount
         # Archived people's rows, should archiving have failed to delete them.
+        archived_owners: list[int] = []
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").fetchone():
             archived = "SELECT id FROM people WHERE archived = 1"
-            counts["archived"] = sum(
-                conn.execute(f"DELETE FROM {table} WHERE owner IN ({archived})").rowcount
-                for table in (PROMISES_TABLE, PROPOSALS_TABLE)
-            )
+            counts["archived"] = conn.execute(
+                f"DELETE FROM {PROMISES_TABLE} WHERE owner IN ({archived})"
+            ).rowcount
+            archived_owners = [
+                int(r[0]) for r in conn.execute(
+                    f"SELECT DISTINCT owner FROM {PROPOSALS_TABLE} WHERE owner IN ({archived})"
+                ).fetchall()
+            ]
+    # Their proposals once each card is closed (never one left open).
+    try:
+        from openexecutive.integrations.erpnext_promise_cards import drop_proposals
+
+        for owner_id in archived_owners:
+            counts["archived"] += drop_proposals(owner_id, reason="owner_archived", db_path=path)
+    except Exception:
+        logger.warning("erpnext_promises: couldn't drop archived people's proposals")
+    try:
+        from openexecutive.integrations.erpnext_promise_cards import close_stale_cards
+
+        counts["cards"] = close_stale_cards(moment, db_path=path)
+    except Exception:
+        logger.warning("erpnext_promises: couldn't close the promise cards past their time")
     for promise_id, owner, state in ended:
         _audit("promise_closed", f"Promise {promise_id} closed: {state}", owner, {
             "promise": promise_id, "state": state, "reason": "expired_unkept" if state == "missed" else "never_checked",

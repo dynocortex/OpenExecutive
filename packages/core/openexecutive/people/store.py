@@ -1156,16 +1156,17 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
-        # Their promises from customers and suppliers, and what was proposed
-        # to them: theirs alone, with no use once they're gone. A failure here
-        # never stops the archive: the promises' sweep deletes archived
-        # people's rows too.
-        try:
-            from openexecutive.integrations.erpnext_promises import forget_archived
+    # Their promises from customers and suppliers, and what was proposed to
+    # them: theirs alone, with no use once they're gone. After the archive's
+    # own transaction, since each proposal's card is closed first. A failure
+    # here never stops the archive: the promises' sweep deletes archived
+    # people's rows too.
+    try:
+        from openexecutive.integrations.erpnext_promises import forget_archived
 
-            forget_archived(conn, person_id)
-        except Exception:
-            logger.warning("archive_person: deleting promises failed; the next sweep retries", exc_info=True)
+        forget_archived(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: deleting promises failed; the next sweep retries", exc_info=True)
     if db_path is None:
         # An archived person can no longer be chased, so their open loops
         # would otherwise sit in /today forever. Only on the live store: a

@@ -117,6 +117,18 @@ class DraftLineOut(BaseModel):
     created_by: str = ""
 
 
+class CardPromiseOut(BaseModel):
+    """The viewer's own open or missed promise on the document a card is
+    about (integrations.erpnext_promise_cards.promise_line). Display only."""
+
+    id: int
+    kind: Literal["pay", "deliver"]
+    amount: float | None
+    currency: str | None
+    lines: int | None
+    by: str
+
+
 class DraftCardOut(BaseModel):
     decision_id: int
     created_at: str
@@ -138,6 +150,9 @@ class DraftCardOut(BaseModel):
     # words, shown as "Why now").
     job_title: str = ""
     why_now: str = ""
+    # On the viewer's own collections Dunning and late-deliveries ToDo cards:
+    # their open or missed promise on that invoice or order, else null.
+    promise: CardPromiseOut | None = None
 
 
 class DraftCardsOut(BaseModel):
@@ -178,7 +193,32 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
         await recheck(person, found, api_caller.caller(request))
     except Exception:
         logger.warning("erpnext_drafts: reading the credit raises again failed", exc_info=True)
-    return DraftCardsOut(cards=_listed(found))
+    listed = _listed(found)
+    _add_promises(person, listed, api_caller.caller(request))
+    return DraftCardsOut(cards=listed)
+
+
+def _add_promises(person: Any, listed: list[DraftCardOut], caller: Any) -> None:
+    """Each card's promise line, from the viewer's own promises: only
+    for a request verified as them by the promise routes' rule
+    (``erpnext_promise_cards.caller_is_owner``) while ``ERPNEXT_PROMISES``
+    covers them; null otherwise. A host origin's page is accepted
+    (``allow_host``): the ERP's own Dunning and late-deliveries cards show
+    the signed-in person this read-only line."""
+    from openexecutive.integrations.erpnext_promise_cards import caller_is_owner, promise_line
+    from openexecutive.integrations.erpnext_promises import covers
+    from openexecutive.memory.decision_ledger import get_decision_instances
+
+    try:
+        if not caller_is_owner(caller, person, allow_host=True) or not covers(person):
+            return
+        stored = get_decision_instances([c.decision_id for c in listed])
+        for card in listed:
+            instance = stored.get(card.decision_id)
+            line = promise_line(person, instance) if instance is not None else None
+            card.promise = CardPromiseOut(**line) if line is not None else None
+    except Exception:
+        logger.warning("erpnext_drafts: the cards' promise lines couldn't be read", exc_info=True)
 
 
 def _listed(found: list[Any]) -> list[DraftCardOut]:

@@ -2884,8 +2884,16 @@ class Executive:
             # card, and only where erpnext_drafts.offered agrees (the person
             # signed in, on a private conversation). Approving stays in this
             # app; everything else a host turn can't do stays withheld.
+            from openexecutive.integrations.erpnext_promise_cards import (
+                TOOL_NAMES as PROMISE_TOOL_NAMES,
+            )
+
+            # And the promise tools, where erpnext_promise_cards.offered
+            # agrees: a card only the person's own tap records, and their
+            # own promises.
             extra_tools = [
-                t for t in extensions.offered_tools(current_session.get()) if t.name == erpnext_drafts.PROPOSE
+                t for t in extensions.offered_tools(current_session.get())
+                if t.name == erpnext_drafts.PROPOSE or t.name in PROMISE_TOOL_NAMES
             ]
         if extra_tools:
             delegation_tools = [*delegation_tools, *(t.definition for t in extra_tools)]

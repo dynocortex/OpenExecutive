@@ -236,8 +236,8 @@ def test_a_date_outside_the_window_is_refused_before_any_read(on: SimpleNamespac
 
 
 @pytest.mark.parametrize("terms", [
-    _terms(maker="supplier"), _terms(doctype="Purchase Order"), _terms(amount=0), _terms(amount=None),
-    _terms(items=("X",)), _po_terms(items=()), _po_terms(items=("A", "A")), _po_terms(amount=5.0),
+    _terms(maker="supplier"), _terms(doctype="Purchase Order"), _terms(amount=0), _terms(amount=-1.0),
+    _terms(items=("X",)), _po_terms(items=("A", "A")), _po_terms(amount=5.0),
     _terms(source="phone"), _terms(quote="x" * 401),
 ])
 def test_terms_that_dont_fit_are_refused_before_any_read(on: SimpleNamespace, terms: ep.Terms) -> None:
@@ -746,7 +746,7 @@ def test_expiry_and_retention(on: SimpleNamespace) -> None:
         conn.execute(f"INSERT INTO {ep.PROPOSALS_TABLE} (owner, payload, state, created_at)"
                      " VALUES (?, '{}', 'waiting', 'x')", (on.principal,))
     counts = ep.sweep(datetime(2026, 12, 2, tzinfo=UTC), today=TODAY)
-    assert counts == {"missed": 1, "expired": 1, "quotes": 1, "promises": 1, "proposals": 1, "archived": 0}
+    assert counts == {"missed": 1, "expired": 1, "quotes": 1, "promises": 1, "proposals": 1, "archived": 0, "cards": 0}
     states = {r["id"]: (r["state"], r["reason"], r["closed_at"] is not None) for r in _rows()}
     assert states[never] == ("expired", "never_checked", True)
     assert states[unkept] == ("missed", "expired_unkept", True)
@@ -1144,7 +1144,7 @@ def test_archiving_survives_a_failed_promise_delete_and_the_sweep_finishes_it(
 ) -> None:
     _seed(on.teammate, "A")
 
-    def boom(conn: Any, person_id: int) -> None:
+    def boom(person_id: int, db_path: Any = None) -> None:
         raise sqlite3.OperationalError("locked")
 
     monkeypatch.setattr(ep, "forget_archived", boom)

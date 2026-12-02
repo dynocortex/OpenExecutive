@@ -3106,6 +3106,100 @@ export interface ErpnextDraftCard {
   // reason line for it, a model's words shown as "Why now".
   job_title?: string;
   why_now?: string;
+  // On your own collections Dunning or late-deliveries ToDo card: your open
+  // or missed promise on its invoice or order, else null. Display only.
+  promise?: ErpnextCardPromise | null;
+}
+
+// The promise on the document a card is about (GET /erpnext/drafts).
+export interface ErpnextCardPromise {
+  id: number;
+  kind: "pay" | "deliver";
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+}
+
+// ── Promises from customers and suppliers ───────────────────────────────────
+
+// A card that offers "Record a promise", with its form's prefill
+// (GET /promises/recordable): your own Dunning or late-deliveries card, or an
+// overdue alert. Only you see yours; [] when promises aren't on for you.
+export interface RecordablePromise {
+  decision_id: number | null;
+  alert_id: number | null;
+  doctype: "Sales Invoice" | "Purchase Order";
+  name: string;
+  maker: "customer" | "supplier";
+  amount: number | null;
+  currency: string | null;
+  by: string;
+}
+
+// One of your promises (GET /promises).
+export interface PromiseRow {
+  id: number;
+  maker: string;
+  party: string;
+  doctype: string;
+  name: string;
+  currency: string;
+  amount: number | null;
+  by: string;
+  state: string;
+  open: boolean;
+  note: string;
+}
+
+export async function getRecordablePromises(signal?: AbortSignal): Promise<RecordablePromise[]> {
+  const res = await fetch(`${API_BASE}/promises/recordable`, { signal });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { cards: RecordablePromise[] };
+  return body.cards;
+}
+
+export async function getPromises(signal?: AbortSignal): Promise<PromiseRow[]> {
+  const res = await fetch(`${API_BASE}/promises`, { signal });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { promises: PromiseRow[] };
+  return body.promises;
+}
+
+// The Record a promise form's submit. `source` is a label only: the server
+// checks every term against the ERP as you.
+export async function recordPromise(body: {
+  doctype: string;
+  name: string;
+  maker: string;
+  by: string;
+  amount?: number;
+}): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/record`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, source: "card" }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
+  return (await res.json()) as PromiseRow;
+}
+
+// Record a promise a chat reply left on a card (decision class erpnext_promise).
+export async function recordPromiseCard(id: number): Promise<DecisionInstance> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: null }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
+  return res.json();
+}
+
+// Prepare follow-up on a missed promise: leaves the ToDo draft card to approve.
+export async function followUpPromise(id: number): Promise<{ decision_id: number; already_waiting: boolean }> {
+  const res = await fetch(`${API_BASE}/promises/${id}/follow-up`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "The follow-up couldn't be prepared.");
+  return res.json();
 }
 
 // What an approval made in ERPNext.

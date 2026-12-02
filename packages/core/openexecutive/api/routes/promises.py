@@ -17,6 +17,14 @@
                                  ``error`` or ``new_date`` with ``by``.
   POST /promises/{id}/reopen   — reopen by hand: open, and held.
   POST /promises/forget        — delete all of the caller's promises.
+  GET  /promises/recordable    — the caller's own cards that offer "Record
+                                 a promise" (an overdue alert's, a
+                                 collections Dunning, a late-deliveries
+                                 ToDo), each with its form's prefill. Own
+                                 rows only; [] unless the switch covers them.
+  POST /promises/{id}/follow-up — on a missed promise, leave the ToDo draft
+                                 card that follows it up, checked in ERPNext
+                                 as the caller.
 
 Each answers its owner alone, verified as themselves (``api.caller`` and
 ``delegation.verified.caller_refusal``); anyone else gets 404, the principal
@@ -57,6 +65,8 @@ class RecordIn(BaseModel):
     maker: Literal["customer", "supplier"]
     by: date
     source: Literal["speaker", "card"]
+    # To pay: left out for everything outstanding. To deliver: no lines for
+    # every line still to receive.
     amount: float | None = None
     lines: list[LineIn] = Field(default_factory=list, max_length=50)
     party: str = Field("", max_length=140)
@@ -121,6 +131,27 @@ class CheckOut(PromisesOut):
 class ForgetOut(BaseModel):
     promises: int
     proposals: int
+
+
+class RecordableOut(BaseModel):
+    # The card it is on: a draft card's decision id, or an alert's id.
+    decision_id: int | None
+    alert_id: int | None
+    doctype: str
+    name: str
+    maker: str
+    amount: float | None
+    currency: str | None
+    by: str
+
+
+class RecordablesOut(BaseModel):
+    cards: list[RecordableOut]
+
+
+class FollowUpOut(BaseModel):
+    decision_id: int
+    already_waiting: bool
 
 
 def _out(p: Any) -> PromiseOut:
@@ -221,6 +252,34 @@ def forget_promises(request: Request) -> ForgetOut:
     person, _ = _owner(request)
     counts = store.forget(person.id)
     return ForgetOut(promises=counts["promises"], proposals=counts["proposals"])
+
+
+@router.get("/promises/recordable", response_model=RecordablesOut)
+def get_recordable(request: Request) -> RecordablesOut:
+    from openexecutive.integrations.erpnext_promise_cards import recordable
+
+    person, _ = _owner(request)
+    try:
+        found = recordable(person)
+    except Exception:
+        logger.warning("promises: the recordable cards couldn't be read")
+        found = []
+    return RecordablesOut(cards=[RecordableOut(**c) for c in found])
+
+
+@router.post("/promises/{promise_id}/follow-up", response_model=FollowUpOut)
+async def follow_up_promise(promise_id: int, request: Request) -> FollowUpOut:
+    from openexecutive.integrations import erpnext_promises as store
+    from openexecutive.integrations.erpnext_promise_cards import CardRefused, follow_up
+
+    person, who = _owner(request)
+    if not store.covers(person):
+        raise _GONE
+    try:
+        decision_id, new = await follow_up(person, who, promise_id)
+    except CardRefused as refused:
+        raise _refused(refused) from None
+    return FollowUpOut(decision_id=decision_id, already_waiting=not new)
 
 
 @router.post("/promises/{promise_id}/close", response_model=PromiseOut)

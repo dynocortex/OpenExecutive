@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useEmbed, useErpNamed } from "@/components/embed/EmbedProvider";
+import { RecordPromise, YourPromise } from "@/components/PromiseCards";
 import Button from "@/components/ui/Button";
 import {
   approveErpnextDraft,
@@ -249,6 +250,10 @@ export function ErpnextDraftCardItem({
         // as plain text under the code-built headline.
         <div className="mt-1 text-sm text-fg-muted break-words">{whyNowLine(card.why_now)}</div>
       )}
+      {card.promise && (
+        // Your own promise on this card's invoice or order: display only.
+        <YourPromise promise={card.promise} onPrepared={() => void load()} />
+      )}
       {card.changed && !done && (
         <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-sm text-amber-800 dark:text-amber-200">
           {CREDIT_CHANGED_NOTE}
@@ -351,6 +356,9 @@ export function ErpnextDraftCardItem({
         </div>
       )}
       {error && <p className="mt-2 text-sm text-red-500 break-words">{error}</p>}
+      {/* Record what the customer or supplier promised on this card's
+          document: shown only on your own cards that GET /promises/recordable lists. */}
+      {!done && !closed && <RecordPromise decisionId={id} />}
     </article>
   );
 }

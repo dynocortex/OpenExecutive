@@ -154,6 +154,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_job_run_notice",  # a change notice from ERPNext woke a job, or why not: the job and a code only
     # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
     # their owner; never a party's name, a quote or an amount.
+    "promise_proposed",   # a card to record a promise was left: its id, maker, DocType and source
     "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
     "promise_refused",    # a record attempt was refused: its reason code only
     "promise_checked",    # a check read its document: the state and a reason code
