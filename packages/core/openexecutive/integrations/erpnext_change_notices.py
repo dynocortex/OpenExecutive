@@ -90,13 +90,16 @@ KEEP_DAYS = 7
 # old rows age out.
 MAX_ROWS = 100_000
 
-EVENTS = frozenset({"insert", "submit", "cancel", "update_after_submit", "status"})
-# The DocTypes a notice may name, each with its status list (ERPNext's own
-# statuses for it). A party DocType is never one. Kept in step with
-# oe_connector's CHANGE_DOCTYPES by the shared vector
+# ``workflow``: the document's workflow state moved on a save; it names no
+# state.
+EVENTS = frozenset({"insert", "submit", "cancel", "update_after_submit", "status", "workflow"})
+# Kept in step with oe_connector's CHANGE_DOCTYPES by the shared vector
 # (tests/fixtures/erpnext/change_notices_vector.json, a byte copy of
-# oe_connector's), which lists each DocType's statuses as it is notified:
-# Purchase Invoice's so far; the others' come with their DocTypes.
+# oe_connector's). A party DocType is never one.
+#
+# The statuses a DocType's ``status`` event may name (ERPNext's own list for
+# it), for each DocType that sends one. Bank Transaction isn't in the vector
+# yet, and keeps its entry for the bank-line job.
 STATUSES: Mapping[str, frozenset[str]] = {
     "Purchase Invoice": frozenset({
         "Draft", "Return", "Debit Note Issued", "Submitted", "Paid", "Partly Paid", "Unpaid", "Overdue",
@@ -107,8 +110,34 @@ STATUSES: Mapping[str, frozenset[str]] = {
         "Draft", "On Hold", "To Pay", "To Receive and Bill", "To Bill", "To Receive", "Completed", "Cancelled", "Closed",
         "Delivered",
     }),
+    "Sales Invoice": frozenset({
+        "Draft", "Return", "Credit Note Issued", "Submitted", "Paid", "Partly Paid", "Unpaid", "Unpaid and Discounted",
+        "Partly Paid and Discounted", "Overdue and Discounted", "Overdue", "Cancelled", "Internal Transfer",
+    }),
+    "Material Request": frozenset({
+        "Draft", "Submitted", "Stopped", "Cancelled", "Pending", "Partially Ordered", "Partially Received", "Ordered",
+        "Issued", "Transferred", "Received",
+    }),
 }
-DOCTYPES = frozenset(STATUSES)
+WORKFLOW_ACTION = "Workflow Action"
+# What each DocType the site sends may carry, as the shared vector's
+# ``events_by_doctype`` lists it. A DocType listed here sends no other event;
+# one not listed (a DocType we take before the site sends it) keeps the plain
+# rule, any of EVENTS. A Workflow Action sends only its insert, for an action
+# on one of the workflow DocTypes; its name is the action's.
+EVENTS_BY_DOCTYPE: Mapping[str, frozenset[str]] = {
+    "Purchase Invoice": frozenset({"insert", "submit", "cancel", "status", "workflow"}),
+    "Purchase Order": frozenset({"submit", "cancel", "update_after_submit", "status", "workflow"}),
+    "Sales Invoice": frozenset({"submit", "cancel", "status", "workflow"}),
+    "Material Request": frozenset({"submit", "cancel", "status", "workflow"}),
+    **{d: frozenset({"submit", "cancel", "workflow"}) for d in ("Purchase Receipt", "Sales Order", "Delivery Note")},
+    **{d: frozenset({"cancel", "workflow"}) for d in ("Quotation", "Dunning")},
+    **{d: frozenset({"submit", "cancel"}) for d in (
+        "Payment Entry", "Journal Entry", "Stock Entry", "Stock Reconciliation",
+    )},
+    WORKFLOW_ACTION: frozenset({"insert"}),
+}
+DOCTYPES = frozenset(STATUSES) | frozenset(EVENTS_BY_DOCTYPE)
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}")
 _MAX_COMPANY = 140
@@ -206,11 +235,12 @@ def parse_notice(raw: Any) -> Notice | None:
         or not events
         or not all(isinstance(e, str) and e in EVENTS for e in events)
         or len(set(events)) != len(events)
+        or not set(events) <= EVENTS_BY_DOCTYPE.get(doctype, EVENTS)
     ):
         return None
     if ("status" in events) != (status is not None):
         return None
-    if status is not None and (not isinstance(status, str) or status not in STATUSES[doctype]):
+    if status is not None and (not isinstance(status, str) or status not in STATUSES.get(doctype, frozenset())):
         return None
     when = _MODIFIED_RE.fullmatch(modified) if isinstance(modified, str) else None
     if when is None:

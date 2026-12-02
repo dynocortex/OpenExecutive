@@ -92,20 +92,53 @@ def test_the_vector_is_the_routes_contract() -> None:
     # Each DocType the site notifies lists the statuses we take, exactly.
     assert VECTOR["statuses"]
     for doctype, statuses in VECTOR["statuses"].items():
-        assert notices.STATUSES[doctype] == frozenset(statuses), doctype
+        # An empty list: the DocType is sent with no status of its own.
+        assert notices.STATUSES.get(doctype, frozenset()) == frozenset(statuses), doctype
+    assert {d: frozenset(e) for d, e in VECTOR["events_by_doctype"].items()} == notices.EVENTS_BY_DOCTYPE
+    assert set(VECTOR["statuses"]) == set(notices.EVENTS_BY_DOCTYPE)
+    # Every DocType the vector lists, and the bank line it doesn't list yet.
+    assert set(notices.EVENTS_BY_DOCTYPE) | {"Bank Transaction"} == notices.DOCTYPES
+    assert set().union(*notices.EVENTS_BY_DOCTYPE.values()) == notices.EVENTS
+    # A DocType sending "status" has a list to check it against, and only those.
+    for doctype, events in notices.EVENTS_BY_DOCTYPE.items():
+        assert ("status" in events) == bool(notices.STATUSES.get(doctype)), doctype
     parsed = [notices.parse_notice(n) for n in VECTOR["body"]["notices"]]
     assert all(p is not None for p in parsed)
     assert [(p.doctype, p.events, p.status, p.seq) for p in parsed if p is not None] == [
         ("Purchase Invoice", ("status", "submit"), "Unpaid", 18232),
         ("Purchase Invoice", ("insert",), None, 18233),
         ("Bank Transaction", ("insert",), None, 18234),
+        ("Sales Order", ("workflow",), None, 18235),
+        ("Workflow Action", ("insert",), None, 18236),
     ]
+
+
+@pytest.mark.parametrize(("doctype", "event"), [
+    ("Purchase Order", "insert"), ("Purchase Invoice", "update_after_submit"), ("Workflow Action", "workflow"),
+    ("Dunning", "submit"), ("Payment Entry", "status"), ("Stock Entry", "workflow"), ("Quotation", "insert"),
+])
+def test_an_event_its_doctype_doesnt_send_is_dropped(doctype: str, event: str) -> None:
+    raw = {**VECTOR["body"]["notices"][3], "doctype": doctype, "events": [event]}
+    if event == "status":
+        raw["status"] = "Submitted"
+    assert notices.parse_notice(raw) is None
+
+
+@pytest.mark.parametrize(("doctype", "status"), [
+    ("Sales Invoice", "Overdue and Discounted"), ("Material Request", "Partially Ordered"),
+])
+def test_a_status_from_its_doctypes_list_is_taken(doctype: str, status: str) -> None:
+    raw = {**VECTOR["body"]["notices"][3], "doctype": doctype, "events": ["status"], "status": status}
+    parsed = notices.parse_notice(raw)
+    assert parsed is not None and parsed.status == status
+    # Another DocType's status isn't.
+    assert notices.parse_notice({**raw, "status": "To Bill"}) is None
 
 
 def test_the_vectors_batch_through_the_route(site: SimpleNamespace) -> None:
     reply = _post(site, VECTOR["body"])
     assert reply.status_code == 200
-    assert reply.json() == {"accepted": 3, "repeats": 0, "dropped": 0}
+    assert reply.json() == {"accepted": 5, "repeats": 0, "dropped": 0}
     # The subscriber takes the submit, the insert and the bank line.
     [batch] = site.handed
     assert [(n.doctype, n.events) for n in batch] == [
@@ -345,7 +378,37 @@ def test_the_jobs_and_what_wakes_them() -> None:
     }
 
 
-@pytest.mark.parametrize("pair", [("Customer", "insert"), ("Purchase Invoice", "delete")])
+def test_only_the_declared_pairs_reach_the_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every DocType and event the site may send, through the real
+    subscriber: the new DocTypes and events wake nothing, and each job is
+    handed only the pair it declares."""
+    started: list[str] = []
+
+    async def start(job: WatchJob, _now: datetime) -> str:
+        started.append(job.id)
+        return "started"
+
+    monkeypatch.setattr(runner, "start_on_notice", start)
+    declared = {pair for job in registry.JOBS.values() for pair in job.wakes}
+    for doctype, events in notices.EVENTS_BY_DOCTYPE.items():
+        for event in sorted(events):
+            started.clear()
+            notice = Notice(
+                doctype=doctype, name="X-1", company="Aurora Components (Demo)", events=(event,),
+                status=None, modified="2026-11-30 09:00:00.000000", seq=1,
+            )
+            asyncio.run(notices.dispatch([notice], NOW))
+            woken = sorted(job.id for job in registry.JOBS.values() if (doctype, event) in job.wakes)
+            assert sorted(started) == woken, (doctype, event)
+            assert bool(woken) == ((doctype, event) in declared)
+    # The workflow events and the new DocTypes are taken by no job yet.
+    assert not any(event == "workflow" for _, event in declared)
+    assert {doctype for doctype, _ in declared} == {"Purchase Invoice", "Purchase Order", "Bank Transaction"}
+
+
+@pytest.mark.parametrize("pair", [
+    ("Customer", "insert"), ("Purchase Invoice", "delete"), ("Purchase Order", "insert"), ("Workflow Action", "workflow"),
+])
 def test_a_job_cant_declare_a_wake_outside_the_lists(pair: tuple[str, str]) -> None:
     with pytest.raises(ValueError, match="woken"):
         dataclasses.replace(_example.JOB, wakes=frozenset({pair}))

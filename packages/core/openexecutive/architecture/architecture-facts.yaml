@@ -11180,10 +11180,20 @@ integrations:
     POSTs a minute or 2,000 an hour (the site's own room); 400 only for an
     envelope other than one key, notices, a list of at most 50. Each notice is
     exactly {doctype, name, company, events, status, modified, seq}:
-    doctype in STATUSES (Purchase Invoice, Bank Transaction, Purchase
-    Order), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
-    events unique from EVENTS (any order, kept sorted), status non-null with "status"
-    and from that DocType's list, modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
+    doctype in DOCTYPES (the shared vector's fourteen - Purchase Invoice,
+    Purchase Order, Purchase Receipt, Sales Order, Sales Invoice,
+    Quotation, Delivery Note, Material Request, Dunning, Payment Entry,
+    Journal Entry, Stock Entry, Stock Reconciliation, Workflow Action -
+    plus Bank Transaction, not in the vector yet), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
+    events unique from EVENTS (insert, submit, cancel, update_after_submit,
+    status, workflow - the workflow state moved on a save, no state named;
+    any order, kept sorted) and a subset of EVENTS_BY_DOCTYPE[doctype], the
+    vector's events_by_doctype exactly (a DocType not in it, Bank
+    Transaction, may send any of EVENTS; a Workflow Action only insert,
+    named as the action), status non-null exactly with "status"
+    and from STATUSES[doctype] (Purchase Invoice, Purchase Order, Sales
+    Invoice, Material Request, Bank Transaction; the vector's empty lists
+    are DocTypes with none), modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
     (kept with six digits), seq a positive int; else dropped, logged by
     DocType only, the batch still 200. record() inserts (doctype, name,
     modified, event) rows (INSERT OR IGNORE, table erpnext_change_notices,
@@ -12631,14 +12641,16 @@ watch:
     ERPNext needn't wait a day for the job's next slot.
     Change notices (integrations/erpnext_change_notices.py) wake a job
     early - runner.start_on_notice, for each job whose WatchJob.wakes (code,
-    validated against the notices' DOCTYPES and EVENTS) holds one of a
+    validated against the notices' DOCTYPES and EVENTS_BY_DOCTYPE, so a
+    job can't declare an event its DocType never sends) holds one of a
     batch's (DocType, event) pairs, once a batch - invoice-capture on a
     Purchase Invoice insert, payment-checks on its submit, bank-matching on
     a Bank Transaction insert. late-deliveries and orders-at-risk declare
     a Purchase Order status or update_after_submit, which oe_connector
     sends (its Purchase Order status notices are in the shared
-    change_notices_vector, blob 84a76a26, "To Pay" among them), so the
-    jobs wake between their slots too. claim_now with prefix "notice@" (its own slots),
+    change_notices_vector, blob 5b005c2e, "To Pay" among them), so the
+    jobs wake between their slots too. No job declares a workflow event or
+    any other DocType yet, so those notices are recorded and wake nothing. claim_now with prefix "notice@" (its own slots),
     cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
     minutes after the job's last notice@ row (too_soon); a scheduled run
     doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
