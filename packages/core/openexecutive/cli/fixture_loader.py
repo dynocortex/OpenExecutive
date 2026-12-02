@@ -1811,7 +1811,7 @@ def _seed_people(people_path: Path) -> int:
             # A fixture's people come with no aliases and nobody waiting.
             for table in (
                 "roster_ack_log", "roster_request_messages", "roster_requests", "person_emails",
-                "person_profiles",
+                "person_profiles", "party_domain_lists", "party_list_reads", "party_links",
             ):
                 if table in existing:
                     conn.execute(f"DELETE FROM {table}")  # noqa: S608 — fixed names

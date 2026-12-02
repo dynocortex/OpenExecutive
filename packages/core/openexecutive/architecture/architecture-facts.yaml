@@ -12120,7 +12120,7 @@ integrations:
     {party_type, start} only, a `user` caller with the person's email,
     refused under a turn, beside another marker, without the key, or for
     anyone covers() refuses (switch, active team, not demo, email, Act as
-    me allowed and on). refresh_for(person, caller): live, covered, the
+    me allowed and on). refresh_after_home(person id, caller): live, covered, the
     request proven theirs (request_is_theirs: verified.caller_refusal; a
     teammate only signed as `user` with their email), once in READ_EVERY
     (24 h) whatever came of it, in the background. read_list: Customer then
@@ -12146,6 +12146,25 @@ integrations:
     watch jobs and the credit code from importing it. Uses (Home's
     trigger, the keeper's pass, labels in Act as me reads), the party_link
     card and the People page and badge come in later PRs.
+    After the in-repo review: every read of links (match, party_for,
+    contact_link, domains_for, listed) goes through in_use (live() and
+    covers() now), so the switch, Act as me or the person's state stops
+    every label at once; the day's read is claimed atomically
+    (claim(): one conditional upsert, across workers), Home's trigger is
+    refresh_after_home, a FastAPI background task after GET /today answers
+    (SQLite checks in a worker thread), and keep() checks the claim inside
+    BEGIN IMMEDIATE (Superseded after Forget or archive); Forget keeps the
+    day's claim (outcome "forgotten"), so it never starts another read;
+    outcomes are a closed set (OUTCOMES) and a non-dict answer is failed;
+    names and titles are one visible line (control, format and separator
+    characters collapsed); is_host is a full match and refuses a bare
+    country second level; free mail adds the ISP and country variants
+    (EXTRA_PUBLIC_MAIL) and shared website hosts (SHARED_HOSTS); answers
+    and hand links hold only the list's parties and titles; own_domains()
+    raises TeamUnread when the team can't be read (nothing kept or
+    matched); prune (scheduler hook, every 6 h) stales the links of a list
+    left unread and drops old read rows; the fixture loader's people reset
+    clears the three tables.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

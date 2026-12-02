@@ -766,7 +766,7 @@ def party_domains_as(arguments: dict[str, Any], person: Any) -> Iterator[None]:
     active, non-demo team member with an email whom party links and Act as
     me cover, without per-person access, or under a turn or any other
     marker. Whether the request is theirs is the caller's to prove first
-    (``people.party_links.refresh_for``)."""
+    (``people.party_links.refresh_after_home``)."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     if current_session.get() is not None:
