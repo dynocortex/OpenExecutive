@@ -568,11 +568,12 @@ def test_the_view_dismiss_and_promise_line_answer_the_verified_owner_only(
     # The principal on local login: all of it.
     assert _view(app, card_id, ME)["name"] == INV
     assert _card_promise(app, dunning, ME) is not None
-    # A host origin's page, signed in as the principal: none of it.
+    # A host origin's page, signed in as the principal: the read-only promise
+    # line its own cards show, and nothing else (no view, no Dismiss).
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
     host = {"x-test-caller": f"user|{OWNER}|host"}
     assert _view(app, card_id, host) is None
-    assert _card_promise(app, dunning, host) is None
+    assert _card_promise(app, dunning, host) is not None
     assert app.post(f"/decisions/{card_id}/reject", json={}, headers=host).status_code == 404
     # The shared secret only (no signing, no local login), naming no one.
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)

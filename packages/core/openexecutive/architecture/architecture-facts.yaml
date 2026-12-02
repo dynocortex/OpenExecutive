@@ -13019,9 +13019,12 @@ watch:
     teammate only with ERPNEXT_DRAFTS_TEAMMATES. Audit promise_proposed.
     The card's view, Dismiss (DecisionClassSpec.pre_reject) and
     cards[].promise answer only a request verified as the owner by the
-    routes' rule (caller_is_owner: not host surface, caller_refusal, signed
-    for a teammate), cards[].promise also only while the switch covers
-    them. Quotes are at least 12 characters and two words; after a mail
+    routes' rule (caller_is_owner: not host surface, caller_refusal, an
+    active non-demo team member, signed for a teammate), cards[].promise
+    also only while the switch covers them. cards[].promise alone passes
+    allow_host=True: the ERP's own Dunning and late-deliveries cards show
+    the signed-in person that read-only line; the view, Dismiss, approval
+    and every /promises route still refuse a host origin's page. Quotes are at least 12 characters and two words; after a mail
     read the document must be in the speaker's own words; 10 cards a turn
     (TurnDelegation.promise_cards). A proposal and its card are made
     together. Forget, archive and the sweep drop a proposal only once its
