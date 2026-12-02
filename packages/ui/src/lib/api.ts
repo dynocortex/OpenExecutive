@@ -3111,7 +3111,7 @@ export interface ErpnextDraftCard {
   promise?: ErpnextCardPromise | null;
 }
 
-// Your promise on the document a card is about (GET /erpnext/drafts).
+// The promise on the document a card is about (GET /erpnext/drafts).
 export interface ErpnextCardPromise {
   id: number;
   kind: "pay" | "deliver";

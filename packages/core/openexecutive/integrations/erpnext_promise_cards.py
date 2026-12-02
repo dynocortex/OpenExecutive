@@ -1,5 +1,5 @@
 """Promises proposed on a card, the chat tools that propose and list them, the
-"Record a promise" form's prefill, the "Your promise" line on a person's
+"Record a promise" form's prefill, the promise line on a person's
 own cards, and "Prepare follow-up" on a missed promise
 (``integrations.erpnext_promises`` keeps the record itself).
 
@@ -37,7 +37,7 @@ ToDo card (its order), each the viewer's own, while the switch covers them.
 Prefilled from what this app stored; the submit is ``POST /promises/record``
 with ``source: "card"``.
 
-**Your promise** (``promise_line``): on the viewer's own collections Dunning
+**The promise line** (``promise_line``): on the viewer's own collections Dunning
 and late-deliveries ToDo cards, their open or missed promise on that
 document. Display only.
 

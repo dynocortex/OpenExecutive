@@ -1046,8 +1046,8 @@ nightly demo reset closes the demo company's open promises.
 In chat, someone can say what a customer or supplier promised, and a card
 under the reply shows what would be kept; nothing is recorded until they tap
 Record. Their own reminder (Dunning) and late-delivery cards, and the
-principal's overdue-invoice alerts, offer **Record a promise**, show **Your
-promise** once one is recorded, and offer **Prepare follow-up** (a ToDo draft
+principal's overdue-invoice alerts, offer **Record a promise**, show
+**Customer promised** or **Supplier promised** once one is recorded, and offer **Prepare follow-up** (a ToDo draft
 card) once it is missed. The chat tools come with the ERPNext extension, so
 `OPENEXECUTIVE_EXTENSIONS` must list `openexecutive.integrations.erpnext_extension`;
 Prepare follow-up needs ERPNext drafts on (`ERPNEXT_DRAFTS_ENABLED`, with ToDo
