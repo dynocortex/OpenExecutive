@@ -366,13 +366,15 @@ def test_the_hour_holds_2000(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_jobs_and_what_wakes_them() -> None:
-    """The plan's section 3: four jobs, each on a DocType it reads."""
+    """The plan's section 3: four jobs, each on a DocType it reads, and
+    orders at risk, whose report reads Purchase Orders (its plan, section 5)."""
     woken = {job.id: job.wakes for job in registry.JOBS.values() if job.wakes}
     assert woken == {
         "invoice-capture": frozenset({("Purchase Invoice", "insert")}),
         "payment-checks": frozenset({("Purchase Invoice", "submit")}),
         "bank-matching": frozenset({("Bank Transaction", "insert")}),
         "late-deliveries": frozenset({("Purchase Order", "status"), ("Purchase Order", "update_after_submit")}),
+        "orders-at-risk": frozenset({("Purchase Order", "status"), ("Purchase Order", "update_after_submit")}),
     }
 
 
