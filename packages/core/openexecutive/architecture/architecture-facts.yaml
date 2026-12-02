@@ -12167,9 +12167,12 @@ integrations:
     live(): ERPNEXT_ROLE_READS and may_decide in erpnext_tool_pin; until
     then never offered and its advice-policy line absent. offered: a
     session, not unattended, not an email turn, not from_host, not
-    ERPNext's panel, and caller_for's own `user` caller resolving to an
-    active, non-demo team member (_speaker; the model's input never names
-    the asker). Input: doctype (DECIDE_DOCTYPES), company, amount (approve
+    ERPNext's panel, a private conversation only (history_chat.private_chat:
+    a reason never reaches a channel, the principal's own question
+    included), not a demo turn, and the speaker from the session (the
+    principal, or teammate_on_verified_surface) whose email equals
+    caller_for's own `user` caller (_speaker; the model's input never names
+    the asker). A turn with no turn id is refused. Input: doctype (DECIDE_DOCTYPES), company, amount (approve
     only, company currency), action. It checks the asker may open the
     DocType (erpnext__describe_doctype as the turn's caller; refused -> "You
     can't open <doctype> ...", nobody named), reads the company's
@@ -12177,8 +12180,14 @@ integrations:
     erp_deciders(want 3, asker_id the speaker, use who_decides,
     expected_currency). Answer wrapped as untrusted ERPNext content:
     "<name>: <reason>" for the principal, names only for anyone else; none
-    -> NONE_LINE; a fallback -> FALLBACK_LINE (People's settings apply). 3
-    a turn, 30 a day an asker. Not yet: the principal's line of People
+    -> NONE_LINE; a fallback -> FALLBACK_LINE (People's settings apply),
+    outside the wrapper as a note. describe_doctype counts only as a
+    positive answer naming that DocType with no error or message. 3 a turn;
+    30 a day for the principal, 10 for a teammate (who could otherwise find
+    approval ceilings by trying amounts); in-process counts, with the
+    authority read's own pacing bounding what reaches ERPNext.
+    WHO_DECIDES_ADDENDUM says to ask the tool when it is available, and
+    without it never to claim the ERP's rules were checked. Not yet: the principal's line of People
     scopes ERPNext doesn't back, and the rule's need when nobody qualifies
     (erp_deciders returns yeses only).
   own_gmail: |

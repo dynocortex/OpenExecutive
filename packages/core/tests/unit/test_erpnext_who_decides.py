@@ -53,9 +53,11 @@ def live(monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> SimpleName
     return roster
 
 
-def _ask(session: Any, tool_input: dict[str, Any] | None = None) -> dict[str, Any]:
+def _ask(session: Any, tool_input: dict[str, Any] | None = None, turn: str = "turn-1") -> dict[str, Any]:
+    from openexecutive.audit.context import set_turn
+
     async def go() -> str:
-        with set_session(session):
+        with set_session(session), set_turn(session_id="s-1", turn_id=turn):
             return await wd.handle(dict(tool_input or ASK))
 
     return json.loads(asyncio.run(go()))
@@ -85,6 +87,9 @@ def test_offered_only_to_a_person_speaking_as_themselves(
         setattr(session, flag, value)
         assert not wd.offered(session), flag
     assert not wd.offered(None)
+    # A shared conversation: never, the principal's included (a reason would reach the channel).
+    monkeypatch.setattr("openexecutive.memory.history_chat.private_chat", lambda _s: False)
+    assert not wd.offered(_owner_turn(live))
 
 
 def test_the_principal_gets_names_with_reasons_checked_as_them_first(
@@ -126,7 +131,7 @@ def test_an_unreadable_currency_or_a_fallback_says_so(
     erp.replies.extend([OPENS, json.dumps({"error": "Not permitted"})])
     assert "currency" in _ask(_owner_turn(live))["error"]
     erp.replies.extend([OPENS, CURRENCY, json.dumps({"error": "Reading who decides is off on this site."})])
-    assert _ask(_owner_turn(live)) == {"answer": wd.FALLBACK_LINE}
+    assert _ask(_owner_turn(live), turn="turn-2") == {"answer": wd.FALLBACK_LINE}
 
 
 def test_the_input_is_checked_and_the_turn_is_capped(
@@ -136,10 +141,21 @@ def test_the_input_is_checked_and_the_turn_is_capped(
     assert "doctype" in _ask(owner, {**ASK, "doctype": "Journal Entry"})["error"]
     assert "action" in _ask(owner, {**ASK, "action": "pay"})["error"]
     assert "amount" in _ask(owner, {k: v for k, v in ASK.items() if k != "amount"})["error"]
+    assert "amount" in _ask(owner, {**ASK, "amount": -1})["error"]
+    assert "Customer" in _ask(owner, {**ASK, "action": "raise_credit"})["error"]
     for _ in range(wd.PER_TURN):
         erp.replies.extend([json.dumps({"error": "Not permitted"})])
         _ask(owner)
-    assert "At most" in _ask(owner)["error"]
+    assert "as many" in _ask(owner)["error"]
+
+
+def test_a_describe_answer_must_name_its_doctype(
+    erp: FakeErpnext, live: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    for reply in (json.dumps({"message": "Permission denied"}), json.dumps({"fields": []}),
+                  json.dumps({"doctype": "Sales Order"})):
+        erp.replies.append(reply)
+        assert _ask(_owner_turn(live), turn=reply) == {"answer": wd.CANT_OPEN_LINE.format(doctype="Purchase Order")}
 
 
 def test_the_advice_policy_names_the_tool_only_while_live(

@@ -23,7 +23,12 @@ team, in ``find_approvers``' order) and asks ERPNext as OpenExecutive's own
   person's role. With none, the principal hears what ERPNext's rule needs.
   The answer is wrapped as ERPNext's content: role, workflow and state names
   are text a System Manager wrote.
-- **Caps:** ``PER_TURN`` a turn and ``PER_DAY`` a day for each asker.
+- **Only in a private conversation** (the person's own chat), so a reason
+  never reaches anyone else reading a shared channel.
+- **Caps:** ``PER_TURN`` a turn, and a day ``PER_DAY`` for the principal and
+  ``PER_DAY_TEAMMATE`` for a teammate (who could otherwise learn approval
+  ceilings by trying amounts). Kept in this process, as the authority read's
+  own pacing, which bounds what reaches ERPNext either way.
 - When ERPNext's rules can't be read (off on the site, too many reads, an
   error), it says so and that People's settings apply instead.
 """
@@ -31,7 +36,6 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -42,6 +46,7 @@ logger = logging.getLogger(__name__)
 TOOL_NAME = "who_decides_in_erp"
 PER_TURN = 3
 PER_DAY = 30
+PER_DAY_TEAMMATE = 10
 NAMED_MAX = 3
 _turn_counts: dict[str, int] = {}
 _day_counts: dict[tuple[int, str], int] = {}
@@ -87,16 +92,26 @@ def live() -> bool:
 
 
 def _speaker(session: Any) -> Any:
-    """The verified speaker's People row, from the turn's own ERPNext caller
-    (never the model's input), or None."""
+    """The verified speaker's People row, from the session (the principal,
+    or the verified teammate on this surface) and matching the turn's own
+    ERPNext caller, never from the model's input; else None."""
     from openexecutive.orchestrator import erpnext_caller
-    from openexecutive.people.store import find_person_by_email
+    from openexecutive.orchestrator.content_trust import principal_speaking
+    from openexecutive.orchestrator.people_tools import teammate_on_verified_surface
+    from openexecutive.people.demo import demo_turn
+    from openexecutive.people.store import find_principal_person
 
+    if demo_turn(session):
+        return None
     caller = erpnext_caller.caller_for(session)
     if caller.kind != "user" or "@" not in caller.email:
         return None
-    person = find_person_by_email(caller.email)
-    if person is None or not person.active or getattr(person, "kind", "") != "team" or getattr(person, "demo", False):
+    person = find_principal_person() if principal_speaking(session) else teammate_on_verified_surface(session)
+    email = (getattr(person, "email", None) or "").strip().lower()
+    if (
+        person is None or getattr(person, "id", None) is None or email != caller.email or not person.active
+        or getattr(person, "kind", "") != "team" or getattr(person, "demo", False)
+    ):
         return None
     return person
 
@@ -110,6 +125,11 @@ def offered(session: Any) -> bool:
             return False
         if getattr(session, "from_host", False) is True or "@" in str(getattr(session, "erpnext_panel_email", "") or ""):
             return False
+        from openexecutive.memory.history_chat import private_chat
+
+        # The person's own chat only: a reason must never reach a channel.
+        if not private_chat(session):
+            return False
         return _speaker(session) is not None
     except Exception:
         logger.warning("who_decides_in_erp: couldn't tell who is asking — not offered", exc_info=True)
@@ -120,16 +140,18 @@ def _error(message: str) -> str:
     return json.dumps({"error": message})
 
 
-def _room(turn: str, asker_id: int) -> bool:
+def _room(turn: str, asker_id: int, per_day: int) -> bool:
     day = datetime.now(UTC).date().isoformat()
     for key in [k for k in _day_counts if k[1] != day]:
         _day_counts.pop(key, None)
-    if _turn_counts.get(turn, 0) >= PER_TURN or _day_counts.get((asker_id, day), 0) >= PER_DAY:
+    if _turn_counts.get(turn, 0) >= PER_TURN or _day_counts.get((asker_id, day), 0) >= per_day:
         return False
+    if turn not in _turn_counts and len(_turn_counts) >= 1000:
+        # Forget the oldest turns, never the running one.
+        for old in list(_turn_counts)[:500]:
+            _turn_counts.pop(old, None)
     _turn_counts[turn] = _turn_counts.get(turn, 0) + 1
     _day_counts[(asker_id, day)] = _day_counts.get((asker_id, day), 0) + 1
-    if len(_turn_counts) > 1000:
-        _turn_counts.clear()
     return True
 
 
@@ -138,16 +160,15 @@ async def _can_open(doctype: str) -> bool:
     from openexecutive.integrations import erpnext_drafts as drafts
 
     checked = drafts._result(await drafts._call("erpnext__describe_doctype", {"doctype": doctype}))
-    return bool(checked) and "error" not in checked
+    # A positive answer only: its own DocType named, and no refusal in it.
+    return checked.get("doctype") == doctype and "error" not in checked and "message" not in checked
 
 
 async def _currency(company: str) -> str:
     """The company's currency, read as the turn's own caller, or ""."""
     from openexecutive.integrations import erpnext_drafts as drafts
 
-    checked = drafts._result(await drafts._call(
-        "erpnext__get_record", {"doctype": "Company", "name": company, "fields": ["default_currency"]},
-    ))
+    checked = drafts._result(await drafts._call("erpnext__get_record", {"doctype": "Company", "name": company}))
     record = checked.get("record") if isinstance(checked.get("record"), dict) else checked
     value = record.get("default_currency") if isinstance(record, dict) else None
     return value if isinstance(value, str) and authority._CURRENCY_RE.fullmatch(value) else ""
@@ -162,19 +183,28 @@ async def handle(tool_input: dict[str, Any]) -> str:
     if not offered(session):
         return _error("This isn't available in this conversation.")
     speaker = _speaker(session)
+    if speaker is None:
+        return _error("This isn't available in this conversation.")
     doctype, company, action = tool_input.get("doctype"), tool_input.get("company"), tool_input.get("action")
     amount = tool_input.get("amount")
     if not isinstance(doctype, str) or doctype not in authority.DECIDE_DOCTYPES:
         return _error(f"doctype must be one of: {', '.join(sorted(authority.DECIDE_DOCTYPES))}.")
     if action not in authority.ACTIONS:
         return _error("action must be approve or raise_credit.")
+    if action == "raise_credit" and doctype != "Customer":
+        return _error("raise_credit is only for a Customer.")
     if not isinstance(company, str) or not company.strip():
         return _error("Give the company.")
-    if action == "approve" and (isinstance(amount, bool) or not isinstance(amount, int | float)):
+    if action == "approve" and (
+        isinstance(amount, bool) or not isinstance(amount, int | float) or not amount >= 0
+    ):
         return _error("Give the amount, in the company's currency.")
-    turn = get_active_turn_id() or f"t:{time.monotonic():.0f}"
-    if not _room(turn, int(speaker.id)):
-        return _error(f"At most {PER_TURN} of these a turn and {PER_DAY} a day; answer from what you have.")
+    turn = get_active_turn_id()
+    if not turn:
+        return _error("This isn't available in this conversation.")
+    principal = bool(getattr(speaker, "is_principal", False))
+    if not _room(turn, int(speaker.id), PER_DAY if principal else PER_DAY_TEAMMATE):
+        return _error("That's as many of these as can be asked for now; answer from what you have.")
     if not await _can_open(doctype):
         return json.dumps({"answer": CANT_OPEN_LINE.format(doctype=doctype)})
     currency = await _currency(company)
@@ -187,12 +217,13 @@ async def handle(tool_input: dict[str, Any]) -> str:
     )
     if fallback and not found:
         return json.dumps({"answer": FALLBACK_LINE})
-    principal = bool(getattr(speaker, "is_principal", False))
     lines = []
     for person, verdict in found:
         name = person.full_name or "a team member"
         lines.append(f"{name}: {verdict.reason}" if principal else name)
     answer: dict[str, Any] = {"deciders": lines} if lines else {"answer": NONE_LINE}
+    out: dict[str, Any] = {"result": wrap_untrusted(json.dumps(answer), source="erpnext", author="who_decides")}
     if fallback:
-        answer["note"] = FALLBACK_LINE
-    return json.dumps({"result": wrap_untrusted(json.dumps(answer), source="erpnext", author="who_decides")})
+        # Code's own words, outside the wrapper.
+        out["note"] = FALLBACK_LINE
+    return json.dumps(out)
