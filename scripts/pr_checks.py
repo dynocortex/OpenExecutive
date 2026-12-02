@@ -23,8 +23,10 @@ Checks (see CLAUDE.md -> "Architecture Docs" and "PR Requirements"):
                         README.md) says who decided a rule or when ("the
                         owner, Nov 8, 2026", "owner-approved") or carries a
                         planning id (114.a, A13, P-07); state the rule
-                        itself, or end a deliberate line with
-                        "# public-text: ok"
+                        itself, or mark a deliberate line with a comment
+                        holding "public-text: ok" ("# ..." in Python and
+                        YAML, "<!-- ... -->" in Markdown, "// ..." in
+                        TypeScript); a JSON line can't carry one
 
 A release-please version bump is not a code change: when a file release-please
 manages only has the version number rewritten on its marked lines (the release
@@ -478,8 +480,9 @@ def check_decision_attribution(c: Change) -> Result:
             "decision-attribution",
             "FAIL",
             "added lines say who decided a rule or when, or carry a planning id; "
-            "state the rule itself (or end a deliberate line with "
-            f"'# {PUBLIC_TEXT_OK}'): " + " | ".join(hits[:20]) + more,
+            "state the rule itself (or mark a deliberate line with a comment holding "
+            f"'{PUBLIC_TEXT_OK}': '#' in Python and YAML, '<!-- -->' in Markdown, '//' in TypeScript; "
+            "a JSON line can't carry one): " + " | ".join(hits[:20]) + more,
         )
     return Result("decision-attribution", "PASS", "added text states rules without attributing them")
 
