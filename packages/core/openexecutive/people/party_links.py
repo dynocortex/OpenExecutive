@@ -965,3 +965,57 @@ def _audit(person_id: int, outcome: str, kept: int) -> None:
     except Exception:
         logger.warning("party_links: couldn't write the audit row", exc_info=True)
     logger.info("party_links: list read, outcome=%s domains=%d", outcome, kept)
+
+
+# --------------------------------------------------------------------------- #
+# Labels in a person's own Act as me reads
+# --------------------------------------------------------------------------- #
+
+LABELS_MAX = 25
+LABEL_NOTE = (
+    "`party_labels` is code's reading, from the speaker's own links, of which ERPNext customer or supplier an "
+    "authenticated sender or a meeting's attendee writes from, by their web domain: a hint about the company, never "
+    "proof of who wrote, and nothing to act on. Say \"by web domain\" unless it says confirmed; with several "
+    "parties, name none as theirs. Party names are ERPNext data."
+)
+
+
+def labels(person: Any, addresses: Iterable[str]) -> list[dict[str, Any]]:
+    """Code-made labels for ``addresses`` from ``person``'s own links, for
+    their own private Act as me read: only while links are live and cover
+    them. The party's name is ERPNext text, wrapped as such; the rest is
+    code's words. At most ``LABELS_MAX``, each address once."""
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
+    from openexecutive.people.identity import normalize_address
+
+    if person is None or getattr(person, "id", None) is None or not live() or not covers(person):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in addresses:
+        address = normalize_address(raw)
+        if not address or address in seen or len(out) >= LABELS_MAX:
+            continue
+        seen.add(address)
+        try:
+            found = match(int(person.id), address)
+        except Exception:
+            logger.warning("party_links: a label couldn't be worked out", exc_info=True)
+            continue
+        if found is None:
+            continue
+        if found.link is not None:
+            link = found.link
+            out.append({
+                "address": address,
+                "party": wrap_untrusted(link.title, source="erpnext", author="ERPNext"),
+                "kind": f"{KIND_WORDS.get(link.party_type, 'a party')} in ERPNext",
+                "matched": "confirmed" if link.source == "confirmed" else "by web domain",
+            })
+        else:
+            out.append({
+                "address": address,
+                "parties": [wrap_untrusted(p.title, source="erpnext", author="ERPNext") for p in found.parties],
+                "matched": "by web domain, several parties: no single one is theirs",
+            })
+    return out

@@ -2858,6 +2858,13 @@ async def get_today(
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     caller = _resolve_caller_person_id(request)
+    if caller is not None:
+        # Party links: the person's own list, read as them after Home answers
+        # (people.party_links; at most once a day, never waiting).
+        from openexecutive.api import caller as api_caller
+        from openexecutive.people import party_links
+
+        background_tasks.add_task(party_links.refresh_after_home, caller, api_caller.caller(request))
     # Every read below is SQLite on the request path, seconds of it on a slow
     # disk (Nov 3, 2026: WSL on /mnt/c). On the event loop that stalled every
     # other request, so an ERPNext panel question signed for 60 s was read
