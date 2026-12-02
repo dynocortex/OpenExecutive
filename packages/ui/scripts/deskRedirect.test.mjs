@@ -232,6 +232,7 @@ const REDIRECTED_ROUTES = new Set([
   "/onboard",
   "/people",
   "/people/[id]",
+  "/promises",
   "/settings",
   "/settings/about",
   "/settings/advanced",

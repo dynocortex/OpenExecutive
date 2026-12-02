@@ -62,6 +62,7 @@ import {
 import DoneForYou, { DONE_FOR_YOU_ID } from "./briefing/DoneForYou";
 import { anyWorking } from "@/lib/doneForYou";
 import FirstWeekCard from "./briefing/FirstWeekCard";
+import PromisesBlock from "./briefing/PromisesBlock";
 import { RightNowItem } from "./briefing/RightNow";
 import ProposalCard from "./briefing/ProposalCard";
 import RequestGroupCard from "./briefing/RequestGroupCard";
@@ -88,8 +89,9 @@ export { DeptCard } from "./briefing/TeamPanels";
 // Home, the briefing: a greeting and one summary line, the Ask box, the
 // "Your decision" queue as large cards (Right now's rows, replies, invites,
 // drafts and proposals, a request's approvals grouped as one card, old ones
-// folded into "Older"), Done for you, then one quiet line of counts, each
-// opening its full list in a side panel.
+// folded into "Older"), your promises (the missed and due ones, the rest
+// counted), Done for you, then one quiet line of counts, each opening its
+// full list in a side panel.
 //
 // GET /today works out Home's rules for the caller (briefing/home_rules.py):
 // each card's lane, kind and actions, Needs you's count and older-than
@@ -1131,6 +1133,12 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 ) : null}
                 </section>
               )}
+
+              <PromisesBlock
+                items={today.promises ?? []}
+                total={today.promises_total ?? 0}
+                onChecked={refreshToday}
+              />
 
               <MeetingsToPrepare items={today?.meetings_to_prepare ?? []} />
 

@@ -531,6 +531,9 @@ class WorkspaceResponse(BaseModel):
     # Whether any department exists. The UI shows the Departments tab only
     # then: goals stand on their own, so a workspace may never need one.
     has_departments: bool = False
+    # Whether the Promises page answers this caller (their own promises, with
+    # ERPNEXT_PROMISES covering them): the UI lists it only then.
+    promises_on: bool = False
 
 
 class WorkspaceUpdateRequest(BaseModel):
