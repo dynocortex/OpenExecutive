@@ -384,7 +384,7 @@ def test_the_jobs_and_what_wakes_them() -> None:
 
 def test_only_the_declared_pairs_reach_the_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every DocType and event the site may send, through the real
-    subscriber: the new DocTypes and events wake nothing, and each job is
+    subscriber: a pair no job declares wakes nothing, and each job is
     handed only the pair it declares."""
     started: list[str] = []
 
@@ -405,9 +405,14 @@ def test_only_the_declared_pairs_reach_the_jobs(monkeypatch: pytest.MonkeyPatch)
             woken = sorted(job.id for job in registry.JOBS.values() if (doctype, event) in job.wakes)
             assert sorted(started) == woken, (doctype, event)
             assert bool(woken) == ((doctype, event) in declared)
-    # The workflow events and the new DocTypes are taken by no job yet.
-    assert not any(event == "workflow" for _, event in declared)
-    assert {doctype for doctype, _ in declared} == {"Purchase Invoice", "Purchase Order", "Bank Transaction"}
+    # Only stalled approvals takes the workflow events, and the DocTypes
+    # past the first three are its own: Payment Entry and the other
+    # postings wake no job yet.
+    assert {doctype for doctype, event in declared if event == "workflow"} == notices.APPROVAL_DOCTYPES
+    assert {doctype for doctype, _ in declared} == (
+        {"Purchase Invoice", "Purchase Order", "Bank Transaction", notices.WORKFLOW_ACTION}
+        | notices.APPROVAL_DOCTYPES
+    )
 
 
 @pytest.mark.parametrize("pair", [
