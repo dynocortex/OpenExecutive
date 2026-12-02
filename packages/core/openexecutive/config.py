@@ -1028,10 +1028,10 @@ class Settings(BaseSettings):
     erpnext_draft_comment_doctypes: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="ERPNEXT_DRAFT_COMMENT_DOCTYPES"
     )
-    # L6 (oe_connector's alert-readers plan): the ERPNext alert kinds whose
+    # oe_connector's alert readers: the ERPNext alert kinds whose
     # events may name readers (comma-separated). A kind names readers only
     # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
-    # neither app alone widens who sees ERPNext's alerts (the owner's Q3 a).
+    # neither app alone widens who sees ERPNext's alerts.
     # ``none`` names no one: every kind's alert is the principal's alone (an
     # empty value is ignored, so the default stands). A watch job with readers
     # (``stalled-approvals``) listed here leaves its readers their own
