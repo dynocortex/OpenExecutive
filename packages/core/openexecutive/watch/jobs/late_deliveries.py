@@ -171,10 +171,15 @@ HELD_LINE = (
     "read. Raise min_days_late, or list suppliers chased another way in skip_suppliers, to narrow the job."
 )
 # The reviewer can't take the tasks and no assign_to names someone else:
-# the principal hears it once a run, with the count (code's words only).
+# the principal hears it once a day, with the count (code's words only).
 NO_ASSIGNEE_LINE = (
     "{n} late order{s} got no chase task: assign_to is empty and the job's reviewer can't take them ({why}). "
     "Name someone in assign_to, or another reviewer, in Settings → Watch jobs."
+)
+# The same, when the job has no reviewer at all.
+NO_ONE_LINE = (
+    "{n} late order{s} got no chase task: assign_to is empty and the job has no reviewer. "
+    "Name someone in assign_to, or a reviewer, in Settings → Watch jobs."
 )
 REVIEWER_WHY = {
     "no_reviewer": "the job has no reviewer",
@@ -616,7 +621,8 @@ def build(
 
 def assignee(settings: Settings | None = None) -> str:
     """Who the job's ToDos are for: its ``assign_to`` setting, else its
-    reviewer's email (their ERPNext user), else "" (no card can be left)."""
+    reviewer's email (their ERPNext user) when assign_to's rules allow it,
+    else "" (no card can be left)."""
     from openexecutive.delegation.gmail import normalize_email
     from openexecutive.people.store import get_person
     from openexecutive.watch import registry
@@ -663,11 +669,15 @@ def reviewer_problem() -> str:
 
 def no_assignee_notice(dropped: int, why: str, today: date) -> CardSpec:
     """The principal's notice that ``dropped`` tasks weren't prepared because
-    nobody can take them: once a run (keyed by the day)."""
+    nobody can take them: once a day (keyed by the day)."""
     return CardSpec(
         key=f"no-assignee:{JOB_ID}:{today.isoformat()}",
         summary="Late deliveries prepared no tasks",
-        notes=(NO_ASSIGNEE_LINE.format(n=dropped, s="s" if dropped != 1 else "", why=REVIEWER_WHY.get(why, why)),),
+        notes=(
+            NO_ONE_LINE.format(n=dropped, s="s" if dropped != 1 else "")
+            if why == "no_reviewer"
+            else NO_ASSIGNEE_LINE.format(n=dropped, s="s" if dropped != 1 else "", why=REVIEWER_WHY.get(why, why)),
+        ),
         to_principal=True,
     )
 

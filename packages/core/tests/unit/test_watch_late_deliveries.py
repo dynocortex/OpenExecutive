@@ -1209,6 +1209,9 @@ def test_a_refused_reviewer_is_never_silent_the_principal_hears_the_count(
     # The line says the plural and the reason in code's words.
     assert ld.no_assignee_notice(2, "demo", TODAY).notes == (
         ld.NO_ASSIGNEE_LINE.format(n=2, s="s", why=ld.REVIEWER_WHY["demo"]),)
+    # With no reviewer at all, the line says so without "can't take them".
+    assert ld.no_assignee_notice(1, "no_reviewer", TODAY).notes == (ld.NO_ONE_LINE.format(n=1, s=""),)
+    assert "can't take" not in ld.NO_ONE_LINE
 
 
 def test_the_runs_lines_stay_on_the_reviewers_notice_beside_the_weekly_cut_notice(
