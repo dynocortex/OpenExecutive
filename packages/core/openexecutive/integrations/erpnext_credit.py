@@ -354,6 +354,12 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
         raise refused(404, "gone", "That alert isn't there.")
     if not tapper.is_principal and not named_for(alert, tapper.id):
         raise refused(404, "gone", "That alert isn't there.")
+    from openexecutive.alerts.models import is_readers_only
+    from openexecutive.alerts.readers import is_reader
+
+    if is_readers_only(alert) and not is_reader(alert, tapper.id):
+        # A reader group's copy: its readers' only, never the principal's.
+        raise refused(404, "gone", "That alert isn't there.")
     if not tapper.is_principal and not drafts.teammates_on():
         raise refused(403, "principal_only", "For now only the account owner can prepare ERPNext drafts.")
     if not tapper.is_principal and not signing_on():

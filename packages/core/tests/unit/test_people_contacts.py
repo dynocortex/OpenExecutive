@@ -1342,7 +1342,8 @@ def test_today_shows_a_private_alert_to_the_principal_only(
     assert headlines(OWNER_EMAIL) == {"Board seat for Jordan", "Server down"}
     assert headlines(None) == {"Board seat for Jordan", "Server down"}
     assert headlines(TEAM_EMAIL) == {"Server down"}
-    assert headlines("nobody@elsewhere.example") == {"Server down"}
+    # A caller who resolves to no one gets an empty Home.
+    assert headlines("nobody@elsewhere.example") == set()
     # The unattended readers (brief, digest, reflection) never get it, and the
     # narrative — cached per scope — is never written from it.
     assert {p.headline for p in today_route._build_today().proposals} == {"Server down"}
@@ -1421,7 +1422,9 @@ def test_a_team_member_clears_only_alerts_assigned_to_them(
 
     for other in (unassigned, owners):
         refused = client.post(f"/alerts/{other}/ack", json={"status": "dismissed"}, headers=teammate)
-        assert refused.status_code == 403
+        # The shared card is on their Home but not theirs to clear (403); the
+        # principal's isn't on their Home at all (404, as a missing id).
+        assert refused.status_code == (403 if other == unassigned else 404)
         row = alert_store.get_alert(other)
         assert row is not None and row.status == "unread"
     # Nor marking one read: the live board shows unread cards only, so that
@@ -1521,7 +1524,10 @@ def test_a_meeting_with_a_contact_is_the_principals_to_approve_and_see(
     app.include_router(decisions.router)
     client = TestClient(app)
     teammate = _as(TEAM_EMAIL)
-    assert [i["id"] for i in client.get("/decisions", headers=teammate).json()] == [public_id]
+    # Neither card is the teammate's (they are not its approver, nor was it
+    # routed to them): the list holds only the cards they could open.
+    assert client.get("/decisions", headers=teammate).json() == []
+    assert client.get(f"/decisions/{public_id}", headers=teammate).status_code == 404
     for response in (
         client.get(f"/decisions/{private_id}", headers=teammate),
         client.post(f"/decisions/{private_id}/approve", json={}, headers=teammate),

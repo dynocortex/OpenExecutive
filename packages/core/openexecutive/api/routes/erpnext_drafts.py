@@ -332,7 +332,8 @@ def get_erpnext_alert_drafts(request: Request) -> AlertDraftsOut:
 @router.post("/erpnext/alert-drafts/{alert_id}", response_model=PreparedOut)
 async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> PreparedOut:
     from openexecutive.alerts import store
-    from openexecutive.alerts.models import named_for
+    from openexecutive.alerts.models import is_readers_only, named_for
+    from openexecutive.alerts.readers import is_reader
     from openexecutive.api import caller as api_caller
     from openexecutive.api.routes.people import caller_is_principal
     from openexecutive.integrations import erpnext_credit
@@ -353,8 +354,13 @@ async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> Prepar
     suggestion = suggestion_for(alert)
     raise_card = suggestion is not None and suggestion["doctype"] == erpnext_credit.DOCTYPE
     # The principal's alone, but for a credit hold's raise, which the people
-    # it names may prepare too: anyone else is told it isn't there.
-    if not principal and not (raise_card and tapper is not None and named_for(alert, tapper.id)):
+    # it names may prepare too: anyone else is told it isn't there. A reader
+    # group's copy is its readers' only (the principal prepares from their
+    # own card), and only while they still read it (alerts.readers).
+    if is_readers_only(alert):
+        if not (raise_card and tapper is not None and is_reader(alert, tapper.id)):
+            raise gone
+    elif not principal and not (raise_card and tapper is not None and named_for(alert, tapper.id)):
         raise gone
     if alert.status not in ("unread", "read"):
         raise HTTPException(status_code=409, detail={"code": "closed", "message": "That alert is already closed."})
