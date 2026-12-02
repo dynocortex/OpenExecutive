@@ -3,6 +3,23 @@
 	"audience": "openexecutive-erpnext-changes",
 	"path": "/webhook/erpnext/changes",
 	"statuses": {
+		"Delivery Note": [],
+		"Dunning": [],
+		"Journal Entry": [],
+		"Material Request": [
+			"Draft",
+			"Submitted",
+			"Stopped",
+			"Cancelled",
+			"Pending",
+			"Partially Ordered",
+			"Partially Received",
+			"Ordered",
+			"Issued",
+			"Transferred",
+			"Received"
+		],
+		"Payment Entry": [],
 		"Purchase Invoice": [
 			"Draft",
 			"Return",
@@ -28,15 +45,51 @@
 			"Delivered"
 		],
 		"Purchase Receipt": [],
-		"Sales Order": [],
-		"Sales Invoice": [],
 		"Quotation": [],
-		"Delivery Note": [],
-		"Material Request": [],
-		"Dunning": [],
+		"Sales Invoice": [
+			"Draft",
+			"Return",
+			"Credit Note Issued",
+			"Submitted",
+			"Paid",
+			"Partly Paid",
+			"Unpaid",
+			"Unpaid and Discounted",
+			"Partly Paid and Discounted",
+			"Overdue and Discounted",
+			"Overdue",
+			"Cancelled",
+			"Internal Transfer"
+		],
+		"Sales Order": [],
+		"Stock Entry": [],
+		"Stock Reconciliation": [],
 		"Workflow Action": []
 	},
 	"events_by_doctype": {
+		"Delivery Note": [
+			"submit",
+			"cancel",
+			"workflow"
+		],
+		"Dunning": [
+			"cancel",
+			"workflow"
+		],
+		"Journal Entry": [
+			"submit",
+			"cancel"
+		],
+		"Material Request": [
+			"submit",
+			"cancel",
+			"status",
+			"workflow"
+		],
+		"Payment Entry": [
+			"submit",
+			"cancel"
+		],
 		"Purchase Invoice": [
 			"insert",
 			"submit",
@@ -45,20 +98,14 @@
 			"workflow"
 		],
 		"Purchase Order": [
+			"submit",
 			"cancel",
 			"update_after_submit",
 			"status",
 			"workflow"
 		],
 		"Purchase Receipt": [
-			"cancel",
-			"workflow"
-		],
-		"Sales Order": [
-			"cancel",
-			"workflow"
-		],
-		"Sales Invoice": [
+			"submit",
 			"cancel",
 			"workflow"
 		],
@@ -66,17 +113,24 @@
 			"cancel",
 			"workflow"
 		],
-		"Delivery Note": [
+		"Sales Invoice": [
+			"submit",
+			"cancel",
+			"status",
+			"workflow"
+		],
+		"Sales Order": [
+			"submit",
 			"cancel",
 			"workflow"
 		],
-		"Material Request": [
-			"cancel",
-			"workflow"
+		"Stock Entry": [
+			"submit",
+			"cancel"
 		],
-		"Dunning": [
-			"cancel",
-			"workflow"
+		"Stock Reconciliation": [
+			"submit",
+			"cancel"
 		],
 		"Workflow Action": [
 			"insert"
