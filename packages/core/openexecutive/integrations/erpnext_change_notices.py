@@ -121,6 +121,19 @@ APPROVAL_DOCTYPES = frozenset({
 })
 WORKFLOW_ACTION = "Workflow Action"
 DOCTYPES = frozenset(STATUSES) | APPROVAL_DOCTYPES | {WORKFLOW_ACTION}
+# What each DocType the site sends may carry, as the shared vector's
+# ``events_by_doctype`` lists it. A DocType listed here sends no other event;
+# one not listed (a DocType we take before the site sends it) keeps the plain
+# rule, any of EVENTS.
+EVENTS_BY_DOCTYPE: Mapping[str, frozenset[str]] = {
+    "Purchase Invoice": frozenset({"insert", "submit", "cancel", "status", "workflow"}),
+    "Purchase Order": frozenset({"cancel", "update_after_submit", "status", "workflow"}),
+    **{d: frozenset({"cancel", "workflow"}) for d in (
+        "Purchase Receipt", "Sales Order", "Sales Invoice", "Quotation", "Delivery Note", "Material Request",
+        "Dunning",
+    )},
+    WORKFLOW_ACTION: frozenset({"insert"}),
+}
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}")
 _MAX_COMPANY = 140
@@ -218,6 +231,7 @@ def parse_notice(raw: Any) -> Notice | None:
         or not events
         or not all(isinstance(e, str) and e in EVENTS for e in events)
         or len(set(events)) != len(events)
+        or not set(events) <= EVENTS_BY_DOCTYPE.get(doctype, EVENTS)
     ):
         return None
     if ("status" in events) != (status is not None):
