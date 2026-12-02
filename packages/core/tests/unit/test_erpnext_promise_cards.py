@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -98,8 +99,8 @@ def app(on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     async def signed(request: Any, call_next: Any) -> Any:
         raw = request.headers.get("x-test-caller")
         if raw:
-            kind, email = (raw.split("|") + [""])[:2]
-            request.state.caller = Caller(kind, email)  # type: ignore[arg-type]
+            kind, email, surface = (raw.split("|") + ["", ""])[:3]
+            request.state.caller = Caller(kind, email, surface)  # type: ignore[arg-type]
         return await call_next(request)
 
     for route in (decisions_route, drafts_route, promises_route):
@@ -534,3 +535,158 @@ def test_recordable_answers_only_the_verified_owner(on: SimpleNamespace, app: Te
     assert app.get("/promises/recordable", headers={"x-caller-email": TEAM}).status_code == 404
     assert app.get("/promises/recordable", headers={"x-caller-email": "x@else.example"}).status_code == 404
     assert len(app.get("/promises/recordable", headers=ME).json()["cards"]) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Review fixes: the owner check on the view, Dismiss and cards[].promise; the
+# quote; cards per turn; no card left open
+# --------------------------------------------------------------------------- #
+
+
+def _view(app: TestClient, card_id: int, headers: dict[str, str]) -> Any:
+    got = app.get(f"/decisions/{card_id}", headers=headers)
+    return json.loads(got.json()["proposed_payload_json"]).get("view") if got.status_code == 200 else got.status_code
+
+
+def _paying_dunning(on: SimpleNamespace) -> int:
+    card = _job_card(on.principal, "collections", "Dunning", {"sales_invoice": INV})
+    on.erp.replies.append(_invoice())
+    asyncio.run(ep.record(on.owner, on.caller, ep.Terms(
+        doctype="Sales Invoice", name=INV, maker="customer", by="2026-12-05", source="card", amount=100.0)))
+    return card
+
+
+def _card_promise(app: TestClient, card_id: int, headers: dict[str, str]) -> Any:
+    return {c["decision_id"]: c for c in app.get("/erpnext/drafts", headers=headers).json()["cards"]}[card_id]["promise"]
+
+
+def test_the_view_dismiss_and_promise_line_answer_the_verified_owner_only(
+    on: SimpleNamespace, app: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card_id = _propose(on)["decision_id"]
+    dunning = _paying_dunning(on)
+    # The principal on local login: all of it.
+    assert _view(app, card_id, ME)["name"] == INV
+    assert _card_promise(app, dunning, ME) is not None
+    # A host origin's page, signed in as the principal: none of it.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    host = {"x-test-caller": f"user|{OWNER}|host"}
+    assert _view(app, card_id, host) is None
+    assert _card_promise(app, dunning, host) is None
+    assert app.post(f"/decisions/{card_id}/reject", json={}, headers=host).status_code == 404
+    # The shared secret only (no signing, no local login), naming no one.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    monkeypatch.delenv("OE_LOCAL_LOGIN")
+    assert _view(app, card_id, {}) is None
+    assert _card_promise(app, dunning, {}) is None
+    assert app.post(f"/decisions/{card_id}/reject", json={}, headers={}).status_code == 404
+    card = get_decision_instance(card_id)
+    assert card is not None and card.status == STATUS_PROPOSED
+
+
+def test_a_teammate_named_by_header_alone_gets_no_view_and_no_dismiss(
+    on: SimpleNamespace, app: TestClient, monkeypatch: pytest.MonkeyPatch, signing: None,
+) -> None:
+    monkeypatch.setenv("ERPNEXT_PROMISES", "all")
+    card_id = _propose(on, session=_turn(on.teammate, web_caller_signed_in=True))["decision_id"]
+    assert _view(app, card_id, MATE)["name"] == INV
+    # Signing off, local login: an x-caller-email is the request's word only.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    by_header = {"x-caller-email": TEAM}
+    assert _view(app, card_id, by_header) is None
+    assert app.post(f"/decisions/{card_id}/reject", json={}, headers=by_header).status_code == 404
+    card = get_decision_instance(card_id)
+    assert card is not None and card.status == STATUS_PROPOSED
+
+
+def test_cards_promise_is_null_with_the_switch_off(on: SimpleNamespace, app: TestClient,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    dunning = _paying_dunning(on)
+    monkeypatch.setenv("ERPNEXT_PROMISES", "off")
+    assert _card_promise(app, dunning, ME) is None
+
+
+@pytest.mark.parametrize("quote", ["pay Friday", "Fridaypayment107"])
+def test_a_quote_is_twelve_characters_and_two_words(on: SimpleNamespace, quote: str) -> None:
+    session = _turn(on.principal, f"{SAID}. {quote}")
+    assert "at least two words" in _propose(on, {**PROPOSAL, "quote": quote}, session)["error"]
+
+
+def test_after_a_mail_read_the_document_must_be_in_the_speakers_words(on: SimpleNamespace) -> None:
+    from openexecutive.delegation.settings import turn_delegation
+
+    session = _turn(on.principal)
+    pinned = turn_delegation(session)
+    assert pinned is not None
+    pinned.touched_mail = True
+    assert "own words" in _propose(on, session=session)["error"]
+    named = _turn(on.principal, f"{SAID}, on {INV}")
+    pinned = turn_delegation(named)
+    assert pinned is not None
+    pinned.touched_mail = True
+    assert "decision_id" in _propose(on, session=named)
+
+
+def test_cards_per_turn_are_capped(on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cards, "CARDS_PER_TURN", 2)
+    session = _turn(on.principal)
+    for n in (1, 2):
+        assert "decision_id" in _propose(on, {**PROPOSAL, "name": f"ACC-SINV-2026-0000{n}"}, session)
+    assert "2 promise cards this turn" in _propose(on, {**PROPOSAL, "name": "ACC-SINV-2026-00003"}, session)["error"]
+
+
+def test_a_card_that_cant_be_left_leaves_no_proposal(on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(**kw: Any) -> int:
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr("openexecutive.memory.decision_ledger.create_decision_instance", boom)
+    assert "couldn't be left" in _propose(on)["error"]
+    with ep._conn() as conn:
+        assert conn.execute(f"SELECT COUNT(*) FROM {ep.PROPOSALS_TABLE}").fetchone()[0] == 0
+
+
+def test_forget_leaves_a_card_being_approved_to_finish(on: SimpleNamespace) -> None:
+    from openexecutive.memory.decision_ledger import claim_for_execution
+
+    card_id = _propose(on)["decision_id"]
+    assert claim_for_execution(card_id, resolver_person_id=on.principal)
+    assert ep.forget(on.principal)["proposals"] == 0
+    card = get_decision_instance(card_id)
+    assert card is not None and card.status == "executing"
+    assert cards.proposal_for_card(card_id, on.principal) is not None
+
+
+def test_archiving_closes_the_persons_waiting_cards(on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+                                                    signing: None) -> None:
+    monkeypatch.setenv("ERPNEXT_PROMISES", "all")
+    card_id = _propose(on, session=_turn(on.teammate, web_caller_signed_in=True))["decision_id"]
+    from openexecutive.people import store as people_store
+
+    assert people_store.archive_person(on.teammate)
+    card = get_decision_instance(card_id)
+    assert card is not None and card.status == "closed_externally"
+    assert cards.proposal_for_card(card_id, on.teammate) is None
+
+
+def test_the_sweep_closes_an_archived_persons_cards_and_orphans(on: SimpleNamespace,
+                                                                 monkeypatch: pytest.MonkeyPatch,
+                                                                 signing: None) -> None:
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setenv("ERPNEXT_PROMISES", "all")
+    theirs = _propose(on, session=_turn(on.teammate, web_caller_signed_in=True))["decision_id"]
+    orphan = _propose(on, {**PROPOSAL, "name": "ACC-SINV-2026-00300"})["decision_id"]
+    with ep._conn(immediate=True) as conn:
+        conn.execute(f"DELETE FROM {ep.PROPOSALS_TABLE} WHERE card_id = ?", (orphan,))
+
+    def boom(person_id: int, db_path: Any = None) -> None:
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(ep, "forget_archived", boom)
+    assert people_store.archive_person(on.teammate)
+    counts = ep.sweep(datetime.now(UTC), today=TODAY)
+    assert counts["archived"] == 1 and counts["cards"] == 1
+    for card_id in (theirs, orphan):
+        card = get_decision_instance(card_id)
+        assert card is not None and card.status == "closed_externally", card_id
+    assert cards.proposal_for_card(theirs, on.teammate) is None

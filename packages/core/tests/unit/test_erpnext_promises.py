@@ -1144,7 +1144,7 @@ def test_archiving_survives_a_failed_promise_delete_and_the_sweep_finishes_it(
 ) -> None:
     _seed(on.teammate, "A")
 
-    def boom(conn: Any, person_id: int) -> None:
+    def boom(person_id: int, db_path: Any = None) -> None:
         raise sqlite3.OperationalError("locked")
 
     monkeypatch.setattr(ep, "forget_archived", boom)

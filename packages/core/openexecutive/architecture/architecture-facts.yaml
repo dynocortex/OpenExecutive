@@ -13017,6 +13017,17 @@ watch:
     /promises/{id}/follow-up on a missed promise: the ToDo draft card,
     worded in code without the party, checked under draft_check_as; a
     teammate only with ERPNEXT_DRAFTS_TEAMMATES. Audit promise_proposed.
+    The card's view, Dismiss (DecisionClassSpec.pre_reject) and
+    cards[].promise answer only a request verified as the owner by the
+    routes' rule (caller_is_owner: not host surface, caller_refusal, signed
+    for a teammate), cards[].promise also only while the switch covers
+    them. Quotes are at least 12 characters and two words; after a mail
+    read the document must be in the speaker's own words; 10 cards a turn
+    (TurnDelegation.promise_cards). A proposal and its card are made
+    together. Forget, archive and the sweep drop a proposal only once its
+    card is closed or answered (drop_proposals; a card mid-approval
+    finishes, its proposal swept later); the sweep closes a waiting card
+    whose proposal is gone.
   is_erpnext_write: |
     erpnext_caller.is_erpnext_write: every erpnext__draft* tool (by prefix)
     and ERPNEXT_PROPOSAL_TOOLS (erpnext__propose_rule); erpnext_write_tools()

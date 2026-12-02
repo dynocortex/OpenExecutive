@@ -128,13 +128,13 @@ def _served_json(raw: str | None) -> str | None:
     return json.dumps(card_details.served(payload), ensure_ascii=False)
 
 
-def _served(instance: DecisionInstance) -> DecisionInstance:
+def _served(instance: DecisionInstance, request: Request | None = None) -> DecisionInstance:
     """A held step as a page reads it: plain details, and no file's bytes
     (``orchestrator.card_details.served``), in what was proposed and in what
     was carried out (``final_payload_json`` copies the input). Approve reads
     the stored row."""
     if instance.decision_class == "erpnext_promise":
-        return _served_promise(instance)
+        return _served_promise(instance, request)
     if instance.decision_class not in _HELD_CLASSES:
         return instance
     update: dict[str, Any] = {}
@@ -145,12 +145,17 @@ def _served(instance: DecisionInstance) -> DecisionInstance:
     return instance.model_copy(update=update) if update else instance
 
 
-def _served_promise(instance: DecisionInstance) -> DecisionInstance:
+def _served_promise(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
     """A promise card as its person reads it: the stored payload (only the
-    proposal's id) and what the card would record (``view``). Served only to
-    the card's person (``approver_only``)."""
-    from openexecutive.integrations.erpnext_promise_cards import card_view
+    proposal's id) and what the card would record (``view``). The view only
+    for a request verified as the card's person, as every promise route
+    checks (``erpnext_promise_cards.card_owner_verified``: not a host
+    origin's page, ``caller_refusal`` passing, signed sign-ins for a
+    teammate); anyone else gets the bare payload."""
+    from openexecutive.integrations.erpnext_promise_cards import card_owner_verified, card_view
 
+    if request is None or not card_owner_verified(instance, api_caller.caller(request)):
+        return instance
     try:
         payload = json.loads(instance.proposed_payload_json or "{}")
         view = card_view(instance)
@@ -373,6 +378,9 @@ class DecisionClassSpec:
     # Only the principal and the person it went to for approval may see or
     # resolve it; nobody else on the team, whatever its payload says.
     principal_and_approver: bool = False
+    # Asked before a reject: False answers 404 (the request isn't verified as
+    # the card's person, by the class's own rule).
+    pre_reject: Callable[[DecisionInstance, Request], bool] | None = None
 
 
 def _spec_for(instance: DecisionInstance) -> DecisionClassSpec:
@@ -406,19 +414,19 @@ def get_decisions(
         if caller is None:
             return []
         instances = list_instances(decision_class, status=status, limit=500)
-        return [_served(i) for i in instances if i.approver_person_id == caller][:limit]
+        return [_served(i, request) for i in instances if i.approver_person_id == caller][:limit]
     if _approver_is_principal(request):
-        return [_served(i) for i in list_instances(decision_class, status=status, limit=limit)]
+        return [_served(i, request) for i in list_instances(decision_class, status=status, limit=limit)]
     spec = DECISION_CLASSES.get(decision_class)
     if spec is not None and spec.principal_only:
         return []
     instances = list_instances(decision_class, status=status, limit=limit)
-    return [_served(i) for i in instances if not _is_private(i)]
+    return [_served(i, request) for i in instances if not _is_private(i)]
 
 
 @router.get("/decisions/{instance_id}", response_model=DecisionInstance)
 def get_decision(instance_id: int, request: Request) -> DecisionInstance:
-    return _served(_visible_instance(instance_id, request))
+    return _served(_visible_instance(instance_id, request), request)
 
 
 def _check_booking_edits(payload: dict[str, Any], edits: dict[str, Any]) -> None:
@@ -1037,6 +1045,12 @@ async def _record_promise(
     return _refresh(instance.id)
 
 
+def _promise_card_owner(instance: DecisionInstance, request: Request) -> bool:
+    from openexecutive.integrations.erpnext_promise_cards import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
 async def _promise_dismissed(instance: DecisionInstance) -> None:
     from openexecutive.integrations.erpnext_promise_cards import dismissed
 
@@ -1053,6 +1067,7 @@ _ERPNEXT_PROMISE = DecisionClassSpec(
     alert_source=None,
     approve=_record_promise,
     after_reject=_promise_dismissed,
+    pre_reject=_promise_card_owner,
 )
 
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
@@ -1076,7 +1091,7 @@ async def approve_decision(
             status_code=409,
             detail=f"Cannot approve a decision with status={instance.status!r}",
         )
-    return _served(await spec.approve(instance, body, request, resolver))
+    return _served(await spec.approve(instance, body, request, resolver), request)
 
 
 @router.post("/decisions/{instance_id}/reject", response_model=DecisionInstance)
@@ -1084,7 +1099,9 @@ async def reject_decision(instance_id: int, body: RejectBody, request: Request) 
     instance = _visible_instance(instance_id, request)
     spec = _spec_for(instance)
     resolver = _resolver(instance, request)
-    return _served(await _reject(instance, spec, resolver))
+    if spec.pre_reject is not None and not spec.pre_reject(instance, request):
+        raise HTTPException(status_code=404, detail="Decision instance not found")
+    return _served(await _reject(instance, spec, resolver), request)
 
 
 async def _reject(
@@ -1239,7 +1256,7 @@ async def cancel_decision(instance_id: int, request: Request) -> DecisionInstanc
     await spec.cancel(instance)
     mark_reversed(instance_id, reason="cancelled_via_ui", decision_class=spec.name)
     _clear_decision_alert(instance_id, "dismissed", spec.alert_source)
-    return _served(_refresh(instance_id))
+    return _served(_refresh(instance_id), request)
 
 
 def _class_mode_response(decision_class: str) -> DecisionClassMode:

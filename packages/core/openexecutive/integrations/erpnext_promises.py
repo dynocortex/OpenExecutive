@@ -1368,26 +1368,31 @@ def reopen(person: Any, promise_id: int) -> Promise:
 
 
 def forget(owner: int, db_path: Path | None = None, *, audit: bool = True) -> dict[str, int]:
-    """Delete every promise and proposal of ``owner``, whatever email they
-    were recorded under, closing the cards that still wait on a proposal;
-    the counts. The day's record attempts stay counted."""
-    from openexecutive.integrations.erpnext_promise_cards import close_waiting_cards
+    """Delete every promise of ``owner``, whatever email they were recorded
+    under, and their proposals, each once its card is closed
+    (``erpnext_promise_cards.drop_proposals``: a card being approved right
+    now is left to finish, and its proposal swept later); the counts. The
+    day's record attempts stay counted."""
+    from openexecutive.integrations.erpnext_promise_cards import drop_proposals
 
-    close_waiting_cards(owner, reason="forgotten", db_path=db_path)
+    proposals = drop_proposals(owner, reason="forgotten", db_path=db_path)
     with _conn(db_path, immediate=True) as conn:
         promises = conn.execute(f"DELETE FROM {PROMISES_TABLE} WHERE owner = ?", (owner,)).rowcount
-        proposals = conn.execute(f"DELETE FROM {PROPOSALS_TABLE} WHERE owner = ?", (owner,)).rowcount
     counts = {"promises": promises, "proposals": proposals}
     if audit:
         _audit("promise_forgotten", "Promises forgotten", owner, counts)
     return counts
 
 
-def forget_archived(conn: sqlite3.Connection, person_id: int) -> None:
-    """Delete an archived person's promises and proposals inside the
-    archive's own transaction (``people.store._after_archive``)."""
-    for table in TABLES:
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+def forget_archived(person_id: int, db_path: Path | None = None) -> None:
+    """Delete an archived person's promises, attempts and proposals, closing
+    each proposal's card first (``people.store._after_archive``, after the
+    archive's own transaction)."""
+    from openexecutive.integrations.erpnext_promise_cards import drop_proposals
+
+    drop_proposals(person_id, reason="owner_archived", db_path=db_path)
+    with _conn(db_path, immediate=True) as conn:
+        for table in (PROMISES_TABLE, ATTEMPTS_TABLE):
             conn.execute(f"DELETE FROM {table} WHERE owner = ?", (person_id,))
 
 
@@ -1456,12 +1461,25 @@ def sweep(now: datetime | None = None, *, today: date | None = None, db_path: Pa
             (_iso(moment - WAITING_PROPOSAL_KEEP),),
         ).rowcount
         # Archived people's rows, should archiving have failed to delete them.
+        archived_owners: list[int] = []
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").fetchone():
             archived = "SELECT id FROM people WHERE archived = 1"
-            counts["archived"] = sum(
-                conn.execute(f"DELETE FROM {table} WHERE owner IN ({archived})").rowcount
-                for table in (PROMISES_TABLE, PROPOSALS_TABLE)
-            )
+            counts["archived"] = conn.execute(
+                f"DELETE FROM {PROMISES_TABLE} WHERE owner IN ({archived})"
+            ).rowcount
+            archived_owners = [
+                int(r[0]) for r in conn.execute(
+                    f"SELECT DISTINCT owner FROM {PROPOSALS_TABLE} WHERE owner IN ({archived})"
+                ).fetchall()
+            ]
+    # Their proposals once each card is closed (never one left open).
+    try:
+        from openexecutive.integrations.erpnext_promise_cards import drop_proposals
+
+        for owner_id in archived_owners:
+            counts["archived"] += drop_proposals(owner_id, reason="owner_archived", db_path=path)
+    except Exception:
+        logger.warning("erpnext_promises: couldn't drop archived people's proposals")
     try:
         from openexecutive.integrations.erpnext_promise_cards import close_stale_cards
 

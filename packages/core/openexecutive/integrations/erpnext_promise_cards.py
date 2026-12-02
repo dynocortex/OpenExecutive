@@ -68,6 +68,9 @@ TOOL_NAMES = frozenset({PROPOSE, LIST})
 # Waiting promise cards per owner, and new ones a turn.
 WAITING_MAX = 10
 CARDS_PER_TURN = 10
+# A quote is the speaker's words saying what was promised: at least this long,
+# and two words.
+QUOTE_MIN = 12
 LISTED_MAX = 40
 # The watch jobs whose cards may record a promise, and on what.
 COLLECTIONS_JOB = "collections"
@@ -256,13 +259,20 @@ def leave_card(person: Any, terms: dict[str, Any], quote: str, *, session_id: st
             f"INSERT INTO {store.PROPOSALS_TABLE} (owner, payload, created_at) VALUES (?, ?, ?)",
             (person.id, json.dumps(kept), now),
         ).lastrowid or 0)
-    card_id = create_decision_instance(
-        decision_class=CARD_CLASS, department="executive", originating_session_id=session_id,
-        proposed_payload={"private": True, "proposal": proposal_id}, idempotency_key=None,
-        gate_mode="propose", approver_person_id=person.id, confidence=None,
-    )
-    with store._conn(immediate=True) as conn:
-        conn.execute(f"UPDATE {store.PROPOSALS_TABLE} SET card_id = ? WHERE id = ?", (card_id, proposal_id))
+    try:
+        card_id = create_decision_instance(
+            decision_class=CARD_CLASS, department="executive", originating_session_id=session_id,
+            proposed_payload={"private": True, "proposal": proposal_id}, idempotency_key=None,
+            gate_mode="propose", approver_person_id=person.id, confidence=None,
+        )
+        with store._conn(immediate=True) as conn:
+            conn.execute(f"UPDATE {store.PROPOSALS_TABLE} SET card_id = ? WHERE id = ?", (card_id, proposal_id))
+    except Exception:
+        # No proposal without its card: a row nobody can answer is never kept.
+        logger.warning("erpnext_promise_cards: the card couldn't be left")
+        with store._conn(immediate=True) as conn:
+            conn.execute(f"DELETE FROM {store.PROPOSALS_TABLE} WHERE id = ?", (proposal_id,))
+        raise CardRefused(503, "card_failed", "The card couldn't be left. Try again in a moment.") from None
     store._audit("promise_proposed", f"Promise card {card_id} left", person.id, {
         "card": card_id, "maker": terms["maker"], "doctype": terms["doctype"], "source": terms["source"],
     })
@@ -284,6 +294,42 @@ def card_view(instance: Any) -> dict[str, Any] | None:
         "amount": t.get("amount"), "lines": list(t.get("items") or []), "by": t.get("by"),
         "source": t.get("source"), "quote": t.get("quote") or "",
     }
+
+
+def caller_is_owner(caller: Any, person: Any) -> bool:
+    """Whether the API caller is verified as ``person``, by the rule every
+    promise route keeps (``api.routes.promises._owner``): never a call a
+    host origin's page made, ``verified.caller_refusal`` passing for their
+    email, and for a teammate signed sign-ins (local login's open mode takes
+    any email at its word). Fails closed."""
+    from openexecutive.api.caller import HOST_SURFACE, signing_on
+    from openexecutive.delegation.verified import caller_refusal
+
+    try:
+        email = store.email_of(person)
+        if caller is None or not email or getattr(caller, "surface", "") == HOST_SURFACE:
+            return False
+        if getattr(person, "active", False) is not True or getattr(person, "kind", None) != "team":
+            return False
+        if caller_refusal(caller, email) is not None:
+            return False
+        return getattr(person, "is_principal", False) is True or signing_on()
+    except Exception:
+        logger.warning("erpnext_promise_cards: couldn't verify the caller")
+        return False
+
+
+def card_owner_verified(instance: Any, caller: Any) -> bool:
+    """Whether ``caller`` is verified as the person promise card ``instance``
+    is for (``caller_is_owner``)."""
+    from openexecutive.people.store import get_person
+
+    owner = getattr(instance, "approver_person_id", None)
+    try:
+        person = get_person(owner) if isinstance(owner, int) else None
+    except Exception:
+        return False
+    return person is not None and caller_is_owner(caller, person)
 
 
 def _created(instance: Any) -> datetime | None:
@@ -396,26 +442,55 @@ def close_stale_cards(now: datetime | None = None, *, db_path: Path | None = Non
         if row["card_id"] is not None and mark_resolved(int(row["card_id"]), STATUS_AUTO_NO_RESPONSE):
             closed += 1
         _close_proposal(int(row["id"]), "closed", db_path)
-    return closed
-
-
-def close_waiting_cards(owner: int, *, reason: str, db_path: Path | None = None) -> int:
-    """Close ``owner``'s waiting promise cards (their proposals are about to
-    go); the number closed."""
-    from openexecutive.memory.decision_ledger import close_externally
+    # A waiting card whose proposal is gone can never be answered: close it.
+    from openexecutive.memory.decision_ledger import (
+        STATUS_PROPOSED,
+        close_externally,
+        list_instances,
+    )
 
     with store._conn(db_path) as conn:
-        rows = conn.execute(
-            f"SELECT card_id FROM {store.PROPOSALS_TABLE} WHERE owner = ? AND state = 'waiting'", (owner,)
-        ).fetchall()
-    closed = 0
-    for row in rows:
-        if row["card_id"] is not None:
-            try:
-                closed += int(close_externally(int(row["card_id"]), reason=reason, proposed_only=True))
-            except Exception:
-                logger.warning("erpnext_promise_cards: couldn't close a waiting card")
+        known = {
+            int(r[0]) for r in conn.execute(
+                f"SELECT card_id FROM {store.PROPOSALS_TABLE} WHERE card_id IS NOT NULL"
+            ).fetchall()
+        }
+    for card in list_instances(CARD_CLASS, status=STATUS_PROPOSED, limit=10_000):
+        if int(card.id) not in known and close_externally(int(card.id), reason="proposal_gone", proposed_only=True):
+            closed += 1
     return closed
+
+
+def drop_proposals(owner: int, *, reason: str, db_path: Path | None = None) -> int:
+    """Delete ``owner``'s proposals, closing each one's card first: a
+    proposal goes only once its card is closed here, was already answered
+    or closed, or never existed. A card being approved right now is left to
+    finish; its proposal is swept later. The number deleted."""
+    from openexecutive.memory.decision_ledger import (
+        STATUS_EXECUTING,
+        STATUS_PROPOSED,
+        close_externally,
+        get_decision_instance,
+    )
+
+    with store._conn(db_path) as conn:
+        rows = conn.execute(f"SELECT id, card_id FROM {store.PROPOSALS_TABLE} WHERE owner = ?", (owner,)).fetchall()
+    gone: list[int] = []
+    for row in rows:
+        card_id = row["card_id"]
+        try:
+            if card_id is None or close_externally(int(card_id), reason=reason, proposed_only=True):
+                gone.append(int(row["id"]))
+                continue
+            card = get_decision_instance(int(card_id))
+            if card is None or card.status not in (STATUS_PROPOSED, STATUS_EXECUTING):
+                gone.append(int(row["id"]))
+        except Exception:
+            logger.warning("erpnext_promise_cards: couldn't close a proposal's card; kept for the sweep")
+    if gone:
+        with store._conn(db_path, immediate=True) as conn:
+            conn.executemany(f"DELETE FROM {store.PROPOSALS_TABLE} WHERE id = ?", [(i,) for i in gone])
+    return len(gone)
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +545,7 @@ LIST_TOOL: dict[str, Any] = {
 
 
 async def handle_propose(tool_input: dict[str, Any]) -> str:
+    from openexecutive.delegation.settings import turn_delegation
     from openexecutive.orchestrator.open_loop_tools import _in_speakers_words
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -479,9 +555,19 @@ async def handle_propose(tool_input: dict[str, Any]) -> str:
         return _error(f"{PROPOSE} is not available here: {who} Say so; do not retry.")
     if (tool_input.get("source") or "speaker") != "speaker":
         return _error("Only the speaker's own words can propose a promise here.")
+    pinned = turn_delegation(session)
+    if pinned is None:
+        return _error(f"{PROPOSE} is not available outside a chat turn.")
+    if pinned.promise_cards >= CARDS_PER_TURN:
+        return _error(f"That's {CARDS_PER_TURN} promise cards this turn. Ask them to answer those first.")
     quote = tool_input.get("quote")
-    if not isinstance(quote, str) or not quote.strip() or len(quote) > store.QUOTE_MAX:
-        return _error(f"`quote` is the speaker's words, up to {store.QUOTE_MAX} characters.")
+    if (
+        not isinstance(quote, str) or len(quote.strip()) < QUOTE_MIN or len(quote.split()) < 2
+        or len(quote) > store.QUOTE_MAX
+    ):
+        return _error(
+            f"`quote` is the speaker's words saying what was promised, {QUOTE_MIN} to {store.QUOTE_MAX} "
+            "characters and at least two words.")
     verbatim = _in_speakers_words(quote, session)
     if verbatim is None:
         return _error("This message carries an attachment, so the speaker's own words can't be told apart. "
@@ -491,10 +577,18 @@ async def handle_propose(tool_input: dict[str, Any]) -> str:
     terms = _terms_from(tool_input)
     if isinstance(terms, str):
         return _error(terms)
+    if pinned.touched_mail and _in_speakers_words(str(terms["name"]), session) is not True:
+        # Mail was read this turn: the document must be the speaker's own
+        # choice, never one a message named.
+        return _error(
+            "This turn read mail, so the document must be named in the speaker's own words this turn. Ask "
+            "them which invoice or order it is.")
     try:
         card_id, new = leave_card(who, terms, quote.strip(), session_id=getattr(session, "session_id", None))
     except CardRefused as refused:
         return _error(refused.message)
+    if new:
+        pinned.promise_cards += 1
     return json.dumps({
         "status": "waiting_for_approval", "decision_id": card_id, "new": new,
         "note": "A card is waiting under your reply. Nothing is recorded until they tap Record on it.",
