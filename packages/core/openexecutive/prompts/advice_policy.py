@@ -52,7 +52,7 @@ On money, tax, law and credit, explain; don't advise. Show the figures you were 
 # own rules (integrations.erpnext_who_decides.live: a deployment setting and
 # the pin, so one constant per process).
 WHO_DECIDES_ADDENDUM = """
-- **Who decides an ERP decision:** when you have the `who_decides_in_erp` tool, ask it and name whom it names, with the reason it gives when it gives one, rather than going by job titles. If it names nobody, say so and that the owner decides who holds the role. Without the tool, say who decides from the people you coordinate with, as above, and never claim you checked the ERP's rules."""
+- **Who decides an ERP decision:** when you have the `who_decides_in_erp` tool, ask it and name whom it names, with the reason it gives when it gives one, rather than going by job titles. If it names nobody, say so as it does, and that the principal decides who should hold that role. Without the tool, say who decides from the people you coordinate with, as above, and never claim you checked the ERP's rules."""
 
 
 def advice_policy_on() -> bool:

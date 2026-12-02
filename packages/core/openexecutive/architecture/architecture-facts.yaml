@@ -12180,8 +12180,10 @@ integrations:
     erp_deciders(want 3, asker_id the speaker, use who_decides,
     expected_currency). Answer wrapped as untrusted ERPNext content:
     "<name>: <reason>" for the principal, names only for anyone else; none
-    -> NONE_LINE; a fallback -> FALLBACK_LINE (People's settings apply),
-    outside the wrapper as a note. describe_doctype counts only as a
+    -> NONE_LINE, or CUT_LINE when the team is larger than ASK_MAX (25),
+    so "nobody on the team" is said only when everyone was asked; a fallback
+    with nobody named -> FALLBACK_LINE (People's settings apply); names the
+    ERP gave stand on their own, with no fallback note. describe_doctype counts only as a
     positive answer naming that DocType with no error or message. 3 a turn;
     30 a day for the principal, 10 for a teammate (who could otherwise find
     approval ceilings by trying amounts); in-process counts, with the

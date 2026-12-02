@@ -132,6 +132,12 @@ def test_an_unreadable_currency_or_a_fallback_says_so(
     assert "currency" in _ask(_owner_turn(live))["error"]
     erp.replies.extend([OPENS, CURRENCY, json.dumps({"error": "Reading who decides is off on this site."})])
     assert _ask(_owner_turn(live), turn="turn-2") == {"answer": wd.FALLBACK_LINE}
+    # Some named, then the rules stopped: the ERP's names, and no fallback note.
+    erp.replies.extend([OPENS, CURRENCY, _answer(), json.dumps({"error": "Too many who-decides reads now."})])
+    authority._cache.clear()
+    got = _ask(_owner_turn(live), turn="turn-3")
+    assert "Nina Petrov" in got["result"] or "Ben Teammate" in got["result"]
+    assert "note" not in got and wd.FALLBACK_LINE not in got["result"]
 
 
 def test_the_input_is_checked_and_the_turn_is_capped(
@@ -147,6 +153,21 @@ def test_the_input_is_checked_and_the_turn_is_capped(
         erp.replies.extend([json.dumps({"error": "Not permitted"})])
         _ask(owner)
     assert "as many" in _ask(owner)["error"]
+
+
+def test_nobody_on_the_team_only_when_the_whole_team_was_asked(
+    erp: FakeErpnext, live: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    no = _answer(decides="no", code="no_submit", reason="may not submit Purchase Orders in ERPNext")
+    erp.replies.extend([OPENS, CURRENCY] + [no] * 3)
+    assert _ask(_owner_turn(live))["result"].count(wd.NONE_LINE) == 1
+    # A team larger than one lookup asks: the rest weren't checked.
+    for n in range(authority.ASK_MAX):
+        people_store.upsert_person(full_name=f"Extra {n}", email=f"extra{n}@co.example")
+    monkeypatch.setattr(authority, "_asker_calls", {})
+    erp.replies.extend([OPENS, CURRENCY] + [no] * authority.ASK_MAX)
+    got = _ask(_owner_turn(live), turn="turn-2")["result"]
+    assert wd.CUT_LINE.format(asked=authority.ASK_MAX) in got and wd.NONE_LINE not in got
 
 
 def test_a_describe_answer_must_name_its_doctype(

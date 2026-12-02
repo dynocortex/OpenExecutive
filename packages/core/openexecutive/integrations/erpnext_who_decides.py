@@ -20,7 +20,9 @@ team, in ``find_approvers``' order) and asks ERPNext as OpenExecutive's own
   too, and an answer in any other is dropped.
 - **It names** up to three deciders. To the principal each with ERPNext's
   fixed reason; to anyone else the names only, since a reason names a
-  person's role. With none, it says nobody on the team may decide it.
+  person's role. With none, it says nobody on the team may decide it, or,
+  when the team is larger than one lookup asks, that none of those asked
+  may and the rest weren't checked.
   The answer is wrapped as ERPNext's content: role, workflow and state names
   are text a System Manager wrote.
 - **Only in a private conversation** (the person's own chat), so a reason
@@ -77,10 +79,14 @@ DEFINITION: dict[str, Any] = {
 }
 
 NONE_LINE = "Nobody on the team may decide this in the ERP by its rules."
-FALLBACK_LINE = (
-    "The ERP's approval rules couldn't be read just now, so this goes by the team's own settings in People "
-    "instead. Say so."
+CUT_LINE = (
+    "None of the first {asked} team members asked may decide this in the ERP by its rules; the rest of the team "
+    "wasn't checked."
 )
+FALLBACK_LINE = (
+    "The ERP's approval rules couldn't be read, so this goes by the team's own settings in People instead. Say so."
+)
+
 CANT_OPEN_LINE = "You can't open {doctype} in the ERP, so who decides it isn't shown here."
 
 
@@ -221,9 +227,13 @@ async def handle(tool_input: dict[str, Any]) -> str:
     for person, verdict in found:
         name = person.full_name or "a team member"
         lines.append(f"{name}: {verdict.reason}" if principal else name)
-    answer: dict[str, Any] = {"deciders": lines} if lines else {"answer": NONE_LINE}
-    out: dict[str, Any] = {"result": wrap_untrusted(json.dumps(answer), source="erpnext", author="who_decides")}
-    if fallback:
-        # Code's own words, outside the wrapper.
-        out["note"] = FALLBACK_LINE
-    return json.dumps(out)
+    if lines:
+        answer: dict[str, Any] = {"deciders": lines}
+    elif len(authority.team()) > authority.ASK_MAX:
+        # The lookup stops at ASK_MAX: never "nobody on the team" then.
+        answer = {"answer": CUT_LINE.format(asked=authority.ASK_MAX)}
+    else:
+        answer = {"answer": NONE_LINE}
+    # Names the ERP gave stand on their own: the fallback is said only when
+    # it named nobody (above).
+    return json.dumps({"result": wrap_untrusted(json.dumps(answer), source="erpnext", author="who_decides")})
