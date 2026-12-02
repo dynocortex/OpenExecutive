@@ -12236,6 +12236,37 @@ integrations:
     once the approver is known. With
     separation of duties on, a raise the principal prepares now goes to
     someone else who passes both. Approval keeps People's gate.
+  erpnext_sod_all: |
+    integrations/erpnext_sod_all.py: ERPNEXT_DRAFT_SOD=all, separation of
+    duties for people's own cards. NOT LIVE until who decides is read from
+    ERPNext's rules and pinned; the server refuses to start with all and
+    ERPNEXT_ROLE_READS off; set with oe_connector's oe_connector_draft_sod
+    "all", which refuses a draft whose approver's emails include the
+    signed asked_by. In _check_and_leave, after the asker's own check, a
+    create of any DocType but ToDo (LEFT_OUT) goes to _route_and_leave: a
+    panel or desk turn leaves no card (ASKED_THERE); route() finds the
+    approver one at a time (erp_deciders want 1, the tried excluded, at
+    most ASK_WANT 3 a pass), first with own True, then own False (the
+    card then notes a third person will be needed: THIRD_NOTE); each
+    candidate must be active, not demo, with an email, the principal or
+    with teammates' drafts on; ERPNext checks the draft as them
+    (erpnext_caller.draft_check_for_approver; a private
+    erpnext_draft_routed_check audit row for the asker), and a refusal, no
+    fingerprint or an email changed meanwhile skips them. Nobody ->
+    NOBODY, the rules unread -> RULES_UNREAD, no figures -> NO_FIGURES; no
+    card in each. The card is the approver's (scope asked:<asker id>), its
+    view and fingerprint from their check, its title code's (title(): the
+    DocType, party, company-currency total, "asked for by <name>"), the
+    asker's words only as a labelled note; payload routed, asked_by (the
+    asker's email, signed on the write), asked_by_person_id,
+    approver_person_id, approver_email. The asker's tool result is code's
+    words only (status waiting_for_someone, whom it waits for): never the
+    approver's check. At most PER_ASKER_MAX (3) routed cards waiting a
+    asker. Approval (approve): a routed card goes through
+    approval_refusal (never the asker; the approver and their email still
+    those on the card; the asker active with the same email) instead of
+    the asked_by == approver check. erpnext_credit._sod treats "all" as
+    "agent". Watch jobs keep agent's rule.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

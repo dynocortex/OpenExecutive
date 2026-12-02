@@ -92,7 +92,7 @@ def credit_on() -> bool:
 def _sod() -> bool:
     from openexecutive.config import get_settings
 
-    return get_settings().erpnext_draft_sod == "agent"
+    return get_settings().erpnext_draft_sod in ("agent", "all")
 
 
 def _number(value: Any) -> float | None:

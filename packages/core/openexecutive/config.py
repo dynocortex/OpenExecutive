@@ -1045,8 +1045,12 @@ class Settings(BaseSettings):
     # left when the principal prepared it). Set both the same; either
     # mismatch fails closed: the site on and this off refuses the approval
     # there, and this on with the site off only sends more cards to the
-    # principal.
-    erpnext_draft_sod: Literal["off", "agent"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
+    # principal. "all" (integrations/erpnext_sod_all.py) also routes a
+    # person's own draft card to someone else whom ERPNext's rules let decide
+    # it; it needs ERPNEXT_ROLE_READS (refused at boot otherwise) and the
+    # site's oe_connector_draft_sod "all", and acts only once may_decide is
+    # in the pin.
+    erpnext_draft_sod: Literal["off", "agent", "all"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
     # Watch jobs (watch/): the operator's master switch for the unattended
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
@@ -1177,6 +1181,14 @@ class Settings(BaseSettings):
         if isinstance(v, str) and v.strip():
             return [x.strip() for x in v.split(",") if x.strip()]
         return []
+
+    @model_validator(mode="after")
+    def _validate_draft_sod_all(self) -> "Settings":
+        if self.erpnext_draft_sod == "all" and not self.erpnext_role_reads:
+            raise ValueError(
+                "ERPNEXT_DRAFT_SOD=all routes people's cards by ERPNext's own rules, so it needs ERPNEXT_ROLE_READS"
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_web_search(self) -> "Settings":
