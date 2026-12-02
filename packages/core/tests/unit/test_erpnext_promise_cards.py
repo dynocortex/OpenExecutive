@@ -606,7 +606,7 @@ def test_cards_promise_is_null_with_the_switch_off(on: SimpleNamespace, app: Tes
     assert _card_promise(app, dunning, ME) is None
 
 
-@pytest.mark.parametrize("quote", ["pay Friday", "Fridaypayment107"])
+@pytest.mark.parametrize("quote", ["pay Friday", "Fridaypayment107", "to          do"])
 def test_a_quote_is_twelve_characters_and_two_words(on: SimpleNamespace, quote: str) -> None:
     session = _turn(on.principal, f"{SAID}. {quote}")
     assert "at least two words" in _propose(on, {**PROPOSAL, "quote": quote}, session)["error"]
@@ -678,6 +678,11 @@ def test_the_sweep_closes_an_archived_persons_cards_and_orphans(on: SimpleNamesp
     orphan = _propose(on, {**PROPOSAL, "name": "ACC-SINV-2026-00300"})["decision_id"]
     with ep._conn(immediate=True) as conn:
         conn.execute(f"DELETE FROM {ep.PROPOSALS_TABLE} WHERE card_id = ?", (orphan,))
+    # A card just made is left alone: its proposal may not name it yet.
+    cards.close_stale_cards(datetime.now(UTC))
+    fresh = get_decision_instance(orphan)
+    assert fresh is not None and fresh.status == "proposed"
+    monkeypatch.setattr(cards, "ORPHAN_AFTER_MINUTES", 0)
 
     def boom(person_id: int, db_path: Any = None) -> None:
         raise sqlite3.OperationalError("locked")

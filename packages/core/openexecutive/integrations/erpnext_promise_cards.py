@@ -68,6 +68,8 @@ TOOL_NAMES = frozenset({PROPOSE, LIST})
 # Waiting promise cards per owner, and new ones a turn.
 WAITING_MAX = 10
 CARDS_PER_TURN = 10
+# A waiting card with no proposal is closed only once it is this old.
+ORPHAN_AFTER_MINUTES = 10
 # A quote is the speaker's words saying what was promised: at least this long,
 # and two words.
 QUOTE_MIN = 12
@@ -455,8 +457,22 @@ def close_stale_cards(now: datetime | None = None, *, db_path: Path | None = Non
                 f"SELECT card_id FROM {store.PROPOSALS_TABLE} WHERE card_id IS NOT NULL"
             ).fetchall()
         }
+    # Only a card a few minutes old: one just made may not have its
+    # card_id written on its proposal yet (another process mid-way).
+    from datetime import UTC, datetime, timedelta
+
+    settled = datetime.now(UTC) - timedelta(minutes=ORPHAN_AFTER_MINUTES)
     for card in list_instances(CARD_CLASS, status=STATUS_PROPOSED, limit=10_000):
-        if int(card.id) not in known and close_externally(int(card.id), reason="proposal_gone", proposed_only=True):
+        try:
+            made = datetime.fromisoformat(str(card.created_at))
+        except ValueError:
+            continue
+        if made.tzinfo is None:
+            made = made.replace(tzinfo=UTC)
+        if (
+            int(card.id) not in known and made <= settled
+            and close_externally(int(card.id), reason="proposal_gone", proposed_only=True)
+        ):
             closed += 1
     return closed
 
@@ -561,8 +577,11 @@ async def handle_propose(tool_input: dict[str, Any]) -> str:
     if pinned.promise_cards >= CARDS_PER_TURN:
         return _error(f"That's {CARDS_PER_TURN} promise cards this turn. Ask them to answer those first.")
     quote = tool_input.get("quote")
+    # Measured as the match sees it, whitespace collapsed, so padding can't
+    # stretch a two-word scrap past the minimum.
+    plain = " ".join(quote.split()) if isinstance(quote, str) else ""
     if (
-        not isinstance(quote, str) or len(quote.strip()) < QUOTE_MIN or len(quote.split()) < 2
+        not isinstance(quote, str) or len(plain) < QUOTE_MIN or len(plain.split()) < 2
         or len(quote) > store.QUOTE_MAX
     ):
         return _error(
