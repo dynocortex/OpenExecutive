@@ -1,7 +1,7 @@
 "use client";
 
 // Party links on the People page (people/party_links.py, people/party_cards.py):
-// your own cards asking which ERPNext customer or supplier a web domain is,
+// your own cards asking which customer or supplier in the ERP a web domain is,
 // and Forget my links; on a contact's page, their link and setting it by
 // hand. Yours alone: nothing shows when links aren't on for you.
 
@@ -107,7 +107,7 @@ export function PartyLinksCard() {
     );
   };
   return (
-    <section className="rounded-2xl border border-line bg-surface-elevated p-5 mb-4" aria-label="Your ERPNext links">
+    <section className="rounded-2xl border border-line bg-surface-elevated p-5 mb-4" aria-label="Your customers and suppliers">
       <h2 className="text-[17px] font-bold text-fg">Your customers and suppliers</h2>
       <p className="text-sm text-fg-muted mt-1">
         Mail from a customer&apos;s or supplier&apos;s web domain is labelled with them, as a hint, never proof of who

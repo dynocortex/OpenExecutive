@@ -7,9 +7,9 @@ import type { PartyCard, PartyRef } from "./api";
 
 const KIND: Record<string, string> = { Customer: "a customer", Supplier: "a supplier" };
 
-/** "a customer in ERPNext", "a supplier in ERPNext". */
+/** "a customer in the ERP", "a supplier in the ERP". */
 export function partyKind(party: PartyRef): string {
-  return `${KIND[party.party_type] ?? "a party"} in ERPNext`;
+  return `${KIND[party.party_type] ?? "a party"} in the ERP`;
 }
 
 /** The card's question: one party asks yes or no, several ask which. */
@@ -30,7 +30,7 @@ export function cardSource(card: PartyCard): string {
 
 /** A contact's link as their page shows it. */
 export function linkLine(link: PartyRef | null, source: string): string {
-  if (!link) return "Not linked to a customer or supplier in ERPNext.";
+  if (!link) return "Not linked to a customer or supplier in the ERP.";
   const how = source === "confirmed" ? "confirmed" : "by web domain";
   return `${link.title}, ${partyKind(link)} (${how}).`;
 }

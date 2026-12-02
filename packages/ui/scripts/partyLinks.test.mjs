@@ -10,16 +10,16 @@ const SUPPLY = { party_type: "Supplier", party_name: "Brightline Supply", title:
 test("one party asks yes or no, several ask which", () => {
   const one = { decision_id: 1, domain: "metrotransit.example", parties: [METRO], met_through: "Lorraine", created_at: "" };
   assert.equal(cardQuestion(one), "Is metrotransit.example Metro Transit Works?");
-  assert.equal(cardSource(one), "You correspond with Lorraine at this domain (a customer in ERPNext).");
+  assert.equal(cardSource(one), "You correspond with Lorraine at this domain (a customer in the ERP).");
   const two = { ...one, domain: "brightline.example", parties: [METRO, SUPPLY], met_through: "" };
   assert.equal(cardQuestion(two), "Which of these is brightline.example?");
   assert.equal(cardSource(two), "Someone you correspond with writes from this domain.");
 });
 
 test("a contact's link says how it was made", () => {
-  assert.equal(linkLine(null, "domain"), "Not linked to a customer or supplier in ERPNext.");
-  assert.equal(linkLine(SUPPLY, "domain"), "Brightline Supply, a supplier in ERPNext (by web domain).");
-  assert.equal(linkLine(METRO, "confirmed"), "Metro Transit Works, a customer in ERPNext (confirmed).");
+  assert.equal(linkLine(null, "domain"), "Not linked to a customer or supplier in the ERP.");
+  assert.equal(linkLine(SUPPLY, "domain"), "Brightline Supply, a supplier in the ERP (by web domain).");
+  assert.equal(linkLine(METRO, "confirmed"), "Metro Transit Works, a customer in the ERP (confirmed).");
 });
 
 test("the menu entry holding People carries the cards' count", () => {
