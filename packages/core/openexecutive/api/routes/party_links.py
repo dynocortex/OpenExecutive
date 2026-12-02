@@ -174,4 +174,4 @@ async def set_contact_link(person_id: int, body: ContactLinkIn | None, request: 
         return party_links.set_contact_link(int(person.id), int(contact.id), party)
 
     if not await asyncio.to_thread(write):
-        raise HTTPException(status_code=409, detail="That party isn't on your list from ERPNext.")
+        raise HTTPException(status_code=409, detail="That customer or supplier isn't on your list from the ERP.")

@@ -217,7 +217,7 @@ def answer(card: Any, person: Any, caller: Any, ticked: list[int] | None) -> Non
     if not party_links.request_is_theirs(person, caller):
         raise AnswerRefused(403, "not_yours", "Only the person this card is for can answer it.")
     if not party_links.in_use(int(person.id)):
-        raise AnswerRefused(409, "off", "Party links are off for you now, so nothing was changed.")
+        raise AnswerRefused(409, "off", "Linking your customers and suppliers is off for you now, so nothing was changed.")
     parties = _parties(payload)
     domain = str(payload.get("domain") or "")
     if ticked is None:
