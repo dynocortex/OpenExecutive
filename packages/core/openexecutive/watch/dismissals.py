@@ -144,9 +144,16 @@ def prune(
         conn.close()
 
 
+# The watch tables keyed by a reader too (watch.settings' NOTICE_RUNS_TABLE
+# and READER_PUSHES_TABLE), named here so archiving needn't load the jobs.
+READER_TABLES = (TABLE, "watch_notice_runs", "watch_reader_pushes")
+
+
 def forget_person(conn: sqlite3.Connection, person_id: int) -> None:
-    """Drop ``person_id``'s marks, on the caller's connection (archiving)."""
-    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (TABLE,)).fetchone()
-    if exists:
-        conn.execute(f"DELETE FROM {TABLE} WHERE person_id = ?", (person_id,))  # noqa: S608
+    """Drop ``person_id``'s marks, their notices' rows and run stamps and
+    their chat-line counts, on the caller's connection (archiving)."""
+    for table in READER_TABLES:
+        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        if exists:
+            conn.execute(f"DELETE FROM {table} WHERE person_id = ?", (person_id,))  # noqa: S608
 

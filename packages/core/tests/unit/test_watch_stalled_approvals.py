@@ -857,11 +857,17 @@ def test_the_marks_are_on_the_blank_slot_wipe_list_before_people_and_go_with_an_
     from openexecutive.watch import dismissals
 
     tables = list(_BLANK_WIPE_TABLES)
-    assert tables.index(dismissals.TABLE) < tables.index("people")
+    for table in (dismissals.TABLE, watch_settings.NOTICE_RUNS_TABLE, watch_settings.READER_PUSHES_TABLE):
+        assert tables.index(table) < tables.index("people")
     dismissals.dismiss(roster.teammate, sa.JOB_ID, DIGEST)
     dismissals.dismiss(roster.principal, sa.JOB_ID, DIGEST)
+    assert watch_settings.stamp_notice(sa.JOB_ID, "k", 1, rows=[DIGEST], person_id=roster.teammate)
+    assert watch_settings.take_reader_push(sa.JOB_ID, roster.teammate, DAY, 3)
     assert people_store.archive_person(roster.teammate)
     assert dismissals.dismissed(sa.JOB_ID) == {roster.principal: frozenset({DIGEST})}
+    assert watch_settings.notice_rows("k") == frozenset()
+    for _ in range(3):
+        assert watch_settings.take_reader_push(sa.JOB_ID, roster.teammate, DAY, 3)
 
 
 def test_a_lower_run_number_never_writes_over_a_higher_ones(tmp_path: Path) -> None:
@@ -958,6 +964,10 @@ def test_a_reader_in_quiet_hours_gets_no_chat_line_and_nobody_gets_it_instead(
     _run()
     assert chat == [] and len(_alerts()) == 3
     assert _runs()[-1].details["job_counts"]["reader_chat_sent"] == 0
+    # A line that never went is given back: each still has all of today's.
+    for who in (team.ellen, team.nina):
+        for _ in range(runner.READER_PUSHES_DAY):
+            assert watch_settings.take_reader_push(JOB.id, who, DAY, runner.READER_PUSHES_DAY)
 
 
 def test_a_reader_dismisses_a_row_and_it_stays_out_across_rewrites_until_reopened(
@@ -1002,8 +1012,11 @@ def test_a_reader_dismisses_a_row_and_it_stays_out_across_rewrites_until_reopene
     assert runner.claim(JOB.id, "2026-12-04", NOW + timedelta(days=2), slots=("09:00", "14:00")) == "run"
     outcome = asyncio.run(runner.run_job(JOB, "2026-12-04", slot="09:00"))
     assert _mine(team.ellen) == [] and outcome.job_counts["reader_notices_closed"] == 1
+    # A run closed it once its last row went: a row of it may still be
+    # reopened, though no row may be dismissed on it.
+    assert not alerts_route.reopen_row(back.id, first, object()).dismissed  # type: ignore[arg-type]
     with pytest.raises(HTTPException) as refused:
-        alerts_route.reopen_row(back.id, first, object())  # type: ignore[arg-type]
+        alerts_route.dismiss_row(back.id, first, object())  # type: ignore[arg-type]
     assert refused.value.status_code == 404
     # Audited by person id and the row's digest only.
     rows = list(audit_logger.get_audit_logger().query(event_type="watch_row_dismissed"))
@@ -1142,9 +1155,61 @@ def test_a_job_found_off_closes_its_readers_notices_and_hides_them_at_once(
     watch_settings.save(JOB, enabled=False, settings=dict(SETTINGS), reviewer_person_id=None, set_reviewer=False,
                         configured_by_person_id=team.principal, now=NOW)
     assert _mine(team.ellen) == []
-    assert asyncio.run(runner.run_job(JOB, DAY, slot="14:00")).error == "watch-job-off"
+    # The scheduler's tick, which never starts an off job, closes them.
+    [ellens] = [a for a in _alerts() if a.routed_to_person_id == team.ellen]
+    runner.maybe_run(NOW.replace(hour=14, minute=5))
     open_ = [a for a in _alerts() if a.status in ("unread", "read")]
     assert [a.routed_to_person_id for a in open_] == [team.principal]
+    # Closed for being off: back on, no row of it is reopened.
+    from openexecutive.api.routes import alerts as alerts_route
+
+    _enable(team)
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda _r: team.ellen)
+    from openexecutive.watch import dismissals
+
+    dismissals.dismiss(team.ellen, JOB.id, DIGEST)
+    with pytest.raises(HTTPException) as refused:
+        alerts_route.reopen_row(ellens.id, DIGEST, object())  # type: ignore[arg-type]
+    assert refused.value.status_code == 404
+
+
+def test_the_tick_closes_readers_notices_with_the_master_switch_off(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    erp.replies.append(_reply())
+    _run()
+    monkeypatch.setenv("ERPNEXT_WATCH_JOBS_ENABLED", "false")
+    assert runner.maybe_run(NOW.replace(hour=14, minute=5)) == 0
+    assert [a.routed_to_person_id for a in _alerts() if a.status in ("unread", "read")] == [team.principal]
+
+
+def _age(key: str, days: int) -> None:
+    conn = watch_settings.connect()
+    try:
+        conn.execute("UPDATE watch_notice_runs SET stamped_at = ? WHERE key = ?",
+                     ((datetime.now(UTC) - timedelta(days=days)).isoformat(), key))
+    finally:
+        conn.close()
+
+
+def test_a_stale_readers_notice_is_hidden_and_closed_by_a_run_that_cant_read(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]],
+) -> None:
+    erp.replies.append(_reply())
+    _run()
+    [ellens] = _mine(team.ellen)
+    key = ellens.dedup_key[len("private:"):]
+    _age(key, 1)
+    assert len(_mine(team.ellen)) == 1
+    _age(key, watch_settings.READER_NOTICE_STALE_DAYS + 1)
+    assert _mine(team.ellen) == []
+    erp.replies.append(json.dumps({"error": VECTOR["refusals"][0]["words"]}))
+    assert _run_at(DAY, "14:00", 14).status == "failed"
+    closed = {a.routed_to_person_id: a.status for a in _alerts() if a.routed_to_person_id != team.principal}
+    # Only the stale one: Nina's was stamped this morning.
+    assert closed == {team.ellen: "resolved", team.nina: "unread"}
 
 
 def test_dismissals_that_cant_be_read_leave_readers_notices_as_they_are(
@@ -1167,6 +1232,15 @@ def test_dismissals_that_cant_be_read_leave_readers_notices_as_they_are(
     assert (counts["readers_held"], counts["reader_notices_closed"], counts["reader_notices_left"]) == (1, 0, 0)
     after = {a.id: (a.status, a.body) for a in _alerts() if a.routed_to_person_id != team.principal}
     assert after == {k: v for k, v in before.items() if k in after} and len(after) == 2
+    [principals] = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    assert sa.PAUSED_LINE in principals.body
+    # Held, but never past their days: the next held run closes a stale one.
+    [ellens] = [a for a in _alerts() if a.routed_to_person_id == team.ellen]
+    _age(ellens.dedup_key[len("private:"):], watch_settings.READER_NOTICE_STALE_DAYS + 1)
+    erp.replies.append(_reply(_two()))
+    assert runner.claim(JOB.id, "2026-12-03", NOW + timedelta(days=1), slots=("09:00", "14:00")) == "run"
+    outcome = asyncio.run(runner.run_job(JOB, "2026-12-03", slot="09:00"))
+    assert (outcome.job_counts["readers_held"], outcome.job_counts["reader_notices_closed"]) == (1, 1)
 
 
 def test_a_breaker_trip_closes_readers_notices_and_says_so(

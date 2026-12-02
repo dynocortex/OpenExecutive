@@ -290,13 +290,19 @@ def readers_on(job: registry.WatchJob) -> bool:
 def reader_notice_on(alert: Any) -> bool:
     """Whether a reader's notice (``alert``) of a watch job still reaches
     its reader: its job has readers and is listed (``readers_on``), and is
-    on, under the master switch (``settings.job_enabled``), so a notice no
-    run keeps current isn't shown."""
-    from openexecutive.watch.settings import job_enabled
+    on, under the master switch (``settings.job_enabled``), and a run
+    stamped it within ``settings.READER_NOTICE_STALE_DAYS``
+    (``settings.notice_fresh``), so a notice no run keeps current isn't
+    shown."""
+    from openexecutive.watch.settings import job_enabled, notice_fresh
 
     job_id = notice_job(alert)
     job = registry.get(job_id) if job_id is not None else None
-    return job is not None and readers_on(job) and job_enabled(job.id)
+    key = str(getattr(alert, "dedup_key", "") or "")
+    return (
+        job is not None and readers_on(job) and job_enabled(job.id) and key.startswith("private:")
+        and notice_fresh(key[len("private:"):])
+    )
 
 
 def _principal_id() -> int | None:

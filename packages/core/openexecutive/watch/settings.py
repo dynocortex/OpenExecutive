@@ -37,7 +37,7 @@ import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -147,12 +147,16 @@ _DDL = (
         job TEXT NOT NULL
     )""",
     # Per reader's notice (its dedupe key), the run that last wrote it and
-    # its rows' digests (JSON), shown or dismissed.
+    # its rows' digests (JSON), shown or dismissed, its reader and when a
+    # run last wrote or kept it (``stamped_at``, UTC ISO): a notice no run
+    # stamped for READER_NOTICE_STALE_DAYS is stale.
     f"""CREATE TABLE IF NOT EXISTS {NOTICE_RUNS_TABLE} (
         key TEXT PRIMARY KEY,
         job TEXT NOT NULL,
         run INTEGER NOT NULL,
-        rows TEXT NOT NULL DEFAULT '[]'
+        rows TEXT NOT NULL DEFAULT '[]',
+        person_id INTEGER,
+        stamped_at TEXT NOT NULL DEFAULT ''
     )""",
     # The chat lines a reader got from a job's notices, per company day.
     f"""CREATE TABLE IF NOT EXISTS {READER_PUSHES_TABLE} (
@@ -171,6 +175,16 @@ _DAY_COLUMNS = {
     "notices": "INTEGER NOT NULL DEFAULT 0",
     "proposals": "INTEGER NOT NULL DEFAULT 0",
 }
+# watch_notice_runs' columns added after it was first made.
+_NOTICE_RUN_COLUMNS = {
+    "rows": "TEXT NOT NULL DEFAULT '[]'",
+    "person_id": "INTEGER",
+    "stamped_at": "TEXT NOT NULL DEFAULT ''",
+}
+# A reader's notice no run stamped (wrote, kept or closed after a good read)
+# for this many days is stale: hidden from its reader and closed by the
+# job's next run, whatever that run could read.
+READER_NOTICE_STALE_DAYS = 2
 # watch_chain_heads' columns added after it was first made.
 _HEAD_COLUMNS = {
     "pending_index": "INTEGER",
@@ -252,11 +266,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
             except sqlite3.OperationalError:
                 logger.debug("watch: column %s already added", column)
     notice_runs = {row[1] for row in conn.execute(f"PRAGMA table_info({NOTICE_RUNS_TABLE})")}
-    if "rows" not in notice_runs:
-        try:
-            conn.execute(f"ALTER TABLE {NOTICE_RUNS_TABLE} ADD COLUMN rows TEXT NOT NULL DEFAULT '[]'")
-        except sqlite3.OperationalError:
-            logger.debug("watch: column rows already added")
+    for column, definition in _NOTICE_RUN_COLUMNS.items():
+        if column not in notice_runs:
+            try:
+                conn.execute(f"ALTER TABLE {NOTICE_RUNS_TABLE} ADD COLUMN {column} {definition}")
+            except sqlite3.OperationalError:
+                logger.debug("watch: column %s already added", column)
     days = {row[1] for row in conn.execute(f"PRAGMA table_info({DAYS_TABLE})")}
     for column, definition in _DAY_COLUMNS.items():
         if column not in days:
@@ -473,24 +488,49 @@ def take_run_number(job_id: str, *, path: Path | None = None) -> int:
 
 
 def stamp_notice(
-    job_id: str, key: str, run: int, *, rows: Sequence[str] | None = None, path: Path | None = None,
+    job_id: str, key: str, run: int, *, rows: Sequence[str] | None = None, person_id: int | None = None,
+    fresh: bool = True, now: datetime | None = None, path: Path | None = None,
 ) -> bool:
     """Record that run ``run`` writes the reader's notice ``key`` (its
-    dedupe key), with its ``rows`` (their digests) when given, unless a run
-    with a higher number wrote it already: then False, and this run's write
-    is dropped. One statement, so two writers never both pass."""
+    dedupe key), with its ``rows`` (their digests) and its reader when
+    given, unless a run with a higher number wrote it already: then False,
+    and this run's write is dropped. ``fresh`` marks it stamped now; a close
+    for being off or stale passes False, so it stays as old as it was. One
+    statement, so two writers never both pass."""
     kept = json.dumps(sorted(set(rows))) if rows is not None else None
+    when = (now or datetime.now(UTC)).isoformat() if fresh else None
     conn = connect(path)
     try:
         cursor = conn.execute(
-            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run, rows) VALUES (?, ?, ?, COALESCE(?, '[]')) "  # noqa: S608
+            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run, rows, person_id, stamped_at) "  # noqa: S608
+            "VALUES (?, ?, ?, COALESCE(?, '[]'), ?, COALESCE(?, '')) "
             "ON CONFLICT(key) DO UPDATE SET run = excluded.run, job = excluded.job, "
-            "rows = CASE WHEN ? IS NULL THEN rows ELSE excluded.rows END WHERE excluded.run >= run",
-            (key, job_id, run, kept, kept),
+            "rows = CASE WHEN ? IS NULL THEN rows ELSE excluded.rows END, "
+            "person_id = COALESCE(excluded.person_id, person_id), "
+            "stamped_at = CASE WHEN ? IS NULL THEN stamped_at ELSE excluded.stamped_at END "
+            "WHERE excluded.run >= run",
+            (key, job_id, run, kept, person_id, when, kept, when),
         )
         return cursor.rowcount > 0
     finally:
         conn.close()
+
+
+def notice_fresh(key: str, *, now: datetime | None = None, path: Path | None = None) -> bool:
+    """Whether a run stamped the reader's notice ``key`` within
+    ``READER_NOTICE_STALE_DAYS``; never stamped, or unreadable, is not."""
+    conn = connect(path)
+    try:
+        row = conn.execute(f"SELECT stamped_at FROM {NOTICE_RUNS_TABLE} WHERE key = ?", (key,)).fetchone()  # noqa: S608
+    finally:
+        conn.close()
+    try:
+        stamped = datetime.fromisoformat(str(row[0])) if row and row[0] else None
+    except ValueError:
+        return False
+    if stamped is None or stamped.tzinfo is None:
+        return False
+    return stamped >= (now or datetime.now(UTC)) - timedelta(days=READER_NOTICE_STALE_DAYS)
 
 
 def notice_rows(key: str, *, path: Path | None = None) -> frozenset[str]:
@@ -508,6 +548,20 @@ def notice_rows(key: str, *, path: Path | None = None) -> frozenset[str]:
     except ValueError:
         return frozenset()
     return frozenset(r for r in rows if isinstance(r, str)) if isinstance(rows, list) else frozenset()
+
+
+def give_back_reader_push(job_id: str, person_id: int, day: str, *, path: Path | None = None) -> None:
+    """Give back one of ``person_id``'s chat lines from ``job_id`` on ``day``
+    (one taken and never sent), never below 0."""
+    conn = connect(path)
+    try:
+        conn.execute(
+            f"UPDATE {READER_PUSHES_TABLE} SET pushes = pushes - 1 "  # noqa: S608
+            "WHERE job = ? AND person_id = ? AND day = ? AND pushes > 0",
+            (job_id, person_id, day),
+        )
+    finally:
+        conn.close()
 
 
 def take_reader_push(job_id: str, person_id: int, day: str, cap: int, *, path: Path | None = None) -> bool:

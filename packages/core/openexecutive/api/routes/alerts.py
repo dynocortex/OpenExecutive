@@ -796,13 +796,15 @@ class RowOut(BaseModel):
     dismissed: bool
 
 
-def _readers_row(alert_id: int, row: str, request: Request) -> tuple[int, str]:
+def _readers_row(alert_id: int, row: str, request: Request, *, open_only: bool = True) -> tuple[int, str]:
     """For a row's dismiss and reopen: the caller, when ``alert_id`` is
-    their own notice of a watch job with readers, still open, which they
-    read as its reader (``_clearable_alert``, ``alerts.readers.is_reader``),
-    and the job's id. Anyone else, the principal included, a closed notice
-    and a row that isn't one of that notice's own (``settings.notice_rows``,
-    kept by the run that wrote it) get a 404."""
+    their own notice of a watch job with readers, which they read as its
+    reader (``_clearable_alert``, ``alerts.readers.is_reader``: listed, on
+    and not stale), and the job's id. Anyone else, the principal included,
+    a row that isn't one of that notice's own (``settings.notice_rows``,
+    kept by the run that wrote it) and, with ``open_only`` (dismiss), a
+    closed notice get a 404. Reopen works on a notice a run closed once its
+    last row was dismissed."""
     from openexecutive.watch import registry as watch_registry
     from openexecutive.watch.cards import notice_job
     from openexecutive.watch.dismissals import ROW_RE
@@ -813,7 +815,7 @@ def _readers_row(alert_id: int, row: str, request: Request) -> tuple[int, str]:
     job = watch_registry.get(job_id) if job_id is not None else None
     if (
         reader is None or not is_readers_only(existing) or job is None or not job.readers
-        or existing.status not in ("unread", "read") or not existing.dedup_key.startswith("private:")
+        or (open_only and existing.status not in ("unread", "read")) or not existing.dedup_key.startswith("private:")
     ):
         raise HTTPException(status_code=404, detail="Alert not found")
     if ROW_RE.fullmatch(row) is None or row not in notice_rows(existing.dedup_key[len("private:"):]):
@@ -842,7 +844,7 @@ def reopen_row(alert_id: int, row: str, request: Request) -> RowOut:
     dismissed."""
     from openexecutive.watch.dismissals import reopen
 
-    reader, job_id = _readers_row(alert_id, row, request)
+    reader, job_id = _readers_row(alert_id, row, request, open_only=False)
     if not reopen(reader, job_id, row):
         raise HTTPException(status_code=409, detail="That row isn't dismissed.")
     _audit_own_copy("watch_row_reopened", f"Reopened a row of their notice {alert_id}", alert_id, reader, row=row)

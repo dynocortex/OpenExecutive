@@ -118,6 +118,7 @@ from openexecutive.watch.settings import (
     connect,
     effective_settings,
     get_row,
+    give_back_reader_push,
     in_quiet_hours,
     job_enabled,
     master_on,
@@ -867,6 +868,7 @@ def maybe_run(now: datetime) -> int:
     after them (they end the same day, as config checks at boot), and
     ``claim`` takes the day's latest due slot, so it runs at the first tick
     once they end; a stale run is retaken then too."""
+    _close_readers_of_off_jobs()
     try:
         if not master_on():
             return 0
@@ -912,6 +914,19 @@ def maybe_run(now: datetime) -> int:
     except Exception:
         logger.exception("watch: starting the due jobs failed")
         return 0
+
+
+def _close_readers_of_off_jobs() -> None:
+    """Each tick, whatever the master switch: a job with readers found off
+    (its row or the master switch) that still has readers' notices open
+    closes them (``_close_all_readers``), since no run will keep them
+    current. Never raises."""
+    for job in list(registry.JOBS.values()):
+        try:
+            if job.readers and not job_enabled(job.id) and _open_readers(job):
+                _close_all_readers(job)
+        except Exception:
+            logger.warning("watch: couldn't close job %s's readers' notices", job.id)
 
 
 # --------------------------------------------------------------------------- #
@@ -964,6 +979,9 @@ async def run_job(job: registry.WatchJob, day: str, *, slot: str = "", path: Pat
         outcome.as_job_user = [
             bool(r.get("as_job_user")) for r in reads if not r.get("skipped") and r.get("unread") is not True
         ]
+        if job.readers and outcome.status != "done":
+            # A run that read nothing still closes its readers' stale notices.
+            _close_stale_readers(job)
         try:
             _finish(job.id, day, outcome, reads, path=path, slot=slot)
         except Exception:
@@ -1395,7 +1413,7 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         dest = reader if reader is not None else (_principal_id() if spec.to_principal else to)
         if reader is not None and (
             run_number is None or not _may_tell_reader(job, reader)
-            or not _stamped(job, key, run_number, rows=spec.rows)
+            or not _stamped(job, key, run_number, rows=spec.rows, person_id=reader)
         ):
             # A run with a higher number wrote it already: this write is dropped.
             readers_counts["dropped"] += 1
@@ -1460,14 +1478,44 @@ def _may_tell_reader(job: registry.WatchJob, reader: object) -> bool:
 
 def _close_all_readers(job: registry.WatchJob) -> None:
     """Close every open reader's notice of ``job`` (the job found off), with
-    a run number of its own so no older run's write comes after."""
+    a run number of its own so no older run's write comes after; none is
+    marked fresh, so none can be reopened from."""
     try:
-        closed = _close_readers_notices(job, set(), take_run_number(job.id))
+        closed = _close_readers_notices(job, set(), take_run_number(job.id), fresh=False)
     except Exception:
         logger.warning("watch: job %s couldn't close its readers' notices", job.id)
         return
     if closed:
         logger.info("watch: job %s is off; closed %d readers' notices", job.id, closed)
+
+
+def _close_stale_readers(job: registry.WatchJob, run_number: int | None = None) -> int:
+    """Close ``job``'s open readers' notices no run stamped within
+    ``settings.READER_NOTICE_STALE_DAYS`` (a run that couldn't read, or held
+    them). How many closed; never raises."""
+    try:
+        number = run_number if run_number is not None else take_run_number(job.id)
+        return _close_readers_notices(job, set(), number, fresh=False, stale_only=True)
+    except Exception:
+        logger.warning("watch: job %s couldn't close its readers' stale notices", job.id)
+        return 0
+
+
+def _open_readers(job: registry.WatchJob) -> list[Any]:
+    """``job``'s readers' notices still open (unread or read)."""
+    from openexecutive.alerts import store
+    from openexecutive.alerts.models import is_readers_only
+
+    if not store._resolve_db_path(None).exists():
+        return []
+    prefix = f"private:watch:{job.id}:"
+    with store._get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM alerts WHERE source = ? AND dedup_key LIKE ? ESCAPE '\\' "
+            "AND status IN ('unread', 'read')",
+            (SOURCE, store._like_escape(prefix) + "%"),
+        ).fetchall()
+    return [a for a in (store._row_to_alert(r) for r in rows) if is_readers_only(a) and a.id is not None]
 
 
 def _a_reader(person_id: object, principal_id: int | None) -> bool:
@@ -1481,12 +1529,13 @@ def _a_reader(person_id: object, principal_id: int | None) -> bool:
 
 def _stamped(
     job: registry.WatchJob, key: str, run_number: int, *, rows: Sequence[str] | None = None,
+    person_id: int | None = None, fresh: bool = True,
 ) -> bool:
     """Whether this run may write the reader's notice ``key``
-    (``settings.stamp_notice``, with its ``rows`` when given); one that
-    can't be told isn't written."""
+    (``settings.stamp_notice``, with its ``rows`` and reader when given);
+    one that can't be told isn't written."""
     try:
-        return stamp_notice(job.id, key, run_number, rows=rows)
+        return stamp_notice(job.id, key, run_number, rows=rows, person_id=person_id, fresh=fresh)
     except Exception:
         logger.warning("watch: job %s couldn't record which run wrote a reader's notice", job.id)
         return False
@@ -1507,7 +1556,10 @@ async def _readers_done(
 
     kept = {f"private:{dedup_key(job.id, spec.key)}" for spec in ordered if spec.reader is not None}
     closed = 0
-    if not held:
+    if held:
+        # Held as they are, but never past their days.
+        closed = _close_stale_readers(job, run_number)
+    else:
         try:
             closed = _close_readers_notices(job, kept, run_number)
         except Exception:
@@ -1525,7 +1577,14 @@ async def _readers_done(
         if not room:
             capped += 1
             continue
-        sent += int(await push_title(person_id, title))
+        if await push_title(person_id, title):
+            sent += 1
+            continue
+        # Nothing went (quiet hours, no chat app): the line is theirs again.
+        try:
+            give_back_reader_push(job.id, person_id, day)
+        except Exception:
+            logger.warning("watch: job %s couldn't give a reader's chat line back", job.id)
     outcome.job_counts.update({
         "reader_notices_left": counts.get("left", 0),
         "reader_notices_updated": counts.get("updated", 0),
@@ -1536,27 +1595,25 @@ async def _readers_done(
     })
 
 
-def _close_readers_notices(job: registry.WatchJob, kept: set[str], run_number: int) -> int:
+def _close_readers_notices(
+    job: registry.WatchJob, kept: set[str], run_number: int, *, fresh: bool = True, stale_only: bool = False,
+) -> int:
     """Close (``resolved``) each still-open reader's notice of ``job`` whose
-    key isn't in ``kept``, unless a later run wrote it. How many closed."""
+    key isn't in ``kept`` (with ``stale_only``, only one no run stamped
+    within ``settings.READER_NOTICE_STALE_DAYS``), unless a later run wrote
+    it. ``fresh``: a run that read closes it, so its reader may still reopen
+    a row of it for those days; a close for being off or stale isn't fresh
+    and drops the notice's rows, so none of it can be reopened. How many
+    closed."""
     from openexecutive.alerts import store
-    from openexecutive.alerts.models import is_readers_only
+    from openexecutive.watch.settings import notice_fresh
 
-    if not store._resolve_db_path(None).exists():
-        return 0
-    prefix = f"private:watch:{job.id}:"
-    with store._get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM alerts WHERE source = ? AND dedup_key LIKE ? ESCAPE '\\' "
-            "AND status IN ('unread', 'read')",
-            (SOURCE, store._like_escape(prefix) + "%"),
-        ).fetchall()
     closed = 0
-    for row in rows:
-        alert = store._row_to_alert(row)
-        if alert.dedup_key in kept or not is_readers_only(alert) or alert.id is None:
+    for alert in _open_readers(job):
+        key = alert.dedup_key[len("private:"):]
+        if alert.dedup_key in kept or (stale_only and notice_fresh(key)):
             continue
-        if not _stamped(job, alert.dedup_key[len("private:"):], run_number):
+        if not _stamped(job, key, run_number, rows=None if fresh else [], fresh=fresh):
             continue
         with store._get_conn() as conn:
             closed += conn.execute(

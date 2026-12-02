@@ -5184,8 +5184,10 @@ people:
       the directory's people.
     - `watch_row_dismissals` (watch.dismissals, the rows of watch notices
       each person dismissed, by People id and a sha256 of an ERPNext
-      Workflow Action's name) is in `_BLANK_WIPE_TABLES` before `people`,
-      and archive_person drops the person's rows (forget_person).
+      Workflow Action's name), `watch_notice_runs` (each reader's notice's
+      rows and stamp, with person_id) and `watch_reader_pushes` are in
+      `_BLANK_WIPE_TABLES` before `people`, and archive_person drops the
+      person's rows in all three (forget_person).
   registry: openexecutive.people.registry — in-memory cache + lookup
   channel: |
     openexecutive.people.channel — resolves a person to a deliverable
@@ -13613,7 +13615,9 @@ watch:
     whose action no longer waits), then reads them; a read that fails
     builds no reader's notice and sets readers_held 1
     (registry.READERS_HELD), so the runner neither writes nor closes any
-    reader's notice that run. A trip with readers on sets
+    reader's notice that run (but stale ones), and PAUSED_LINE "Notices to
+    the people on these approvals are paused: a local read failed." goes on
+    the principal's notice. A trip with readers on sets
     breaker_closes_readers 1 (their open notices close). CardSpec.audit -> RunOutcome.job_counts
     -> the watch_run row's detail job_counts: waiting, stalled,
     stalled_unavailable, stalled_waiting, truncated, shown, readers,
@@ -13632,11 +13636,21 @@ watch:
     Each reader's notice is stamped before it is written
     (settings.stamp_notice, table watch_notice_runs: key -> run and rows,
     the notice's row digests; an upsert that only raises the run) and a
-    write from a lower number is dropped. _may_tell_reader (readers_on and
+    write from a lower number is dropped. Each stamp also keeps person_id
+    and stamped_at (UTC, set by a run that read: a write, a keep or a close
+    for no rows left); a notice not stamped within READER_NOTICE_STALE_DAYS
+    2 (settings.notice_fresh) is stale: reader_notice_on hides it, and the
+    next run closes it, held (in _readers_done) or failed (run_job, any
+    status but done; _close_stale_readers). Closes for being off or stale
+    don't refresh the stamp and drop the notice's rows, so no row of it can
+    be reopened. _may_tell_reader (readers_on and
     not the principal) is checked again before any write and in
     _leave_notice. A run that finds the job or the master switch off
     closes every open reader's notice (_close_all_readers, with a run
-    number of its own). _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
+    number of its own); since every entry refuses an off job before _run,
+    the slot tick (maybe_run, before the master switch check) calls
+    _close_readers_of_off_jobs: a job with readers not job_enabled with
+    readers' notices open closes them. _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
     named:<id>] and routes it to the reader (NAMED_SOURCES now has "watch";
     create_alert can't use the source). _lines_target never picks a
     reader's notice. After the loop, _readers_done closes (resolved) each
@@ -13645,7 +13659,8 @@ watch:
     still listed, pushes each left or changed reader's notice title alone
     to that reader, at most READER_PUSHES_DAY 3 a reader a day
     (settings.take_reader_push, table watch_reader_pushes (job, person_id,
-    day), older days dropped; past it the notice is rewritten with no line)
+    day), older days dropped; past it the notice is rewritten with no line;
+    a line push_title didn't send is given back, give_back_reader_push)
     (alerts.dispatcher.push_title: active non-demo teammate who isn't the
     principal, is_within_availability with quiet hours, deliver_to_person
     chat_only; never anyone else). The reader reads it through
@@ -13658,8 +13673,9 @@ watch:
     row = sha256 hex of the action name, job, dismissed_at; PK person_id,
     row), in the episodic DB; POST /alerts/{id}/rows/{row}/dismiss and
     /reopen (api.routes.alerts, _readers_row: _clearable_alert's reader of a
-    readers-only notice of a job with readers, still open (unread or read),
-    else 404; a row not among settings.notice_rows of that notice is a 404;
+    readers-only notice of a job with readers, for dismiss still open
+    (unread or read), else 404; reopen also on a notice a run closed; a row
+    not among settings.notice_rows of that notice is a 404;
     reopen 409 when not marked; audited watch_row_dismissed /
     watch_row_reopened with alert_id, person_id and row). Marks go on
     archive_person (_after_archive, forget_person) and are on

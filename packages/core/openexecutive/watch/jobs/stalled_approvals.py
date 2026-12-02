@@ -156,6 +156,8 @@ COVER_MAX = 3
 CARD_CAP_DAY = 50
 READER_MORE_LINE = "and {n} more, not shown here."
 NOBODY_SENTENCE = "Nobody else on the team who may act on it is available."
+# On the principal's notice while readers' notices are held.
+PAUSED_LINE = "Notices to the people on these approvals are paused: a local read failed."
 MORE_LINE = "and {n} more stalled approvals, not shown here."
 CUT_LINE = "ERPNext listed only the first 50 approvals waiting, so more may have stalled."
 BREAKER_LINE = (
@@ -667,7 +669,8 @@ def build(
         if not still_open:
             return []
         return [CardSpec(
-            key=notice_key(settings), summary=TITLE, notes=(NONE_LINE,), subject=SUBJECT_NONE,
+            key=notice_key(settings), summary=TITLE, notes=(NONE_LINE, *([PAUSED_LINE] if readers_held else [])),
+            subject=SUBJECT_NONE,
             to_principal=True,
             audit={**counts, "readers": 0, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0, **held},
         )]
@@ -684,6 +687,8 @@ def build(
         notes.append(CUT_LINE)
     if tripped:
         notes.append(BREAKER_LINE)
+    if readers_held:
+        notes.append(PAUSED_LINE)
     return [CardSpec(
         key=notice_key(settings),
         summary=TITLE,
