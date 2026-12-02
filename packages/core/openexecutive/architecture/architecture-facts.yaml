@@ -12258,7 +12258,11 @@ integrations:
     ASK_WANT, with a principal-only row (ids, reason away, no date); only
     when the install has a principal and the asker isn't them
     (_leave_set_by_another), since the principal sets leave. Nobody left
-    but people on leave -> AWAY_ONLY, no card. Nobody ->
+    but people on leave -> AWAY_ONLY, no card.
+    The routing rows (and erpnext_credit_approver_checked) are written with
+    audit log_event(principal_only_always=True): the principal's alone in
+    any scope, even a turn that read the asker's mail, where a plain
+    principal_only row goes to the turn's owner. Nobody ->
     NOBODY, the rules unread -> RULES_UNREAD, no figures -> NO_FIGURES; no
     card in each. The card is the approver's (scope asked:<asker id>), its
     view and fingerprint from their check, its title code's (title(): the

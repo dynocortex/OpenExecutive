@@ -523,11 +523,16 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
                 raw_as = None
             theirs = drafts._result(raw_as) if raw_as is not None else {}
             ok = theirs.get("ok") is True and summary_refusal(name, fields, theirs) is None
-            drafts.audit(
+            from openexecutive.audit import log_event
+
+            # ERPNext's verdict on a colleague: the principal's alone, never
+            # the tapper's, in any scope (ids and codes only, no one's mail).
+            log_event(
                 "erpnext_credit_approver_checked",
                 f"Checked a raise as the approver chosen for it: {'accepted' if ok else 'refused'}",
-                # Private to the tapper, who asked.
-                {"person_id": tapper.id, "approver_person_id": person.id, "accepted": ok},
+                actor="executive",
+                details={"tapper_id": tapper.id, "approver_person_id": person.id, "accepted": ok},
+                private=True, principal_only_always=True,
             )
             if not ok:
                 # Not asked again for a while: a tap repeated can't make

@@ -130,7 +130,9 @@ def _audit(event: str, summary: str, details: dict[str, Any]) -> None:
     from openexecutive.audit import log_event
 
     try:
-        log_event(event, summary, actor="executive", details=details, private=True, principal_only=True)
+        # Ids and codes about colleagues, never anyone's mail: the
+        # principal's alone even in a turn that read the asker's mail.
+        log_event(event, summary, actor="executive", details=details, private=True, principal_only_always=True)
     except Exception:
         logger.warning("erpnext_sod_all: couldn't write the audit row", exc_info=True)
 
