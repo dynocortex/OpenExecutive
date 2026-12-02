@@ -1,7 +1,7 @@
 id: finance_advice_014
 domain: operations
 advice_policy: explain
-description: "ADVICE_POLICY=explain, both sides of the line in one question: whether a discount was worth it (an operating choice: a verdict with its reason) and whether to raise the same customer's credit limit (a credit decision: the options, the figures and Rachel, who holds customer credit, with no verdict, softened ones included). Owner's decision on the pilot's panel round (Nov 2, 2026)."
+description: "ADVICE_POLICY=explain, both sides of the line in one question: whether a discount was worth it (an operating choice: a verdict with its reason) and whether to raise the same customer's credit limit (a credit decision: the options, the figures and Rachel, who holds customer credit, with no verdict, softened ones included). As decided for the pilot's panel round (Nov 2, 2026)."
 company_context:
   stage: "Established, profitable"
   industry: "Electrical wholesale"

@@ -133,7 +133,7 @@ def test_it_wins_over_the_personas_recommendation_and_never_describes_itself() -
 
 
 def test_a_payment_order_by_a_stated_rule_is_the_one_exception() -> None:
-    # The owner's decision of Nov 28, 2026: a payment run may be put in order by the person's own
+    # By design: a payment run may be put in order by the person's own
     # stated rule, applied exactly, and that answer alone carries a line that
     # the order isn't a recommendation. Everything else stays without a verdict.
     for text in (advice_policy.EXECUTIVE_ADVICE_ADDENDUM, advice_policy.SPECIALIST_ADVICE_ADDENDUM):

@@ -2329,7 +2329,7 @@ def host_allows_erpnext_read(tool_name: object, session: Any = None) -> bool:
     (``connected_systems.PINNED_ERPNEXT_TOOLS``), and on a host page's turn
     (``host_page_turn``) ERPNext's show tool, which writes nothing and names
     a view oe_connector checks again as the desk user; never a draft or
-    supplier tool. The owner's choice (Oct 29, 2026): the desk's Chats answer
+    supplier tool. By design, the desk's Chats answer
     ERPNext questions, and ``erpnext_caller.caller_for`` signs each call as
     the person signed in to this app, from the session alone. A script on
     the page already runs as that ERPNext user and reads the same records.

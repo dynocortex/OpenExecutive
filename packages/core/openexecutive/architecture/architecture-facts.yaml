@@ -2910,7 +2910,7 @@ memory:
         `replaces_fact_id` naming it; teammates supersede each other freely;
         the principal supersedes anyone. "NEEDS MY APPROVAL":
         `fact_approval_rules(person_id, needs_approval)`, DEFAULT ON (no row
-        = needs approval; the owner chose opt-in trust over opt-in review),
+        = needs approval: opt-in trust, not opt-in review, by design),
         principal-only `GET/PUT /memories/facts/approval[/{person_id}]` →
         every write from that teammate is `proposed` unless the principal
         marked them trusted (off). Read inside record_fact's BEGIN
@@ -13539,8 +13539,8 @@ watch:
     reason_schema, whose max_fact_chars sets it) keeps the quote whole. Why: with a model line,
     the real-model evals (watch_project_status_001-009, now retired) showed
     an injected update leaking into it in paraphrase ("the team's account
-    stands as written"), which no word filter catches; the owner chose to
-    remove the channel.
+    stands as written"), which no word filter catches, so the channel was
+    removed.
   month_end: |
     watch.jobs.month_end (phase 2, A14; oe_connector's half is
     ladislav-urban/oe_connector#644, the plan oe_connector's
@@ -15975,7 +15975,7 @@ delegation:
     amounts, length up to 4000) for the added rules (lead_rule) and
     keeps everything else Handle it always keeps; a reply with a link
     still waits on a card (refusal link), since a link sent as the owner
-    is the shape a phish takes (owner's choice).
+    is the shape a phish takes.
     The gate (take_the_lead.check, plain code): six kinds, each with an Ask
     first switch (the decision ledger's mode for take_the_lead_action:<kind>,
     propose by default), all on to start: money, contracts, people_decisions,
@@ -16029,7 +16029,7 @@ delegation:
     edits.allow on a training card (only) needs the principal on a provable
     request (403) and stores the allowance with the changed fields as its
     example (the wording fields only: text, title, description, task).
-    Owner's choice: an edit with "Do it like this next time" both
+    By design, an edit with "Do it like this next time" both
     keeps the example and allows at once. learned_note() (training flag +
     the examples, the principal's own edited text only) is appended to the
     reflection and research user turns. suggestions(): training cards
@@ -16041,7 +16041,7 @@ delegation:
     decide that order: two wall-clock readings can't, as the clock steps
     back under load). Leaving training while on is
     loosening (provable owner). The allowed list is shared across features
-    (feature column, owner's choice: one list, a switch per feature); Act as
+    (feature column, by design: one list, a switch per feature); Act as
     me is the second (feature act_as_me, per person, a training switch per
     setting: see delegation).
   state: |

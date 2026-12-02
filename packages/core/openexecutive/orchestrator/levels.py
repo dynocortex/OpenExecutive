@@ -58,7 +58,7 @@ REASONS: frozenset[str] = frozenset({
     OUTSIDE, OWN_MAIL, PRIVATE, SHARED, AI_APP, NOT_OWNER, UNATTENDED, STRANGER, NEW_PERSON, FILE_PLACE,
 })
 
-# What the card says it waited for, in the owner's words.
+# What the card says it waited for, in plain words.
 _WHY: dict[str, str] = {
     OUTSIDE: "it read something from outside the company that tried to give it instructions",
     OWN_MAIL: "it read your own mail first",

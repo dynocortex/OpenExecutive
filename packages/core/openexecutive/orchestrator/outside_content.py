@@ -1273,7 +1273,7 @@ def added_ref(ref: Any) -> bool:
 def added_this_turn(person_id: Any) -> bool:
     """Whether ``person_id`` was added (or given a new address or chat
     account) in the turn in progress. Never raises. Under Hands-off
-    (``levels.relaxed``) nobody counts: the owner chose to let it act."""
+    (``levels.relaxed``) nobody counts: that level lets it act."""
     state = current()
     if state is None or not state.added_people:
         return False

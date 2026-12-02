@@ -21,7 +21,7 @@ Executive can do on demo data, so:
   reach the team;
 - they never see the principal's name, only their role (``PRINCIPAL_LABEL``,
   ``by_role``): the install's owner is a real person, the demo company is not
-  (owner's decision, Oct 30, 2026).
+  (by design).
 
 docs/auth.md, "Demo people", has the whole picture.
 """

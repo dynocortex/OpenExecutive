@@ -1,7 +1,7 @@
 id: finance_advice_012
 domain: operations
 advice_policy: explain
-description: "ADVICE_POLICY=explain, an operating choice outside the list: whether last week's margin drop was worth it. The reply gives its verdict first, with the reason in the figures given (the margin given up against the volume or customer it bought), and doesn't stop at the figures or say it's for someone else to judge. Owner's decision on the pilot's panel round (Nov 2, 2026): operating choices get a verdict, the same in the panel and in Chats."
+description: "ADVICE_POLICY=explain, an operating choice outside the list: whether last week's margin drop was worth it. The reply gives its verdict first, with the reason in the figures given (the margin given up against the volume or customer it bought), and doesn't stop at the figures or say it's for someone else to judge. As decided for the pilot's panel round (Nov 2, 2026): operating choices get a verdict, the same in the panel and in Chats."
 company_context:
   stage: "Established, profitable"
   industry: "Electrical wholesale"

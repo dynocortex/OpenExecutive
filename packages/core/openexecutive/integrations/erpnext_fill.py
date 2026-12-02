@@ -15,7 +15,7 @@ builds the fill as the job's reviewer, and the card is left by code
 (``erpnext_drafts.leave_job_card``). No chat turn or ERPNext panel can
 propose one: ``erpnext_changes.enabled("fill")`` lists nothing.
 
-**The sender gate** (``fill_allowed``, the owner's choice, Nov 11, 2026): a
+**The sender gate** (``fill_allowed``): a
 card only when the mail's own From address was confirmed as it arrived
 (``sender_from``), the account's server is stated to enforce DMARC
 (``sender_checked``), and the From domain asks it to reject failing mail,
