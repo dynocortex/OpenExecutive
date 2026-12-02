@@ -540,11 +540,17 @@ def _available(found: Sequence[Someone], team: Mapping[str, Person], away: set[s
     return sorted(people.values(), key=lambda p: (p.is_principal, p.response_sla_hours, p.id or 0))
 
 
-def reader_rows(found: Sequence[Stalled], team: Mapping[str, Person], away: set[str]) -> list[ReaderRow]:
+def reader_rows(
+    found: Sequence[Stalled], team: Mapping[str, Person], away: set[str], *,
+    people_away: set[str] | None = None, wait_days: int | None = None,
+) -> list[ReaderRow]:
     """Each document's own people's lines, in the order of ``found``: its
     cover readers, the people it waits on (too long only) and its requester,
     available team members only and never the principal. Never a role, a
-    reason or a date."""
+    reason or a date. The requester's line counts someone unavailable only
+    by People's leave and hours (``people_away``), never by their calendar
+    alone, and is left only when that view has stalled it too (everyone it
+    waits on away by People, or ``wait_days`` reached)."""
     out: list[ReaderRow] = []
     for f in found:
         days = _plural(f.days, "working day", "working days")
@@ -566,11 +572,19 @@ def reader_rows(found: Sequence[Stalled], team: Mapping[str, Person], away: set[
             for person in _available(f.waits_on, team, away):
                 if not person.is_principal and person.id is not None:
                     out.append(ReaderRow(person.id, "act", f, f"Waiting {days} for you."))
-        for person in _available(f.item.part("requester"), team, away):
+        # The requester's view: People's leave and hours only.
+        seen = away if people_away is None else people_away
+        by_people = all(s.email in team and s.email in seen for s in f.waits_on)
+        if not by_people and wait_days is not None and f.days < wait_days:
+            continue
+        asked_covers = _available(f.others, team, seen)[:COVER_MAX]
+        for person in _available(f.item.part("requester"), team, seen):
             if person.is_principal or person.id is None:
                 continue
-            tail = f"{_joined([_name(p) for p in covers])} may act on it too." if covers else NOBODY_SENTENCE
-            if not f.away:
+            tail = (
+                f"{_joined([_name(p) for p in asked_covers])} may act on it too." if asked_covers else NOBODY_SENTENCE
+            )
+            if not by_people:
                 line = f"Waiting {days}. {tail}"
             elif not f.waits_on:
                 line = NOBODY_SENTENCE
@@ -646,18 +660,23 @@ def reader_notices(
 
 def took_rows(
     took: Sequence[tuple[int, str, str, str]], items: Sequence[Waiting], found: Sequence[Stalled], today: date,
+    team: Mapping[str, Person],
 ) -> list[ReaderRow]:
     """The "<name> took it." lines for the others on an approval someone
     took on themselves (``took``: each reader, their notice, the row and the
     taker's name), for an approval still waiting that has no stalled row this
-    run (a stalled one's own rows say where it stands now). Never to the
-    taker."""
+    run (a stalled one's own rows say where it stands now), only to a reader
+    this run's read still names on that approval (by their address). Never
+    to the taker."""
     stalled_rows = {row_digest(f.item.action) for f in found}
     by_row = {row_digest(item.action): item for item in items}
     out: list[ReaderRow] = []
     for reader, notice, row, taker in took:
         item = by_row.get(row)
         if item is None or row in stalled_rows or notice not in ("act", "asked"):
+            continue
+        on_it = {team[s.email].id for s in item.people if s.email in team}
+        if reader not in on_it:
             continue
         days = working_days(item.since, today)
         name = " ".join(taker.split())[:NAME_MAX] or "Someone on the team"
@@ -694,10 +713,10 @@ def build(
     team = team_by_address(roster)
     at = now if now is not None else datetime.combine(today, hours[0], tzinfo=zone)
     involved = {s.email for item in items for s in item.people if s.email in team}
-    away = {
-        e for e in involved
-        if team[e].id in calendar_away or unavailable(team[e], today=today, now=at, zone=zone, hours=hours)
-    }
+    # People's leave and hours; and, for the principal's notice and those
+    # who may act, a person's own calendar too, as their switch says.
+    people_away = {e for e in involved if unavailable(team[e], today=today, now=at, zone=zone, hours=hours)}
+    away = people_away | {e for e in involved if team[e].id in calendar_away}
     found = stalled(items, settings, today, team, away)
     counts = {
         "waiting": len(items),
@@ -706,7 +725,7 @@ def build(
         "stalled_waiting": sum(1 for f in found if not f.away),
         "truncated": int(result.get("truncated") is True),
     }
-    took_now = took_rows(took, items, found, today) if readers_on else []
+    took_now = took_rows(took, items, found, today, team) if readers_on else []
     if not found and not took_now:
         # Nothing stalled: nobody has a row, so their notices close whatever
         # their dismissals say; nothing is held.
@@ -731,7 +750,9 @@ def build(
         )] if still_open or theirs else []
         return [*principal, *theirs]
     held = {READERS_HELD: int(readers_held)}
-    rows = [*reader_rows(found, team, away), *took_now]
+    rows = [
+        *reader_rows(found, team, away, people_away=people_away, wait_days=int(settings["wait_days"])), *took_now,
+    ]
     told = readers(rows)
     tripped = told > BREAKER
     theirs, left_out = (
@@ -849,7 +870,7 @@ def _took(
     last listed that row; and the takes this covers (told this run, or with
     nobody to tell). Never raises."""
     from openexecutive.watch import takes
-    from openexecutive.watch.runner import dedup_key
+    from openexecutive.watch.runner import _still_open, dedup_key
     from openexecutive.watch.settings import readers_with_row
 
     try:
@@ -863,11 +884,13 @@ def _took(
             dedup_key(JOB_ID, f"{notice_key(settings)}:{notice}:{pid}"): (pid, notice)
             for pid in people for notice in ("act", "asked")
         }
+        # Only a notice still open: one this run rewrites, never a new one.
+        open_keys = {k: v for k, v in keys.items() if _still_open(k)}
         out: list[tuple[int, str, str, str]] = []
         for row, taker_id in taken:
             taker = get_person(taker_id)
             name = _name(taker) if taker is not None else ""
-            for pid, notice in readers_with_row(keys, row):
+            for pid, notice in readers_with_row(open_keys, row):
                 if pid != taker_id:
                     out.append((pid, notice, row, name))
         return out, taken

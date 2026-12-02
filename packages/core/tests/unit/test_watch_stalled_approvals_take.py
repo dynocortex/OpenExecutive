@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -242,6 +242,9 @@ def takes_on(readers_on: WatchJob, monkeypatch: pytest.MonkeyPatch) -> WatchJob:
     monkeypatch.setattr("openexecutive.delegation.verified.caller_refusal", lambda caller, email: None)
     monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda *_a: UTC)
     monkeypatch.setattr(erpnext_cover, "_today", lambda: TODAY)
+    monkeypatch.setattr(
+        "openexecutive.orchestrator.erpnext_tool_pin.DECLARE_WAITING", frozenset({"draft_check", "draft_todo"}),
+    )
     monkeypatch.setattr("openexecutive.api.caller.caller", lambda _request: None)
     return readers_on
 
@@ -428,3 +431,130 @@ def test_the_takes_table_is_wiped_with_a_blank_slot_and_an_archived_person(db: P
     assert people_store.archive_person(roster.teammate)
     assert takes.untold(sa.JOB_ID) == [("f" * 64, roster.principal)]
 
+
+# --------------------------------------------------------------------------- #
+# The review's rules
+# --------------------------------------------------------------------------- #
+
+
+def test_no_button_until_the_pinned_draft_tools_declare_waiting(
+    takes_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.api.routes import today
+
+    erp.replies.append(_reply())
+    _run()
+    [ellens] = _mine(team.ellen)
+    for pinned in (frozenset(), frozenset({"draft_todo"}), frozenset({"draft_check"})):
+        monkeypatch.setattr("openexecutive.orchestrator.erpnext_tool_pin.DECLARE_WAITING", pinned)
+        [row] = today._reader_rows(ellens, team.ellen) or []
+        assert row.take is False
+        _as(monkeypatch, team.ellen)
+        with pytest.raises(HTTPException) as refused:
+            _take(ellens.id, DIGEST)
+        assert refused.value.status_code == 409
+    monkeypatch.setattr(
+        "openexecutive.orchestrator.erpnext_tool_pin.DECLARE_WAITING", frozenset({"draft_check", "draft_todo"}),
+    )
+    [row] = today._reader_rows(ellens, team.ellen) or []
+    assert row.take is True
+
+
+def test_who_took_it_reaches_only_readers_this_read_still_names(
+    takes_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _taken_card(erp, team, monkeypatch)
+    erp.replies.append(json.dumps(CREATED))
+    _approve(card)
+    # The next read no longer names Nina on it: she never hears who took it.
+    erp.replies.append(_reply(_result(waiting=[_item("PUR-ORD-2026-00912", action=ACTION,
+                                                     assigned_since="2026-12-02 10:30:00", people=[
+        {"email": "ellen@aurora.example", "part": "assigned", "role": "Purchase Manager"},
+    ])])))
+    _run_at(DAY, "14:00", 14)
+    assert all("took it" not in a.body for a in _alerts())
+    assert takes.untold(sa.JOB_ID) == []
+
+
+def test_a_cover_is_checked_again_at_approval_as_the_take_route_checks_it(
+    takes_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _taken_card(erp, team, monkeypatch)
+    [ellens] = _mine(team.ellen)
+    key = ellens.dedup_key[len("private:"):]
+    # A stale notice: no run stamped it for three working days.
+    conn = watch_settings.connect()
+    try:
+        conn.execute("UPDATE watch_notice_runs SET stamped_at = ? WHERE key = ?",
+                     ((NOW - timedelta(days=3)).isoformat(), key))
+    finally:
+        conn.close()
+    calls = len(erp.calls)
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert refused.value.code == "not_a_cover" and len(erp.calls) == calls
+    assert _card(card.id).status == "closed_externally"
+
+
+def test_a_cover_card_is_closed_when_the_job_is_off(
+    takes_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _taken_card(erp, team, monkeypatch)
+    watch_settings.save(takes_on, enabled=False, settings=dict(SETTINGS), reviewer_person_id=None,
+                        set_reviewer=False, configured_by_person_id=team.principal, now=NOW)
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert refused.value.code == "not_a_cover"
+    assert _card(card.id).status == "closed_externally"
+
+
+def test_a_card_being_carried_out_is_neither_closed_nor_audited_as_closed(
+    takes_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.audit import logger as audit_logger
+    from openexecutive.memory.decision_ledger import claim_for_execution
+
+    card = _taken_card(erp, team, monkeypatch)
+    watch_settings.save(takes_on, enabled=False, settings=dict(SETTINGS), reviewer_person_id=None,
+                        set_reviewer=False, configured_by_person_id=team.principal, now=NOW)
+    # Another process claimed it meanwhile.
+    assert claim_for_execution(card.id, resolver_person_id=team.ellen)
+    with pytest.raises(drafts.ApproveRefused):
+        erpnext_cover.approval_refusal(card, drafts._payload(card), people_store.get_person(team.ellen))
+    assert _card(card.id).status == "executing"
+    assert list(audit_logger.get_audit_logger().query(event_type="erpnext_cover_closed")) == []
+
+
+def test_a_requester_is_never_told_someone_is_unavailable_from_their_calendar_alone(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], mailboxes: dict[str, _Mailbox], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    people_store.upsert_person(full_name="Morgan Hale", email="morgan@aurora.example", person_id=team.morgan)
+    people_registry.invalidate()
+    monkeypatch.setenv("ERPNEXT_APPROVALS_CALENDAR", "true")
+    monkeypatch.setattr(calendar_away, "on", lambda pid: pid == team.morgan)
+    mailboxes["morgan@aurora.example"] = _Mailbox([OOO])
+    # Not yet too long: only the calendar stalls it. Ellen, who may act, and
+    # the principal hear Morgan is unavailable; Nina, who asked, nothing.
+    watch_settings.save(readers_on, enabled=True, settings={**SETTINGS, "wait_days": 15}, reviewer_person_id=None,
+                        set_reviewer=False, configured_by_person_id=team.principal, now=NOW)
+    erp.replies.append(_reply())
+    _run()
+    [ellens] = _mine(team.ellen)
+    assert "who is unavailable" in ellens.body
+    [principals] = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    assert "unavailable" in principals.body
+    assert _mine(team.nina) == []
+    # Too long as well: Nina hears how long it has waited, never "unavailable".
+    watch_settings.save(readers_on, enabled=True, settings=dict(SETTINGS), reviewer_person_id=None,
+                        set_reviewer=False, configured_by_person_id=team.principal, now=NOW)
+    erp.replies.append(_reply())
+    _run_at(DAY, "14:00", 14)
+    [ninas] = _mine(team.nina)
+    assert "Stalled: Waiting 5 working days. Ellen Brooks may act on it too." in ninas.body
+    assert "unavailable" not in ninas.body

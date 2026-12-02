@@ -13714,14 +13714,18 @@ watch:
     and company day (in memory). covers(): out_of_office, start <= now and
     end >= working-hours end, or an all-day one through today; never the
     title. A failed or slow read is not away and logs only its error's
-    type. _build passes calendar_away.away_now (People ids, switch still
+    type. Calendar absence counts on the principal's notice and on cover
+    and assigned rows; build passes people_away (People's leave and hours
+    only) to reader_rows for the requester's line, which is left only when
+    that view has stalled it too. _build passes calendar_away.away_now (People ids, switch still
     on) to build(calendar_away=...), which counts them unavailable.
     I'll take it (integrations.erpnext_cover): ReaderRow.cover marks cover
     rows; CardSpec.covers (digest, action, DocType, name) of every cover
     row of theirs is kept in watch_notice_runs.covers (replaced with rows).
     today._reader_rows sets NoticeRow.take (a cover row, offered(person):
-    ToDo in ERPNEXT_DRAFT_DOCTYPES, drafts on, teammates' drafts for a
-    non-principal) and card_id (a waiting card, read without tidying).
+    erpnext_tool_pin.DECLARE_WAITING holding draft_check and draft_todo
+    (empty until their pin pair), ToDo in ERPNEXT_DRAFT_DOCTYPES, drafts
+    on, teammates' drafts for a non-principal) and card_id (a waiting card, read without tidying).
     POST /alerts/{id}/rows/{row}/take (_readers_row's gate) -> take(): a
     signed caller, the row in notice_covers, once per person and row
     (card_for: decision_instances with $.cover.row; a waiting card answers,
@@ -13731,14 +13735,18 @@ watch:
     waiting=<action> beside doctype and fields, drafts.propose with extra
     cover {job, notice, row, waiting} and scope cover:<row>; audited
     erpnext_cover_proposed (person, card, row). approve(): a cover card's
-    approval_refusal needs the taker's notice open and notice_covers still
-    holding the row with the same action, else close_externally
-    not_a_cover (409); _carry_out adds waiting to draft_todo, closes
+    approval_refusal needs the taker's notice open and still theirs
+    (alerts.readers.is_reader: signing on, the job on and listed, fresh)
+    and notice_covers still holding the row with the same action, else
+    close_externally not_a_cover with proposed_only (audited only when it
+    closed; 409 either way); _carry_out adds waiting to draft_todo, closes
     no_longer_waiting on "This approval is no longer waiting." (409), and
     on success records the take (watch.takes, table watch_cover_takes:
     job, row, person_id, taken_at, told; 30 days). _build reads untold
     takes, finds the other readers whose act/asked notice's stored rows
-    hold that row (settings.readers_with_row), passes them to build(took=)
+    hold that row and is still open (settings.readers_with_row,
+    runner._still_open), passes them to build(took=), which keeps only
+    readers this run's read still names on the approval (took_rows),
     and marks them told: took_rows gives each a row "<Name> took it." for
     an approval still in the read with no stalled row (audit took_told).
     watch_cover_takes and delegation_calendar_away are on the blank slot's

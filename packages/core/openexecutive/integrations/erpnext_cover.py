@@ -23,9 +23,10 @@ ERPNext refuses with ``NO_LONGER_WAITING`` once the approval moved on: the
 card closes with that reason (``erpnext_drafts._carry_out``). Once made, the
 take is recorded (``made``) for the job's next run to tell the others.
 
-Offered only with ToDo drafts on (``ERPNEXT_DRAFT_DOCTYPES``) and, for a
-teammate, teammates' drafts (``ERPNEXT_DRAFTS_TEAMMATES``): otherwise there
-is no button.
+Offered only once the pinned ``draft_check`` and ``draft_todo``
+definitions declare ``waiting`` (``erpnext_tool_pin.DECLARE_WAITING``), with
+ToDo drafts on (``ERPNEXT_DRAFT_DOCTYPES``) and, for a teammate, teammates'
+drafts (``ERPNEXT_DRAFTS_TEAMMATES``): otherwise there is no button.
 """
 from __future__ import annotations
 
@@ -49,6 +50,15 @@ ALREADY_TAKEN = "You already took this one: its task is in the ERP."
 CLOSED_NOT_WAITING = "no_longer_waiting"
 CLOSED_NOT_A_COVER = "not_a_cover"
 _TAKEN = ("proposed", "executing", "approved_unchanged", "approved_with_edit", "executed")
+# The tools that must declare ``waiting`` in their pinned definitions.
+WAITING_TOOLS = frozenset({"draft_check", "draft_todo"})
+
+
+def waiting_pinned() -> bool:
+    """Whether the pinned draft_check and draft_todo take ``waiting``."""
+    from openexecutive.orchestrator.erpnext_tool_pin import DECLARE_WAITING
+
+    return WAITING_TOOLS <= DECLARE_WAITING
 
 
 def offered(person: Any) -> bool:
@@ -58,7 +68,7 @@ def offered(person: Any) -> bool:
     try:
         if person is None or not person.active or person.kind != "team" or person.demo:
             return False
-        if not drafts.drafts_on() or DOCTYPE not in drafts.enabled_doctypes():
+        if not waiting_pinned() or not drafts.drafts_on() or DOCTYPE not in drafts.enabled_doctypes():
             return False
         return bool(person.is_principal or drafts.teammates_on())
     except Exception:
@@ -224,15 +234,22 @@ def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) -> Non
         raise drafts.ApproveRefused(409, "malformed", "This card can't be carried out. Dismiss it.")
     if _still_a_cover(cover, person):
         return
-    close_externally(instance.id, reason=CLOSED_NOT_A_COVER)
-    drafts.audit("erpnext_cover_closed", f"Person {person.id}'s ToDo card covering an approval closed", {
-        "person_id": person.id, "decision_id": instance.id, "row": cover["row"], "reason": CLOSED_NOT_A_COVER,
-    })
+    # Only a card still waiting: one being carried out meanwhile is that
+    # approval's, and isn't closed or audited as closed here.
+    if close_externally(instance.id, reason=CLOSED_NOT_A_COVER, proposed_only=True):
+        drafts.audit("erpnext_cover_closed", f"Person {person.id}'s ToDo card covering an approval closed", {
+            "person_id": person.id, "decision_id": instance.id, "row": cover["row"], "reason": CLOSED_NOT_A_COVER,
+        })
     raise drafts.ApproveRefused(409, CLOSED_NOT_A_COVER, NOT_A_COVER)
 
 
 def _still_a_cover(cover: dict[str, str], person: Any) -> bool:
+    """The take route's own gate, again: the taker's notice still open and
+    still theirs to read (``alerts.readers.is_reader``: signed callers, the
+    job on and listed, not stale), and the row still a cover of theirs with
+    the same Workflow Action. Fails closed."""
     from openexecutive.alerts import store
+    from openexecutive.alerts.readers import is_reader
     from openexecutive.watch.runner import SOURCE
     from openexecutive.watch.settings import notice_covers
 
@@ -240,16 +257,18 @@ def _still_a_cover(cover: dict[str, str], person: Any) -> bool:
         if not store._resolve_db_path(None).exists():
             return False
         with store._get_conn() as conn:
-            open_notice = conn.execute(
-                "SELECT 1 FROM alerts WHERE source = ? AND dedup_key = ? AND routed_to_person_id = ? "
-                "AND status IN ('unread', 'read') LIMIT 1",
+            row = conn.execute(
+                "SELECT * FROM alerts WHERE source = ? AND dedup_key = ? AND routed_to_person_id = ? "
+                "AND status IN ('unread', 'read') ORDER BY id DESC LIMIT 1",
                 (SOURCE, f"private:{cover['notice']}", person.id),
             ).fetchone()
+        if row is None or not is_reader(store._row_to_alert(row), person.id):
+            return False
         kept = notice_covers(cover["notice"]).get(cover["row"])
     except Exception:
         logger.warning("erpnext_cover: couldn't read whether a card still covers its approval")
         return False
-    return open_notice is not None and kept is not None and kept[0] == cover["waiting"]
+    return kept is not None and kept[0] == cover["waiting"]
 
 
 def made(payload: dict[str, Any], person: Any) -> None:

@@ -522,8 +522,8 @@ function CalendarAwaySwitch({
         </p>
         <p className="mt-0.5 text-sm text-fg-muted leading-relaxed">
           When an approval in the ERP waits on you and your calendar has an out-of-office for the rest of the
-          working day, the others who may approve it are told you&apos;re unavailable. Never why, and never your
-          meetings.
+          working day, others on the approval who may act on it, and the account owner, are told you&apos;re
+          unavailable. Never why, and never your meetings.
         </p>
         {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
       </div>

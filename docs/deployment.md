@@ -888,7 +888,13 @@ task for them alone on that document ("Cover the approval of ..."), on their
 own card to approve, checked by the ERP as them. It needs ToDo in
 `ERPNEXT_DRAFT_DOCTYPES` and, for a teammate, `ERPNEXT_DRAFTS_TEAMMATES`; the
 ERP refuses it once the approval has moved on, and the card closes saying so.
-Once it's made, the others on that approval hear who took it.
+Once it's made, the others on that approval hear who took it. The button
+appears only once this install's pinned ERP tool definitions take the
+approval with the task (the oe_connector release that adds it, and its pin).
+
+With the calendar switch on, someone's out-of-office is told to the others
+who may act on the approval and to the account owner; the person who asked
+for it hears "unavailable" only from People's leave and hours.
 
 `ERPNEXT_APPROVALS_CALENDAR=true` offers each person "Tell approvers when my
 calendar says I'm out" beside Read my calendar, off until they turn it on.
