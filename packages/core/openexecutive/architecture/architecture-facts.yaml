@@ -13017,6 +13017,17 @@ watch:
     /promises/{id}/follow-up on a missed promise: the ToDo draft card,
     worded in code without the party, checked under draft_check_as; a
     teammate only with ERPNEXT_DRAFTS_TEAMMATES. Audit promise_proposed.
+    The card's view, Dismiss (DecisionClassSpec.pre_reject) and
+    cards[].promise answer only a request verified as the owner by the
+    routes' rule (caller_is_owner: not host surface, caller_refusal, signed
+    for a teammate), cards[].promise also only while the switch covers
+    them. Quotes are at least 12 characters and two words; after a mail
+    read the document must be in the speaker's own words; 10 cards a turn
+    (TurnDelegation.promise_cards). A proposal and its card are made
+    together. Forget, archive and the sweep drop a proposal only once its
+    card is closed or answered (drop_proposals; a card mid-approval
+    finishes, its proposal swept later); the sweep closes a waiting card
+    whose proposal is gone.
   erpnext_promises_home: |
     Home and the Promises page. GET /today: promises (PromiseItem {id,
     state open|due|missed, kind pay|deliver, party, doctype Sales
@@ -13024,16 +13035,16 @@ watch:
     by, outstanding|null, checked_at|null, note|null, href
     "/promises?id=<id>"}, every field required) and promises_total; the
     shape is agreed with the ERP's own Home and pinned by a test of the
-    OpenAPI description. The viewer's own only (api.routes.promises.
-    home_viewer: active team member, not demo, with an email, covered by
-    ERPNEXT_PROMISES, the principal or a teammate under signing_on()), never
-    the principal reading a teammate's. erpnext_promises.home: missed, then
+    OpenAPI description. The viewer's own only, on a request verified as
+    them (api.routes.promises.home_viewer: erpnext_promise_cards.
+    caller_is_owner, so never a host origin's page, plus not demo and
+    covered by ERPNEXT_PROMISES), never the principal reading a teammate's. erpnext_promises.home: missed, then
     due, then open by date, HOME_MAX 10; due = open, past its date, not
     checked since the day after it (or since its grace ended, once it has).
     outstanding = outstanding_checked, the invoice outstanding each check
     that read one keeps (COALESCE in _apply). Missed + due count in Needs
-    you through register_waiting_cards("promises"), so GET /badges' home
-    matches. Closes by a check or expiry in the last day are done_for_you
+    you (needs_you_promises, with the request's caller: _attach_home_rules
+    extra_waiting, needs_you_count who=), so GET /badges' home matches. Closes by a check or expiry in the last day are done_for_you
     rows (kind promise, key promise:<id>, closed_title in code words,
     detail "Promise on <name>", no party). Read only: a mode=ro connection
     that never creates the table; no ERPNext call. GET /workspace

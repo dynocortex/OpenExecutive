@@ -2811,14 +2811,18 @@ def _today_for(
         response.calendar_next = _calendar_next(datetime.now(UTC))
         response.right_now = _right_now_rows()
     response.done_for_you = _done_for_you(request, caller, datetime.now(UTC))
-    _attach_promises(response, caller)
-    _attach_home_rules(response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz)
+    waiting_promises = _attach_promises(response, caller, request)
+    _attach_home_rules(
+        response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz, extra_waiting=waiting_promises,
+    )
     return response
 
 
-def _promise_viewer(caller: int | None) -> Any:
-    """The caller's People entry when Home shows their own promises, else
-    None. Never raises."""
+def _promise_viewer(caller: int | None, request: Request) -> Any:
+    """The caller's People entry when Home shows them their own promises
+    (the request verified as them, ``promises.home_viewer``), else None.
+    Never raises."""
+    from openexecutive.api import caller as api_caller
     from openexecutive.api.routes.promises import home_viewer
     from openexecutive.people.store import get_person
 
@@ -2826,7 +2830,7 @@ def _promise_viewer(caller: int | None) -> Any:
         return None
     try:
         person = get_person(caller)
-        return person if home_viewer(person) else None
+        return person if home_viewer(person, api_caller.caller(request)) else None
     except Exception:
         logger.warning("today: reading the caller for promises failed", exc_info=True)
         return None
@@ -2851,27 +2855,30 @@ def promise_items(view: Any) -> list[PromiseItem]:
     return items
 
 
-def _attach_promises(response: TodayResponse, caller: int | None) -> None:
-    """The caller's own promises on Home: read only, this app's own rows."""
+def _attach_promises(response: TodayResponse, caller: int | None, request: Request) -> int:
+    """The caller's own promises on Home: read only, this app's own rows.
+    How many wait on them (missed and due), for Needs you."""
     from openexecutive.integrations import erpnext_promises as store
 
-    person = _promise_viewer(caller)
+    person = _promise_viewer(caller, request)
     if person is None:
-        return
+        return 0
     try:
         view = store.home(person.id, store.email_of(person))
-        response.promises = promise_items(view)
-        response.promises_total = view.total
     except Exception:
         logger.warning("today: reading the caller's promises failed", exc_info=True)
+        return 0
+    response.promises = promise_items(view)
+    response.promises_total = view.total
+    return view.needs_you
 
 
-def _promise_done_rows(caller: int | None, since: datetime) -> list[DoneRow]:
+def _promise_done_rows(caller: int | None, request: Request, since: datetime) -> list[DoneRow]:
     """The caller's own promises a check or their expiry closed since
     ``since``: what became of each, in this code's words, naming no party."""
     from openexecutive.integrations import erpnext_promises as store
 
-    person = _promise_viewer(caller)
+    person = _promise_viewer(caller, request)
     if person is None:
         return []
     try:
@@ -2914,12 +2921,14 @@ def _waiting_cards(caller: int | None) -> int:
     return waiting_card_count(person)
 
 
-def needs_you_count(caller: int | None, *, principal: bool, now: datetime) -> int:
+def needs_you_count(caller: int | None, *, principal: bool, now: datetime, who: Any = None) -> int:
     """Home's "Needs you" count for ``caller`` without building the page
     (GET /badges): the same cards, lanes and waiting cards as
-    ``_attach_home_rules`` counts, read from the board alone."""
+    ``_attach_home_rules`` counts, read from the board alone, and, for the
+    request's API caller ``who``, their missed and due promises."""
     from types import SimpleNamespace
 
+    from openexecutive.api.routes.promises import needs_you_promises
     from openexecutive.briefing import home_rules
     from openexecutive.briefing.ranking import score_and_categorize
     from openexecutive.orchestrator.artifact_records import viewer_for_person
@@ -2936,7 +2945,7 @@ def needs_you_count(caller: int | None, *, principal: bool, now: datetime) -> in
             card, caller_id=caller, caller_is_principal=principal, solo=solo, caller_is_demo=demo,
         ) == "needs_you":
             mine += 1
-    return mine + _waiting_cards(caller)
+    return mine + _waiting_cards(caller) + (needs_you_promises(caller, who) if who is not None else 0)
 
 
 def _demo_caller(caller: int | None, *, principal: bool) -> bool:
@@ -3070,9 +3079,12 @@ def principal_by_role_for(caller: int | None, value: Any) -> Any:
 
 def _attach_home_rules(
     response: TodayResponse, *, caller: int | None, principal: bool, now: datetime, tz: str | None = None,
+    extra_waiting: int = 0,
 ) -> None:
     """Fill Home's rules for ``caller`` (briefing.home_rules) on ``response``;
-    ``tz`` is the zone their client shows times in, when it says."""
+    ``tz`` is the zone their client shows times in, when it says.
+    ``extra_waiting``: what else waits on them that needs the request to
+    count (their missed and due promises)."""
     from openexecutive.alerts.models import is_private_alert
     from openexecutive.briefing import home_rules
 
@@ -3098,7 +3110,7 @@ def _attach_home_rules(
     mine = [p for p in response.proposals if p.lane == "needs_you"]
     team = [p for p in response.proposals if p.lane == "team"]
     monitoring = [p for p in response.proposals if p.lane == "monitoring"]
-    waiting = _waiting_cards(caller)
+    waiting = _waiting_cards(caller) + extra_waiting
     response.needs_you_count = len(mine) + waiting
     # A demo person's Needs you is mostly cards nobody owns: nothing to sweep.
     response.dismiss_older = home_rules.dismiss_offer(
@@ -3251,7 +3263,7 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
                 ))
         except Exception:
             logger.warning("today: reading approvals for Done for you failed", exc_info=True)
-    rows.extend(_promise_done_rows(caller, since))
+    rows.extend(_promise_done_rows(caller, request, since))
     try:
         # The shared feed is what the Executive did for the company, so it
         # is "done for you" only to the principal; anyone else gets their

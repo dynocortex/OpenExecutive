@@ -27,10 +27,11 @@
                                  as the caller.
 
 Home shows the viewer's own (GET /today's ``promises`` and
-``promises_total``, built by ``home_for``), their missed and due ones count
-in its Needs you and GET /badges' Home count (a waiting-cards counter
-registered here), and those a check closed in the last day join its Done for
-you. All of it reads this app's own rows, read only, never ERPNext. GET
+``promises_total``, built by ``home_for``) to a request verified as them by
+the same rule (``erpnext_promise_cards.caller_is_owner``), their missed and
+due ones count in its Needs you and GET /badges' Home count
+(``needs_you_promises``), and those a check closed in the last day join its
+Done for you. All of it reads this app's own rows, read only, never ERPNext. GET
 /workspace's ``promises_on`` says whether this page answers the caller, so
 the navigation lists it only then.
 
@@ -52,8 +53,6 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-
-from openexecutive.briefing.home_rules import register_waiting_cards
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -222,41 +221,43 @@ def promises_on(request: Request) -> bool:
         return False
 
 
-def home_viewer(person: Any) -> bool:
-    """Whether Home shows ``person``'s own promises: an active team member,
-    not a demo person, with an email, whom the switch covers; a teammate
-    only under signed sign-ins, as their own draft cards are."""
-    from openexecutive.api.caller import signing_on
+def home_viewer(person: Any, who: Any) -> bool:
+    """Whether Home shows ``person``'s own promises to the API caller
+    ``who``: verified as them by the rule every promise route keeps
+    (``erpnext_promise_cards.caller_is_owner``: an active team member with an
+    email, never a host origin's page, ``caller_refusal`` passing, signed
+    sign-ins for a teammate), not a demo person, and covered by the switch."""
     from openexecutive.integrations import erpnext_promises as store
+    from openexecutive.integrations.erpnext_promise_cards import caller_is_owner
 
-    if (
-        person is None or getattr(person, "id", None) is None or not person.active
-        or getattr(person, "kind", None) != "team" or getattr(person, "demo", False) is not False
-        or not store.email_of(person)
-    ):
+    if person is None or getattr(person, "id", None) is None or getattr(person, "demo", False) is not False:
         return False
-    if not person.is_principal and not signing_on():
-        return False
-    return store.covers(person)
+    return caller_is_owner(who, person) and store.covers(person)
 
 
-def home_for(person: Any) -> Any:
-    """``person``'s own promises as Home shows them
+def home_for(person: Any, who: Any) -> Any:
+    """``person``'s own promises as Home shows them to ``who``
     (``erpnext_promises.HomeView``), or None when Home shows none."""
     from openexecutive.integrations import erpnext_promises as store
 
-    if not home_viewer(person):
+    if not home_viewer(person, who):
         return None
     return store.home(person.id, store.email_of(person))
 
 
-def _waiting_promises(person: Any) -> int:
-    """The viewer's missed and due promises, for Home's Needs you count."""
-    view = home_for(person)
+def needs_you_promises(person_id: int | None, who: Any) -> int:
+    """The viewer's missed and due promises, for Home's Needs you count (GET
+    /today and GET /badges alike). Never raises."""
+    from openexecutive.people.store import get_person
+
+    if person_id is None:
+        return 0
+    try:
+        view = home_for(get_person(person_id), who)
+    except Exception:
+        logger.warning("promises: counting the viewer's promises failed")
+        return 0
     return view.needs_you if view is not None else 0
-
-
-register_waiting_cards("promises", _waiting_promises)
 
 
 def _refused(refused: Any) -> HTTPException:

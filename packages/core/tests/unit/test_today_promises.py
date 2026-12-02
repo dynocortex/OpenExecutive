@@ -16,11 +16,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from openexecutive.api.caller import HOST_SURFACE, Caller
 from openexecutive.api.routes import badges as badges_route
 from openexecutive.api.routes import promises as promises_route
 from openexecutive.api.routes import today as today_route
 from openexecutive.api.routes import workspace as workspace_route
-from openexecutive.briefing import home_rules
 from openexecutive.integrations import erpnext_promises as ep
 from openexecutive.memory import workspace_settings as ws
 from openexecutive.people import store as people_store
@@ -143,8 +143,10 @@ def home(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch, utc: None) -> d
     monkeypatch.setenv("ERPNEXT_PROMISES", "principal")
     monkeypatch.delenv("ERPNEXT_PROMISE_GRACE_DAYS", raising=False)
     monkeypatch.setattr(ep, "_today", lambda: TODAY)
-    # The board clears every waiting-cards counter: only this one counts.
-    home_rules.register_waiting_cards("promises", promises_route._waiting_promises)
+    # Local login: a request naming no one, or the principal's email, is the
+    # principal, verified (delegation.verified.caller_refusal).
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    monkeypatch.delenv("OE_PUBLIC_DEPLOYMENT", raising=False)
     ep.initialize_db()
     return board
 
@@ -221,17 +223,39 @@ def test_none_when_the_switch_doesnt_cover_the_viewer(home: dict[str, Any], monk
     # "all" without signed sign-ins: still not a teammate's (the request's word only).
     monkeypatch.setenv("ERPNEXT_PROMISES", "all")
     assert client.get("/today", headers=_as(DANA)).json()["promises"] == []
-    # Signed: a teammate's own, never the principal's.
+    # Signed: a teammate's own as their own signed user, never the principal's.
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
-    view = promises_route.home_for(people_store.get_person(dana))
+    view = promises_route.home_for(people_store.get_person(dana), Caller("user", DANA))
     assert [p["name"] for p in (i.model_dump() for i in today_route.promise_items(view))] == ["ACC-SINV-2"]
+    assert promises_route.home_for(people_store.get_person(dana), Caller("user", PAT)) is None
+
+
+def test_only_a_request_verified_as_the_owner(home: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    pat = home["principal"]
+    _seed(pat, PAT, "ACC-SINV-1", by="2026-11-25", state="missed")
+    person = people_store.get_person(pat)
+    assert promises_route.home_viewer(person, Caller("open", PAT)) is True
+    # A host origin's page: never, whoever it names (the promise routes' rule).
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    assert promises_route.home_viewer(person, Caller("user", PAT, HOST_SURFACE)) is False
+    assert promises_route.needs_you_promises(pat, Caller("user", PAT, HOST_SURFACE)) == 0
+    assert promises_route.needs_you_promises(pat, Caller("user", PAT)) == 1
+    # Shared secret only (no signing, no local login): not verified, so no
+    # promises and no count, on Home and its badge alike.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    monkeypatch.delenv("OE_LOCAL_LOGIN")
+    client = _client()
+    body = client.get("/today", headers=_as(PAT)).json()
+    assert (body["promises"], body["needs_you_count"]) == ([], 1)
+    assert client.get("/badges", headers=_as(PAT)).json()["counts"]["home"] == 1
 
 
 def test_a_demo_person_a_contact_or_someone_inactive_gets_none(home: dict[str, Any]) -> None:
     person = people_store.get_person(home["principal"])
-    assert promises_route.home_viewer(person) is True
+    me = Caller("open", PAT)
+    assert promises_route.home_viewer(person, me) is True
     for change in ({"demo": True}, {"kind": "contact"}, {"suspended": True}, {"email": None}):
-        assert promises_route.home_viewer(person.model_copy(update=change)) is False
+        assert promises_route.home_viewer(person.model_copy(update=change), me) is False
 
 
 def test_no_database_yet_is_no_promises_and_no_file(tmp_path: Path) -> None:

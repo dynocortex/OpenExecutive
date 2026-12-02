@@ -29,11 +29,14 @@ class BadgeCounts(BaseModel):
 
 
 def _home(request: Request) -> int:
+    from openexecutive.api import caller as api_caller
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.api.routes.today import _is_principal, needs_you_count
 
     caller = _resolve_caller_person_id(request)
-    return needs_you_count(caller, principal=_is_principal(caller), now=datetime.now(UTC))
+    return needs_you_count(
+        caller, principal=_is_principal(caller), now=datetime.now(UTC), who=api_caller.caller(request),
+    )
 
 
 def _knowledge() -> int:

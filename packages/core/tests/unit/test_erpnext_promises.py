@@ -998,9 +998,11 @@ def test_record_attempts_are_capped_a_day_refused_or_not_and_forget_keeps_the_co
         with pytest.raises(ep.PromiseRefused):
             asyncio.run(ep.record(on.owner, on.caller, _terms(by="soon")))
     ep.forget(on.principal)
-    with pytest.raises(ep.PromiseRefused) as refused:
-        _record(on, _invoice())
-    assert refused.value.code == "attempts" and on.erp.calls == []
+    for _ in range(3):
+        with pytest.raises(ep.PromiseRefused) as refused:
+            _record(on, _invoice())
+        assert refused.value.code == "attempts" and on.erp.calls == []
+    # Only the first try past the cap leaves a row.
     rows = [a for a in on.audited if a[0] == "promise_refused"]
     assert len(rows) == ep.ATTEMPT_CAP + 1
     assert {json.dumps(r[2]["details"]) for r in rows} == {'{"reason": "bad_date"}', '{"reason": "attempts"}'}
@@ -1142,7 +1144,7 @@ def test_archiving_survives_a_failed_promise_delete_and_the_sweep_finishes_it(
 ) -> None:
     _seed(on.teammate, "A")
 
-    def boom(conn: Any, person_id: int) -> None:
+    def boom(person_id: int, db_path: Any = None) -> None:
         raise sqlite3.OperationalError("locked")
 
     monkeypatch.setattr(ep, "forget_archived", boom)

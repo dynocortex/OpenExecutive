@@ -194,16 +194,22 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
     except Exception:
         logger.warning("erpnext_drafts: reading the credit raises again failed", exc_info=True)
     listed = _listed(found)
-    _add_promises(person, listed)
+    _add_promises(person, listed, api_caller.caller(request))
     return DraftCardsOut(cards=listed)
 
 
-def _add_promises(person: Any, listed: list[DraftCardOut]) -> None:
-    """Each card's "Your promise" line, from the viewer's own promises."""
-    from openexecutive.integrations.erpnext_promise_cards import promise_line
+def _add_promises(person: Any, listed: list[DraftCardOut], caller: Any) -> None:
+    """Each card's "Your promise" line, from the viewer's own promises: only
+    for a request verified as them by the promise routes' rule
+    (``erpnext_promise_cards.caller_is_owner``) while ``ERPNEXT_PROMISES``
+    covers them; null otherwise."""
+    from openexecutive.integrations.erpnext_promise_cards import caller_is_owner, promise_line
+    from openexecutive.integrations.erpnext_promises import covers
     from openexecutive.memory.decision_ledger import get_decision_instances
 
     try:
+        if not caller_is_owner(caller, person) or not covers(person):
+            return
         stored = get_decision_instances([c.decision_id for c in listed])
         for card in listed:
             instance = stored.get(card.decision_id)
