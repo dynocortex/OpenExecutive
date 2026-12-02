@@ -532,7 +532,11 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
             if not ok:
                 # Not asked again for a while: a tap repeated can't make
                 # repeated reads as someone ERPNext refused.
-                _APPROVER_REFUSED[cooled] = time.monotonic()
+                moment = time.monotonic()
+                # Only the entries still cooling are kept.
+                for old in [k for k, at in _APPROVER_REFUSED.items() if moment - at >= APPROVER_COOL_S]:
+                    _APPROVER_REFUSED.pop(old, None)
+                _APPROVER_REFUSED[cooled] = moment
                 return None
             return theirs
 
