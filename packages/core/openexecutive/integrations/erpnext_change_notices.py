@@ -1,9 +1,8 @@
-"""``POST /webhook/erpnext/changes``: ERPNext saying a document changed (L1).
+"""``POST /webhook/erpnext/changes``: ERPNext saying a document changed.
 
 oe_connector writes a row in its own outbox (OE Change Notice) in the same
 transaction as a listed document's change, and its sender posts them here,
-merged per document, within a minute (design: oe_connector's
-``docs/change-notices-plan.md``). A notice says only *that* a document
+merged per document, within a minute. A notice says only *that* a document
 changed: its DocType, name and company, which events happened, a status
 from a fixed list, when, and the outbox row's sequence number. Never a
 party, an amount, text or a person.
@@ -71,7 +70,7 @@ AUDIENCE = "openexecutive-erpnext-changes"
 MAX_NOTICES = 50
 MAX_BODY_BYTES = 128 * 1024
 # For the site (one site signs for this install; a key rotation's two keys
-# share the room): its own room, apart from the alerts' (the owner's L1 Q1 a).
+# share the room): its own room, apart from the alerts' (the owner's choice).
 #
 # Both this room (``_room``) and the jti ledger (``_ledger``) are per
 # process, as the alerts route's are: with more than one worker
@@ -105,7 +104,7 @@ STATUSES: Mapping[str, frozenset[str]] = {
     }),
     "Bank Transaction": frozenset({"Pending", "Settled", "Unreconciled", "Reconciled", "Cancelled"}),
     "Purchase Order": frozenset({
-        "Draft", "On Hold", "To Receive and Bill", "To Bill", "To Receive", "Completed", "Cancelled", "Closed",
+        "Draft", "On Hold", "To Pay", "To Receive and Bill", "To Bill", "To Receive", "Completed", "Cancelled", "Closed",
         "Delivered",
     }),
 }

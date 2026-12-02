@@ -11171,7 +11171,7 @@ integrations:
     message: Frappe's log_error without one stores a traceback with every
     frame's locals, which would hold oe_connector_panel_private_key (security
     review 3a). POST /webhook/erpnext/changes
-    (integrations/erpnext_change_notices.py, L1, exempt from
+    (integrations/erpnext_change_notices.py, exempt from
     BACKEND_SHARED_SECRET) - ERPNEXT_CHANGE_NOTICES off (default) or no
     panel keys, the same 503 not_enabled with Retry-After 900 before reading
     the body; 413 over
@@ -11192,7 +11192,7 @@ integrations:
     reach the SUBSCRIBERS (code only; the first wakes watch jobs); a store
     error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
     reads the highest seq kept (seq strictly increasing per site, never
-    reused, gaps normal, from oe_connector's autoincrement sequence), for P-18.
+    reused, gaps normal, from oe_connector's autoincrement sequence), for the keep-up job.
     200 {accepted, repeats, dropped} after the record; one private
     integration_inbound row a batch (kind erpnext_changes; counts per
     DocType, repeats, drops, wake outcomes; no name). Why - notify, then
@@ -12628,17 +12628,16 @@ watch:
     Each ask writes a private watch_job_run_now audit row (job, outcome
     code, day, slot, person id). Why - the owner asked that a data fix in
     ERPNext needn't wait a day for the job's next slot.
-    Change notices (L1, integrations/erpnext_change_notices.py) wake a job
+    Change notices (integrations/erpnext_change_notices.py) wake a job
     early - runner.start_on_notice, for each job whose WatchJob.wakes (code,
     validated against the notices' DOCTYPES and EVENTS) holds one of a
     batch's (DocType, event) pairs, once a batch - invoice-capture on a
     Purchase Invoice insert, payment-checks on its submit, bank-matching on
     a Bank Transaction insert. late-deliveries declares a Purchase Order
-    status or update_after_submit, but oe_connector sends Purchase Order
-    submit and cancel only, so that wake doesn't fire yet; it fires once
-    oe_connector sends Purchase Order status notices (a follow-up adding
-    them to the shared change_notices_vector on both sides), and until
-    then the job runs at its slots only. claim_now with prefix "notice@" (its own slots),
+    status or update_after_submit, which oe_connector sends (its Purchase
+    Order status notices are in the shared change_notices_vector, blob
+    84a76a26, "To Pay" among them), so the job wakes between its slots
+    too. claim_now with prefix "notice@" (its own slots),
     cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
     minutes after the job's last notice@ row (too_soon); a scheduled run
     doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
@@ -12652,7 +12651,7 @@ watch:
     (job, day, slot), refusals counted only on the batch's
     integration_inbound row (security review, so a flood can't bury the
     audit log); GET /watch/jobs gives such a
-    last_run as woken with no slot. Why - the owner approved L1 (Nov 30,
+    last_run as woken with no slot. Why - the owner approved change notices (Nov 30,
     2026) - a mailed invoice or an imported bank line gets its card in
     minutes, not at the next slot; a refusal is counted, never queued,
     since the slot still catches up.

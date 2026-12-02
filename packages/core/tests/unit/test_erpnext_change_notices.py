@@ -1,4 +1,4 @@
-"""L1: change notices from ERPNext (integrations/erpnext_change_notices.py)
+"""Change notices from ERPNext (integrations/erpnext_change_notices.py)
 and the watch jobs they wake early (watch.runner.start_on_notice)."""
 from __future__ import annotations
 
