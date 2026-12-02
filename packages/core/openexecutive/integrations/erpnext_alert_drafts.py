@@ -78,7 +78,7 @@ _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 # The readers a named alert's dedup_key ends with (alerts.pipeline).
 _NAMED_SUFFIX_RE = re.compile(r":named:[0-9,]+\Z")
-# A reader group's own copy (L6, alerts.models.READERS_ONLY_TAG): its key and
+# A reader group's own copy (alerts.models.READERS_ONLY_TAG): its key and
 # its external id both end with the group.
 _READERS_SUFFIX_RE = re.compile(r":readers:[0-9,]+\Z")
 

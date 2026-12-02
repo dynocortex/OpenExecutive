@@ -11218,8 +11218,7 @@ integrations:
     push, a department or anyone's brief, digest or reflection. The pipeline
     strips any named: tag the triage model writes, so only the event's own
     list names anyone. No match: private to the principal, as before.
-    Reader groups (L6, oe_connector's alert-readers plan, the owner's Q1-Q5
-    a). A kind names readers only when both apps list it, oe_connector's
+    Reader groups (oe_connector's alert readers, as the owner chose). A kind names readers only when both apps list it, oe_connector's
     oe_connector_alert_readers and ERPNEXT_NAMED_KINDS here
     (erpnext_events.named_kinds, default credit_hold, "none" names no one;
     any other kind's for_users is ignored). oe_connector sends the

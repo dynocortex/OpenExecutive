@@ -34,7 +34,7 @@ records behind it in a fixed shape. It never reaches triage either:
 ``erpnext_evidence.remember`` keeps a well-formed one by the alert's ref, for
 the alert's card, and drops the rest; the event is kept either way.
 
-**Readers** (L6, oe_connector's alert-readers plan): a kind both apps list
+**Readers** (oe_connector's alert readers): a kind both apps list
 (``ERPNEXT_NAMED_KINDS`` here, ``oe_connector_alert_readers`` there) may name
 the ERPNext users it is for (``for_users``). oe_connector sends the
 principal's event with everything, and one more event per group of readers
@@ -141,7 +141,7 @@ _recent: deque[float] = deque()
 def named_kinds() -> frozenset[str]:
     """The kinds whose events may name readers on this install:
     ``ERPNEXT_NAMED_KINDS``, of the kinds there are. A kind names readers only
-    when oe_connector lists it too (the owner's L6 Q3 a). Settings that can't
+    when oe_connector lists it too (the owner's choice). Settings that can't
     be read name none."""
     from openexecutive.config import get_settings
 

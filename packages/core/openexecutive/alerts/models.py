@@ -63,7 +63,7 @@ def named_for(alert: object, person_id: int | None) -> bool:
     return isinstance(person_id, int) and person_id in named_people(alert)
 
 
-# Topic tag on a reader group's own copy of an ERPNext alert (L6,
+# Topic tag on a reader group's own copy of an ERPNext alert (
 # oe_connector's alert-readers plan): oe_connector checked, as each reader,
 # which of the alert's rows they may read, and sent each group of readers
 # with the same rows an event of its own (``readers_only``). It is never the

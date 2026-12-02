@@ -1,4 +1,4 @@
-"""A reader group's own copies of ERPNext alerts (L6).
+"""A reader group's own copies of ERPNext alerts.
 
 oe_connector's alert-readers plan: for a kind both apps list, oe_connector
 checks, as each of the alert's readers, which of its rows they may read, and
@@ -14,7 +14,7 @@ reads it here, as their own copy: unread unless they dismissed it, with
 their own snooze (``store.reader_states``) and routed to them, so it sits in
 their "Needs you" (they are the owner of the work it is about). Their
 dismiss, snooze and reopen change only their own copy, never the row the
-rest of their group reads (the owner's L6 Q5 a).
+rest of their group reads (the owner's choice).
 
 A reader is someone it names who is still an active team member, never a
 demo person or the principal. Fails closed.
