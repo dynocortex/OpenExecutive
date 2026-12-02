@@ -18,6 +18,12 @@ rest of their group reads (the owner's L6 Q5 a).
 
 A reader is someone it names who is still an active team member, never a
 demo person or the principal. Fails closed.
+
+A watch job with readers (``WatchJob.readers``) leaves each of its readers a
+notice of their own the same way (``watch.runner``): private, tagged
+``READERS_ONLY_TAG`` and naming its one reader, routed to them. It is read
+here beside the ERPNext copies, and reaches them only while the job is still
+listed for readers (``watch.cards.reader_notice_on``).
 """
 from __future__ import annotations
 
@@ -32,8 +38,10 @@ logger = logging.getLogger(__name__)
 
 # The most reader copies read for one Home at once.
 READER_COPIES_LIMIT = 200
-# A group's copy as the pipeline keys it.
+# A group's copy as the pipeline keys it, and a watch job's notice as its
+# runner does (``watch.runner.dedup_key``).
 _KEY_LIKE = "private:erpnext:%:readers:%"
+_WATCH_KEY_LIKE = "private:watch:%"
 
 
 def is_reader(alert: Any, person_id: int | None) -> bool:
@@ -42,7 +50,23 @@ def is_reader(alert: Any, person_id: int | None) -> bool:
     demo person or the principal. A roster read that fails names no one."""
     if not isinstance(person_id, int) or isinstance(person_id, bool) or not reader_copy_for(alert, person_id):
         return False
+    if getattr(alert, "source", None) == "watch" and not _watch_notice_for(alert, person_id):
+        return False
     return _may_read(person_id)
+
+
+def _watch_notice_for(alert: Any, person_id: int) -> bool:
+    """Whether a watch job's reader notice is still ``person_id``'s: routed
+    to them, by a job still listed for readers. Fails closed."""
+    from openexecutive.watch.cards import reader_notice_on
+
+    if getattr(alert, "routed_to_person_id", None) != person_id:
+        return False
+    try:
+        return reader_notice_on(alert)
+    except Exception:
+        logger.warning("alerts.readers: couldn't tell whether a watch job's readers are on; its notice stays hidden")
+        return False
 
 
 def _may_read(person_id: int) -> bool:
@@ -87,12 +111,16 @@ def reader_copies(person_id: int | None, now: datetime | None = None) -> list[Al
         named = f'%"{store._like_escape(f"{NAMED_TAG_PREFIX}{person_id}")}"%'
         with store._get_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM alerts WHERE id IN (SELECT MAX(id) FROM alerts WHERE source = 'erpnext' "
-                "AND dedup_key LIKE ? GROUP BY dedup_key) AND topic_tags LIKE ? ESCAPE '\\' "
+                "SELECT * FROM alerts WHERE id IN (SELECT MAX(id) FROM alerts WHERE (source = 'erpnext' "
+                "AND dedup_key LIKE ?) OR (source = 'watch' AND dedup_key LIKE ?) GROUP BY source, dedup_key) "
+                "AND topic_tags LIKE ? ESCAPE '\\' "
                 "AND status IN ('unread', 'read', 'ack', 'dismissed') ORDER BY id DESC LIMIT ?",
-                (_KEY_LIKE, named, READER_COPIES_LIMIT),
+                (_KEY_LIKE, _WATCH_KEY_LIKE, named, READER_COPIES_LIMIT),
             ).fetchall()
-        alerts = [a for a in (store._row_to_alert(r) for r in rows) if reader_copy_for(a, person_id)]
+        alerts = [
+            a for a in (store._row_to_alert(r) for r in rows)
+            if reader_copy_for(a, person_id) and (a.source != "watch" or _watch_notice_for(a, person_id))
+        ]
         if not alerts or not _may_read(person_id):
             return []
         states = store.reader_states(person_id, [int(a.id) for a in alerts if a.id is not None])

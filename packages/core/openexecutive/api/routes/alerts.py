@@ -25,7 +25,9 @@ from openexecutive.alerts.models import (
 # ingestion → triage → storage pipeline is unchanged; this router exposes the
 # queue-grooming endpoints the briefing calls: single ack, bulk ack, snooze,
 # reopen (the Undo for every autonomous close / expiry) and an on-demand run
-# of the Executive's relevance review.
+# of the Executive's relevance review. A reader's own notice of a watch job
+# with readers also takes a dismiss and a reopen per row
+# (``/alerts/{id}/rows/{row}/dismiss`` and ``/reopen``, ``watch.dismissals``).
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -786,6 +788,60 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
     if updated is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     return updated
+
+
+class RowOut(BaseModel):
+    # The row: the sha256 of its Workflow Action's name (watch.dismissals).
+    row: str
+    dismissed: bool
+
+
+def _readers_row(alert_id: int, row: str, request: Request) -> tuple[int, str]:
+    """For a row's dismiss and reopen: the caller, when ``alert_id`` is
+    their own notice of a watch job with readers, which they read as its
+    reader (``_clearable_alert``, ``alerts.readers.is_reader``), and the
+    job's id. Anyone else, the principal included, and a row that isn't a
+    digest get a 404."""
+    from openexecutive.watch import registry as watch_registry
+    from openexecutive.watch.cards import notice_job
+    from openexecutive.watch.dismissals import ROW_RE
+
+    existing, reader = _clearable_alert(alert_id, request)
+    job_id = notice_job(existing)
+    job = watch_registry.get(job_id) if job_id is not None else None
+    if reader is None or not is_readers_only(existing) or job is None or not job.readers:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if ROW_RE.fullmatch(row) is None:
+        raise HTTPException(status_code=404, detail="Row not found")
+    return reader, job.id
+
+
+@router.post("/alerts/{alert_id}/rows/{row}/dismiss", response_model=RowOut)
+def dismiss_row(alert_id: int, row: str, request: Request) -> RowOut:
+    """Leave one row out of the caller's own notice from the job's next run
+    on (``watch.dismissals``): theirs alone, kept across the notice's
+    rewrites, until they reopen it or its approval no longer waits."""
+    from openexecutive.watch.dismissals import dismiss
+
+    reader, job_id = _readers_row(alert_id, row, request)
+    if dismiss(reader, job_id, row):
+        _audit_own_copy("watch_row_dismissed", f"Dismissed a row of their notice {alert_id}", alert_id, reader,
+                        row=row)
+    return RowOut(row=row, dismissed=True)
+
+
+@router.post("/alerts/{alert_id}/rows/{row}/reopen", response_model=RowOut)
+def reopen_row(alert_id: int, row: str, request: Request) -> RowOut:
+    """Undo a row's dismiss: it is back in the caller's notice from the
+    job's next run, while its approval still waits. 409 when it wasn't
+    dismissed."""
+    from openexecutive.watch.dismissals import reopen
+
+    reader, job_id = _readers_row(alert_id, row, request)
+    if not reopen(reader, job_id, row):
+        raise HTTPException(status_code=409, detail="That row isn't dismissed.")
+    _audit_own_copy("watch_row_reopened", f"Reopened a row of their notice {alert_id}", alert_id, reader, row=row)
+    return RowOut(row=row, dismissed=False)
 
 
 class ReviewResponse(BaseModel):

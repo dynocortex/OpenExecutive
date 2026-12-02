@@ -185,6 +185,9 @@ _BLANK_WIPE_TABLES = (
     "person_profiles",
     "person_authority_scope",
     "person_availability",
+    # Rows of watch notices a person dismissed (watch.dismissals), keyed by
+    # their People id: this company's people's own choices.
+    "watch_row_dismissals",
     "people",
     "department_goals",
     "departments",

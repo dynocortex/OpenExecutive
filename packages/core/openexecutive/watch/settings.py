@@ -8,6 +8,11 @@ of a job's amount-capped cards a day (bank matching's), one row per card.
 ``watch_told`` holds, for a job that raises each finding once
 (``WatchJob.once``), the findings its left notices told: their dedupe
 digests (``runner.dedup_key``), never ERPNext's text.
+``watch_run_numbers`` hands each run of a job with readers a number, from a
+counter here rather than the clock (which can step back), and
+``watch_notice_runs`` keeps, per reader's notice (its dedupe key), the number
+of the run that last wrote it: a write from a lower number is dropped
+(``stamp_notice``), a backstop, since a job's runs never overlap.
 
 One row per job: ``enabled`` (off until the principal turns it on), who
 configured it last and when, ``settings`` (JSON, exactly the job's
@@ -62,6 +67,8 @@ HEADS_TABLE = "watch_chain_heads"
 TOLD_TABLE = "watch_told"
 # A told finding is forgotten after this many days.
 TOLD_KEEP_DAYS = 400
+RUN_NUMBERS_TABLE = "watch_run_numbers"
+NOTICE_RUNS_TABLE = "watch_notice_runs"
 
 _DDL = (
     f"""CREATE TABLE IF NOT EXISTS {JOBS_TABLE} (
@@ -128,6 +135,18 @@ _DDL = (
         key TEXT NOT NULL,
         day TEXT NOT NULL,
         PRIMARY KEY (job, key)
+    )""",
+    # The run counter: one row per number taken (AUTOINCREMENT never hands a
+    # number out twice, even after rows are dropped); a job keeps its last.
+    f"""CREATE TABLE IF NOT EXISTS {RUN_NUMBERS_TABLE} (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        job TEXT NOT NULL
+    )""",
+    # Per reader's notice (its dedupe key), the run that last wrote it.
+    f"""CREATE TABLE IF NOT EXISTS {NOTICE_RUNS_TABLE} (
+        key TEXT PRIMARY KEY,
+        job TEXT NOT NULL,
+        run INTEGER NOT NULL
     )""",
 )
 # Columns added after the table first shipped: name -> its definition.
@@ -409,6 +428,55 @@ def mark_told(job_id: str, keys: Sequence[str], day: str, *, path: Path | None =
         raise
     finally:
         conn.close()
+
+
+def take_run_number(job_id: str, *, path: Path | None = None) -> int:
+    """A new number for a run of ``job_id``, higher than any handed out
+    before (for any job), from the database's counter, never the clock."""
+    conn = connect(path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(f"INSERT INTO {RUN_NUMBERS_TABLE} (job) VALUES (?)", (job_id,))  # noqa: S608
+        number = int(cursor.lastrowid or 0)
+        # Only the job's last number is kept: AUTOINCREMENT remembers the highest.
+        conn.execute(f"DELETE FROM {RUN_NUMBERS_TABLE} WHERE job = ? AND number < ?", (job_id, number))  # noqa: S608
+        conn.execute("COMMIT")
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+    if number <= 0:
+        raise RuntimeError("the run counter gave no number")
+    return number
+
+
+def stamp_notice(job_id: str, key: str, run: int, *, path: Path | None = None) -> bool:
+    """Record that run ``run`` writes the reader's notice ``key`` (its
+    dedupe key), unless a run with a higher number wrote it already: then
+    False, and this run's write is dropped. One statement, so two writers
+    never both pass."""
+    conn = connect(path)
+    try:
+        cursor = conn.execute(
+            f"INSERT INTO {NOTICE_RUNS_TABLE} (key, job, run) VALUES (?, ?, ?) "  # noqa: S608
+            "ON CONFLICT(key) DO UPDATE SET run = excluded.run, job = excluded.job WHERE excluded.run >= run",
+            (key, job_id, run),
+        )
+        return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def notice_run(key: str, *, path: Path | None = None) -> int | None:
+    """The number of the run that last wrote the reader's notice ``key``."""
+    conn = connect(path)
+    try:
+        row = conn.execute(f"SELECT run FROM {NOTICE_RUNS_TABLE} WHERE key = ?", (key,)).fetchone()  # noqa: S608
+    finally:
+        conn.close()
+    return int(row[0]) if row else None
 
 
 def forget_told(job_id: str, keys: Sequence[str], *, path: Path | None = None) -> None:

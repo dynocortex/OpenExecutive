@@ -873,6 +873,16 @@ on the site, and `ERPNEXT_NAMED_KINDS` here (comma-separated, default
 owner's word, by setting both together, and check that each reader sees
 only their records.
 
+The same list holds the stalled-approvals watch job: with
+`stalled-approvals` in `ERPNEXT_NAMED_KINDS` (and the job's
+`oe_connector_alert_readers` entry, `"approvers"`, on the site), each
+approval's own people get a notice of their own besides the principal's:
+those who may cover for someone away or a slow approval, the people it waits
+on, and whoever asked. Each sees only their own rows, can dismiss one row,
+and gets the notice's title alone in their own chat, outside their quiet
+hours. Until it is listed, the principal alone hears of stalled approvals;
+taking it off the list closes the readers' notices at the job's next run.
+
 **ERPNext drafts (phase 4).** The owner can ask the Executive to prepare a
 ToDo (a follow-up assigned to someone) or a Material Request (a restock) in
 ERPNext, and, once listed (below), a Quotation for a customer or a Purchase
@@ -1381,7 +1391,9 @@ Each setting below is read at start, so restart the API after changing it.
 - **No ERPNext alert to anyone but the principal:** `ERPNEXT_NAMED_KINDS=none`.
   Every reader is dropped from new alerts, and a reader group's alert is
   dropped whole, never given to the principal instead. Copies already sent
-  stay on their readers' Home until they dismiss them or they expire.
+  stay on their readers' Home until they dismiss them or they expire. A
+  watch job's readers' notices (stalled approvals) are hidden at once and
+  closed at its next run.
 - **No unattended ERP calls:** leave `ERPNEXT_BRIEF_COMPANY` unset. The
   brief drops its ERP block and scheduled metrics send nothing, so neither
   calls ERPNext. Conversations still can.

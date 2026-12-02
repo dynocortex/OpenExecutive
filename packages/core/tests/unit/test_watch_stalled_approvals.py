@@ -3,8 +3,10 @@
 job-only read held to the shared contract
 (tests/fixtures/erpnext/approvals_waiting_vector.json, a byte copy of
 oe_connector's), availability from People, the clock in working days, the
-two stages, the principal's one notice, the breaker, and that nothing it
-leaves says why someone is unavailable or until when."""
+two stages, the principal's notice, each document's own people's notices
+(once listed for readers), their dismissed rows, the run counter, the
+breaker, and that nothing it leaves says why someone is unavailable or
+until when."""
 from __future__ import annotations
 
 import asyncio
@@ -17,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
 from openexecutive.audit import logger as audit_logger
 from openexecutive.integrations import erpnext_change_notices as notices
@@ -117,6 +120,8 @@ def test_the_job_is_listed_with_its_one_withheld_read_slots_and_settings() -> No
             registry.check_settings(JOB, bad)
     # No cards, no model, no reason step: notices only, the principal's.
     assert (JOB.check_fields, JOB.reason_schema, JOB.once, JOB.updates_notice) == (None, None, False, True)
+    # Each document's own people besides, once listed for readers.
+    assert (JOB.readers, JOB.card_cap_day) == ("approvers", sa.CARD_CAP_DAY)
 
 
 def test_the_read_is_withheld_opened_to_this_job_alone_and_awaits_its_pin() -> None:
@@ -316,7 +321,7 @@ def test_waiting_past_wait_days_is_stalled_and_told_with_roles() -> None:
     }
     assert notice.audit == {
         "waiting": 1, "stalled": 1, "stalled_unavailable": 0, "stalled_waiting": 1,
-        "truncated": 0, "shown": 1, "readers": 3, "breaker": 0,
+        "truncated": 0, "shown": 1, "readers": 3, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0,
     }
 
 
@@ -425,7 +430,7 @@ def test_nothing_stalled_rewrites_an_open_notice_and_otherwise_leaves_none() -> 
 
 
 def test_the_subjects_fit_the_jobs_pattern() -> None:
-    for subject in (sa.SUBJECT.format(n=1), sa.SUBJECT.format(n=999), sa.SUBJECT_NONE):
+    for subject in (sa.SUBJECT.format(n=1), sa.SUBJECT.format(n=999), sa.SUBJECT_NONE, sa.ACT_TITLE, sa.ASKED_TITLE):
         assert re.fullmatch(JOB.subject_pattern, subject)
 
 
@@ -527,9 +532,12 @@ def test_a_run_reads_once_and_leaves_the_principal_one_notice_with_no_card_or_mo
     assert "Waits on: Morgan Hale, role Purchase Manager, unavailable" in body
     assert "Others who may act: Ellen Brooks, role Purchase Manager" in body
     [row] = _runs()
+    # Readers aren't listed: Ellen (who may act) and Nina (who asked) would
+    # be told; Morgan, away, never. Nobody but the principal got a notice.
     assert row.private and row.details["job_counts"] == {
-        "breaker": 0, "readers": 3, "shown": 1, "stalled": 1, "stalled_unavailable": 1, "stalled_waiting": 0,
-        "truncated": 0, "waiting": 1,
+        "breaker": 0, "readers": 2, "shown": 1, "stalled": 1, "stalled_unavailable": 1, "stalled_waiting": 0,
+        "truncated": 0, "waiting": 1, "reader_notices": 0, "rows_dismissed": 0, "reader_notices_left": 0,
+        "reader_notices_updated": 0, "reader_notices_closed": 0, "reader_writes_dropped": 0, "reader_chat_sent": 0,
     }
 
 
@@ -661,3 +669,418 @@ def test_a_role_named_like_codes_word_stays_in_its_own_slot() -> None:
     # A role ERPNext would send with dots at its end reads too.
     item["people"][2]["role"] = "Sr. Mgr."
     assert sa._item_ok(item)
+
+
+# --------------------------------------------------------------------------- #
+# Each document's own people
+# --------------------------------------------------------------------------- #
+
+PRINCIPAL = _person(1, "Pat Principal", "pat@aurora.example", is_principal=True)
+DIGEST = sa.row_digest(VECTOR["result"]["waiting"][0]["action"])
+
+
+def _theirs(specs: list[Any]) -> dict[tuple[int, str], CardSpec]:
+    """The readers' notices by (reader, title)."""
+    return {(s.reader, s.summary): s for s in specs if isinstance(s, CardSpec) and s.reader is not None}
+
+
+def _lines(spec: CardSpec) -> list[str]:
+    return [dict(item.values)["Stalled"] for item in spec.items]
+
+
+def _on(**kw: Any) -> list[Any]:
+    return sa.build(
+        (kw.pop("result", None) or _result(),), kw.pop("settings", SETTINGS), TODAY, roster=kw.pop("roster", TEAM),
+        now=NOW, zone=UTC, hours=HOURS, readers_on=True, **kw,
+    )
+
+
+def test_too_long_tells_who_else_may_act_who_it_waits_on_and_who_asked() -> None:
+    specs = _on()
+    assert isinstance(specs[0], CardSpec) and specs[0].to_principal and specs[0].reader is None
+    theirs = _theirs(specs)
+    assert set(theirs) == {(MORGAN.id, sa.ACT_TITLE), (ELLEN.id, sa.ACT_TITLE), (NINA.id, sa.ASKED_TITLE)}
+    assert _lines(theirs[(MORGAN.id, sa.ACT_TITLE)]) == ["Waiting 5 working days for you."]
+    assert _lines(theirs[(ELLEN.id, sa.ACT_TITLE)]) == ["Waiting 5 working days. You may act on it too."]
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == ["Waiting 5 working days. Ellen Brooks may act on it too."]
+    for (reader, title), spec in theirs.items():
+        assert (spec.subject, spec.count, spec.to_principal, spec.audit) == (title, 1, False, {})
+        assert spec.key == f"stalled:{COMPANY}:{'act' if title == sa.ACT_TITLE else 'asked'}:{reader}"
+        [row] = spec.items
+        assert row.key == f"approval:{DIGEST}" and row.summary == "Purchase Order PUR-ORD-2026-00912"
+        values = dict(row.values)
+        assert (values["Amount"], values["Party"], values["State"]) == (
+            "6,000.00 USD", "Orion Switchgear", "Pending Approval")
+        # Never a role on anyone's copy but the principal's.
+        assert "Purchase Manager" not in repr(spec) and "role" not in repr(spec)
+    assert specs[0].audit["reader_notices"] == 3
+
+
+def test_someone_away_tells_the_others_who_may_act_and_who_asked_never_the_one_away() -> None:
+    away = MORGAN.model_copy(update={"on_leave_until": BACK})
+    theirs = _theirs(_on(roster=[away, ELLEN, NINA], settings={**SETTINGS, "wait_days": 15}))
+    assert set(theirs) == {(ELLEN.id, sa.ACT_TITLE), (NINA.id, sa.ASKED_TITLE)}
+    assert _lines(theirs[(ELLEN.id, sa.ACT_TITLE)]) == [
+        "Assigned to Morgan Hale, who is unavailable. You may act on it."]
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == [
+        "Morgan Hale, to whom it's assigned, is unavailable. Ellen Brooks may act on it too."]
+    for spec in theirs.values():
+        assert BACK.isoformat() not in repr(spec) and not ABSENCE_WORDS.search(repr(spec))
+
+
+def test_with_nobody_else_there_the_requester_hears_so() -> None:
+    # Too long, the one who may act besides the assignee away: the assignee is reminded.
+    away = ELLEN.model_copy(update={"on_leave_until": TODAY})
+    theirs = _theirs(_on(roster=[MORGAN, away, NINA]))
+    assert set(theirs) == {(MORGAN.id, sa.ACT_TITLE), (NINA.id, sa.ASKED_TITLE)}
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == [f"Waiting 5 working days. {sa.NOBODY_SENTENCE}"]
+    # Nobody assigned and everyone who may act away.
+    people = [REQ, MAY, {"email": "morgan@aurora.example", "part": "may_act", "role": "Accounts Manager"}]
+    result = _result(waiting=[_item(people=people, assigned_since=None)])
+    both = [MORGAN.model_copy(update={"on_leave_until": TODAY}), away, NINA]
+    theirs = _theirs(_on(result=result, roster=both, settings={**SETTINGS, "wait_days": 15}))
+    assert list(theirs) == [(NINA.id, sa.ASKED_TITLE)]
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == [
+        f"Ellen Brooks and Morgan Hale, who may act on it, are unavailable. {sa.NOBODY_SENTENCE}"]
+    # Nobody who may act could be named at all.
+    theirs = _theirs(_on(result=_result(waiting=[_item(people=[REQ])]), settings={**SETTINGS, "wait_days": 15}))
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == [sa.NOBODY_SENTENCE]
+
+
+def test_at_most_three_cover_readers_in_find_approvers_order_the_principal_named_last_never_told() -> None:
+    covers = [
+        _person(20, "Slow Sam", "sam@aurora.example", response_sla_hours=48),
+        _person(21, "Quick Quinn", "quinn@aurora.example", response_sla_hours=2),
+        _person(22, "Early Eve", "eve@aurora.example", response_sla_hours=24),
+        _person(23, "Late Lou", "lou@aurora.example", response_sla_hours=24),
+    ]
+    roster = [MORGAN, NINA, PRINCIPAL, *covers]
+    people = [REQ, {"email": "morgan@aurora.example", "part": "assigned", "role": "Purchase Manager"}] + [
+        {"email": p.email, "part": "may_act", "role": "Purchase Manager"} for p in [PRINCIPAL, *covers]]
+    theirs = _theirs(_on(result=_result(waiting=[_item(people=people)]), roster=roster))
+    told = sorted(r for r, t in theirs if t == sa.ACT_TITLE)
+    assert told == [MORGAN.id, 21, 22, 23]  # Morgan reminded; Quinn, Eve, Lou cover; Sam is fourth
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == [
+        "Waiting 5 working days. Quick Quinn, Early Eve and Late Lou may act on it too."]
+    # With fewer others there, the principal is named after them, and never told.
+    roster = [MORGAN, NINA, PRINCIPAL, covers[1]]
+    people = [*people[:3], {"email": covers[1].email, "part": "may_act", "role": "Purchase Manager"}]
+    theirs = _theirs(_on(result=_result(waiting=[_item(people=people)]), roster=roster))
+    assert PRINCIPAL.id not in {r for r, _t in theirs}
+    assert _lines(theirs[(NINA.id, sa.ASKED_TITLE)]) == [
+        "Waiting 5 working days. Quick Quinn and Pat Principal may act on it too."]
+
+
+def test_contacts_demo_people_strangers_and_the_unavailable_are_never_told() -> None:
+    contact = ELLEN.model_copy(update={"kind": "contact"})
+    demo = NINA.model_copy(update={"demo": True})
+    gone = MORGAN.model_copy(update={"archived": True})
+    assert _theirs(_on(roster=[gone, contact, demo])) == {}
+    away_requester = NINA.model_copy(update={"on_leave_until": TODAY})
+    assert (NINA.id, sa.ASKED_TITLE) not in _theirs(_on(roster=[MORGAN, ELLEN, away_requester]))
+
+
+def test_until_listed_for_readers_and_past_the_breaker_only_the_principal_hears() -> None:
+    assert [s.reader for s in _build()] == [None]
+    roster = [_person(10 + n, f"Person {n}", f"p{n}@aurora.example") for n in range(30)]
+    items = [
+        _item(f"PO-{n}", people=[{"email": f"p{n}@aurora.example", "part": "may_act", "role": "Purchase Manager"}])
+        for n in range(26)
+    ]
+    tripped = _on(result=_result(waiting=items), roster=roster)
+    assert [s.reader for s in tripped] == [None] and tripped[0].audit["breaker"] == 1
+    assert len(_theirs(_on(result=_result(waiting=items[:25]), roster=roster))) == 25
+
+
+def test_a_readers_notice_holds_ten_rows_then_and_n_more() -> None:
+    items = [_item(f"PO-{n:02d}", people=[MAY]) for n in range(12)]
+    notice = _theirs(_on(result=_result(waiting=items)))[(ELLEN.id, sa.ACT_TITLE)]
+    assert (len(notice.items), notice.count, notice.notes) == (10, 12, (sa.READER_MORE_LINE.format(n=2),))
+    assert notice.notes[0] == "and 2 more, not shown here."
+
+
+def test_a_dismissed_row_is_left_out_and_a_notice_with_none_left_isnt_left() -> None:
+    items = [_item(), _item("PUR-ORD-2026-00913")]
+    marks = {ELLEN.id: frozenset({sa.row_digest("act-PUR-ORD-2026-00912")})}
+    specs = _on(result=_result(waiting=items), dismissed=marks)
+    ellen = _theirs(specs)[(ELLEN.id, sa.ACT_TITLE)]
+    assert [r.summary for r in ellen.items] == ["Purchase Order PUR-ORD-2026-00913"]
+    # Nobody else's rows change, and the principal's notice is whole.
+    assert len(_theirs(specs)[(NINA.id, sa.ASKED_TITLE)].items) == 2 and len(specs[0].items) == 2
+    assert specs[0].audit["rows_dismissed"] == 1
+    every = {ELLEN.id: frozenset(sa.row_digest(f"act-{i['name']}") for i in items)}
+    assert (ELLEN.id, sa.ACT_TITLE) not in _theirs(_on(result=_result(waiting=items), dismissed=every))
+    # A new action on the same document is a new row.
+    moved = [_item(action="next-level"), items[1]]
+    again = _theirs(_on(result=_result(waiting=moved), dismissed=every))[(ELLEN.id, sa.ACT_TITLE)]
+    assert [r.summary for r in again.items] == ["Purchase Order PUR-ORD-2026-00912"]
+
+
+# --------------------------------------------------------------------------- #
+# Dismissals, and the run counter
+# --------------------------------------------------------------------------- #
+
+
+def test_marks_go_when_their_action_no_longer_waits_or_after_thirty_days(tmp_path: Path) -> None:
+    from openexecutive.watch import dismissals
+
+    db = tmp_path / "marks.db"
+    rows = [sa.row_digest(name) for name in ("a", "b", "c")]
+    for row in rows[:2]:
+        assert dismissals.dismiss(2, sa.JOB_ID, row, now=NOW, path=db)
+    assert dismissals.dismiss(3, sa.JOB_ID, rows[2], now=NOW - timedelta(days=31), path=db)
+    assert not dismissals.dismiss(2, sa.JOB_ID, rows[0], now=NOW, path=db)
+    # A read cut short says nothing of what no longer waits: only the old mark goes.
+    assert dismissals.prune(sa.JOB_ID, None, now=NOW, path=db) == 1
+    assert dismissals.dismissed(sa.JOB_ID, path=db) == {2: frozenset(rows[:2])}
+    assert dismissals.prune(sa.JOB_ID, {rows[0]}, now=NOW, path=db) == 1
+    assert dismissals.dismissed(sa.JOB_ID, path=db) == {2: frozenset(rows[:1])}
+    assert dismissals.reopen(2, sa.JOB_ID, rows[0], path=db) and dismissals.dismissed(sa.JOB_ID, path=db) == {}
+    with pytest.raises(ValueError):
+        dismissals.dismiss(2, sa.JOB_ID, "8f1c2e9a7b", path=db)
+
+
+def test_the_marks_are_on_the_blank_slot_wipe_list_before_people_and_go_with_an_archived_person(
+    db: Path, roster: SimpleNamespace,
+) -> None:
+    from openexecutive.clients.slots import _BLANK_WIPE_TABLES
+    from openexecutive.watch import dismissals
+
+    tables = list(_BLANK_WIPE_TABLES)
+    assert tables.index(dismissals.TABLE) < tables.index("people")
+    dismissals.dismiss(roster.teammate, sa.JOB_ID, DIGEST)
+    dismissals.dismiss(roster.principal, sa.JOB_ID, DIGEST)
+    assert people_store.archive_person(roster.teammate)
+    assert dismissals.dismissed(sa.JOB_ID) == {roster.principal: frozenset({DIGEST})}
+
+
+def test_a_lower_run_number_never_writes_over_a_higher_ones(tmp_path: Path) -> None:
+    db = tmp_path / "runs.db"
+    first, second = watch_settings.take_run_number(sa.JOB_ID, path=db), watch_settings.take_run_number("x", path=db)
+    assert second > first
+    assert watch_settings.stamp_notice(sa.JOB_ID, "k", second, path=db)
+    assert not watch_settings.stamp_notice(sa.JOB_ID, "k", first, path=db)
+    assert watch_settings.stamp_notice(sa.JOB_ID, "k", second, path=db)
+    assert watch_settings.notice_run("k", path=db) == second
+
+
+# --------------------------------------------------------------------------- #
+# Readers, end to end
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def chat(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
+    """Each reader's chat line, as their own chat would get it."""
+    sent: list[tuple[int, str]] = []
+
+    async def deliver(person: Any, text: str, **_: Any) -> Any:
+        sent.append((person.id, text))
+        return SimpleNamespace(ok=True, detail="")
+
+    monkeypatch.setattr("openexecutive.scheduler.runner.deliver_to_person", deliver)
+    monkeypatch.setattr("openexecutive.people.channel.is_within_availability", lambda *_a, **_k: True)
+    return sent
+
+
+@pytest.fixture
+def readers_on(job_on: WatchJob, monkeypatch: pytest.MonkeyPatch) -> WatchJob:
+    monkeypatch.setenv("ERPNEXT_NAMED_KINDS", f"credit_hold,{sa.JOB_ID}")
+    return job_on
+
+
+def _two() -> dict[str, Any]:
+    return _result(waiting=[_item(), _item("PUR-ORD-2026-00913")])
+
+
+def _mine(person: int) -> list[Any]:
+    from openexecutive.alerts.readers import reader_copies
+
+    return reader_copies(person, NOW)
+
+
+def _run_at(day: str, slot: str, hour: int) -> runner.RunOutcome:
+    at = datetime.fromisoformat(f"{day}T{hour:02d}:05:00+00:00")
+    assert runner.claim(JOB.id, day, at, slots=("09:00", "14:00")) == "run"
+    return asyncio.run(runner.run_job(JOB, day, slot=slot))
+
+
+def test_each_reader_gets_their_own_private_notice_and_its_title_in_their_chat(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]],
+) -> None:
+    from openexecutive.alerts.lifecycle import list_live_alerts
+    from openexecutive.alerts.models import READERS_ONLY_TAG, is_readers_only, named_people
+
+    erp.replies.append(_reply())
+    outcome = _run()
+    assert (outcome.status, outcome.cards) == ("done", 3)
+    by = {a.routed_to_person_id: a for a in _alerts()}
+    assert set(by) == {team.principal, team.ellen, team.nina}  # never Morgan, who is away
+    assert not is_readers_only(by[team.principal])
+    for who, title in ((team.ellen, sa.ACT_TITLE), (team.nina, sa.ASKED_TITLE)):
+        notice = by[who]
+        assert notice.headline == title and READERS_ONLY_TAG in notice.topic_tags
+        assert named_people(notice) == {who} and notice.needs == "fyi"
+        assert "Purchase Manager" not in notice.body and "role" not in notice.body
+        assert [a.id for a in _mine(who)] == [notice.id]
+    assert "Stalled: Assigned to Morgan Hale, who is unavailable. You may act on it." in by[team.ellen].body
+    assert "Stalled: Morgan Hale, to whom it's assigned, is unavailable. Ellen Brooks may act on it too." in (
+        by[team.nina].body)
+    # The principal's board has their own notice only, never a reader's.
+    assert {a.id for a in list_live_alerts() if a.source == "watch"} == {by[team.principal].id}
+    # Ellen reviews the job, yet her reader's notice is hers as a reader, not as reviewer.
+    from openexecutive.watch.cards import reviewer_notices
+
+    assert reviewer_notices(team.ellen, NOW) == []
+    # The title alone, in each reader's own chat; never the principal's.
+    assert sorted(chat) == sorted([(team.ellen, sa.ACT_TITLE), (team.nina, sa.ASKED_TITLE)])
+    counts = _runs()[-1].details["job_counts"]
+    assert (counts["reader_notices_left"], counts["reader_chat_sent"], counts["reader_notices"]) == (2, 2, 2)
+
+
+def test_a_reader_in_quiet_hours_gets_no_chat_line_and_nobody_gets_it_instead(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.people.channel.is_within_availability", lambda *_a, **_k: False)
+    erp.replies.append(_reply())
+    _run()
+    assert chat == [] and len(_alerts()) == 3
+    assert _runs()[-1].details["job_counts"]["reader_chat_sent"] == 0
+
+
+def test_a_reader_dismisses_a_row_and_it_stays_out_across_rewrites_until_reopened(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.alerts.readers import reader_copies
+    from openexecutive.api.routes import alerts as alerts_route
+
+    erp.replies.append(_reply(_two()))
+    _run()
+    [ellens] = _mine(team.ellen)
+    assert ellens.body.count("Purchase Order PUR-ORD-2026-009") == 2
+    first = sa.row_digest("act-PUR-ORD-2026-00912")
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda _r: team.ellen)
+    assert alerts_route.dismiss_row(ellens.id, first, object()).dismissed  # type: ignore[arg-type]
+    # Her whole notice dismissed too: a rewrite brings that back, never the row.
+    alerts_route.ack_alert(ellens.id, alerts_route.AckBody(status="dismissed"), object())  # type: ignore[arg-type]
+    erp.replies.append(_reply(_two()))
+    outcome = _run_at(DAY, "14:00", 14)
+    [ellens] = reader_copies(team.ellen, NOW)
+    assert "PUR-ORD-2026-00912" not in ellens.body and "PUR-ORD-2026-00913" in ellens.body
+    assert outcome.updated >= 1
+    # Nina's own notice keeps both rows, and the principal's too.
+    [ninas] = _mine(team.nina)
+    assert "PUR-ORD-2026-00912" in ninas.body and "PUR-ORD-2026-00913" in ninas.body
+    # Every row dismissed: no notice left for her; the open one is closed.
+    assert alerts_route.dismiss_row(  # type: ignore[arg-type]
+        ellens.id, sa.row_digest("act-PUR-ORD-2026-00913"), object()).dismissed
+    erp.replies.append(_reply(_two()))
+    assert runner.claim(JOB.id, "2026-12-03", NOW + timedelta(days=1), slots=("09:00", "14:00")) == "run"
+    outcome = asyncio.run(runner.run_job(JOB, "2026-12-03", slot="09:00"))
+    assert _mine(team.ellen) == [] and outcome.job_counts["reader_notices_closed"] == 1
+    # Reopen: back from the next run on.
+    assert not alerts_route.reopen_row(ellens.id, first, object()).dismissed  # type: ignore[arg-type]
+    with pytest.raises(HTTPException) as refused:
+        alerts_route.reopen_row(ellens.id, first, object())  # type: ignore[arg-type]
+    assert refused.value.status_code == 409
+    erp.replies.append(_reply(_two()))
+    assert runner.claim(JOB.id, "2026-12-04", NOW + timedelta(days=2), slots=("09:00", "14:00")) == "run"
+    asyncio.run(runner.run_job(JOB, "2026-12-04", slot="09:00"))
+    [back] = _mine(team.ellen)
+    assert "PUR-ORD-2026-00912" in back.body and "PUR-ORD-2026-00913" not in back.body
+    # Audited by person id and the row's digest only.
+    rows = list(audit_logger.get_audit_logger().query(event_type="watch_row_dismissed"))
+    assert rows and all(set(r.details) == {"alert_id", "person_id", "row"} for r in rows)
+
+
+@pytest.mark.parametrize("who", ["principal", "nina", "morgan"])
+def test_nobody_but_its_reader_dismisses_a_row_of_their_notice(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch, who: str,
+) -> None:
+    from openexecutive.api.routes import alerts as alerts_route
+
+    erp.replies.append(_reply())
+    _run()
+    [ellens] = _mine(team.ellen)
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda _r: getattr(team, who))
+    for route in (alerts_route.dismiss_row, alerts_route.reopen_row):
+        with pytest.raises(HTTPException) as refused:
+            route(ellens.id, DIGEST, object())  # type: ignore[arg-type]
+        assert refused.value.status_code == 404
+    # Nor a row of the principal's own notice, nor a row that isn't a digest.
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda _r: team.ellen)
+    [principals] = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    for alert_id, row in ((principals.id, DIGEST), (ellens.id, "8f1c2e9a7b"), (ellens.id, DIGEST.upper())):
+        with pytest.raises(HTTPException) as refused:
+            alerts_route.dismiss_row(alert_id, row, object())  # type: ignore[arg-type]
+        assert refused.value.status_code == 404
+
+
+def test_unlisting_the_job_closes_readers_notices_and_hides_them_at_once(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    erp.replies.append(_reply())
+    _run()
+    assert len(_mine(team.ellen)) == 1
+    monkeypatch.setenv("ERPNEXT_NAMED_KINDS", "credit_hold")
+    # Hidden before any run.
+    assert _mine(team.ellen) == []
+    erp.replies.append(_reply())
+    outcome = _run_at(DAY, "14:00", 14)
+    assert outcome.job_counts["reader_notices_closed"] == 2
+    open_ = [a for a in _alerts() if a.status in ("unread", "read")]
+    assert [a.routed_to_person_id for a in open_] == [team.principal]
+
+
+def test_a_write_from_an_older_run_is_dropped(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]],
+) -> None:
+    key = runner.dedup_key(JOB.id, f"stalled:{COMPANY}:act:{team.ellen}")
+    assert watch_settings.stamp_notice(JOB.id, key, 10**9)
+    erp.replies.append(_reply())
+    outcome = _run()
+    assert outcome.job_counts["reader_writes_dropped"] == 1
+    assert team.ellen not in {a.routed_to_person_id for a in _alerts()}
+    assert watch_settings.notice_run(key) == 10**9
+
+
+def test_no_readers_notice_chat_line_audit_row_or_log_line_says_why_or_until_when(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], caplog: pytest.LogCaptureFixture,
+) -> None:
+    ellen_only = [{"email": "ellen@aurora.example", "part": "assigned", "role": "Purchase Manager"}]
+    result = _result(waiting=[
+        _item(),
+        _item("PUR-ORD-2026-00913", people=[REQ, *ellen_only]),
+        _item("PUR-ORD-2026-00914", people=[REQ, {**ellen_only[0], "email": "stranger@else.example"}]),
+    ])
+    before = {row.id for row in audit_logger.get_audit_logger().query(limit=1000)}
+    with recording(caplog, "openexecutive"):
+        erp.replies.append(_reply(result))
+        assert _run().status == "done"
+    readers = [a for a in _alerts() if a.routed_to_person_id != team.principal]
+    assert readers and chat
+    rows = [row for row in audit_logger.get_audit_logger().query(limit=1000) if row.id not in before]
+    lines = [r.getMessage() for r in caplog.records]
+    texts = [
+        *(f"{a.headline}\n{a.body}" for a in _alerts()), *(text for _who, text in chat),
+        *(json.dumps(r.details) + str(r.summary) for r in rows), *lines,
+    ]
+    dates = (BACK.isoformat(), BACK.strftime("%d %B"), BACK.strftime("%B %d").replace(" 0", " "), "07.12.",
+             "12/07", BACK.strftime("%A"))
+    for text in texts:
+        assert not ABSENCE_WORDS.search(text), text
+        for day in dates:
+            assert day not in text, (day, text)
+    # Chat lines are titles alone; audit rows hold counts and codes only.
+    assert {text for _who, text in chat} <= {sa.ACT_TITLE, sa.ASKED_TITLE}
+    for row in rows:
+        details = json.dumps(row.details)
+        for word in ("@", "Morgan", "Ellen", "Nina", "PUR-ORD", "Orion"):
+            assert word not in details, (word, details)

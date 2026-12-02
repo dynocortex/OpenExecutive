@@ -5182,6 +5182,10 @@ people:
       profiles) is per company too: in `_BLANK_WIPE_TABLES` and
       `_seed_people`'s wipe; `openexecutive demo-reset` keeps it with
       the directory's people.
+    - `watch_row_dismissals` (watch.dismissals, the rows of watch notices
+      each person dismissed, by People id and a sha256 of an ERPNext
+      Workflow Action's name) is in `_BLANK_WIPE_TABLES` before `people`,
+      and archive_person drops the person's rows (forget_person).
   registry: openexecutive.people.registry — in-memory cache + lookup
   channel: |
     openexecutive.people.channel — resolves a person to a deliverable
@@ -11292,6 +11296,12 @@ integrations:
     alert's triage, like a copy's, never sees the principal's private
     alerts. A repeat folded into a copy clears its readers' dismissals
     (store.clear_reader_dismissals).
+    A watch job with readers (WatchJob.readers, stalled approvals) leaves
+    its readers' own notices the same way: source watch, private, the
+    READERS_ONLY_TAG and the reader's named: tag, routed to them, while the
+    job's id is in ERPNEXT_NAMED_KINDS (named_kinds() still keeps alert
+    kinds only); reader_copies and is_reader read them too (see watch,
+    stalled_approvals).
     Finance extras (A13, owner-approved Nov 17, 2026) add three kinds.
     overnight_postings: one a day per site, only when one of ERPNext's own
     scheduled jobs failed overnight or a result looks wrong; key
@@ -13505,9 +13515,11 @@ watch:
     close:<company>:<YYYY-MM>:<item>). No model call.
   stalled_approvals: |
     watch.jobs.stalled_approvals: 09:00 and 14:00 company time (slots),
-    weekdays 0-4; card_cap_day 1; check_fields None, reason_schema None,
-    once False, updates_notice True (key stalled:<company>), subject_pattern
-    "Stalled approvals: (\d{1,3}|none now)"; value_chars 400. Settings
+    weekdays 0-4; card_cap_day CARD_CAP_DAY 50 (the principal's notice and
+    two a reader); check_fields None, reason_schema None, once False,
+    updates_notice True (key stalled:<company>), readers "approvers",
+    subject_pattern "Stalled approvals: (\d{1,3}|none now)|Approvals you may
+    act on|Your requests waiting"; value_chars 400. Settings
     company (required: an empty one fails the read's build) and wait_days
     (3, 1-15). Off by default (the master switch and its row).
     One read, the job-only tool approvals_waiting (gateway
@@ -13566,17 +13578,76 @@ watch:
     spaces before the runner cleans them inside the untrusted block. With
     nothing stalled, an open notice (runner._still_open) is rewritten to
     NONE_LINE with subject "Stalled approvals: none now"; with none open,
-    nothing is left. Breaker: readers() = distinct team members among the
-    stalled documents' people (all three parts) > BREAKER 25 -> the notice
-    still goes, with BREAKER_LINE. CardSpec.audit -> RunOutcome.job_counts
+    nothing is left.
+    Each document's own people (reader_rows, from the same read): available
+    team members only (team_by_address, not in away), never the principal
+    (named, never told), a contact, a demo person or an unmatched address.
+    Cover readers: _available(others) in find_approvers' order
+    (is_principal, response_sla_hours, id), at most COVER_MAX 3; away stage
+    "Assigned to X, who is unavailable. You may act on it." (or "X, who may
+    act, is unavailable. ..."), too long "Waiting N working days. You may
+    act on it too.". Waits on, too long only: "Waiting N working days for
+    you.". Requester: "X, to whom it's assigned, is unavailable. <covers>
+    may act on it too." / "X, who may act on it, is unavailable. ..." /
+    "Waiting N working days. <covers> may act on it too.", NOBODY_SENTENCE
+    "Nobody else on the team who may act on it is available." in place of
+    the covers when there are none (alone when nobody who may act is
+    named). reader_notices: per (reader, act|asked) a CardSpec with
+    reader=<id>, key stalled:<company>:act:<id> or :asked:<id>, summary and
+    subject ACT_TITLE "Approvals you may act on" / ASKED_TITLE "Your
+    requests waiting", count = rows kept, up to NOTICE_MAX 10 rows then
+    READER_MORE_LINE "and N more, not shown here."; each row key
+    approval:<sha256 of the action name>, summary "<DocType> <name>",
+    values Amount, Party, State, Stalled (the line); never a role, a reason
+    or a date. Rows the reader dismissed (watch.dismissals) are left out,
+    and a notice with none left isn't built. Built only with readers_on
+    (watch.cards.readers_on: the job's id in ERPNEXT_NAMED_KINDS) and the
+    breaker not tripped. Breaker: readers(rows) = distinct people with a
+    row (whether or not readers are on) > BREAKER 25 -> only the
+    principal's notice, with BREAKER_LINE. _build prunes dismissals first
+    (prune: older than KEEP_DAYS 30; and, from a read not truncated, rows
+    whose action no longer waits), then reads them; a read that fails
+    leaves readers off for that run. CardSpec.audit -> RunOutcome.job_counts
     -> the watch_run row's detail job_counts: waiting, stalled,
-    stalled_unavailable, stalled_waiting, unavailable, truncated, shown,
-    readers, breaker (counts only, never an email, name or document). One
-    info log line, counts only. Never a reason or a date of absence: a test
-    scans every notice, audit row and log line on its fixtures for the
-    absence date and for leave / vacation / holiday / sick / out of office.
-    Not yet: notices per reader, dismissals, a reader's own ToDo, a calendar
-    source.
+    stalled_unavailable, stalled_waiting, truncated, shown, readers,
+    breaker, reader_notices, rows_dismissed, plus the runner's
+    reader_notices_left, reader_notices_updated, reader_notices_closed,
+    reader_writes_dropped, reader_chat_sent (counts only, never an email,
+    name or document). One info log line, counts only. Never a reason or a
+    date of absence: a test scans every notice, chat line, audit row and log
+    line on its fixtures for the absence date and for leave / vacation /
+    holiday / sick / out of office.
+    Delivery (watch.runner, for a job with readers): the run takes a number
+    (settings.take_run_number, table watch_run_numbers, AUTOINCREMENT, the
+    job's last kept); reader specs are dropped unless readers_on, a number
+    was taken, and the reader is a People id that isn't the principal's.
+    Each reader's notice is stamped before it is written
+    (settings.stamp_notice, table watch_notice_runs: key -> run; an upsert
+    that only raises the run) and a write from a lower number is dropped.
+    _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
+    named:<id>] and routes it to the reader (NAMED_SOURCES now has "watch";
+    create_alert can't use the source). _lines_target never picks a
+    reader's notice. After the loop, _readers_done closes (resolved) each
+    open readers-only notice of the job whose key the run didn't build, and
+    pushes each left or changed reader's notice title alone to that reader
+    (alerts.dispatcher.push_title: active non-demo teammate who isn't the
+    principal, is_within_availability with quiet hours, deliver_to_person
+    chat_only; never anyone else). The reader reads it through
+    alerts.readers.reader_copies / is_reader, which for source watch also
+    require it routed to them and watch.cards.reader_notice_on (the job
+    still listed); reviewer_notice_ids skips readers-only notices.
+    Dismissals: watch.dismissals, table watch_row_dismissals (person_id,
+    row = sha256 hex of the action name, job, dismissed_at; PK person_id,
+    row), in the episodic DB; POST /alerts/{id}/rows/{row}/dismiss and
+    /reopen (api.routes.alerts, _readers_row: _clearable_alert's reader of a
+    readers-only notice of a job with readers, else 404; a row not 64 hex
+    is a 404; reopen 409 when not marked; audited watch_row_dismissed /
+    watch_row_reopened with alert_id, person_id and row). Marks go on
+    archive_person (_after_archive, forget_person) and are on
+    clients.slots._BLANK_WIPE_TABLES before people.
+    Not yet: a reader's own ToDo ("I'll take it"), a calendar source; the
+    Home has no per-row control yet, and nothing gives the client a row's
+    digest.
   reasons: |
     Only for a job with a reason_schema: one tool-less call to
     get_fast_model() with the constant REASON_SYSTEM; the user turn holds

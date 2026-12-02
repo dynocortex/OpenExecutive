@@ -1155,6 +1155,11 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+        # The rows of watch notices they dismissed (watch.dismissals): theirs
+        # alone, and no use once they're gone.
+        from openexecutive.watch.dismissals import forget_person
+
+        forget_person(conn, person_id)
     if db_path is None:
         # An archived person can no longer be chased, so their open loops
         # would otherwise sit in /today forever. Only on the live store: a
