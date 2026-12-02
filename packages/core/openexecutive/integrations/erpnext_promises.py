@@ -953,9 +953,10 @@ def _match_refusal(terms: Terms, doc: Doc) -> PromiseRefused | None:
     return None
 
 
-def _take_attempt(owner: int, today: date) -> bool:
-    """Count one record attempt for ``owner`` today; False past
-    ``ATTEMPT_CAP``. In the database, so a restart or Forget never resets it."""
+def _take_attempt(owner: int, today: date) -> int:
+    """Count one record attempt for ``owner`` today and return today's
+    count (past ``ATTEMPT_CAP`` is refused). In the database, so a restart or
+    Forget never resets it."""
     with _conn(immediate=True) as conn:
         conn.execute(
             f"INSERT INTO {ATTEMPTS_TABLE} (owner, day, count) VALUES (?, ?, 1)"
@@ -967,7 +968,7 @@ def _take_attempt(owner: int, today: date) -> bool:
         ).fetchone()[0]
         # Yesterday's and older counts are of no more use.
         conn.execute(f"DELETE FROM {ATTEMPTS_TABLE} WHERE day < ?", ((today - timedelta(days=2)).isoformat(),))
-    return int(count) <= ATTEMPT_CAP
+    return int(count)
 
 
 async def record(person: Any, caller: Any, terms: Terms) -> Promise:
@@ -980,9 +981,14 @@ async def record(person: Any, caller: Any, terms: Terms) -> Promise:
         raise PromiseRefused(403, "demo", "Promises can't be recorded on a demo account.")
     if not covers(person):
         raise PromiseRefused(404, "promises_off", "Promises aren't turned on here.")
+    count = _take_attempt(owner, _today())
+    if count > ATTEMPT_CAP:
+        # One row for the first try past the cap, none after: a loop of
+        # refused tries can't grow the audit log.
+        if count == ATTEMPT_CAP + 1:
+            _audit("promise_refused", "A promise wasn't recorded", owner, {"reason": "attempts"})
+        raise PromiseRefused(429, "attempts", "That's enough tries for today. Try again tomorrow.")
     try:
-        if not _take_attempt(owner, _today()):
-            raise PromiseRefused(429, "attempts", "That's enough tries for today. Try again tomorrow.")
         return await _record(person, owner, caller, terms)
     except PromiseRefused as refused:
         _audit("promise_refused", "A promise wasn't recorded", owner, {"reason": refused.code})
