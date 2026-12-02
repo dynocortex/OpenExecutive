@@ -241,9 +241,11 @@ def test_the_principal_asking_never_passes_over_leave(
     assert got["waits_for"] == "Ben Teammate"
 
 
-def test_daily_hours_never_pass_anyone_over_and_unknown_is_there(all_on: SimpleNamespace) -> None:
+def test_only_a_dated_leave_counts_and_unknown_is_there(all_on: SimpleNamespace) -> None:
     from openexecutive.people.store import get_person
 
     ben = get_person(all_on.teammate)
     assert not sod.on_leave_today(ben)
     assert not sod.on_leave_today(SimpleNamespace())
+    # Availability windows alone never count as leave.
+    assert not sod.on_leave_today(SimpleNamespace(on_leave_until=None, availability=[object()]))

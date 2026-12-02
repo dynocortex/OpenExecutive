@@ -183,7 +183,12 @@ def _leave_set_by_another(asker: Any) -> bool:
         principal = find_principal_person()
     except Exception:
         return False
-    return principal is not None and principal.id is not None and principal.id != getattr(asker, "id", None)
+    if principal is None or principal.id is None:
+        return False
+    try:
+        return int(principal.id) != int(asker.id)
+    except (TypeError, ValueError, AttributeError):
+        return False
 
 
 def waiting_on_others(asker_id: int) -> int:
@@ -240,25 +245,26 @@ async def route(
             listed = found[0][0]
             tried.add(int(listed.id))
             person = get_person(int(listed.id))
-            if skip_leave and person is not None and passed_over < AWAY_MAX and on_leave_today(person):
+            email = normalize_email(getattr(person, "email", None) or "")
+            if (
+                person is None or person.id == asker.id or not person.active or person.demo or "@" not in email
+                or email == asker_email or not (person.is_principal or drafts.teammates_on())
+            ):
+                tries += 1
+                continue
+            if skip_leave and passed_over < AWAY_MAX and on_leave_today(person):
                 # On leave today by People, which only the principal sets: the
                 # card would wait on them, so the next who may decide is
                 # asked. A private row, ids only, shows each time it happens.
                 passed_over += 1
                 _audit(
                     "erpnext_draft_routed_check",
-                    f"Passed over a teammate on leave when routing person {asker.id}'s draft",
+                    f"Passed over someone on leave when routing person {asker.id}'s draft",
                     {"asker_id": asker.id, "approver_person_id": person.id, "doctype": doctype, "accepted": False,
                      "reason": "away"},
                 )
                 continue
             tries += 1
-            email = normalize_email(getattr(person, "email", None) or "")
-            if (
-                person is None or person.id == asker.id or not person.active or person.demo or "@" not in email
-                or email == asker_email or not (person.is_principal or drafts.teammates_on())
-            ):
-                continue
             if waiting_routed(approver_id=int(listed.id)) >= PER_APPROVER_MAX:
                 # Stop rather than skip: filling one approver must never be a
                 # way to choose the next.
