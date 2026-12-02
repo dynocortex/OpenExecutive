@@ -974,7 +974,6 @@ def _audit(person_id: int, outcome: str, kept: int) -> None:
 # Labels in a person's own Act as me reads
 # --------------------------------------------------------------------------- #
 
-LABELS_MAX = 25
 # At most this many distinct addresses are looked at in one read.
 ADDRESSES_MAX = 25
 LABEL_NOTE = (
@@ -991,8 +990,9 @@ def labels(person: Any, addresses: Iterable[str]) -> dict[str, dict[str, Any]]:
     service authenticated), from ``person``'s own links, for their own
     private Act as me read: only while links are in use for them. The party's
     name is ERPNext text, wrapped as such; the rest is code's words. At most
-    ``ADDRESSES_MAX`` distinct addresses are looked at, with who links cover,
-    the install's own domains and the list read once."""
+    ``ADDRESSES_MAX`` distinct addresses are looked at, with who links cover
+    and the install's own domains read once (the list and answers are read
+    per address)."""
     from openexecutive.orchestrator.content_trust import wrap_untrusted
     from openexecutive.people.identity import normalize_address
 
