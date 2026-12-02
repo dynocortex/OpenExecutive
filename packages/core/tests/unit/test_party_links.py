@@ -331,8 +331,17 @@ def test_a_complete_read_keeps_the_list_both_types_and_every_page(erp: FakeErpne
 
 
 @pytest.mark.parametrize(("reply", "outcome", "ends"), [
+    # As the real gateway hands a refusal back: oe_connector's tool error is
+    # {"content": [{"type": "text", "text": <words>}], "isError": true}, and
+    # the gateway returns that text as it is.
+    (VECTOR["refusals"][0]["words"], "refused", True),
+    (VECTOR["refusals"][1]["words"], "refused", True),
+    (VECTOR["refusals"][0]["words"] + chr(10), "refused", True),
+    (VECTOR["refusals"][2]["words"], "failed", False),
+    (VECTOR["refusals"][3]["words"], "failed", False),
+    ("Some prefix. " + VECTOR["refusals"][0]["words"], "failed", False),
+    # And the JSON form an error from this install's own gateway takes.
     (json.dumps({"error": VECTOR["refusals"][0]["words"]}), "refused", True),
-    (json.dumps({"error": VECTOR["refusals"][1]["words"]}), "refused", True),
     (json.dumps({"error": "Party domains are off on this site (oe_connector_party_domains isn't 1)."}), "failed", False),
     (json.dumps({"error": "party_domains answers a person's own caller only."}), "failed", False),
     (json.dumps({"error": "Prefix " + VECTOR["refusals"][0]["words"]}), "failed", False),
