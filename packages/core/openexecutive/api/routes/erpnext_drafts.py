@@ -178,6 +178,11 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
         await recheck(person, found, api_caller.caller(request))
     except Exception:
         logger.warning("erpnext_drafts: reading the credit raises again failed", exc_info=True)
+    from openexecutive.integrations.erpnext_card_authority import annotate as who_submits
+
+    # Who may submit each draft in ERPNext, worked out once a card, as its
+    # approver looks; off until who decides is read from ERPNext's rules.
+    await who_submits(person, found, api_caller.caller(request))
     return DraftCardsOut(cards=_listed(found))
 
 

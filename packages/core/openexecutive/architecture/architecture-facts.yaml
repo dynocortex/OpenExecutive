@@ -12192,6 +12192,33 @@ integrations:
     without it never to claim the ERP's rules were checked. Not yet: the principal's line of People
     scopes ERPNext doesn't back, and the rule's need when nobody qualifies
     (erp_deciders returns yeses only).
+  erpnext_card_authority: |
+    Who decides, used for cards. NOT LIVE until erpnext_who_decides.live()
+    (ERPNEXT_ROLE_READS and may_decide in the pin). (1) A card's "who
+    submits it" line (integrations/erpnext_card_authority.py): when a card
+    is left from a turn (_check_and_leave, create only), decide_facts keeps
+    {company, amount, currency} from ERPNext's check (base_grand_total in
+    company_currency, else grand_total when the currencies match) as the
+    payload's decide, for DocTypes the read takes. GET /erpnext/drafts calls
+    annotate(viewer, cards, caller) for the viewer's own cards as approver,
+    only with caller_refusal passing: at most PER_REQUEST (2) new lines a
+    request, each worked out once (table erpnext_card_submit_lines) by
+    may_decide(approver, own True, use card_line), then, if they may not,
+    erp_deciders(exclude the approver, want 1). Lines (added to the card's
+    notes): NEEDS "Submitting it in the ERP needs <name>." (the principal's
+    card adds ", who <reason>"), NOBODY, or CUT for a team past ASK_MAX; a
+    fallback keeps no line and asks again on a later look. Never from a
+    runner: a job's card gets its line when its reviewer opens the list.
+    (2) The credit raise (erpnext_credit.erp_approver): with the read live,
+    the approver is chosen after ERPNext's check (its currency): with
+    separation of duties off, the tapper when they pass People's gate
+    (_people_gate: authority, team, not demo, a teammate only with
+    teammates' drafts on) and may_decide (Customer, raise_credit, use
+    credit); else the first other person in team() order (the principal
+    included) who passes both. Nobody -> NOBODY_BOTH, the rules unread ->
+    RULES_UNREAD: no card either way, never People's gate alone. With
+    separation of duties on, a raise the principal prepares now goes to
+    someone else who passes both. Approval keeps People's gate.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

@@ -1919,12 +1919,17 @@ async def _check_and_leave(
     full = _cards_full(person.id, doctype, _keyed(operation, name, fields))
     if full is not None:
         return _error(full), False
+    from openexecutive.integrations.erpnext_card_authority import decide_facts
+
+    # What the card's "who submits it" line needs, from ERPNext's own check
+    # (integrations.erpnext_card_authority), for a new draft ERPNext priced.
+    facts = decide_facts(doctype, fields, checked.get("summary")) if operation == "create" else None
     try:
         decision_id, new, view = propose(
             person, doctype, fields, view, why,
             asked_by=email, session_id=getattr(session, "session_id", None),
             asked_in=asked_in, fingerprint=fingerprint_of(checked),
-            operation=operation, name=name,
+            operation=operation, name=name, extra={"decide": facts} if facts else None,
         )
     except Exception:
         logger.warning("erpnext_drafts: couldn't store the card", exc_info=True)
