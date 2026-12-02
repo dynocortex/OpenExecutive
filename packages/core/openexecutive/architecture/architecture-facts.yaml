@@ -12180,6 +12180,26 @@ integrations:
     one}; LABEL_NOTE says anything without one is unproven. my_calendar
     is never labelled (its addresses are the event author's). Home's
     _ready reads due() before the claim's write.
+    The card (people/party_cards.py): decision class party_link
+    (approver_only, payload private, no alert_source, not in
+    CHAT_CARD_CLASSES); idempotency key a hash of the person, the domain
+    and the parties offered; payload {private, person_id, domain,
+    parties[{party_type, party_name, title}], met_through (a People
+    contact's name or "")}. offer(): in_use, expire() first, room =
+    min(NEW_PER_DAY 5 - made today, OPEN_MAX 10 - open), one per domain,
+    never for a domain already confirmed or parties already answered.
+    answer() (approve: edits.ticked; omitted = yes for a one-party card,
+    [] = none): theirs (person and approver), request_is_theirs, in_use,
+    mark_resolved first, then party_links.answer; dismissed() = no for
+    all. Expired cards (CARD_TTL 14 days) -> auto_no_response. Sources:
+    contact_keeper._party_cards after gather (seen addresses with
+    emailed, met or wrote, busiest first; principal only; to_thread) and
+    after_home_read (the principal's contacts, after a complete Home
+    read). Routes api/routes/party_links.py; badge `people` =
+    party_cards.waiting(caller). UI: PartyLinksCard on /people,
+    ContactPartyLinkLine on a contact's page, the People hub's badge
+    (navConfig peopleBadge). Audit events party_list_read,
+    party_link_answered, party_links_forgotten (EVENT_TYPES).
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

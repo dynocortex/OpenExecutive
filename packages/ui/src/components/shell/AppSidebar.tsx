@@ -17,7 +17,7 @@ import {
   SETTINGS_NAV_ITEM,
 } from "@/components/shell/navConfig";
 import { getBadges, listMemoryChanges } from "@/lib/api";
-import { reviewBadgeFrom } from "@/lib/badges";
+import { peopleBadgeFrom, reviewBadgeFrom } from "@/lib/badges";
 import { NEW_CHAT_PATH } from "@/lib/chatRoutes";
 import { MEMORY_VISITED_EVENT, readLastVisit, writeLastVisit } from "@/lib/memoryChanges";
 
@@ -65,13 +65,18 @@ export default function AppSidebar({
   const product = useProductName();
   const brandIconUrl = useBrandIconUrl();
   const [reviewBadge, setReviewBadge] = useState(0);
+  const [peopleBadge, setPeopleBadge] = useState(0);
 
   // Knowledge base badge: items waiting in its review queue (GET /badges).
   // Refetched on navigation so approving items clears the badge once you
   // move on, rather than only on a full reload.
   useEffect(() => {
     getBadges()
-      .then((b) => setReviewBadge((previous) => reviewBadgeFrom(b.counts, previous)))
+      .then((b) => {
+        setReviewBadge((previous) => reviewBadgeFrom(b.counts, previous));
+        // People: your party link cards waiting (people/party_cards.py).
+        setPeopleBadge((previous) => peopleBadgeFrom(b.counts, previous));
+      })
       .catch(() => {});
   }, [pathname]);
 
@@ -80,6 +85,7 @@ export default function AppSidebar({
   const destinations = buildDestinations({
     isOnboarded,
     reviewBadge,
+    peopleBadge,
     mode,
     roleKind: role.role_kind,
     hasDepartments,

@@ -40,6 +40,8 @@ interface BuildOpts {
   isOnboarded?: boolean;
   /** Pending + needs-revision count shown on the Review entry. */
   reviewBadge?: number;
+  /** Your party link cards waiting, on the entry that holds People. */
+  peopleBadge?: number;
   /**
    * "solo" (one person using Open Executive just for themselves) swaps the
    * Company group — Departments, People, Company profile — for "You":
@@ -293,6 +295,7 @@ export interface Destination extends NavItem {
 export function buildDestinations({
   isOnboarded = true,
   reviewBadge = 0,
+  peopleBadge = 0,
   mode = "team",
   roleKind = null,
   hasDepartments = true,
@@ -305,6 +308,7 @@ export function buildDestinations({
     icon: hub.icon,
     description: hub.description,
     alsoActiveOn: hub.tabs.slice(1).map((t) => t.href),
+    ...(hub.tabs.some((t) => t.href === "/people") ? { badge: peopleBadge } : {}),
   });
   return [
     { key: "home", href: "/", label: "Home", icon: "home", description: BRIEFING_DESCRIPTION },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { reviewBadgeFrom } from "../src/lib/badges.ts";
+import { peopleBadgeFrom, reviewBadgeFrom } from "../src/lib/badges.ts";
 import { badgeMessage, EMBED_PROTOCOL } from "../src/lib/embed.ts";
 
 test("the sidebar's Knowledge badge is the review queue's count", () => {
@@ -22,4 +22,10 @@ test("an embedded page hands the host GET /badges's counts as they are", () => {
   });
   // A count that failed is simply not there.
   assert.deepEqual(badgeMessage({ home: 1 }).counts, { home: 1 });
+});
+
+test("the People entry's badge is your party link cards waiting", () => {
+  assert.equal(peopleBadgeFrom({ home: 1, people: 2 }, 0), 2);
+  assert.equal(peopleBadgeFrom({ home: 1 }, 3), 3);
+  assert.equal(peopleBadgeFrom({ people: 1.5 }, 3), 3);
 });

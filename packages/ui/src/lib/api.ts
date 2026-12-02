@@ -4035,6 +4035,85 @@ export async function getReviewStats(): Promise<ReviewStats> {
 }
 
 /** The navigation's counts for the caller (lib/badges.ts). */
+// Party links (people/party_links.py): your own correspondents linked to
+// ERPNext's customers and suppliers by web domain, and the cards asking
+// which party a domain is. Yours alone; null when links aren't on for you.
+export interface PartyRef {
+  party_type: string;
+  party_name: string;
+  title: string;
+}
+
+export interface PartyCard {
+  decision_id: number;
+  domain: string;
+  parties: PartyRef[];
+  met_through: string;
+  created_at: string;
+}
+
+export interface PartyLinks {
+  read_at: string | null;
+  cards: PartyCard[];
+}
+
+export interface ContactPartyLink {
+  link: PartyRef | null;
+  source: string;
+  choices: PartyRef[];
+}
+
+export async function getPartyLinks(): Promise<PartyLinks | null> {
+  const res = await fetch(`${API_BASE}/party-links`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Couldn't load your ERPNext links.");
+  return res.json();
+}
+
+/** Yes for the parties ticked (their places on the card); [] is None of them. */
+export async function answerPartyCard(id: number, ticked?: number[]): Promise<void> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: ticked === undefined ? {} : { ticked } }),
+  });
+  if (res.status === 409) return; // already answered
+  if (!res.ok) throw new Error("Couldn't save that answer.");
+}
+
+/** No: this domain is never labelled with these parties for you. */
+export async function dismissPartyCard(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: "" }),
+  });
+  if (res.status === 404 || res.status === 409) return;
+  if (!res.ok) throw new Error("Couldn't save that answer.");
+}
+
+export async function forgetPartyLinks(): Promise<void> {
+  const res = await fetch(`${API_BASE}/party-links/forget`, { method: "POST" });
+  if (!res.ok) throw new Error("Couldn't forget your links.");
+}
+
+export async function getContactPartyLink(personId: number): Promise<ContactPartyLink | null> {
+  const res = await fetch(`${API_BASE}/people/${personId}/party-link`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Couldn't load this contact's ERPNext link.");
+  return res.json();
+}
+
+/** Set a contact's party by hand from your own list, or clear it with null. */
+export async function setContactPartyLink(personId: number, party: PartyRef | null): Promise<void> {
+  const res = await fetch(`${API_BASE}/people/${personId}/party-link`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(party ? { party_type: party.party_type, party_name: party.party_name } : null),
+  });
+  if (!res.ok) throw new Error("Couldn't change this contact's link.");
+}
+
 export async function getBadges(): Promise<{ counts: Record<string, number> }> {
   const res = await fetch(`${API_BASE}/badges`);
   if (!res.ok) throw new Error("Failed to get badge counts");

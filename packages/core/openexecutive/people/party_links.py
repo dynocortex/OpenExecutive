@@ -944,6 +944,12 @@ async def refresh_after_home(person_id: int, caller: Any) -> bool:
     try:
         outcome, kept = await read_list(person, claimed)
         await asyncio.to_thread(_audit, person_id, outcome, kept)
+        if outcome == "ok":
+            # The pass over their contacts, so a first card doesn't wait for
+            # the keeper (people.party_cards; the principal's contacts only).
+            from openexecutive.people import party_cards
+
+            await asyncio.to_thread(party_cards.after_home_read, person_id)
     except Exception:
         logger.warning("party_links: the read failed", exc_info=True)
         return False
