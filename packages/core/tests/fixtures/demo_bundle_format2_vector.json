@@ -13,12 +13,12 @@
 	"correspondents": {
 		"max": 40,
 		"fields": {
-			"full_name": "required; 2 to 80 visible characters, one line; longer is refused",
+			"full_name": "required; 2 to 80 characters, one line, in NFKC form: Latin letters only (Basic Latin, Latin-1, Latin Extended-A and Latin Extended Additional, never the dotless i, no combining mark) with space . ' - , as the only other characters; anything else is refused",
 			"email": "required; one address, written in lowercase (an address with an uppercase letter is refused, never lowercased by the reader), whose domain is a .example domain of two or more labels (never example itself, never a subdomain of a domain named in people.yaml)",
-			"last_emailed_at": "optional; ISO 8601 date, on or before made_at's UTC date",
-			"last_heard_at": "optional; ISO 8601 date, on or before made_at's UTC date",
-			"last_met_at": "optional; ISO 8601 date, on or before made_at's UTC date",
-			"next_meeting_at": "optional; ISO 8601 date, on or after made_at's UTC date and at most 60 days after it",
+			"last_emailed_at": "optional; a date written YYYY-MM-DD exactly, on or before made_at's UTC date",
+			"last_heard_at": "optional; a date written YYYY-MM-DD exactly, on or before made_at's UTC date",
+			"last_met_at": "optional; a date written YYYY-MM-DD exactly, on or before made_at's UTC date",
+			"next_meeting_at": "optional; a date written YYYY-MM-DD exactly, on or after made_at's UTC date and at most 60 days after it",
 			"emailed_count": "optional; whole number 0 to 500",
 			"met_count": "optional; whole number 0 to 100"
 		},
@@ -26,7 +26,8 @@
 			"at least one of the four dates",
 			"each email once across the file",
 			"no other key on an entry, and no other top-level key than correspondents",
-			"a full_name never the name of a Person the reset keeps"
+			"a full_name never the name of a Person the reset keeps",
+			"bundle.json's made_at at most one day after the reader's clock"
 		],
 		"keep_rule": "the reset treats a contact whose only address is on a .example domain, with no chat handle, alias or directory link, as fictional: replaced every night like the rest of the fictional roster"
 	},
@@ -153,6 +154,30 @@
 					"last_met_at": "2026-11-21"
 				}
 			]
+		},
+		{
+			"case": "lookalike_name",
+			"entry": {
+				"full_name": "Jɑne Doe",
+				"email": "ann@metrotransit.example",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "digit_in_name",
+			"entry": {
+				"full_name": "Ann Two 2",
+				"email": "ann@metrotransit.example",
+				"last_met_at": "2026-11-20"
+			}
+		},
+		{
+			"case": "week_date",
+			"entry": {
+				"full_name": "Ann Week",
+				"email": "ann@metrotransit.example",
+				"last_met_at": "2026-W48-3"
+			}
 		}
 	],
 	"refused_rule": "a bundle with any refused entry is refused whole, with nothing changed, as version 1's checks are"

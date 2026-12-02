@@ -10,6 +10,9 @@ made and ERPNext's site. This applies it. Format version 2 adds
 as the principal's contacts with dates only (no note, subject or title), on
 ``.example`` addresses that reach no one, so party links can show on the demo
 (the shared contract is ``tests/fixtures/demo_bundle_format2_vector.json``).
+A correspondent someone edits into a kept Person (an alias, a handle, a
+mixed-case address) then blocks every later bundle naming them, until it is
+removed by hand: the reset fails closed rather than replace a kept person.
 
 What it does (decided by the owner, Oct 27, 2026):
 
@@ -102,7 +105,9 @@ FICTIONAL_PEOPLE = (
     # No email, or (a correspondent) a contact's own on a .example domain,
     # which reaches no one: replaced every night with the rest.
     " AND (COALESCE(email, '') = ''"
-    " OR (kind = 'contact' AND email = lower(email) AND email GLOB '?*@?*.example'))"
+    " OR (kind = 'contact' AND email = lower(email) AND email GLOB '?*@?*.example'"
+    # One plain address: no second address, name or separator in the field.
+    " AND email NOT GLOB '*[^a-z0-9._%+@-]*' AND email NOT GLOB '*@*@*'))"
     " AND COALESCE(slack_user_id, '') = ''"
     " AND COALESCE(telegram_chat_id, '') = '' AND COALESCE(discord_user_id, '') = ''"
     " AND id NOT IN (SELECT person_id FROM person_emails)"
@@ -112,8 +117,6 @@ FICTIONAL_PEOPLE = (
 # table that isn't there (created on first use) is skipped.
 PERSON_STATE: tuple[tuple[str, str], ...] = (
     ("chat_topics", "owner_person_id"),
-    # A correspondent's dates (people.contact_notes).
-    ("contact_notes", "person_id"),
     ("session_shares", "person_id"),
     ("session_drive_files", "person_id"),
     ("session_drive_searches", "person_id"),
@@ -372,8 +375,12 @@ def _check_bundle(directory: Path, expected_company: str, kept_names: set[str] |
         raise BundleError("bundle.json names no ERPNext site")
     try:
         made = datetime.fromisoformat(str(made_at))
-    except ValueError:
+        stamped = made if made.tzinfo else made.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):
         raise BundleError("bundle.json's made_at is not an ISO 8601 time") from None
+    if stamped > datetime.now(UTC) + timedelta(days=1):
+        # Its dates are bounded by it: a bundle from the future is refused.
+        raise BundleError("bundle.json's made_at is in the future")
     if not expected_company.strip():
         raise BundleError("DEMO_RESET_COMPANY is not set, so this install takes no demo bundle")
     if company.strip() != expected_company.strip():
@@ -441,10 +448,31 @@ _PAST_DATES = ("last_emailed_at", "last_heard_at", "last_met_at")
 _EXAMPLE_EMAIL = re.compile(r"[a-z0-9._%+-]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+example")
 
 
-def _one_visible_line(text: str) -> bool:
-    return text == text.strip() and all(
-        ch == " " or unicodedata.category(ch)[0] not in "CZ" for ch in text
+_NAME_PUNCTUATION = frozenset(" .'-,")
+
+
+def _latin_letter(ch: str) -> bool:
+    """A letter of the blocks real names use: Basic Latin, Latin-1, Latin
+    Extended-A and Latin Extended Additional, never the dotless i."""
+    code = ord(ch)
+    if not unicodedata.category(ch).startswith("L") or ch in "\u0131\u0138":
+        return False
+    return (
+        "a" <= ch.lower() <= "z" and code < 0x80
+        or 0xC0 <= code <= 0x17F
+        or 0x1E00 <= code <= 0x1EFF
     )
+
+
+def _one_visible_line(text: str) -> bool:
+    """A plain Latin name in NFKC form (accents composed): Latin letters and
+    space . ' - , only, no combining mark, so no lookalike, blank or hidden
+    character can pass for someone kept."""
+    if text != text.strip() or unicodedata.normalize("NFKC", text) != text:
+        return False
+    if not all(ch in _NAME_PUNCTUATION or _latin_letter(ch) for ch in text):
+        return False
+    return any(_latin_letter(ch) for ch in text)
 
 
 def _a_date(value: Any, field: str) -> date | None:
@@ -453,9 +481,13 @@ def _a_date(value: Any, field: str) -> date | None:
     if not isinstance(value, str) or len(value) != 10:
         raise BundleError(f"{CORRESPONDENTS_FILE}: {field} is not an ISO 8601 date")
     try:
-        return date.fromisoformat(value)
+        parsed = date.fromisoformat(value)
     except ValueError:
         raise BundleError(f"{CORRESPONDENTS_FILE}: {field} is not an ISO 8601 date") from None
+    if parsed.isoformat() != value:
+        # YYYY-MM-DD only: what is kept is what was checked.
+        raise BundleError(f"{CORRESPONDENTS_FILE}: {field} is not an ISO 8601 date")
+    return parsed
 
 
 def _a_count(value: Any, field: str, most: int) -> int:
@@ -473,7 +505,11 @@ def check_correspondents(raw: Any, made: datetime, kept_names: set[str]) -> tupl
     of two labels or more, each once; dates only, past ones on or before
     made_at's UTC date and the next meeting from it to 60 days after; at least
     one date; small counts; no other key."""
-    made_day = (made if made.tzinfo else made.replace(tzinfo=UTC)).astimezone(UTC).date()
+    try:
+        made_day = (made if made.tzinfo else made.replace(tzinfo=UTC)).astimezone(UTC).date()
+        latest = made_day + timedelta(days=NEXT_MEETING_DAYS)
+    except OverflowError:
+        raise BundleError("bundle.json's made_at is out of range") from None
     if not isinstance(raw, dict) or set(raw) != {"correspondents"} or not isinstance(raw["correspondents"], list):
         raise BundleError(f"{CORRESPONDENTS_FILE} holds one list, correspondents")
     rows = raw["correspondents"]
@@ -500,7 +536,7 @@ def check_correspondents(raw: Any, made: datetime, kept_names: set[str]) -> tupl
             raise BundleError(f"{CORRESPONDENTS_FILE}: {name} has no date")
         if any(d is not None and d > made_day for d in past.values()):
             raise BundleError(f"{CORRESPONDENTS_FILE}: {name} has a past date after the bundle was made")
-        if upcoming is not None and not made_day <= upcoming <= made_day + timedelta(days=NEXT_MEETING_DAYS):
+        if upcoming is not None and not made_day <= upcoming <= latest:
             raise BundleError(f"{CORRESPONDENTS_FILE}: {name}'s next meeting isn't within {NEXT_MEETING_DAYS} days")
         out.append(Correspondent(
             full_name=name, email=email,
@@ -693,6 +729,9 @@ def seed_demo_people(people_path: Path) -> int:
         for table in ("person_authority_scope", "person_availability"):
             _delete_in(conn, tables, table, "person_id", gone)
         _drop_roster_requests_of(conn, tables, gone)
+        # A replaced correspondent's dates (people.contact_notes), and only
+        # theirs: the principal's notes on demo directory people stay.
+        _delete_in(conn, tables, "contact_notes", "person_id", gone)
         if "party_links" in tables:
             # A party link set by hand on a replaced correspondent.
             for start in range(0, len(gone), 500):
