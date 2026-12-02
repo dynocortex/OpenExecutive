@@ -20,7 +20,7 @@ team, in ``find_approvers``' order) and asks ERPNext as OpenExecutive's own
   too, and an answer in any other is dropped.
 - **It names** up to three deciders. To the principal each with ERPNext's
   fixed reason; to anyone else the names only, since a reason names a
-  person's role. With none, the principal hears what ERPNext's rule needs.
+  person's role. With none, it says nobody on the team may decide it.
   The answer is wrapped as ERPNext's content: role, workflow and state names
   are text a System Manager wrote.
 - **Only in a private conversation** (the person's own chat), so a reason
