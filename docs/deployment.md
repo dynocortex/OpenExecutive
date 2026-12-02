@@ -869,8 +869,8 @@ anyone's brief.
 
 A kind names readers only when both sides list it: `oe_connector_alert_readers`
 on the site, and `ERPNEXT_NAMED_KINDS` here (comma-separated, default
-`credit_hold`; `none` names no one). Turn on one kind at a time, on the
-owner's word, by setting both together, and check that each reader sees
+`credit_hold`; `none` names no one). Turn on one kind at a time, by
+setting both together, and check that each reader sees
 only their records.
 
 **ERPNext drafts (phase 4).** The owner can ask the Executive to prepare a
