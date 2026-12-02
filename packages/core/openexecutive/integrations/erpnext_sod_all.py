@@ -95,7 +95,10 @@ def waiting_routed(*, asker_id: int | None = None, approver_id: int | None = Non
 
     now = datetime.now(UTC)
     count = 0
-    for card in list_instances(drafts.DECISION_CLASS, status=STATUS_PROPOSED, limit=1000):
+    # An approver's cards by their id, as open_cards reads them; an asker's
+    # are on others' cards, so all of them.
+    for card in list_instances(drafts.DECISION_CLASS, status=STATUS_PROPOSED, approver_person_id=approver_id,
+                               limit=1000):
         payload = drafts._payload(card)
         if payload.get("routed") is not True or not drafts._live(card, now):
             continue
