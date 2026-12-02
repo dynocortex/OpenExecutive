@@ -2865,10 +2865,12 @@ def _attach_promises(response: TodayResponse, caller: int | None, request: Reque
         return 0
     try:
         view = store.home(person.id, store.email_of(person))
+        items = promise_items(view)
     except Exception:
+        # One row that doesn't fit is an empty block, never a broken Home.
         logger.warning("today: reading the caller's promises failed", exc_info=True)
         return 0
-    response.promises = promise_items(view)
+    response.promises = items
     response.promises_total = view.total
     return view.needs_you
 

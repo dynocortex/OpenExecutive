@@ -96,6 +96,7 @@ def test_home_state_missed_due_and_open(utc: None) -> None:
     ("canceled", "canceled", "Sales Invoice", "Invoice canceled on Dec 4"),
     ("canceled", "order_closed", "Purchase Order", "Order closed on Dec 4"),
     ("gone", "not_found", "Sales Invoice", "No longer in the ERP"),
+    ("gone", "no_access", "Sales Invoice", "You can no longer see it in the ERP"),
     ("gone", "changed", "Purchase Order", "Changed in the ERP"),
     ("missed", "expired_unkept", "Sales Invoice", "Not kept by Nov 30"),
     ("expired", "never_checked", "Sales Invoice", "Ended without a check, 30 days after Nov 30"),
@@ -290,6 +291,22 @@ def test_a_demo_person_a_contact_or_someone_inactive_gets_none(home: dict[str, A
     assert promises_route.home_viewer(person, me) is True
     for change in ({"demo": True}, {"kind": "contact"}, {"suspended": True}, {"email": None}):
         assert promises_route.home_viewer(person.model_copy(update=change), me) is False
+
+
+def test_a_row_that_doesnt_fit_is_an_empty_block_not_a_broken_home(
+    home: dict[str, Any], caplog: pytest.LogCaptureFixture,
+) -> None:
+    pat = home["principal"]
+    _seed(pat, PAT, "ACC-SINV-1", by="2026-11-25", state="missed")
+    # A row Home can't show (a doctype outside the agreed shape).
+    with ep._conn(immediate=True) as conn:
+        conn.execute(f"UPDATE {ep.PROMISES_TABLE} SET doctype = 'Journal Entry'")
+    with caplog.at_level("WARNING", logger="openexecutive.api.routes.today"):
+        got = _client().get("/today", headers=_as(PAT))
+    assert got.status_code == 200
+    body = got.json()
+    assert (body["promises"], body["promises_total"], body["needs_you_count"]) == ([], 0, 1)
+    assert "reading the caller's promises failed" in caplog.text
 
 
 def test_no_database_yet_is_no_promises_and_no_file(tmp_path: Path) -> None:

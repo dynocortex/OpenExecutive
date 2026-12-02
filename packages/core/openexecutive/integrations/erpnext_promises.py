@@ -580,7 +580,7 @@ def closed_title(promise: Promise) -> str:
     if promise.state == "gone":
         return {
             "not_found": "No longer in the ERP",
-            "no_access": "No longer in your ERP access",
+            "no_access": "You can no longer see it in the ERP",
         }.get(promise.reason, "Changed in the ERP")
     if promise.state == "missed":
         return f"Not kept by {by}"

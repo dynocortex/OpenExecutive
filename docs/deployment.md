@@ -1059,8 +1059,9 @@ not checked since, and counts them in its Needs you; the rest are counted.
 in the last 12 months, and records, checks, closes, reopens and forgets them;
 it shows in the navigation only for someone the switch covers. Opening Home
 with a promise past its date, or the Promises page, checks it against
-ERPNext as that person (at most three reads each time). Nothing on Home reads
-ERPNext or writes: `GET /today` and `GET /badges` read the app's own rows.
+ERPNext as that person (at most three reads each time). `GET /today` and
+`GET /badges` read only the app's own rows; the check is a separate call Home
+makes when it shows a promise past its date (at most three reads).
 
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
