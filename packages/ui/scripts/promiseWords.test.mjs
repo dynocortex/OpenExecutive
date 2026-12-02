@@ -11,7 +11,7 @@ test("a day reads as month and day, anything else as it is", () => {
 test("your promise to pay names the amount and the day", () => {
   assert.equal(
     yourPromiseLine({ kind: "pay", amount: 8320, currency: "USD", lines: null, by: "2026-12-05" }),
-    "Your promise: 8,320.00 USD by Dec 5",
+    "Customer promised: 8,320.00 USD by Dec 5",
   );
   assert.equal(money(3200.5, null), "3,200.50");
 });
@@ -19,11 +19,11 @@ test("your promise to pay names the amount and the day", () => {
 test("your promise to deliver counts its lines", () => {
   assert.equal(
     yourPromiseLine({ kind: "deliver", amount: null, currency: null, lines: 1, by: "2026-12-06" }),
-    "Your promise: 1 line delivered by Dec 6",
+    "Supplier promised: 1 line delivered by Dec 6",
   );
   assert.equal(
     yourPromiseLine({ kind: "deliver", amount: null, currency: null, lines: 3, by: "2026-12-06" }),
-    "Your promise: 3 lines delivered by Dec 6",
+    "Supplier promised: 3 lines delivered by Dec 6",
   );
 });
 

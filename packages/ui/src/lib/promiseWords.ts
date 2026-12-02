@@ -29,10 +29,10 @@ export function money(amount: number, currency: string | null): string {
 export function yourPromiseLine(p: PromiseLineInput): string {
   const by = shortDay(p.by);
   if (p.kind === "pay") {
-    return p.amount !== null ? `Your promise: ${money(p.amount, p.currency)} by ${by}` : `Your promise: paid by ${by}`;
+    return p.amount !== null ? `Customer promised: ${money(p.amount, p.currency)} by ${by}` : `Customer promised: paid by ${by}`;
   }
   const n = p.lines ?? 0;
-  return `Your promise: ${n} ${n === 1 ? "line" : "lines"} delivered by ${by}`;
+  return `Supplier promised: ${n} ${n === 1 ? "line" : "lines"} delivered by ${by}`;
 }
 
 /** What a promise card would keep, as label and value pairs. */
@@ -60,7 +60,7 @@ export function promiseCardRows(view: {
     rows.push({ label: "Lines", value: lines.length ? lines.join(", ") : "Every line still to receive" });
   }
   if (view.by) rows.push({ label: "By", value: shortDay(view.by) });
-  rows.push({ label: "From", value: view.source === "speaker" ? "What you said" : "A card" });
+  rows.push({ label: "From", value: view.source === "speaker" ? "What you said" : "The Record a promise form" });
   return rows;
 }
 
