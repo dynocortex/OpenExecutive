@@ -175,7 +175,7 @@ def test_every_kind_is_stored_private_to_the_principal(kind: str, world: SimpleN
     # Stored for the principal's board only: no live push, email or broadcast.
     assert world.dispatched == [[AlertChannel.PERSISTED]]
     named = [t for t in alert.topic_tags if t.startswith("named:")]
-    if kind in erpnext_events.NAMED_KINDS:
+    if kind in erpnext_events.named_kinds():
         assert named == [f"named:{world.sara}"]
     else:
         assert named == []

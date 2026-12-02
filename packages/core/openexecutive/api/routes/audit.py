@@ -458,7 +458,9 @@ class AuditLogRequest(BaseModel):
     details: dict[str, Any] | None = None
 
 
-CODE_ONLY_EVENT_TYPES = frozenset({"watch_proposal", "watch_run", "watch_job_configured", "meeting_brief_offered"})
+CODE_ONLY_EVENT_TYPES = frozenset({
+    "watch_proposal", "watch_run", "watch_job_configured", "watch_job_run_notice", "meeting_brief_offered",
+})
 
 
 @router.post("/audit/log", status_code=201)
