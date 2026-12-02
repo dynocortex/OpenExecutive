@@ -685,3 +685,18 @@ def test_main_reports_an_attribution_with_its_line(
     assert 'docs/rules.md:2: "(the owner, Nov 2"' in out
     assert 'README.md:3: "owner asked"' in out
 
+
+def test_decision_attribution_marker_is_the_trailing_comment_only() -> None:
+    # The marker must end the line in the file type's comment form.
+    assert pr_checks.attribution_hits("x = 1  # decided by the owner  # public-text: ok") == []
+    assert pr_checks.attribution_hits("Decided by the owner. <!-- public-text: ok -->") == []
+    assert pr_checks.attribution_hits("const a = 1; // owner-approved // public-text: ok") == []
+    # Anywhere else in a line it is text, and the line is still read.
+    assert pr_checks.attribution_hits("public-text: ok, decided by the owner") == ["decided by the owner"]
+
+
+def test_decision_attribution_reads_github_scripts_security_and_mjs() -> None:
+    for path in (".github/CONTRIBUTING.md", "SECURITY.md", "scripts/release.py", "packages/ui/scripts/x.mjs"):
+        assert pr_checks._public_text(path), path
+    # The check's own file quotes the patterns it looks for.
+    assert not pr_checks._public_text("scripts/pr_checks.py")

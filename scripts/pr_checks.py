@@ -185,10 +185,13 @@ _SHA_RE = re.compile(r"@[0-9a-f]{40}$")
 # The repository is public: text in it states what the system does, never who
 # decided a rule or when, and carries no planning or decision ids. Only the
 # lines a PR adds are read, in the files people read as text.
-PUBLIC_TEXT_EXT = (".py", ".md", ".yaml", ".yml", ".json", ".ts", ".tsx")
-PUBLIC_TEXT_ROOTS = ("packages/", "docs/")
-PUBLIC_TEXT_FILES = {"README.md"}
+PUBLIC_TEXT_EXT = (".py", ".md", ".yaml", ".yml", ".json", ".ts", ".tsx", ".mjs", ".js", ".toml")
+PUBLIC_TEXT_ROOTS = ("packages/", "docs/", ".github/", "scripts/")
+PUBLIC_TEXT_FILES = {"README.md", "SECURITY.md"}
 PUBLIC_TEXT_OK = "public-text: ok"
+# A deliberate line ends with the marker as its own trailing comment, in the
+# file type's own comment form; the marker anywhere else in a line is text.
+PUBLIC_TEXT_OK_ENDINGS = (f"# {PUBLIC_TEXT_OK}", f"<!-- {PUBLIC_TEXT_OK} -->", f"// {PUBLIC_TEXT_OK}")
 _MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
 ATTRIBUTION_RE = re.compile(
     r"(?i:owner-approved"
@@ -220,7 +223,8 @@ ATTRIBUTION_ALLOW = (
 # These files name the stub patterns themselves.
 STUB_EXEMPT = {"scripts/pr_checks.py", TESTS + "unit/test_pr_checks.py"}
 # And this one the attribution patterns.
-ATTRIBUTION_EXEMPT = {TESTS + "unit/test_pr_checks.py"}
+# This check and its tests quote the very patterns it looks for.
+ATTRIBUTION_EXEMPT = {"scripts/pr_checks.py", TESTS + "unit/test_pr_checks.py"}
 
 
 @dataclass
@@ -457,7 +461,7 @@ def _public_text(path: str) -> bool:
 
 def attribution_hits(line: str) -> list[str]:
     """What in one line says who decided or when, after the allowlist."""
-    if PUBLIC_TEXT_OK in line:
+    if line.rstrip().endswith(PUBLIC_TEXT_OK_ENDINGS):
         return []
     for allowed in ATTRIBUTION_ALLOW:
         line = allowed.sub(lambda m: " " * len(m.group(0)), line)
