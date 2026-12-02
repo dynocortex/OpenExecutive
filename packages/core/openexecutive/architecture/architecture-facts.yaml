@@ -13657,9 +13657,9 @@ watch:
     close, logged once: a job with readers whose master_on() is false or
     whose get_row().enabled is false, with readers' notices open, closes
     them; a switch read that raises skips the job. Migration: a stamped_at
-    added to old rows is backfilled to now; a person_id from the key's last
-    ":<id>" when a whole number, else from the alert it keys
-    (routed_to_person_id). forget_person deletes only where the table has a
+    added to old rows is backfilled to now; a person_id only from the
+    watch alert it is the dedupe key of (source watch, routed_to_person_id;
+    the key is a digest and names no one). forget_person deletes only where the table has a
     person_id column, and archive_person logs, never fails, on an error. _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
     named:<id>] and routes it to the reader (NAMED_SOURCES now has "watch";
     create_alert can't use the source). _lines_target never picks a

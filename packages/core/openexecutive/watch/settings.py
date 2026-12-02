@@ -189,23 +189,21 @@ READER_NOTICE_STALE_DAYS = 2
 
 def _backfill_notice_runs(conn: sqlite3.Connection, column: str) -> None:
     """Fill a column just added to rows that predate it: ``stamped_at`` as
-    now (a fresh start, never a stale one), ``person_id`` from the key's last
-    ``:<id>`` where that is a whole number, else from the reader's notice it
-    keys (``alerts.routed_to_person_id``) where that table is here."""
+    now (a fresh start, never a stale one), ``person_id`` from the watch
+    notice the key is the dedupe key of (``alerts.routed_to_person_id``),
+    where that table is here. The key is a digest, so it names no one itself;
+    a row with no such notice keeps NULL."""
     if column == "stamped_at":
         conn.execute(
             f"UPDATE {NOTICE_RUNS_TABLE} SET stamped_at = ? WHERE stamped_at = ''",  # noqa: S608
             (datetime.now(UTC).isoformat(),),
         )
     elif column == "person_id":
-        for key, in conn.execute(f"SELECT key FROM {NOTICE_RUNS_TABLE} WHERE person_id IS NULL").fetchall():  # noqa: S608
-            tail = str(key).rpartition(":")[2]
-            if tail.isdigit():
-                conn.execute(f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = ? WHERE key = ?", (int(tail), key))  # noqa: S608
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'").fetchone():
             conn.execute(
                 f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = (SELECT routed_to_person_id FROM alerts "  # noqa: S608
-                f"WHERE alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key ORDER BY alerts.id DESC LIMIT 1) "
+                f"WHERE alerts.source = 'watch' AND alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key "
+                "ORDER BY alerts.id DESC LIMIT 1) "
                 "WHERE person_id IS NULL"
             )
 # watch_chain_heads' columns added after it was first made.

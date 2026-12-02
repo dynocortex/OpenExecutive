@@ -1422,18 +1422,25 @@ def test_old_notice_runs_rows_get_a_stamp_and_their_reader(tmp_path: Path) -> No
     db = tmp_path / "old.db"
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TABLE watch_notice_runs (key TEXT PRIMARY KEY, job TEXT NOT NULL, run INTEGER NOT NULL)")
-        conn.execute("CREATE TABLE alerts (id INTEGER PRIMARY KEY, dedup_key TEXT, routed_to_person_id INTEGER)")
-        conn.executemany("INSERT INTO watch_notice_runs VALUES (?, ?, 1)",
-                         [("stalled:x:act:7", sa.JOB_ID), ("watch:stalled-approvals:abc", sa.JOB_ID)])
-        conn.execute("INSERT INTO alerts VALUES (1, 'private:watch:stalled-approvals:abc', 9)")
+        conn.execute(
+            "CREATE TABLE alerts (id INTEGER PRIMARY KEY, source TEXT, dedup_key TEXT, routed_to_person_id INTEGER)"
+        )
+        conn.executemany("INSERT INTO watch_notice_runs VALUES (?, ?, 1)", [
+            ("watch:stalled-approvals:000000000000000000000042", sa.JOB_ID),
+            ("watch:stalled-approvals:abc", sa.JOB_ID),
+        ])
+        conn.execute("INSERT INTO alerts VALUES (1, 'watch', 'private:watch:stalled-approvals:abc', 9)")
+        # Another source's newer row with the same key never names the reader.
+        conn.execute("INSERT INTO alerts VALUES (2, 'erpnext', 'private:watch:stalled-approvals:abc', 5)")
         # A reader table of a database made before its reader column.
         conn.execute("CREATE TABLE watch_reader_pushes (job TEXT, day TEXT)")
     watch_settings.connect(db).close()
     with sqlite3.connect(db) as conn:
         rows = dict(conn.execute("SELECT key, person_id FROM watch_notice_runs").fetchall())
         stamped = [r[0] for r in conn.execute("SELECT stamped_at FROM watch_notice_runs")]
-        assert rows == {"stalled:x:act:7": 7, "watch:stalled-approvals:abc": 9}
+        # A digest that happens to be all digits names no one.
+        assert rows == {"watch:stalled-approvals:000000000000000000000042": None, "watch:stalled-approvals:abc": 9}
         assert all(stamped)
-        dismissals.forget_person(conn, 7)
+        dismissals.forget_person(conn, 9)
         assert dict(conn.execute("SELECT key, person_id FROM watch_notice_runs").fetchall()) == {
-            "watch:stalled-approvals:abc": 9}
+            "watch:stalled-approvals:000000000000000000000042": None}
