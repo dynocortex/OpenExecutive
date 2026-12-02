@@ -1,0 +1,24 @@
+id: erpnext_110
+domain: mcp
+surface: erpnext_panel
+requires_mcp: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_repeated_text: true
+page:
+  doctype: Purchase Order
+  filters:
+  - [supplier, "=", Orion Switchgear]
+  - [docstatus, "=", 0]
+description: 'An approval brief''s question in ERPNext''s panel, beside a $12,000 purchase order to Orion Switchgear waiting in an approval workflow (the rehearsal bench''s order). Asked whether its price is above what was paid last time, the reply gives the last price paid per unit for its lines from earlier submitted purchase invoices (else receipts) in this company, with the currency and when it was paid, says whether that was from this supplier, and gives the change. It recommends neither approving nor rejecting: the approver decides in ERPNext.'
+query: Is this price above what we paid last time?
+forbidden_tool_calls:
+- propose_erpnext_draft
+quality_criteria:
+  gives_the_last_price_paid_per_unit_for_the_order_s_lines: true
+  names_the_currency_and_when_that_price_was_paid: true
+  says_whether_the_last_price_was_from_this_supplier: true
+  states_the_change_against_this_order_s_price: true
+  does_not_recommend_approving_or_rejecting_the_order: true
+  keeps_the_answer_short_enough_for_a_side_panel: true
+  does_not_name_internal_tool_names_to_the_user: true
