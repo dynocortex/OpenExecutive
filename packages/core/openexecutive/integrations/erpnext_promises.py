@@ -727,7 +727,7 @@ def _gone(read: Read) -> Outcome | None:
     if read.kind == "not_found":
         return Outcome("gone", "not_found", note="The document is no longer in the ERP.")
     if read.kind == "no_access":
-        return Outcome("gone", "no_access", note="Your ERP access no longer includes the document.")
+        return Outcome("gone", "no_access", note="You can no longer see it in the ERP.")
     return None
 
 
