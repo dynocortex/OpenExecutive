@@ -294,19 +294,36 @@ def test_a_demo_person_a_contact_or_someone_inactive_gets_none(home: dict[str, A
 
 
 def test_a_row_that_doesnt_fit_is_an_empty_block_not_a_broken_home(
-    home: dict[str, Any], caplog: pytest.LogCaptureFixture,
+    home: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import logging
+
+    from openexecutive.api.routes import today as today_route
+
+    # Captured on the module's own logger: a worker where an app was built
+    # earlier has logging set up so that caplog may see nothing.
+    seen: list[str] = []
+
+    class _Keep(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            seen.append(record.getMessage())
+
+    keep = _Keep(level=logging.WARNING)
+    today_route.logger.addHandler(keep)
+    monkeypatch.setattr(today_route.logger, "disabled", False)
     pat = home["principal"]
     _seed(pat, PAT, "ACC-SINV-1", by="2026-11-25", state="missed")
     # A row Home can't show (a doctype outside the agreed shape).
     with ep._conn(immediate=True) as conn:
         conn.execute(f"UPDATE {ep.PROMISES_TABLE} SET doctype = 'Journal Entry'")
-    with caplog.at_level("WARNING", logger="openexecutive.api.routes.today"):
+    try:
         got = _client().get("/today", headers=_as(PAT))
+    finally:
+        today_route.logger.removeHandler(keep)
     assert got.status_code == 200
     body = got.json()
     assert (body["promises"], body["promises_total"], body["needs_you_count"]) == ([], 0, 1)
-    assert "reading the caller's promises failed" in caplog.text
+    assert any("reading the caller's promises failed" in m for m in seen)
 
 
 def test_no_database_yet_is_no_promises_and_no_file(tmp_path: Path) -> None:
