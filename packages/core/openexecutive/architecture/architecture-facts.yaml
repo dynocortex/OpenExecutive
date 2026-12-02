@@ -13615,7 +13615,8 @@ watch:
     whose action no longer waits), then reads them; a read that fails
     builds no reader's notice and sets readers_held 1
     (registry.READERS_HELD), so the runner neither writes nor closes any
-    reader's notice that run (but stale ones), and PAUSED_LINE "Notices to
+    reader's notice that run (but stale ones; never when nothing is
+    stalled, when they close as usual), and PAUSED_LINE "Notices to
     the people on these approvals are paused: a local read failed." goes on
     the principal's notice. A trip with readers on sets
     breaker_closes_readers 1 (their open notices close). CardSpec.audit -> RunOutcome.job_counts
@@ -13638,8 +13639,10 @@ watch:
     the notice's row digests; an upsert that only raises the run) and a
     write from a lower number is dropped. Each stamp also keeps person_id
     and stamped_at (UTC, set by a run that read: a write, a keep or a close
-    for no rows left); a notice not stamped within READER_NOTICE_STALE_DAYS
-    2 (settings.notice_fresh) is stale: reader_notice_on hides it, and the
+    for no rows left); a notice stamped more than READER_NOTICE_STALE_DAYS
+    2 of the job's run days ago (settings.notice_fresh / run_days_since:
+    its weekdays in the workspace zone, today only once its first slot has
+    passed, so a weekend counts nothing) is stale: reader_notice_on hides it, and the
     next run closes it, held (in _readers_done) or failed (run_job, any
     status but done; _close_stale_readers). Closes for being off or stale
     don't refresh the stamp and drop the notice's rows, so no row of it can
@@ -13649,8 +13652,15 @@ watch:
     closes every open reader's notice (_close_all_readers, with a run
     number of its own); since every entry refuses an off job before _run,
     the slot tick (maybe_run, before the master switch check) calls
-    _close_readers_of_off_jobs: a job with readers not job_enabled with
-    readers' notices open closes them. _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
+    _close_readers_of_off_jobs, at most every OFF_CLOSE_EVERY_S 600 s
+    (time.monotonic), backing off OFF_CLOSE_BACKOFF_S 3600 s after a failed
+    close, logged once: a job with readers whose master_on() is false or
+    whose get_row().enabled is false, with readers' notices open, closes
+    them; a switch read that raises skips the job. Migration: a stamped_at
+    added to old rows is backfilled to now; a person_id from the key's last
+    ":<id>" when a whole number, else from the alert it keys
+    (routed_to_person_id). forget_person deletes only where the table has a
+    person_id column, and archive_person logs, never fails, on an error. _leave_notice tags it [PRIVATE_ALERT_TAG, READERS_ONLY_TAG,
     named:<id>] and routes it to the reader (NAMED_SOURCES now has "watch";
     create_alert can't use the source). _lines_target never picks a
     reader's notice. After the loop, _readers_done closes (resolved) each

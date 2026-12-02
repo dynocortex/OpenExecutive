@@ -153,7 +153,8 @@ def forget_person(conn: sqlite3.Connection, person_id: int) -> None:
     """Drop ``person_id``'s marks, their notices' rows and run stamps and
     their chat-line counts, on the caller's connection (archiving)."""
     for table in READER_TABLES:
-        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
-        if exists:
+        # A table, or a column, not made yet on this database: nothing of theirs there.
+        columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if "person_id" in columns:
             conn.execute(f"DELETE FROM {table} WHERE person_id = ?", (person_id,))  # noqa: S608
 

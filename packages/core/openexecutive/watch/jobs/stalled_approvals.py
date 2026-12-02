@@ -67,9 +67,10 @@ readers' notices (``CardSpec.reader``): private to each reader, in their
 each person as one who may read and act on the document, checked as them,
 so no reader is checked again. A row its reader dismissed
 (``watch.dismissals``, by the digest of its Workflow Action's name) is left
-out of their notice, and a notice with none left isn't left. Dismissals that
-can't be read hold every reader's notice as it is that run
-(``registry.READERS_HELD``).
+out of their notice, and a notice with none left isn't left; a row of a
+notice a run closed so may still be reopened for two of the job's working
+days. Dismissals that can't be read hold every reader's notice as it is that
+run (``registry.READERS_HELD``), unless nothing is stalled.
 
 No card, no model, no reason step: every line is code's. A run that would
 leave more than ``BREAKER`` people a notice leaves only the principal's,
@@ -651,7 +652,6 @@ def build(
     as they are (``registry.READERS_HELD``)."""
     [result] = reads
     readers_on = readers_on and result.get("readers") == SITE_READERS and not readers_held
-    held = {READERS_HELD: int(readers_held)}
     items = waiting(result)
     team = team_by_address(roster)
     at = now if now is not None else datetime.combine(today, hours[0], tzinfo=zone)
@@ -666,14 +666,16 @@ def build(
         "truncated": int(result.get("truncated") is True),
     }
     if not found:
+        # Nothing stalled: nobody has a row, so their notices close whatever
+        # their dismissals say; nothing is held.
         if not still_open:
             return []
         return [CardSpec(
-            key=notice_key(settings), summary=TITLE, notes=(NONE_LINE, *([PAUSED_LINE] if readers_held else [])),
-            subject=SUBJECT_NONE,
+            key=notice_key(settings), summary=TITLE, notes=(NONE_LINE,), subject=SUBJECT_NONE,
             to_principal=True,
-            audit={**counts, "readers": 0, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0, **held},
+            audit={**counts, "readers": 0, "breaker": 0, "reader_notices": 0, "rows_dismissed": 0, READERS_HELD: 0},
         )]
+    held = {READERS_HELD: int(readers_held)}
     rows = reader_rows(found, team, away)
     told = readers(rows)
     tripped = told > BREAKER

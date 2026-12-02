@@ -1159,7 +1159,11 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # alone, and no use once they're gone.
         from openexecutive.watch.dismissals import forget_person
 
-        forget_person(conn, person_id)
+        try:
+            forget_person(conn, person_id)
+        except Exception:
+            # Never a reason to fail the archive itself.
+            logger.warning("archive_person: dropping their watch notices' rows failed", exc_info=True)
     if db_path is None:
         # An archived person can no longer be chased, so their open loops
         # would otherwise sit in /today forever. Only on the live store: a

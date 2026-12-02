@@ -902,6 +902,10 @@ def chat(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
 @pytest.fixture
 def readers_on(job_on: WatchJob, monkeypatch: pytest.MonkeyPatch) -> WatchJob:
     monkeypatch.setenv("ERPNEXT_NAMED_KINDS", f"credit_hold,{sa.JOB_ID}")
+    # Stamps and their age on the fixtures' clock (a Wednesday, 10:00 UTC).
+    monkeypatch.setattr(watch_settings, "_now", lambda: NOW)
+    monkeypatch.setattr(runner, "_off_close_next", 0.0)
+    monkeypatch.setattr(runner, "_off_close_failing", False)
     return job_on
 
 
@@ -1188,7 +1192,7 @@ def _age(key: str, days: int) -> None:
     conn = watch_settings.connect()
     try:
         conn.execute("UPDATE watch_notice_runs SET stamped_at = ? WHERE key = ?",
-                     ((datetime.now(UTC) - timedelta(days=days)).isoformat(), key))
+                     ((NOW - timedelta(days=days)).isoformat(), key))
     finally:
         conn.close()
 
@@ -1332,3 +1336,104 @@ def test_readers_notices_need_signed_callers(
     with pytest.raises(HTTPException) as refused:
         alerts_route.dismiss_row(ellens.id, DIGEST, object())  # type: ignore[arg-type]
     assert refused.value.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Staleness in the job's own run days, the tick's guards, the migration
+# --------------------------------------------------------------------------- #
+
+
+def _local(day: str, hour: int, minute: int = 0) -> datetime:
+    return datetime.fromisoformat(f"{day}T{hour:02d}:{minute:02d}:00+00:00")
+
+
+def test_a_weekend_never_makes_a_readers_notice_stale(tmp_path: Path) -> None:
+    db = tmp_path / "stale.db"
+    friday = _local("2026-11-27", 14)
+    assert watch_settings.stamp_notice(sa.JOB_ID, "k", 1, now=friday, path=db)
+
+    def fresh(at: datetime) -> bool:
+        return watch_settings.notice_fresh("k", JOB, now=at, zone=UTC, path=db)
+
+    # Monday before its first slot: nothing counted yet; after the 09:00 run
+    # (one that held its readers stamps nothing): one run day.
+    assert watch_settings.run_days_since(JOB, friday, _local("2026-11-30", 8, 30), UTC) == 0
+    assert fresh(_local("2026-11-30", 8, 30)) and fresh(_local("2026-11-30", 9, 5))
+    assert fresh(_local("2026-12-01", 10))  # two run days: Monday and Tuesday
+    assert not fresh(_local("2026-12-02", 10))  # three
+    # Three working days with no stamp is stale, weekend or not.
+    assert watch_settings.stamp_notice(sa.JOB_ID, "m", 2, now=_local("2026-11-30", 14), path=db)
+    assert not watch_settings.notice_fresh("m", JOB, now=_local("2026-12-03", 10), zone=UTC, path=db)
+    assert watch_settings.notice_fresh("m", JOB, now=_local("2026-12-03", 8), zone=UTC, path=db)
+
+
+def test_the_tick_never_closes_on_a_switch_it_cant_read_and_looks_at_most_every_ten_minutes(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    erp.replies.append(_reply())
+    _run()
+
+    def unreadable(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("locked")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runner, "get_row", unreadable)
+        runner._close_readers_of_off_jobs()
+    assert len([a for a in _alerts() if a.status == "unread"]) == 3
+    # Looked once just now: the next tick within ten minutes does nothing.
+    monkeypatch.setenv("ERPNEXT_WATCH_JOBS_ENABLED", "false")
+    runner._close_readers_of_off_jobs()
+    assert len([a for a in _alerts() if a.status == "unread"]) == 3
+    monkeypatch.setattr(runner, "_off_close_next", 0.0)
+    runner._close_readers_of_off_jobs()
+    assert [a.routed_to_person_id for a in _alerts() if a.status == "unread"] == [team.principal]
+
+
+def test_a_hold_with_nothing_stalled_closes_readers_notices(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.watch import dismissals
+
+    erp.replies.append(_reply())
+    _run()
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("locked")
+
+    monkeypatch.setattr(dismissals, "dismissed", broken)
+    people_store.upsert_person(full_name="Morgan Hale", email="morgan@aurora.example", person_id=team.morgan)
+    people_registry.invalidate()
+    watch_settings.save(JOB, enabled=True, settings={**SETTINGS, "wait_days": 15}, reviewer_person_id=None,
+                        set_reviewer=False, configured_by_person_id=team.principal, now=NOW)
+    erp.replies.append(_reply())
+    counts = _run_at(DAY, "14:00", 14).job_counts
+    assert (counts["readers_held"], counts["reader_notices_closed"]) == (0, 2)
+    [principals] = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    assert sa.PAUSED_LINE not in principals.body
+
+
+def test_old_notice_runs_rows_get_a_stamp_and_their_reader(tmp_path: Path) -> None:
+    import sqlite3
+
+    from openexecutive.watch import dismissals
+
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE watch_notice_runs (key TEXT PRIMARY KEY, job TEXT NOT NULL, run INTEGER NOT NULL)")
+        conn.execute("CREATE TABLE alerts (id INTEGER PRIMARY KEY, dedup_key TEXT, routed_to_person_id INTEGER)")
+        conn.executemany("INSERT INTO watch_notice_runs VALUES (?, ?, 1)",
+                         [("stalled:x:act:7", sa.JOB_ID), ("watch:stalled-approvals:abc", sa.JOB_ID)])
+        conn.execute("INSERT INTO alerts VALUES (1, 'private:watch:stalled-approvals:abc', 9)")
+        # A reader table of a database made before its reader column.
+        conn.execute("CREATE TABLE watch_reader_pushes (job TEXT, day TEXT)")
+    watch_settings.connect(db).close()
+    with sqlite3.connect(db) as conn:
+        rows = dict(conn.execute("SELECT key, person_id FROM watch_notice_runs").fetchall())
+        stamped = [r[0] for r in conn.execute("SELECT stamped_at FROM watch_notice_runs")]
+        assert rows == {"stalled:x:act:7": 7, "watch:stalled-approvals:abc": 9}
+        assert all(stamped)
+        dismissals.forget_person(conn, 7)
+        assert dict(conn.execute("SELECT key, person_id FROM watch_notice_runs").fetchall()) == {
+            "watch:stalled-approvals:abc": 9}

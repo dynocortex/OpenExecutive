@@ -104,6 +104,7 @@ import logging
 import math
 import re
 import secrets
+import time
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -916,17 +917,46 @@ def maybe_run(now: datetime) -> int:
         return 0
 
 
+# The off jobs' readers' notices are looked at once per this many seconds
+# of ticks, and after a close that failed only after the back-off.
+OFF_CLOSE_EVERY_S = 600.0
+OFF_CLOSE_BACKOFF_S = 3600.0
+# When the tick may next look (time.monotonic()), and whether the last close failed.
+_off_close_next = 0.0
+_off_close_failing = False
+
+
 def _close_readers_of_off_jobs() -> None:
-    """Each tick, whatever the master switch: a job with readers found off
-    (its row or the master switch) that still has readers' notices open
-    closes them (``_close_all_readers``), since no run will keep them
-    current. Never raises."""
+    """From the tick, whatever the master switch, at most once per
+    ``OFF_CLOSE_EVERY_S``: a job with readers whose switch says off (the
+    master switch, or its row read as off) that still has readers' notices
+    open closes them (``_close_all_readers``), since no run will keep them
+    current. A switch that can't be read skips the job: never a close on a
+    guess. A close that fails backs off ``OFF_CLOSE_BACKOFF_S``, logged once.
+    Never raises."""
+    global _off_close_next, _off_close_failing
+    now = time.monotonic()
+    if now < _off_close_next:
+        return
+    failed = False
     for job in list(registry.JOBS.values()):
+        if not job.readers:
+            continue
         try:
-            if job.readers and not job_enabled(job.id) and _open_readers(job):
-                _close_all_readers(job)
+            off = not master_on() or not get_row(job.id).enabled
         except Exception:
-            logger.warning("watch: couldn't close job %s's readers' notices", job.id)
+            continue
+        if not off:
+            continue
+        try:
+            if _open_readers(job) and not _close_all_readers(job):
+                failed = True
+        except Exception:
+            failed = True
+    if failed and not _off_close_failing:
+        logger.warning("watch: couldn't close an off job's readers' notices; trying again in an hour")
+    _off_close_failing = failed
+    _off_close_next = now + (OFF_CLOSE_BACKOFF_S if failed else OFF_CLOSE_EVERY_S)
 
 
 # --------------------------------------------------------------------------- #
@@ -1476,17 +1506,18 @@ def _may_tell_reader(job: registry.WatchJob, reader: object) -> bool:
         return False
 
 
-def _close_all_readers(job: registry.WatchJob) -> None:
+def _close_all_readers(job: registry.WatchJob) -> bool:
     """Close every open reader's notice of ``job`` (the job found off), with
     a run number of its own so no older run's write comes after; none is
-    marked fresh, so none can be reopened from."""
+    marked fresh, so none can be reopened from. False when that failed."""
     try:
         closed = _close_readers_notices(job, set(), take_run_number(job.id), fresh=False)
     except Exception:
         logger.warning("watch: job %s couldn't close its readers' notices", job.id)
-        return
+        return False
     if closed:
         logger.info("watch: job %s is off; closed %d readers' notices", job.id, closed)
+    return True
 
 
 def _close_stale_readers(job: registry.WatchJob, run_number: int | None = None) -> int:
@@ -1611,7 +1642,7 @@ def _close_readers_notices(
     closed = 0
     for alert in _open_readers(job):
         key = alert.dedup_key[len("private:"):]
-        if alert.dedup_key in kept or (stale_only and notice_fresh(key)):
+        if alert.dedup_key in kept or (stale_only and notice_fresh(key, job)):
             continue
         if not _stamped(job, key, run_number, rows=None if fresh else [], fresh=fresh):
             continue

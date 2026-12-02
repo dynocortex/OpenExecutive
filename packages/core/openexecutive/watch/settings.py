@@ -37,7 +37,7 @@ import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -182,9 +182,32 @@ _NOTICE_RUN_COLUMNS = {
     "stamped_at": "TEXT NOT NULL DEFAULT ''",
 }
 # A reader's notice no run stamped (wrote, kept or closed after a good read)
-# for this many days is stale: hidden from its reader and closed by the
-# job's next run, whatever that run could read.
+# for more than this many of the job's working days is stale: hidden from
+# its reader and closed by the job's next run, whatever that run could read.
 READER_NOTICE_STALE_DAYS = 2
+
+
+def _backfill_notice_runs(conn: sqlite3.Connection, column: str) -> None:
+    """Fill a column just added to rows that predate it: ``stamped_at`` as
+    now (a fresh start, never a stale one), ``person_id`` from the key's last
+    ``:<id>`` where that is a whole number, else from the reader's notice it
+    keys (``alerts.routed_to_person_id``) where that table is here."""
+    if column == "stamped_at":
+        conn.execute(
+            f"UPDATE {NOTICE_RUNS_TABLE} SET stamped_at = ? WHERE stamped_at = ''",  # noqa: S608
+            (datetime.now(UTC).isoformat(),),
+        )
+    elif column == "person_id":
+        for key, in conn.execute(f"SELECT key FROM {NOTICE_RUNS_TABLE} WHERE person_id IS NULL").fetchall():  # noqa: S608
+            tail = str(key).rpartition(":")[2]
+            if tail.isdigit():
+                conn.execute(f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = ? WHERE key = ?", (int(tail), key))  # noqa: S608
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'").fetchone():
+            conn.execute(
+                f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = (SELECT routed_to_person_id FROM alerts "  # noqa: S608
+                f"WHERE alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key ORDER BY alerts.id DESC LIMIT 1) "
+                "WHERE person_id IS NULL"
+            )
 # watch_chain_heads' columns added after it was first made.
 _HEAD_COLUMNS = {
     "pending_index": "INTEGER",
@@ -272,6 +295,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 conn.execute(f"ALTER TABLE {NOTICE_RUNS_TABLE} ADD COLUMN {column} {definition}")
             except sqlite3.OperationalError:
                 logger.debug("watch: column %s already added", column)
+                continue
+            _backfill_notice_runs(conn, column)
     days = {row[1] for row in conn.execute(f"PRAGMA table_info({DAYS_TABLE})")}
     for column, definition in _DAY_COLUMNS.items():
         if column not in days:
@@ -498,7 +523,7 @@ def stamp_notice(
     for being off or stale passes False, so it stays as old as it was. One
     statement, so two writers never both pass."""
     kept = json.dumps(sorted(set(rows))) if rows is not None else None
-    when = (now or datetime.now(UTC)).isoformat() if fresh else None
+    when = (now or _now()).isoformat() if fresh else None
     conn = connect(path)
     try:
         cursor = conn.execute(
@@ -516,9 +541,36 @@ def stamp_notice(
         conn.close()
 
 
-def notice_fresh(key: str, *, now: datetime | None = None, path: Path | None = None) -> bool:
-    """Whether a run stamped the reader's notice ``key`` within
-    ``READER_NOTICE_STALE_DAYS``; never stamped, or unreadable, is not."""
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def run_days_since(job: registry.WatchJob, stamped: datetime, now: datetime, zone: tzinfo) -> int:
+    """The job's run days (its ``weekdays``, in the workspace's ``zone``)
+    after the day of ``stamped`` up to ``now``'s day; ``now``'s day counts
+    only once the job's first slot of it has passed. A weekend, for a
+    Monday-to-Friday job, counts nothing."""
+    first = (job.slots or (job.schedule,))[0]
+    start = stamped.astimezone(zone).date()
+    local = now.astimezone(zone)
+    end = local.date() if local.time().replace(tzinfo=None) >= first else local.date() - timedelta(days=1)
+    days = 0
+    day = start + timedelta(days=1)
+    # Bounded: a stamp far back is stale well before this ends.
+    while day <= end and days <= READER_NOTICE_STALE_DAYS:
+        if day.weekday() in job.weekdays:
+            days += 1
+        day += timedelta(days=1)
+    return days
+
+
+def notice_fresh(
+    key: str, job: registry.WatchJob, *, now: datetime | None = None, zone: tzinfo | None = None,
+    path: Path | None = None,
+) -> bool:
+    """Whether a run stamped the reader's notice ``key`` no more than
+    ``READER_NOTICE_STALE_DAYS`` of ``job``'s run days ago
+    (``run_days_since``); never stamped, or unreadable, is not."""
     conn = connect(path)
     try:
         row = conn.execute(f"SELECT stamped_at FROM {NOTICE_RUNS_TABLE} WHERE key = ?", (key,)).fetchone()  # noqa: S608
@@ -530,7 +582,11 @@ def notice_fresh(key: str, *, now: datetime | None = None, path: Path | None = N
         return False
     if stamped is None or stamped.tzinfo is None:
         return False
-    return stamped >= (now or datetime.now(UTC)) - timedelta(days=READER_NOTICE_STALE_DAYS)
+    if zone is None:
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        zone = get_user_timezone()
+    return run_days_since(job, stamped, now or _now(), zone) <= READER_NOTICE_STALE_DAYS
 
 
 def notice_rows(key: str, *, path: Path | None = None) -> frozenset[str]:
