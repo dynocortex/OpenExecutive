@@ -1036,6 +1036,15 @@ class Settings(BaseSettings):
     erpnext_draft_comment_doctypes: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="ERPNEXT_DRAFT_COMMENT_DOCTYPES"
     )
+    # oe_connector's alert readers: the ERPNext alert kinds whose
+    # events may name readers (comma-separated). A kind names readers only
+    # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
+    # neither app alone widens who sees ERPNext's alerts.
+    # ``none`` names no one: every kind's alert is the principal's alone (an
+    # empty value is ignored, so the default stands).
+    erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["credit_hold"], alias="ERPNEXT_NAMED_KINDS"
+    )
     # Phase 4b: a verified teammate may have drafts prepared too, for
     # themselves, in a conversation nobody else reads, as their own ERPNext
     # user (who may read ERPNext as themselves; erpnext_caller.caller_for).
@@ -1070,6 +1079,12 @@ class Settings(BaseSettings):
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_watch_jobs_enabled: bool = Field(False, alias="ERPNEXT_WATCH_JOBS_ENABLED")
+    # Change notices from ERPNext (integrations/erpnext_change_notices.py,
+    # POST /webhook/erpnext/changes): a listed document changed, which wakes
+    # the watch jobs that declare it early, under their own caps. Off, the
+    # route answers 503 and every job keeps its schedule. Needs
+    # ERPNEXT_PANEL_PUBLIC_KEYS; off by default.
+    erpnext_change_notices: bool = Field(False, alias="ERPNEXT_CHANGE_NOTICES")
     # Hours no scheduled watch job starts, "HH:MM-HH:MM" in the company's
     # time zone (the one the jobs' schedules use), end not included, within
     # one day and at most 4 hours (refused at boot otherwise). A slot that
@@ -1180,7 +1195,8 @@ class Settings(BaseSettings):
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
         "research_specialists", "workflow_file_dirs", "erpnext_draft_doctypes",
-        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", mode="before",
+        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_named_kinds",
+        mode="before",
     )
     @classmethod
     def _parse_domain_list(cls, v: Any) -> list[str]:

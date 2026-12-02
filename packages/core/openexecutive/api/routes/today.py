@@ -462,6 +462,7 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         # never for a teammate, and never in the morning brief, the
         # end-of-day digest or the reflection, which all read this default.
         from openexecutive.alerts.models import is_private_alert, named_for
+        from openexecutive.alerts.readers import reader_copies
         from openexecutive.watch.cards import reviewer_notices
 
         # A private alert that names the viewer (models.named_people, an
@@ -470,8 +471,10 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         raw_alerts = [a for a in raw_alerts if not is_private_alert(a) or named_for(a, person_id)]
         # And a watch job's notices left for them as its reviewer, as their
         # own copies: their dismiss and snooze, not the principal's
-        # (watch.cards.reviewer_notices).
-        own = reviewer_notices(person_id, now)
+        # (watch.cards.reviewer_notices). And the reader groups' copies of
+        # ERPNext alerts that name them, as their own copies too
+        # (alerts.readers.reader_copies).
+        own = [*reviewer_notices(person_id, now), *reader_copies(person_id, now)]
         if own:
             seen = {getattr(a, "id", None) for a in raw_alerts}
             raw_alerts = sorted(
@@ -1036,8 +1039,13 @@ def _build_today(
     include_private: bool = False,
     viewer: Any = None,
     fold_twins: bool = True,
+    in_flight_for: ActivityAudience | None = None,
 ) -> TodayResponse:
     """Assemble the live dashboard snapshot.
+
+    ``in_flight_for`` None lists every pending action in ``in_flight`` (the
+    principal's Home and the server's own briefs); for anyone else
+    (``_audience_for``) only the ones their own turns queued.
 
     Stays synchronous so the deprecated /morning-brief alias and the
     morning_brief workflow (which call this directly) need no changes; the LLM
@@ -1317,8 +1325,17 @@ def _build_today(
     pid_to_name = {p.id: p.full_name for p in people if p.id}
     channel_lookup = _build_channel_lookup()
     in_flight_items: list[InFlightItem] = []
+    # In flight for anyone but the principal: only what their own turns
+    # queued, never a nudge or a cadence; nothing for a caller who resolved
+    # to no one.
     try:
-        for action in list_pending_scheduled_actions():
+        if in_flight_for is None:
+            pending = list_pending_scheduled_actions()
+        elif in_flight_for.person_id is None:
+            pending = []
+        else:
+            pending = list_pending_scheduled_actions(created_by_person_id=in_flight_for.person_id)
+        for action in pending:
             target: str | None = None
             if action.assigned_to_person_id is not None:
                 target = pid_to_name.get(action.assigned_to_person_id)
@@ -1539,14 +1556,46 @@ RHYTHM_WORKFLOWS: frozenset[str] = frozenset({
 })
 
 
+class ActivityAudience(BaseModel):
+    """Who a feed narrower than the principal's is for (`_activity_audience`).
+
+    ``person_id`` is the caller's People id (None: nobody resolved, so no row
+    is theirs). ``demo`` keeps only rows about the caller's own activity; a
+    teammate (``demo`` False) also gets what is company-public. What each
+    gets, source by source, is in `_build_activity`.
+    """
+
+    person_id: int | None
+    demo: bool
+
+
 def _build_activity(
     limit: int,
     since: datetime | None = None,
     *,
     include_alert_raised: bool = True,
     exclude_workflows: frozenset[str] = frozenset(),
+    audience: ActivityAudience | None = None,
 ) -> ActivityResponse:
     """Aggregate recent self-initiated Executive activity across sources.
+
+    ``audience`` None is the whole feed: the principal's, and the server's
+    own reads (the briefs, the reflection, the alert review). Anyone else's
+    feed (``ActivityAudience``) keeps, per source:
+
+      • scheduled actions — only those the caller's own turns queued
+        (``created_by_person_id``), never a nudge;
+      • decisions and initiatives — a teammate's yes (active decisions and
+        the initiatives render into every person's turns), a demo caller's no;
+      • advice — the principal's alone (it comes from their conversations);
+      • workflow runs — a teammate the runs they may see (team runs, their
+        own, those waiting on them: ``persistence.run_visible_to``); a demo
+        caller only the runs they started;
+      • resolved cards — only those routed to or resolved by the caller;
+      • Take the lead rows — the principal's alone (they name the mail it
+        sent);
+      • raised alerts — a teammate those routed to no one (the shared board)
+        or to them; a demo caller only those routed to them.
 
     ``since`` bounds the feed to items at/after that instant (the briefs pass
     the previous delivery time so "what changed" is a real delta); the pool
@@ -1619,8 +1668,22 @@ def _build_activity(
 
     from openexecutive.alerts.models import is_private_alert, visible_alert
 
-    for action in list_scheduled_actions(status="done", limit=pool, exclude_internal=True):
+    everything = audience is None
+    teammate = audience is not None and not audience.demo
+    viewer_id = audience.person_id if audience is not None else None
+
+    if everything:
+        fired = list_scheduled_actions(status="done", limit=pool, exclude_internal=True)
+    elif viewer_id is None:
+        fired = []
+    else:
+        fired = list_scheduled_actions(
+            status="done", limit=pool, exclude_internal=True, created_by_person_id=viewer_id,
+        )
+    for action in fired:
         if action.kind == "nudge_scan" or action.channel == "__internal__":
+            continue
+        if not everything and action.kind == "proactive_nudge":
             continue
         # `created_at` is when the action was queued, not when it fired.
         # For ad-hoc follow-ups these are typically minutes apart, but
@@ -1640,7 +1703,7 @@ def _build_activity(
             at=action.created_at,
         ))
 
-    for decision in get_recent_decisions(limit=pool):
+    for decision in get_recent_decisions(limit=pool) if everything or teammate else []:
         items.append(ActivityItem(
             kind="decision_logged",
             summary=decision.summary,
@@ -1650,7 +1713,7 @@ def _build_activity(
             at=decision.timestamp,
         ))
 
-    for advice in get_recent_advice(limit=pool):
+    for advice in get_recent_advice(limit=pool) if everything else []:
         items.append(ActivityItem(
             kind="advice_given",
             summary=advice.advice_summary,
@@ -1664,15 +1727,21 @@ def _build_activity(
     # the Executive finished on its own. The status filter is pushed into SQL
     # (not applied after the pull) so a backlog of running/awaiting runs can't
     # starve the done ones out of the pool. Bucket at `updated_at` (completion).
-    # Team runs only: the rail is shown to everyone, and a run someone started
-    # by hand is theirs alone (`persistence.run_visible_to`).
+    # The whole feed lists team runs only: a run someone started by hand is
+    # theirs alone (`persistence.run_visible_to`), so it is in their own feed.
     # Rows say what the work was and what came of it (`run_outcome`), never
     # the run's log title ("Executive Research (periodic)").
     from openexecutive.workflows import run_outcome
 
-    for run in wf_persistence.list_runs(
-        status="done", limit=pool, visible_to=None, with_body=True,
-    ):
+    if everything:
+        runs = wf_persistence.list_runs(status="done", limit=pool, visible_to=None, with_body=True)
+    elif teammate:
+        runs = wf_persistence.list_runs(status="done", limit=pool, visible_to=viewer_id, with_body=True)
+    elif viewer_id is None:
+        runs = []
+    else:
+        runs = wf_persistence.list_runs(status="done", limit=pool, started_by=viewer_id, with_body=True)
+    for run in runs:
         if run.get("workflow_name") in exclude_workflows:
             continue
         items.append(ActivityItem(
@@ -1688,7 +1757,7 @@ def _build_activity(
 
     # Initiatives the Executive kicked off / is tracking. `created_at` marks
     # when it started; a non-active status is appended so the row reads true.
-    for initiative in get_recent_initiatives(limit=pool):
+    for initiative in get_recent_initiatives(limit=pool) if everything or teammate else []:
         summary = initiative.title
         if initiative.status and initiative.status != "active":
             summary = f"{summary} ({initiative.status})"
@@ -1704,6 +1773,11 @@ def _build_activity(
     # Gated decisions that reached a terminal state (approved / rejected /
     # reversed / …). The pending ones are surfaced as proposals, not activity.
     for instance in decision_ledger.list_recent_resolved(limit=pool):
+        if not everything and (
+            viewer_id is None
+            or viewer_id not in (instance.approver_person_id, instance.resolver_person_id)
+        ):
+            continue  # someone else's card
         if _payload_is_private(instance.proposed_payload_json):
             continue  # a meeting with one of the principal's contacts
         if instance.decision_class == TAKE_THE_LEAD_CLASS:
@@ -1744,7 +1818,7 @@ def _build_activity(
     from openexecutive.orchestrator import take_the_lead
 
     try:
-        led = take_the_lead.done([take_the_lead.SCOPE_EXECUTIVE], days=30, limit=pool)
+        led = take_the_lead.done([take_the_lead.SCOPE_EXECUTIVE], days=30, limit=pool) if everything else []
     except Exception:
         logger.warning("activity: couldn't read Take the lead's rows", exc_info=True)
         led = []
@@ -1789,6 +1863,10 @@ def _build_activity(
     ) if include_alert_raised else []):
         if is_private_alert(alert) or not visible_alert(alert, None):
             continue  # the rail is shown to everyone
+        routed = alert.routed_to_person_id
+        theirs = viewer_id is not None and routed == viewer_id
+        if not (everything or theirs or (teammate and routed is None)):
+            continue  # someone else's card (a demo caller: their own only)
         items.append(ActivityItem(
             kind="alert_raised",
             summary=alert.headline,
@@ -1807,17 +1885,19 @@ def _build_activity(
     return ActivityResponse(items=items[:limit])
 
 
-def _build_daily_activity(days: int) -> DailyActivityResponse:
+def _build_daily_activity(days: int, counts: dict[str, int] | None = None) -> DailyActivityResponse:
     """Dense per-day activity counts for the Pulse heartbeat heatmap.
 
     Delegates the bucketing to `episodic.count_activity_by_day` (sparse: only
     days with activity), then fills every calendar day in the window so the
     grid has no holes. Window = the last `days` days inclusive of today (UTC),
-    returned oldest → newest. The caller clamps `days`.
+    returned oldest → newest. The caller clamps `days`. ``counts`` (date →
+    count) replaces the whole-company bucketing: a narrower caller's own.
     """
     from openexecutive.memory.episodic import count_activity_by_day
 
-    counts = dict(count_activity_by_day(days))
+    if counts is None:
+        counts = dict(count_activity_by_day(days))
     start = datetime.now(UTC).date() - timedelta(days=days - 1)
     out: list[DailyActivityCount] = []
     for offset in range(days):
@@ -2002,7 +2082,7 @@ def _narrative_inputs(
 
 
 def _narrative_activity(
-    viewer: PersonBriefItem | None, viewer_desc: dict[str, str] | None
+    viewer: PersonBriefItem | None, viewer_desc: dict[str, str] | None, *, whole: bool = False,
 ) -> list[dict[str, Any]]:
     """The activity list the narrative reasons over.
 
@@ -2021,10 +2101,21 @@ def _narrative_activity(
     Taken as-is rather than as a bool so the call site passes what it already
     holds instead of re-deriving the same condition.
     """
+    # Only the principal's own scope (``whole``) reasons over the whole feed.
+    # A teammate's or demo person's header reads their own feed, and the
+    # shared ``company`` scope (a caller who resolved to no one) the feed of
+    # nobody in particular: none of it.
+    audience: ActivityAudience | None
+    if viewer_desc is not None and viewer is not None:
+        audience = _viewer_audience(viewer)
+    elif whole:
+        audience = None
+    else:
+        audience = ActivityAudience(person_id=None, demo=True)
     activity = [
         item.model_dump()
         for item in _build_activity(
-            20, include_alert_raised=False, exclude_workflows=RHYTHM_WORKFLOWS,
+            20, include_alert_raised=False, exclude_workflows=RHYTHM_WORKFLOWS, audience=audience,
         ).items
     ]
     if viewer_desc is not None and viewer is not None:
@@ -2257,7 +2348,7 @@ def _header_context(
     )
     if not ctx.moved and not open_items:
         return narrative_cache.QUIET_CONTEXT, None
-    activity = _narrative_activity(viewer, None)
+    activity = _narrative_activity(viewer, None, whole=own)
     ctx = render(activity)
     if not ctx.moved:
         return narrative_cache.NOTHING_MOVED_CONTEXT, None
@@ -2364,6 +2455,9 @@ def _attach_narrative(
     from openexecutive.memory.workspace_settings import get_workspace
 
     scope, today_data, desc, viewer = _narrative_inputs(response, caller_person_id)
+    if scope == narrative_cache.COMPANY_SCOPE:
+        _attach_company_line(response)
+        return
     try:
         mode = get_workspace().mode
         context, _activity = _narrative_context(today_data, viewer, desc, mode, scope)
@@ -2400,6 +2494,24 @@ def _attach_narrative(
         )
     except Exception:
         logger.exception("today: briefing narrative attach failed (scope=%s)", scope)
+
+
+def _attach_company_line(response: TodayResponse) -> None:
+    """The header for the shared ``company`` scope: a caller who resolves to
+    no one on the roster (a signed-in email on no People entry, a service
+    call) or to a suspended or archived entry. Always the fixed quiet line:
+    no model call, and no ``company`` row is read or written."""
+    from openexecutive.briefing import right_now
+    from openexecutive.briefing.narrative import QUIET_PRINCIPAL
+
+    parts = right_now.split_narrative(QUIET_PRINCIPAL)
+    response.narrative = QUIET_PRINCIPAL
+    response.narrative_lead = parts.lead
+    response.narrative_points = []
+    response.narrative_move = parts.move
+    response.narrative_generated_at = None
+    response.narrative_stale = False
+    response.narrative_progress = None
 
 
 def _narrative_progress(scope: str, cached: Any, now: datetime | None = None) -> NarrativeProgress:
@@ -2493,7 +2605,11 @@ async def _regen_briefing_narrative(
     the company scope) we skip the write rather than churn / overwrite a
     different scope's cache entry.
     """
-    if _in_failure_backoff(expected_scope):
+    from openexecutive.briefing import narrative_cache
+
+    # The shared company scope is always the fixed quiet line
+    # (`_attach_company_line`): never a model call, never a cached row.
+    if expected_scope == narrative_cache.COMPANY_SCOPE or _in_failure_backoff(expected_scope):
         return
     lock = _regen_lock(expected_scope)
     if lock.locked():
@@ -2553,11 +2669,20 @@ async def _regen_briefing_narrative_locked(
         # The SQLite reads behind the context: seconds on a slow disk, so run
         # in a thread rather than on the event loop (GET /today, above).
         mode = get_workspace().mode
-        snapshot = _build_today(include_private=expected_scope == narrative_cache.DEFAULT_SCOPE)
+        own = expected_scope == narrative_cache.DEFAULT_SCOPE
+        audience = None if own else (
+            _audience_for(caller_person_id) or ActivityAudience(person_id=None, demo=True)
+        )
+        snapshot = _build_today(include_private=own, in_flight_for=audience)
+        # Their Home keeps only their cards (`_cards_for_caller`).
+        _cards_for_caller(snapshot, caller_person_id, principal=own)
+        if audience is not None and audience.demo:
+            # Their Home carries no departments (`_departments_for_members`).
+            snapshot.departments = []
         scope, today_data, viewer_desc, viewer = _narrative_inputs(
             snapshot, caller_person_id
         )
-        if scope != expected_scope:
+        if scope != expected_scope or scope == narrative_cache.COMPANY_SCOPE:
             logger.info(
                 "today: narrative scope changed (%s → %s) between serve and "
                 "regen; skipping write", expected_scope, scope,
@@ -2755,8 +2880,12 @@ def _today_for(
         stale_out=stale,
         include_private=principal,
         viewer=viewer_for_person(caller),
+        in_flight_for=_audience_for(caller),
     )
     response.caller_person_id = caller
+    _cards_for_caller(response, caller, principal=principal or _runs_as_principal(request))
+    _departments_for_members(response, request, principal=principal)
+    no_one = _empty_for_no_one(response, request, caller, principal=principal)
     if stale:
         background_tasks.add_task(_regen_stale_insights, stale)
     _attach_narrative(
@@ -2772,8 +2901,186 @@ def _today_for(
         response.morning_brief = _morning_brief_today()
         response.calendar_next = _calendar_next(datetime.now(UTC))
         response.right_now = _right_now_rows()
-    response.done_for_you = _done_for_you(request, caller, datetime.now(UTC))
+    response.done_for_you = [] if no_one else _done_for_you(request, caller, datetime.now(UTC))
     _attach_home_rules(response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz)
+    return response
+
+
+def _departments_for_members(response: TodayResponse, request: Request, *, principal: bool) -> None:
+    """The departments (titles, goal counts, the off-track and at-risk goals
+    with their owners) are read by the principal and the active team, as on
+    GET /departments and /goals (api.principal_gate.caller_is_member); anyone
+    else's Home carries none, nor does the header written for them."""
+    from openexecutive.api.principal_gate import caller_is_member
+
+    if not principal and not caller_is_member(request):
+        response.departments = []
+
+
+def _empty_for_no_one(response: TodayResponse, request: Request, caller: int | None, *, principal: bool) -> bool:
+    """A caller who resolves to no one on the roster (a signed-in email on no
+    People entry, a service call, a suspended or archived entry, a roster
+    that can't be read) gets an empty Home: no cards, no people, no
+    departments, nothing in flight or waited on, nothing handled overnight;
+    the header is the shared fixed line (`_attach_company_line`). Local login
+    and an open-mode call that names no one count as the principal, as
+    api.principal_gate.principal_only decides it."""
+    from openexecutive.api.principal_gate import caller_is_the_principal
+
+    if caller is not None or principal or caller_is_the_principal(request):
+        return False
+    response.proposals = []
+    response.people = []
+    response.departments = []
+    response.in_flight = []
+    response.awaiting = []
+    response.handled_overnight = []
+    response.practice_clients = []
+    response.done_for_you = []
+    return True
+
+
+def _card_for_caller(
+    routed_to: int | None, decision_instance_id: int | None, caller: int | None,
+    instances: dict[int, Any], *, named: bool = False,
+) -> bool:
+    """Whether a card belongs on a non-principal's Home: a card whose private
+    alert names them (``named``, `alerts.models.named_for`: an ERPNext credit
+    hold for the people oe_connector checked), though it is routed to the
+    principal; a card backed by a decision only when it is for them
+    (`decisions.card_is_for`: its approver, the person it was routed to, or
+    the owner of the conversation it came from), the rule GET /decisions/{id}
+    applies; any other card when it is routed to them or to no one (the
+    shared board). Fails closed."""
+    if named and caller is not None:
+        return True
+    if decision_instance_id is not None:
+        from openexecutive.api.routes.decisions import card_is_for
+
+        instance = instances.get(decision_instance_id)
+        return instance is not None and card_is_for(instance, caller)
+    return routed_to is None or (caller is not None and routed_to == caller)
+
+
+def _decision_instances(ids: list[int]) -> dict[int, Any]:
+    from openexecutive.memory.decision_ledger import get_decision_instances
+
+    if not ids:
+        return {}
+    try:
+        return dict(get_decision_instances(ids))
+    except Exception:
+        logger.warning("today: reading the cards' decisions failed — they stay hidden", exc_info=True)
+        return {}
+
+
+def _runs_as_principal(request: Request) -> bool:
+    """Whether the request runs as the principal with no roster read (local
+    login, an open-mode call that names no one), as principal_only decides."""
+    from openexecutive.api.principal_gate import caller_is_the_principal
+
+    return caller_is_the_principal(request)
+
+
+def _cards_for_caller(response: TodayResponse, caller: int | None, *, principal: bool) -> None:
+    """Keep on a non-principal's Home only the cards that are theirs
+    (`_card_for_caller`); the principal sees every card."""
+    proposals = getattr(response, "proposals", None)
+    if principal or proposals is None:
+        return
+    ids = [p.decision_instance_id for p in proposals if p.decision_instance_id is not None]
+    instances = _decision_instances(ids)
+    named = _named_for_caller(proposals, caller)
+    response.proposals = [
+        p for p in proposals
+        if _card_for_caller(
+            p.routed_to_person_id, p.decision_instance_id, caller, instances, named=p.alert_id in named
+        )
+    ]
+    handled = getattr(response, "handled_overnight", None)
+    if handled:
+        response.handled_overnight = _handled_for_caller(handled, caller)
+
+
+def _named_for_caller(proposals: list[Any], caller: int | None) -> set[int]:
+    """The ids of the cards whose alert names ``caller`` (`alerts.models.named_for`),
+    read back from the store: a card's own tags only pick which to read, and the
+    stored alert's source and privacy decide. Fails closed."""
+    from openexecutive.alerts.models import NAMED_TAG_PREFIX, named_for
+    from openexecutive.alerts.store import get_alert
+
+    if caller is None:
+        return set()
+    tag = f"{NAMED_TAG_PREFIX}{caller}"
+    named: set[int] = set()
+    for p in proposals:
+        if tag not in (getattr(p, "topic_tags", None) or []):
+            continue
+        try:
+            alert = get_alert(p.alert_id)
+        except Exception:
+            logger.warning("today: reading a named card failed — it stays hidden", exc_info=True)
+            continue
+        if alert is not None and named_for(alert, caller):
+            named.add(p.alert_id)
+    return named
+
+
+def _handled_for_caller(rows: list[Any], caller: int | None) -> list[Any]:
+    """Handled-overnight rows a non-principal may read: only those about a
+    card their own Home would keep (`_card_for_caller`). A row about no card
+    (a watch the review added or stopped) is the company's monitoring, the
+    principal's to read. Fails closed."""
+    from openexecutive.alerts.models import named_for
+    from openexecutive.alerts.store import get_alert
+
+    if caller is None:
+        return []
+    kept: list[Any] = []
+    for row in rows:
+        alert_id = getattr(row, "alert_id", None)
+        if alert_id is None:
+            continue
+        try:
+            alert = get_alert(alert_id)
+        except Exception:
+            logger.warning("today: reading a handled card failed — the row stays hidden", exc_info=True)
+            continue
+        if alert is None:
+            continue
+        instance_id = _parse_decision_instance_id(alert.topic_tags or [])
+        instances = _decision_instances([instance_id] if instance_id is not None else [])
+        if _card_for_caller(
+            alert.routed_to_person_id, instance_id, caller, instances, named=named_for(alert, caller)
+        ):
+            kept.append(row)
+    return kept
+
+
+def home_for_person(caller: int | None, *, principal: bool) -> TodayResponse:
+    """GET /today's Home for an already resolved caller, with no request in
+    hand (the MCP ``oe://today/briefing`` resource): the same snapshot,
+    in-flight scope (`_audience_for`), departments rule
+    (`_departments_for_members`), empty Home for no one (`_empty_for_no_one`)
+    and home rules (`_attach_home_rules`, which hides other demo people).
+    ``principal`` is the caller already decided to be the principal; nobody
+    else resolved (``caller`` None) gets the empty Home."""
+    from openexecutive.orchestrator.artifact_records import viewer_for_person
+
+    audience = None if principal else _audience_for(caller)
+    response = _build_today(
+        include_private=principal, viewer=viewer_for_person(caller), in_flight_for=audience,
+    )
+    response.caller_person_id = caller
+    _cards_for_caller(response, caller, principal=principal)
+    if not principal and (audience is None or audience.demo):
+        response.departments = []
+    if caller is None and not principal:
+        for field in ("proposals", "people", "departments", "in_flight", "awaiting", "handled_overnight",
+                      "practice_clients", "done_for_you"):
+            setattr(response, field, [])
+        return response
+    _attach_home_rules(response, caller=caller, principal=principal, now=datetime.now(UTC))
     return response
 
 
@@ -2803,7 +3110,7 @@ def _waiting_cards(caller: int | None) -> int:
     return waiting_card_count(person)
 
 
-def needs_you_count(caller: int | None, *, principal: bool, now: datetime) -> int:
+def needs_you_count(caller: int | None, *, principal: bool, now: datetime, all_cards: bool = False) -> int:
     """Home's "Needs you" count for ``caller`` without building the page
     (GET /badges): the same cards, lanes and waiting cards as
     ``_attach_home_rules`` counts, read from the board alone."""
@@ -2816,6 +3123,18 @@ def needs_you_count(caller: int | None, *, principal: bool, now: datetime) -> in
     solo = _workspace_solo()
     demo = _demo_caller(caller, principal=principal)
     alerts = _board_alerts(now, include_private=principal, viewer=viewer_for_person(caller))
+    if not (principal or all_cards):
+        # The same cards their Home keeps (`_cards_for_caller`).
+        tagged = {a.id: _parse_decision_instance_id(a.topic_tags or []) for a in alerts}
+        instances = _decision_instances([i for i in tagged.values() if i is not None])
+        from openexecutive.alerts.models import named_for
+
+        alerts = [
+            a for a in alerts
+            if _card_for_caller(
+                a.routed_to_person_id, tagged[a.id], caller, instances, named=named_for(a, caller)
+            )
+        ]
     trust_by_slug = _watch_trust_by_slug(alerts)
     mine = 0
     for alert in alerts:
@@ -3058,6 +3377,8 @@ async def get_alert_card(alert_id: int, request: Request, tz: TzQuery = None) ->
     # Unfolded: a shared card Home leaves out for a live twin still opens on
     # its own page (a link or a host frame may hold its id).
     response = _build_today(include_private=principal, viewer=viewer_for_person(caller), fold_twins=False)
+    # Only the cards their own Home keeps (`_cards_for_caller`).
+    _cards_for_caller(response, caller, principal=principal or _runs_as_principal(request))
     proposal = next((p for p in response.proposals if p.alert_id == alert_id), None)
     # A demo person's Needs you holds the cards nobody owns (to look at only).
     if proposal is None or not (
@@ -3433,20 +3754,74 @@ def get_today_activity(
     """Recent self-initiated Executive activity for the briefing rail.
 
     Default limit 20, clamped to [1, 100]. Sources: fired scheduled_actions,
-    decisions, advice. See `_build_activity` for the merge rules. On top,
-    the caller's own replies and follow-ups Handle it for me sent as them
-    (``actor`` "you"): theirs alone, never in the shared feed.
+    decisions, advice. See `_build_activity` for the merge rules. The
+    principal reads the whole feed; anyone else the part that is theirs or
+    company-public (`_activity_audience`), possibly empty, never a refusal.
+    On top, the caller's own replies and follow-ups Handle it for me sent as
+    them (``actor`` "you"): theirs alone, never in the shared feed.
     """
     # FastAPI's Query(ge=, le=) does the clamping/422 for out-of-range.
     # Defensive secondary check in case the signature changes later.
     if limit < 1 or limit > 100:
         raise HTTPException(status_code=400, detail="limit must be in [1, 100]")
-    built = _build_activity(limit)
+    return _caller_activity(request, limit, _activity_audience(request))
+
+
+def _caller_activity(
+    request: Request, limit: int, audience: ActivityAudience | None, since: datetime | None = None,
+) -> ActivityResponse:
+    """The feed ``request``'s caller reads (GET /today/activity), at most
+    ``limit`` rows, at/after ``since`` when given."""
+    built = _build_activity(limit, since=since, audience=audience)
     mine = [*_sent_as_caller(request), *_contacts_kept_for_caller(request)]
+    if since is not None:
+        mine = [i for i in mine if (at := _parse_aware(i.at)) is not None and at >= since]
     if mine:
         merged = sorted([*built.items, *mine], key=lambda i: i.at, reverse=True)
         built = ActivityResponse(items=merged[:limit])
     return _activity_for_demo(request, built)
+
+
+# A non-principal's heatmap counts their own GET /today/activity at its
+# largest page (the route's `limit` cap): one bounded read per source, and
+# exactly the rows their feed can show. The whole-company count never runs
+# for them.
+_CALLER_DAILY_LIMIT = 100
+
+
+def _activity_audience(request: Request) -> ActivityAudience | None:
+    """Whose feed GET /today/activity serves: None (the whole feed) for the
+    principal; a teammate's for an active, non-demo People entry; the demo
+    treatment (their own rows only) for a demo person and for anyone who
+    can't be told apart from one: a signed-in email on no People entry, a
+    service call, an inactive entry, or a roster that can't be read."""
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    return _audience_for(_resolve_caller_person_id(request))
+
+
+def _audience_for(caller: int | None) -> ActivityAudience | None:
+    """`_activity_audience` for an already resolved caller (People id or
+    None). Fails closed: anything unreadable is their own rows only."""
+    from openexecutive.people.store import get_person
+
+    if caller is None:
+        return ActivityAudience(person_id=None, demo=True)
+    if _is_principal(caller):
+        return None
+    try:
+        person = get_person(caller)
+    except Exception:
+        logger.warning("activity: reading the caller failed — their own rows only", exc_info=True)
+        return ActivityAudience(person_id=caller, demo=True)
+    teammate = person is not None and person.active and not person.demo
+    return ActivityAudience(person_id=caller, demo=not teammate)
+
+
+def _viewer_audience(viewer: PersonBriefItem) -> ActivityAudience:
+    """The feed a teammate's or demo person's header reasons over: the same
+    one their activity rail shows (`_activity_audience`)."""
+    return ActivityAudience(person_id=viewer.id, demo=_demo_caller(viewer.id, principal=False))
 
 
 def _other_demo_names(caller: int) -> set[str] | None:
@@ -3550,6 +3925,7 @@ def _sent_as_caller(request: Request) -> list[ActivityItem]:
     tags=["today"],
 )
 def get_today_activity_daily(
+    request: Request,
     days: int = Query(90, ge=1, le=365),
 ) -> DailyActivityResponse:
     """Per-day activity counts for the Pulse heartbeat heatmap.
@@ -3557,11 +3933,26 @@ def get_today_activity_daily(
     Default 90 days, clamped to [1, 365]. Returns a dense list (every calendar
     day present, count 0 when nothing fired), oldest → newest. Same source set
     and exclusions as `GET /today/activity` — see `_build_daily_activity`.
+    The principal's counts cover the whole feed; anyone else's count only the
+    rows their own GET /today/activity shows (`_activity_audience`).
     """
     # Query(ge=, le=) clamps to 422; defensive check mirrors get_today_activity.
     if days < 1 or days > 365:
         raise HTTPException(status_code=400, detail="days must be in [1, 365]")
-    return _build_daily_activity(days)
+    audience = _activity_audience(request)
+    if audience is None:
+        return _build_daily_activity(days)
+    start = datetime.now(UTC).date() - timedelta(days=days - 1)
+    since = datetime(start.year, start.month, start.day, tzinfo=UTC)
+    counts: dict[str, int] = {}
+    # The same call GET /today/activity?limit=100 makes (no `since`: a
+    # windowed read widens every source's pull fivefold), then the window.
+    for item in _caller_activity(request, _CALLER_DAILY_LIMIT, audience).items:
+        at = _parse_aware(item.at)
+        if at is not None and at >= since:
+            day = at.astimezone(UTC).date().isoformat()
+            counts[day] = counts.get(day, 0) + 1
+    return _build_daily_activity(days, counts)
 
 
 class BriefDeliveryNotice(BaseModel):
@@ -3771,8 +4162,13 @@ def get_morning_brief(request: Request, response: Response) -> TodayResponse:
 
     caller = _resolve_caller_person_id(request)
     principal = _is_principal(caller)
-    payload = _build_today(include_private=principal, viewer=viewer_for_person(caller))
+    payload = _build_today(
+        include_private=principal, viewer=viewer_for_person(caller), in_flight_for=_audience_for(caller),
+    )
     payload.caller_person_id = caller
+    _cards_for_caller(payload, caller, principal=principal or _runs_as_principal(request))
+    _departments_for_members(payload, request, principal=principal)
+    _empty_for_no_one(payload, request, caller, principal=principal)
     # Serve the viewer's cached narrative (cache-only — this deprecated alias
     # has no BackgroundTasks to schedule a regen). Before the home rules, as
     # GET /today does, so a demo person's header names the principal by role.

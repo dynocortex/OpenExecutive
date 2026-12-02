@@ -696,14 +696,18 @@ def _shared_member(session_id: str, caller_person_id: int | None) -> bool:
     Never a chat that read its owner's mail, nor a chat app's conversation.
     Only the turn and the read routes use this: renaming, pinning, sharing,
     rating and deleting stay with whoever may use the chat
-    (``_session_access``). Fails closed."""
+    (``_session_access``). Never a chat a demo person owns: they share
+    nothing (``sessions.put_session_shares``). Fails closed."""
     if caller_person_id is None or _is_channel_namespaced(session_id):
         return False
-    from openexecutive.memory.session_store import is_shared_with
+    from openexecutive.memory.session_store import get_session_owner, is_shared_with
+    from openexecutive.people.demo import demo_state
     from openexecutive.people.store import get_person
 
     try:
         shared = is_shared_with(session_id, caller_person_id)
+        if shared and demo_state(get_session_owner(session_id)[1]) is not False:
+            return False
         # Someone archived since (offboarded) is out of every chat at once.
         person = get_person(caller_person_id) if shared else None
     except Exception:
@@ -721,9 +725,12 @@ def chat_people(session_id: str, *, strict: bool = False) -> list[tuple[int, str
     the owner first, then whoever it is shared with in the order they were
     added. Empty when it is shared with nobody (or can't be read), so a chat
     of one stays as it was. People no longer on the roster are left out.
+    Empty too for a chat a demo person owns, which nobody else is in
+    (``_shared_member``), so no one's name comes back for it.
     ``strict`` raises when the list can't be read, for a caller that must
     not take that for "nobody else is in it"."""
     from openexecutive.memory.session_store import get_session_owner, shared_with
+    from openexecutive.people.demo import demo_state
     from openexecutive.people.store import get_person
 
     if _is_channel_namespaced(session_id):
@@ -733,6 +740,11 @@ def chat_people(session_id: str, *, strict: bool = False) -> list[tuple[int, str
         if not shares:
             return []
         _, owner = get_session_owner(session_id)
+        owner_demo = demo_state(owner)
+        if owner_demo is None:
+            raise RuntimeError("the owner's roster row can't be read")
+        if owner_demo:
+            return []
         ids = ([owner] if owner is not None else []) + [r["person_id"] for r in shares]
         out: list[tuple[int, str, bool]] = []
         for pid in ids:
@@ -1103,11 +1115,14 @@ def _beside_home(page: ErpnextPage | None) -> bool:
 
 
 def _host_card(card_id: int, caller_person_id: int | None) -> Any:
-    """The Home card ``card_id``, only if it is one this turn's own briefing
-    digest shows the caller (``briefing.context.render_and_trust``): live, on
-    the board, not a roster request, and never one private to the principal,
-    since a host turn is never the principal speaking. Anything else, missing
-    or hidden, answers the same 404, so a page can't tell which."""
+    """The Home card ``card_id``, only if it is one the caller's own Home
+    shows them: live, on the board, not a roster request, never one private
+    to the principal (a host turn is never the principal speaking), and one
+    that is theirs (``today._card_for_caller``: routed to them or to no one,
+    or, when it is backed by a decision, one they approve, were routed or
+    raised). The principal opens any card but a private one; a caller who
+    resolves to no one, none. Anything else, missing or hidden, answers the
+    same 404, so a page can't tell which."""
     from openexecutive.alerts.lifecycle import BOARD_LIMIT, list_live_alerts
     from openexecutive.alerts.models import is_private_alert
     from openexecutive.orchestrator.artifact_records import viewer_for_person
@@ -1118,9 +1133,28 @@ def _host_card(card_id: int, caller_person_id: int | None) -> Any:
     except Exception:
         logger.exception("chat.host_card_unreadable")
         raise HTTPException(status_code=503, detail="Cards can't be read just now. Try again in a moment.") from None
+    from openexecutive.api.routes.today import (
+        _card_for_caller,
+        _decision_instances,
+        _is_principal,
+        _parse_decision_instance_id,
+    )
+
+    # The principal's Home shows every card but the ones private to them
+    # (a host turn is never the principal speaking); nobody resolved has an
+    # empty Home.
+    principal = caller_person_id is not None and _is_principal(caller_person_id)
     for alert in live:
         if alert.id == card_id and alert.source != roster_source and not is_private_alert(alert):
-            return alert
+            if principal:
+                return alert
+            if caller_person_id is None:
+                break
+            instance_id = _parse_decision_instance_id(alert.topic_tags or [])
+            instances = _decision_instances([instance_id] if instance_id is not None else [])
+            if _card_for_caller(alert.routed_to_person_id, instance_id, caller_person_id, instances):
+                return alert
+            break
     raise HTTPException(status_code=404, detail=_CARD_NOT_FOUND)
 
 
