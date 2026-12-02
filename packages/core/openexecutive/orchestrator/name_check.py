@@ -1,7 +1,7 @@
 """Names in a reply held to the turn's ERPNext results (oe_connector's
 ``docs/answer-check-plan.md``, section 2, "Names"; PR (b)).
 
-Decided Nov 4, 2026 (the owner): "just the numbers and names must be exact".
+By design, just the numbers and names must be exact.
 Every name of a record the reply gives (a customer, supplier, item, project,
 account, warehouse, or a document's own name such as ``SINV-00042``) must
 match a name in the turn's results exactly.

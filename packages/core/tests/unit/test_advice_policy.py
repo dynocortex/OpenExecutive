@@ -45,7 +45,7 @@ def test_the_setting_turns_it_on(monkeypatch: pytest.MonkeyPatch, value: str) ->
                   " needs to be validated by a responsible person at your company or an external consultant."
                   " No actions will be taken unless they are approved by the responsible person."):
         assert words in first
-    assert "ask a qualified adviser" not in first  # the wording the owner replaced on Nov 8, 2026
+    assert "ask a qualified adviser" not in first  # the earlier wording, since replaced
     # A constant: the block is the same on every build.
     assert build_system_blocks()[0]["text"] == first
 

@@ -201,7 +201,7 @@ def only_to_owner(tool_name: str, tool_input: Any) -> bool:
     or their own unattended run. On someone else's turn (a teammate, a
     stranger's mail, another AI app, a host page, a teammate's queued run)
     it waits on a card like any other send: the words are someone else's,
-    and they could press the owner for anything (the owner, Nov 9, 2026).
+    and they could press the owner for anything.
     Fails closed."""
     try:
         from openexecutive.orchestrator import take_the_lead

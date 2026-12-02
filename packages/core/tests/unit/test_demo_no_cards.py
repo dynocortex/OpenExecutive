@@ -1,4 +1,4 @@
-"""A demo person's turn reads and answers only (the owner, Nov 8, 2026, on
+"""A demo person's turn reads and answers only (see
 SenteLabsAI/OpenExecutive#706): anything else it asks for is refused outright,
 never put on an Approve card, so a stranger trying the demo can't fill the
 principal's queue or word a request for them to approve. The gateway refuses

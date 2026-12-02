@@ -192,7 +192,7 @@ def demo_turn(session: Any) -> bool:
 
 
 # Anything a demo person asks beyond reading is refused outright, never put on
-# an Approve card (the owner, Nov 8, 2026): a stranger trying the demo must not
+# an Approve card: a stranger trying the demo must not
 # fill the principal's queue, or word a request for them to approve.
 DEMO_REFUSAL = (
     "This is a demo account: it can read and answer, but nothing it asks for "

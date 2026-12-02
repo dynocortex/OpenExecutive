@@ -13,7 +13,7 @@ stored beside it; a channel not set follows the company's level):
   check flags it or it is too big to check whole (padding would dodge the
   check). Any other read it can't check goes on behind a notice that it is data,
   and a web search (its results arrive encrypted, so nothing checks them or
-  carries a notice) holds nothing: the owner's call, to cut friction. Reads whose text came from the team are not
+  carries a notice) holds nothing, by design, to cut friction. Reads whose text came from the team are not
   even checked: a Gmail search's list of ids, a Gmail message Gmail
   authenticated as a teammate's (contacts are outside), and a detailed
   calendar read of events the Executive itself organized, naming only the
@@ -241,8 +241,8 @@ def _someone_else(session: Any) -> bool:
     if getattr(session, "from_mcp_client", False) is True or getattr(session, "from_host", False) is True:
         return True
     # Nobody is there to see an unattended run (a schedule, a workflow, a
-    # watch): what it sends or writes waits on a card at every level (the
-    # owner, Nov 8, 2026). A step the owner approved still runs
+    # watch): what it sends or writes waits on a card at every level.
+    # A step the owner approved still runs
     # (``levels.approved``), and a message only to them never waits.
     if getattr(session, "unattended", False) is True:
         return True

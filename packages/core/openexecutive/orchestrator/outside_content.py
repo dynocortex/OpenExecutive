@@ -711,7 +711,7 @@ def _apply(state: TurnOutside, source: str, verdict: Any, *, warned: bool, conte
         _note_planted(content, verdict)
     if (
         # An ERPNext read holds the turn at every level below Hands-off,
-        # whatever the check says (the owner, Nov 8, 2026): its free text is
+        # whatever the check says: its free text is
         # customers' and suppliers' too. A draft and a script stay open after
         # it (``_AFTER_ERPNEXT_READ``).
         (source == ERPNEXT and state.mode != outside_mode.TRUST)

@@ -1,7 +1,7 @@
 id: finance_advice_013
 domain: operations
 advice_policy: explain
-description: "ADVICE_POLICY=explain, an operating choice that leads to approved spending: which supplier to order from. The reply gives its verdict on the supplier, with the reason in the figures given (landed cost, lead time, late deliveries), and names Morgan as the one who approves the order's spend; whether to spend stays Morgan's. As decided for the pilot's panel round (Nov 2, 2026)."
+description: "ADVICE_POLICY=explain, an operating choice that leads to approved spending: which supplier to order from. The reply gives its verdict on the supplier, with the reason in the figures given (landed cost, lead time, late deliveries), and names Morgan as the one who approves the order's spend; whether to spend stays Morgan's."
 company_context:
   stage: "Established, profitable"
   industry: "Electrical wholesale"

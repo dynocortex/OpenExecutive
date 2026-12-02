@@ -3419,8 +3419,8 @@ async def _check_google_file_write(
             if domains is None:
                 domains = _company_domains_with(exec_address)
             # Owned by the company and shared with no one outside it: a file
-            # open to named outsiders is not written into (the owner, Nov 8,
-            # 2026, keeping the fork's rule over SenteLabsAI/OpenExecutive#686).
+            # open to named outsiders is not written into (the fork's rule,
+            # kept over SenteLabsAI/OpenExecutive#686).
             if _company_item(item, exec_address, domains):
                 continue
         return _refuse(
@@ -4634,7 +4634,7 @@ class MCPGateway:
         own_check = (
             called in ERPNEXT_CODE_ONLY_TOOLS and erpnext_caller.in_answer_check_run()
         ) or (
-            # The draft card's own draft_check on ERPNext's desk (114.a):
+            # The draft card's own draft_check on ERPNext's desk:
             # code marks exactly this call (erpnext_caller.draft_check_run);
             # no model sets the marker, and _check_erpnext_draft still holds it.
             # Likewise a job's proposal (proposal_for_job, _check_erpnext_proposal).
@@ -4644,7 +4644,7 @@ class MCPGateway:
         )
         # A demo person's turn reads and answers only: any other gateway call
         # is refused outright, at every level and never as an Approve card
-        # (people.demo, the owner, Nov 8, 2026).
+        # (people.demo).
         from openexecutive.orchestrator.outside_content import outside_allows_mcp_call
         from openexecutive.people.demo import demo_refusal, demo_turn
 

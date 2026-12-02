@@ -574,7 +574,7 @@ class AuditLogger:
                 details = {**(details or {}), "via": via}
             # ``principal_only``: the principal's alone, whoever's turn wrote
             # it, never a team member's own row (the answer check's record of
-            # what it changed: the owner, Nov 8, 2026).
+            # what it changed).
             # Never over someone's own mailbox work, which is theirs alone,
             # the principal included: the usual rule then (fails closed).
             if principal_only and _mailbox_scope():

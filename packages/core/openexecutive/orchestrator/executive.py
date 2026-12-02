@@ -2880,7 +2880,7 @@ class Executive:
             not unattended_withheld and not private_turn and not replaying
             and host_turn(current_session.get())
         ):
-            # ERPNext's desk (114.a): of the extension tools, only the draft
+            # ERPNext's desk: of the extension tools, only the draft
             # card, and only where erpnext_drafts.offered agrees (the person
             # signed in, on a private conversation). Approving stays in this
             # app; everything else a host turn can't do stays withheld.

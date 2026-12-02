@@ -334,7 +334,7 @@ def test_an_mcp_client_turn_reaches_gateway_reads_only(roster: SimpleNamespace) 
     # A search shows every tool; the one check decides at dispatch.
     assert results["tu-1"] == _SEARCH_TEXT
     # Another AI app's words are someone else's: even mail only to the owner
-    # waits on a card (the owner, Nov 9, 2026), as do the draft and the Slack post.
+    # waits on a card, as do the draft and the Slack post.
     for held in ("tu-2", "tu-3", "tu-4"):
         assert _held(results[held])
     called = [args["tool_name"] for name, args in reached if name == "call_tool"]
