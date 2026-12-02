@@ -12167,15 +12167,19 @@ integrations:
     clears the three tables.
     Uses: GET /today adds refresh_after_home(caller id, api caller) as a
     FastAPI background task (after the response). labels(person,
-    addresses) for the speaker's own Act as me reads (mail_read_tools
-    _party_labels, in a worker thread, never under AS_CREATOR):
-    search_my_email (senders the mail service authenticated),
-    read_my_email (authenticated messages not the speaker's own), and
-    my_calendar (organizer and attendees of meetings with response
-    organizer or accepted); each {address, party (wrap_untrusted,
-    source erpnext), kind, matched: by web domain | confirmed} or, with
-    several parties, {address, parties, matched: no single one}; at most
-    LABELS_MAX (25); LABEL_NOTE appended to the result's note.
+    addresses) for the speaker's own Act as me mail reads
+    (mail_read_tools _party_labels, in a worker thread with a 5 s
+    timeout, never under AS_CREATOR), returning labels by address, at most
+    ADDRESSES_MAX (25) distinct addresses looked at, in_use and the own
+    domains read once (match(..., own=, checked=True)): search_my_email
+    sets `party` on each thread whose sender was authenticated (and only
+    it); read_my_email gives party_labels [{messages: [numbers], ...}] for
+    authenticated messages not the speaker's own. Each label: {party
+    (wrap_untrusted, source erpnext), kind, matched: by web domain |
+    confirmed} or, with several parties, {parties, matched: no single
+    one}; LABEL_NOTE says anything without one is unproven. my_calendar
+    is never labelled (its addresses are the event author's). Home's
+    _ready reads due() before the claim's write.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

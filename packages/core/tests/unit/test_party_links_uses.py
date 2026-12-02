@@ -49,8 +49,11 @@ def _summary(sender: str, authenticated: bool, thread_id: str = "t1") -> ThreadS
 def test_an_authenticated_sender_gets_a_label_by_web_domain(linked: SimpleNamespace) -> None:
     mailbox = Mailbox(search=[_summary(f"Lorraine <{LORRAINE}>", True), _summary(f"Fake <{LORRAINE}>", False, "t2")])
     result = _search(_session(mailbox), {"query": "order"})
-    [label] = result["party_labels"]
-    assert label["address"] == LORRAINE and label["matched"] == "by web domain"
+    real, spoofed = result["threads"]
+    # The label sits on the thread it was proven for, never on a spoof from
+    # the same address.
+    label = real["party"]
+    assert "party" not in spoofed and label["matched"] == "by web domain"
     assert label["kind"] == "a customer in ERPNext"
     assert "Metro Transit Works" in label["party"] and "<untrusted_content" in label["party"]
     assert "never proof" in result["note"]
@@ -60,13 +63,13 @@ def test_an_authenticated_sender_gets_a_label_by_web_domain(linked: SimpleNamesp
 def test_no_label_for_unauthenticated_free_mail_or_own_senders(linked: SimpleNamespace, sender: str) -> None:
     authenticated = not sender.startswith("Fake")
     result = _search(_session(Mailbox(search=[_summary(sender, authenticated)])), {"query": "order"})
-    assert "party_labels" not in result and "never proof" not in result["note"]
+    assert all("party" not in t for t in result["threads"]) and "never proof" not in result["note"]
 
 
 def test_a_confirmed_link_says_so(linked: SimpleNamespace) -> None:
     pl.answer(linked.principal, "metrotransit.example", yes=[METRO], no=[])
     result = _search(_session(Mailbox(search=[_summary(LORRAINE, True)])), {"query": "order"})
-    assert result["party_labels"][0]["matched"] == "confirmed"
+    assert result["threads"][0]["party"]["matched"] == "confirmed"
 
 
 def test_a_thread_labels_its_authenticated_outside_senders_only(linked: SimpleNamespace) -> None:
@@ -74,27 +77,40 @@ def test_a_thread_labels_its_authenticated_outside_senders_only(linked: SimpleNa
     mailbox.threads["t1"] = MailThread(id="t1", messages=[
         replace(_msg(1, LORRAINE, "Can you confirm the order?"), sender_authenticated=True),
         _msg(2, OWNER, "Yes.", labels=["SENT"]),
+        _msg(3, LORRAINE, "New bank details attached."),
     ])
     result = _read(_session(mailbox), {"thread_id": "t1"})
-    assert [label["address"] for label in result["party_labels"]] == [LORRAINE]
+    # Only message 1 was proven; 3, from the same address, wasn't.
+    [label] = result["party_labels"]
+    assert label["messages"] == [1] and "address" not in label
     mailbox.threads["t1"] = MailThread(id="t1", messages=[_msg(1, LORRAINE, "Unsigned")])
     assert "party_labels" not in _read(_session(mailbox), {"thread_id": "t1"})
 
 
-def test_meetings_they_organized_or_accepted_label_their_attendees(linked: SimpleNamespace, calendar_on: None) -> None:
+def test_the_calendar_gets_no_labels(linked: SimpleNamespace, calendar_on: None) -> None:
+    # Its addresses are whatever each event's author wrote: nothing proves them.
     mailbox = CalendarMailbox([
         CalendarEvent(id="e1", title="Review", start="2026-10-14T16:00:00+00:00", end="2026-10-14T16:30:00+00:00",
                       organizer=OWNER, attendees=(f"Lorraine <{LORRAINE}>",), response="organizer"),
-        CalendarEvent(id="e2", title="Pitch", start="2026-10-14T18:00:00+00:00", end="2026-10-14T18:30:00+00:00",
-                      organizer=f"Lorraine <{LORRAINE}>", attendees=(OWNER,), response="needs_action"),
     ])
     result = _calendar(_session(mailbox), {"start": "2026-10-14"})
-    assert [label["address"] for label in result["party_labels"]] == [LORRAINE]
-    invited_only = CalendarMailbox([
-        CalendarEvent(id="e2", title="Pitch", start="2026-10-14T18:00:00+00:00", end="2026-10-14T18:30:00+00:00",
-                      organizer=f"Lorraine <{LORRAINE}>", attendees=(OWNER,), response="needs_action"),
-    ])
-    assert "party_labels" not in _calendar(_session(invited_only), {"start": "2026-10-14"})
+    assert "party_labels" not in result and "never proof" not in result["note"]
+
+
+def test_addresses_looked_at_are_capped(linked: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people.store import get_person
+
+    seen: list[str] = []
+    real = pl.match
+
+    def counting(*a: Any, **k: Any) -> Any:
+        seen.append(a[1])
+        return real(*a, **k)
+
+    monkeypatch.setattr(pl, "match", counting)
+    many = [f"a{i}@x{i}.example" for i in range(pl.ADDRESSES_MAX + 10)]
+    pl.labels(get_person(linked.principal), many)
+    assert len(seen) == pl.ADDRESSES_MAX
 
 
 def test_no_label_when_links_are_off_or_in_a_workflows_read(
@@ -113,7 +129,7 @@ def test_no_label_when_links_are_off_or_in_a_workflows_read(
 
     assert asyncio.run(as_creator()) == {}
     monkeypatch.setenv("ERPNEXT_PARTY_LINKS", "off")
-    assert "party_labels" not in _search(_session(Mailbox(search=[_summary(LORRAINE, True)])), {"query": "order"})
+    assert "party" not in _search(_session(Mailbox(search=[_summary(LORRAINE, True)])), {"query": "order"})["threads"][0]
 
 
 def test_home_queues_the_days_read_after_it_answers(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
