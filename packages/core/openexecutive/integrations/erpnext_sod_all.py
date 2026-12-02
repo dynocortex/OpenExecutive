@@ -151,6 +151,40 @@ def already_waiting(asker_id: int, digest: str) -> bool:
 ALREADY = "This same draft is already waiting for someone's approval. No second card was left."
 
 
+def away_today(person: Any, now: datetime | None = None) -> bool:
+    """Whether People say ``person`` is away for the rest of today's working
+    hours: on leave through today, or with availability windows none of which
+    is open from now (or the start of the working day) until its end. Past
+    today's working hours nothing is judged by windows. Unknown, or any
+    error, is available: the route then goes on as before."""
+    try:
+        from openexecutive.briefing.top_three import working_hours
+        from openexecutive.memory.workspace_settings import get_user_timezone
+        from openexecutive.people.channel import is_within_availability, next_window_for
+
+        zone = get_user_timezone()
+        at = (now or datetime.now(UTC)).astimezone(zone)
+        today = at.date()
+        if person.on_leave_until is not None and person.on_leave_until >= today:
+            return True
+        if not person.availability:
+            return False
+        opening, closing = working_hours()
+        start = datetime.combine(today, opening, tzinfo=zone)
+        end = datetime.combine(today, closing, tzinfo=zone)
+        at = max(at, start)
+        if at >= end:
+            return False
+        windows = person.model_copy(update={"on_leave_until": None})
+        if is_within_availability(windows, now=at):
+            return False
+        opens = next_window_for(windows, after=at)
+        return opens is None or opens >= end
+    except Exception:
+        logger.warning("erpnext_sod_all: couldn't read someone's availability", exc_info=True)
+        return False
+
+
 def waiting_on_others(asker_id: int) -> int:
     """The asker's routed cards still waiting for someone else."""
     from openexecutive.integrations import erpnext_drafts as drafts
@@ -205,6 +239,11 @@ async def route(
                 person is None or person.id == asker.id or not person.active or person.demo or "@" not in email
                 or email == asker_email or not (person.is_principal or drafts.teammates_on())
             ):
+                continue
+            if away_today(person):
+                # Away for the rest of today's working hours by People's leave
+                # and hours, which only the principal sets: the card would
+                # wait on them, so the next who may decide is asked instead.
                 continue
             if waiting_routed(approver_id=int(listed.id)) >= PER_APPROVER_MAX:
                 # Stop rather than skip: filling one approver must never be a

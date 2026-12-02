@@ -194,3 +194,23 @@ def test_a_todo_stays_the_askers(erp: FakeErpnext, all_on: SimpleNamespace, sign
     got = _propose(_owner_turn(all_on), {"why": "Chase", "doctype": "ToDo", "fields": todo})
     assert got["status"] == "waiting_for_approval"
     assert [name for name, _s in erp.calls] == ["erpnext__draft_check"]
+
+
+def test_someone_away_today_is_passed_over_for_the_next_who_may(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    from datetime import date, timedelta
+
+    from openexecutive.people.store import get_person, update_person
+
+    # Ben is on leave through tomorrow: the card goes to Nina, the next who may.
+    update_person(all_on.teammate, on_leave_until=date.today() + timedelta(days=1))
+    assert sod.away_today(get_person(all_on.teammate))
+    erp.replies.extend([ORDER_CHECK, _yes(), _yes(), ORDER_CHECK])
+    got = _propose(_owner_turn(all_on), ASK)
+    assert got["waits_for"] == "Nina Petrov"
+    assert drafts.open_cards(all_on.teammate) == []
+
+
+def test_availability_that_cant_be_read_counts_as_there(all_on: SimpleNamespace) -> None:
+    assert not sod.away_today(SimpleNamespace())

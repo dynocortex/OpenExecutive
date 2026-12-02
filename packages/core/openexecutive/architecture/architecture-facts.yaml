@@ -12252,7 +12252,9 @@ integrations:
     with teammates' drafts on; ERPNext checks the draft as them
     (erpnext_caller.draft_check_for_approver; a private
     erpnext_draft_routed_check audit row for the asker), and a refusal, no
-    fingerprint or an email changed meanwhile skips them. Nobody ->
+    fingerprint or an email changed meanwhile skips them; so does someone
+    away for the rest of today's working hours by People's leave and hours
+    (away_today; unknown is available), so a card never waits on them. Nobody ->
     NOBODY, the rules unread -> RULES_UNREAD, no figures -> NO_FIGURES; no
     card in each. The card is the approver's (scope asked:<asker id>), its
     view and fingerprint from their check, its title code's (title(): the
