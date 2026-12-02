@@ -1115,6 +1115,17 @@ user sees several. Every `erpnext__*` call is in the audit log as a
 write some of ERPNext's text. The design is in the oe_connector app's
 own documentation.
 
+### Watch jobs with cards: orders at risk
+
+The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 it reads oe_connector's Orders at Risk report and leaves a notice of customer orders whose promised date the stock and supply won't meet, a ToDo card per order for the sales desk to check the date with the buyer and then tell the customer, a ToDo card per Work Order short of a late component for a planner, and on Mondays a list of customers waiting on back orders. It never gives a customer a date. Each step is an operator's, one per nightly reset:
+
+- **On the ERPNext site:**
+  - `oe-connector-setup-reader` again, so "OE Reader" reads Stock Reservation Entry and runs Orders at Risk;
+  - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` exactly as `listing()` gives it, with `"as_job_user": true` and `"configured_by"`;
+  - ToDo in `oe_connector_draft_doctypes`, as late deliveries already needs.
+- **On OpenExecutive:** the job on in Settings → Watch jobs, with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
+- **Stopping it:** the job off stops the notices and cards; `ERPNEXT_WATCH_JOBS_ENABLED` off stops every job; its entry out of `oe_connector_watch_jobs` makes ERPNext refuse its reads.
+
 ### Watch jobs with cards: bank matching
 
 A watch job runs unattended on a schedule and leaves cards a person approves. Each one needs settings on both sides, and refuses everything until both agree.
@@ -1161,6 +1172,31 @@ The fill card for a supplier's mailed invoice. It needs everything bank matching
   - `amount_cap_day`;
   - its reviewer.
 - **What gets a card:** only mail whose own From was checked (`sender_checked` "dmarc-enforced", `sender_from` set) from a domain asking `reject`, or `quarantine` when the authserv-id check passed. Every other mail gets a "can't be filled from here" notice.
+
+### Change notices from ERPNext (optional)
+
+With change notices on, a mailed supplier invoice, a submitted one, an
+imported bank line or a purchase order's new dates wake the watch job that
+handles it within a minute or so, instead of at its next slot. A notice only
+says that a document changed. The job then makes its usual listed reads,
+under its own caps: at most 12 woken runs a job a day, 10 minutes apart.
+
+- **On OpenExecutive:** `ERPNEXT_CHANGE_NOTICES=true`, with
+  `ERPNEXT_PANEL_PUBLIC_KEYS` set (the notices are signed with the panel's
+  site key). Restart the API. Off, `POST /webhook/erpnext/changes` answers
+  503 and the site keeps its notices until it is on.
+- **On the ERPNext site:** `oe_connector_change_notices` lists the DocTypes to
+  notify (oe_connector's own documentation). Turn them on one at a time:
+  Purchase Invoice first, then Bank Transaction, then Purchase Order.
+- **Checking it:** a woken run shows in Settings → Watch jobs as "after a
+  change in ERPNext". The audit has one `integration_inbound` row (kind
+  `erpnext_changes`) a batch, with counts only, and one
+  `watch_job_run_notice` row for each run a notice started. Refused wakes are
+  counted, by reason, on the batch's row.
+
+Notices never start a job that is off, paused or already running, nor one
+inside `ERPNEXT_WATCH_QUIET_HOURS` or with `SCHEDULER_ENABLED=false`. A wake that is refused isn't queued: the
+job's next slot catches up.
 
 ### Inside ERPNext's desk (the single UI)
 
@@ -1286,6 +1322,7 @@ Only the owner sees it; anyone else gets 403. The kinds:
 
 | Kind | One unit is |
 |---|---|
+| `watch_run_woken` | a watch job's run that a change in ERPNext started early (counted even with no model call) |
 | `question` | a chat turn that called an `erpnext__*` tool |
 | `panel_question` | a turn of ERPNext's "Ask the Dynocortex" panel |
 | `draft` | a turn that left an ERPNext draft card |
@@ -1353,6 +1390,9 @@ Each setting below is read at start, so restart the API after changing it.
   Every reader is dropped from new alerts, and a reader group's alert is
   dropped whole, never given to the principal instead. Copies already sent
   stay on their readers' Home until they dismiss them or they expire.
+- **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
+  The route answers 503, the site keeps its notices, and every watch job
+  keeps its schedule.
 - **No unattended ERP calls:** leave `ERPNEXT_BRIEF_COMPANY` unset. The
   brief drops its ERP block and scheduled metrics send nothing, so neither
   calls ERPNext. Conversations still can.
@@ -1361,7 +1401,7 @@ Each setting below is read at start, so restart the API after changing it.
   - `ERPNEXT_CALLER_PRIVATE_KEY` (who is asking): add the new public half
     to the site's `oe_connector_caller_public_keys` beside the old one, set
     the new private key here, then remove the old public key there.
-  - `ERPNEXT_PANEL_PUBLIC_KEYS` (the panel and alert events): add the new
+  - `ERPNEXT_PANEL_PUBLIC_KEYS` (the panel, alert events and change notices): add the new
     public half here beside the old one (it takes several), set the new
     private key in ERPNext, then remove the old public key here.
 

@@ -1060,6 +1060,12 @@ class Settings(BaseSettings):
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_watch_jobs_enabled: bool = Field(False, alias="ERPNEXT_WATCH_JOBS_ENABLED")
+    # Change notices from ERPNext (integrations/erpnext_change_notices.py,
+    # POST /webhook/erpnext/changes): a listed document changed, which wakes
+    # the watch jobs that declare it early, under their own caps. Off, the
+    # route answers 503 and every job keeps its schedule. Needs
+    # ERPNEXT_PANEL_PUBLIC_KEYS; off by default.
+    erpnext_change_notices: bool = Field(False, alias="ERPNEXT_CHANGE_NOTICES")
     # Hours no scheduled watch job starts, "HH:MM-HH:MM" in the company's
     # time zone (the one the jobs' schedules use), end not included, within
     # one day and at most 4 hours (refused at boot otherwise). A slot that

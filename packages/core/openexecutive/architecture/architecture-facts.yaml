@@ -6562,7 +6562,7 @@ audit:
   turn_id: Set per Executive turn (`f"t-{uuid12}"`) and propagated automatically to retriever / specialist / tool / cache / committee emits via `openexecutive.audit.context` ContextVars. Groups every row in one user-assistant exchange under the same `turn_id`; the session view derives causal edges from this.
   writer: openexecutive.audit.AuditLogger — synchronous SQLite writer; uses WAL + 5s busy_timeout so concurrent webhook/scheduler/poller threads don't see "database is locked".
   failure_mode: All writes swallow exceptions and log a warning — an audit failure must never break a chat turn or tool call. The post-response cache_event emit also `getattr`-guards every usage field so a provider that omits one still produces a row.
-  read_path: openexecutive.api.routes.audit — `GET /audit/logs` (filtered list), `GET /audit/logs/{id}` (un-truncated `full_json` drill-down), `GET /audit/sessions/{session_id}` (full ordered timeline + server-derived graph of nodes/edges for the /audit/session/[id] flow-chart view), and `GET /audit/usage` (cross-session token + cost aggregate — totals plus by-day and by-model breakdowns, summed from cache_event rows in SQL via `AuditLogger.usage_summary()` so it scales past the 1000-row `query()` cap; with `?erpnext=1` also `erpnext`, from `AuditLogger.erpnext_usage()` — what ERPNext work cost per unit, for the pilot report, and for the principal only (`caller_is_principal`; anyone else gets 403, while the plain totals stay as they were for them). Each turn counts once, with all its cache_event rows, under the first kind it belongs to — `draft` (an `erpnext_draft_proposed` row), `panel_question` (session `erpnext:<person>:<conversation>`), `question` (a `tool_invocation` row of kind mcp naming an `erpnext__*` tool) — and two unattended kinds count apart under turn ids of their own, `morning_brief` (`brief-…`, bound around the brief's narrative and grounding in `workflows/morning_brief.py`) and `alert_triage` (`erpnext-alert:<ref>:<month>`, bound in `integrations/erpnext_events._schedule`). Per kind it gives count, calls, token totals, `cost_usd`, the nearest-rank median and 90th percentile of one unit's tokens and cost, `estimated_calls` (rows without a recorded cost, priced on read at today's table) and `unpriced_calls`; `prices_as_of` names the table. Counts and figures only, never a question, answer or ERPNext data; the window bounds the rows that mark a turn as ERPNext's. The scheduled ERP metrics make no model call, so they cost nothing here). For a caller who is not the principal every route leaves out rows private to the principal (see `private_rows`) — the list and its total, the usage totals, a session's timeline (404 when nothing is left) — and a private row's id answers 404 exactly like a missing one.
+  read_path: openexecutive.api.routes.audit — `GET /audit/logs` (filtered list), `GET /audit/logs/{id}` (un-truncated `full_json` drill-down), `GET /audit/sessions/{session_id}` (full ordered timeline + server-derived graph of nodes/edges for the /audit/session/[id] flow-chart view), and `GET /audit/usage` (cross-session token + cost aggregate — totals plus by-day and by-model breakdowns, summed from cache_event rows in SQL via `AuditLogger.usage_summary()` so it scales past the 1000-row `query()` cap; with `?erpnext=1` also `erpnext`, from `AuditLogger.erpnext_usage()` — what ERPNext work cost per unit, for the pilot report, and for the principal only (`caller_is_principal`; anyone else gets 403, while the plain totals stay as they were for them). Each turn counts once, with all its cache_event rows, under the first kind it belongs to — `watch_run_woken` (a watch job's run a change notice woke, a `watch_run` row under turn `watch:<job>:<day>:notice@…`, counted even with no model call), `draft` (an `erpnext_draft_proposed` row), `panel_question` (session `erpnext:<person>:<conversation>`), `question` (a `tool_invocation` row of kind mcp naming an `erpnext__*` tool) — and two unattended kinds count apart under turn ids of their own, `morning_brief` (`brief-…`, bound around the brief's narrative and grounding in `workflows/morning_brief.py`) and `alert_triage` (`erpnext-alert:<ref>:<month>`, bound in `integrations/erpnext_events._schedule`). Per kind it gives count, calls, token totals, `cost_usd`, the nearest-rank median and 90th percentile of one unit's tokens and cost, `estimated_calls` (rows without a recorded cost, priced on read at today's table) and `unpriced_calls`; `prices_as_of` names the table. Counts and figures only, never a question, answer or ERPNext data; the window bounds the rows that mark a turn as ERPNext's. The scheduled ERP metrics make no model call, so they cost nothing here). For a caller who is not the principal every route leaves out rows private to the principal (see `private_rows`) — the list and its total, the usage totals, a session's timeline (404 when nothing is left) — and a private row's id answers 404 exactly like a missing one.
   redaction: openexecutive.audit.redaction strips secrets and bounds detail blobs (`_DETAILS_MAX_LEN`) so a runaway tool input never bloats the index.
   ui_surfaces:
     - /audit — filterable list with optional "Group by session" toggle, clickable session pills, and a per-group mini node-strip with "Open full view →" link
@@ -11170,7 +11170,45 @@ integrations:
     a 429 or failure stops the run. Errors are logged with an explicit
     message: Frappe's log_error without one stores a traceback with every
     frame's locals, which would hold oe_connector_panel_private_key (security
-    review 3a). POST /webhook/erpnext/events
+    review 3a). POST /webhook/erpnext/changes
+    (integrations/erpnext_change_notices.py, exempt from
+    BACKEND_SHARED_SECRET) - ERPNEXT_CHANGE_NOTICES off (default) or no
+    panel keys, the same 503 not_enabled with Retry-After 900 before reading
+    the body; 413 over
+    128 KiB; 401 unless signed by the panel's key for audience
+    "openexecutive-erpnext-changes", sub ""; 429 with Retry-After over 60
+    POSTs a minute or 2,000 an hour (the site's own room); 400 only for an
+    envelope other than one key, notices, a list of at most 50. Each notice is
+    exactly {doctype, name, company, events, status, modified, seq}:
+    doctype in DOCTYPES (the shared vector's fourteen - Purchase Invoice,
+    Purchase Order, Purchase Receipt, Sales Order, Sales Invoice,
+    Quotation, Delivery Note, Material Request, Dunning, Payment Entry,
+    Journal Entry, Stock Entry, Stock Reconciliation, Workflow Action -
+    plus Bank Transaction, not in the vector yet), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
+    events unique from EVENTS (insert, submit, cancel, update_after_submit,
+    status, workflow - the workflow state moved on a save, no state named;
+    any order, kept sorted) and a subset of EVENTS_BY_DOCTYPE[doctype], the
+    vector's events_by_doctype exactly (a DocType not in it, Bank
+    Transaction, may send any of EVENTS; a Workflow Action only insert,
+    named as the action), status non-null exactly with "status"
+    and from STATUSES[doctype] (Purchase Invoice, Purchase Order, Sales
+    Invoice, Material Request, Bank Transaction; the vector's empty lists
+    are DocTypes with none), modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
+    (kept with six digits), seq a positive int; else dropped, logged by
+    DocType only, the batch still 200. record() inserts (doctype, name,
+    modified, event) rows (INSERT OR IGNORE, table erpnext_change_notices,
+    pruned after KEEP_DAYS = 7, at most MAX_ROWS = 100,000 or TableFull, a
+    503) in one BEGIN IMMEDIATE on a worker thread, so only new events
+    reach the SUBSCRIBERS (code only; the first wakes watch jobs); a store
+    error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
+    reads the highest seq kept (seq strictly increasing per site, never
+    reused, gaps normal, from oe_connector's autoincrement sequence), for the keep-up job.
+    200 {accepted, repeats, dropped} after the record; one private
+    integration_inbound row a batch (kind erpnext_changes; counts per
+    DocType, repeats, drops, wake outcomes; no name). Why - notify, then
+    read; a notice never carries data to act on, so a forged or stale one
+    can at most start a job's own listed reads early, within its caps.
+    POST /webhook/erpnext/events
     (integrations/erpnext_events.py, exempt from BACKEND_SHARED_SECRET):
     signed with the panel's site key for audience
     "openexecutive-erpnext-events", sub "" (verify_panel_assertion's
@@ -12434,8 +12472,9 @@ watch:
     (watch.jobs.quote_follow_up), late deliveries
     (watch.jobs.late_deliveries), project status
     (watch.jobs.project_status), bank matching
-    (watch.jobs.bank_matching, phase 2) and invoice capture
-    (watch.jobs.invoice_capture, phase 2).
+    (watch.jobs.bank_matching, phase 2), invoice capture
+    (watch.jobs.invoice_capture, phase 2) and orders at risk
+    (watch.jobs.orders_at_risk).
   registry: |
     watch.registry: WatchJob(id, title, reads, build, schedule,
     card_cap_day, default_settings, reason_schema=None, ..., slots=(),
@@ -12639,6 +12678,35 @@ watch:
     Each ask writes a private watch_job_run_now audit row (job, outcome
     code, day, slot, person id). Why - the owner asked that a data fix in
     ERPNext needn't wait a day for the job's next slot.
+    Change notices (integrations/erpnext_change_notices.py) wake a job
+    early - runner.start_on_notice, for each job whose WatchJob.wakes (code,
+    validated against the notices' DOCTYPES and EVENTS_BY_DOCTYPE, so a
+    job can't declare an event its DocType never sends) holds one of a
+    batch's (DocType, event) pairs, once a batch - invoice-capture on a
+    Purchase Invoice insert, payment-checks on its submit, bank-matching on
+    a Bank Transaction insert. late-deliveries and orders-at-risk declare
+    a Purchase Order status or update_after_submit, which oe_connector
+    sends (its Purchase Order status notices are in the shared
+    change_notices_vector, blob 5b005c2e, "To Pay" among them), so the
+    jobs wake between their slots too. No job declares a workflow event or
+    any other DocType yet, so those notices are recorded and wake nothing. claim_now with prefix "notice@" (its own slots),
+    cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
+    minutes after the job's last notice@ row (too_soon); a scheduled run
+    doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
+    with master_on off (job_off), SCHEDULER_ENABLED off (held), inside
+    ERPNEXT_WATCH_QUIET_HOURS
+    (quiet_hours), on a day outside weekdays/runs_on (not_today), and as
+    start_now (job_off, paused, held, already_running). _run_now_busy
+    covers both prefixes (_UNSCHEDULED), so a fresh woken run holds the
+    slots and a stale one is failed (run_stalled), never retried. Never
+    raises; one private watch_job_run_notice audit row per run started
+    (job, day, slot), refusals counted only on the batch's
+    integration_inbound row (security review, so a flood can't bury the
+    audit log); GET /watch/jobs gives such a
+    last_run as woken with no slot. Why - change notices were approved (Nov 30,
+    2026) - a mailed invoice or an imported bank line gets its card in
+    minutes, not at the next slot; a refusal is counted, never queued,
+    since the slot still catches up.
     The web app's Settings page for the system lists the jobs (GET) with
     a Run once now button per job (components/settings/WatchJobsCard.tsx,
     lib/watchJobs.ts), shown only when GET answers 200, i.e. to the
@@ -13315,6 +13383,76 @@ watch:
     ERPNext's text kept in last_error only; _CLOSED_SAYS has the line. Known residual, as payment checks:
     a row reaches the reviewer's notice when its card's check doesn't run
     that run.
+  orders_at_risk: |
+    watch.jobs.orders_at_risk: 07:45, weekdays 0-4, company time
+    (after collections 07:00, late-deliveries 07:15, quote follow-up and
+    month-end 07:30, so the buyer's chase card precedes the sales desk's);
+    card_cap_day 5; once True with periodic_keys and the finding keys
+    so:<Sales Order>:<ISO week> and wo:<Work Order>:<ISO week>;
+    updates_notice True (a later run the same day rewrites the day's
+    notice); subject_pattern SUBJECTS ("N customer orders at risk",
+    "Customers waiting on back orders: N lines"); value_chars 300; no
+    model; card_noun "tasks". Settings: company, horizon_days 21 (7-60),
+    assign_to (the sales desk; empty: the reviewer), assign_to_planner
+    (Work Orders; empty: the reviewer; held to assign_to's rules, and a
+    problem is told to the principal once a week, PLANNER_LINE),
+    skip_customers (0-50, matched on the customer's id or name). Reads,
+    shared with oe_connector (tests/fixtures/erpnext/orders_at_risk_vector.json
+    and tests/unit/watch_shape_vectors.json, byte copies; JOB_ACCESS
+    reads Sales Order, Purchase Order, Material Request, Work Order, Bin,
+    Stock Reservation Entry, Warehouse, Purchase Receipt, Customer,
+    Supplier, Company and the two reports): (1) run_report Orders at
+    Risk {company, to_date today + horizon_days, view "Needs action"},
+    columns COLUMNS exactly (24 of the report's 29, in its order: an
+    unnamed all-empty column would be dropped, and oe_connector's _fits
+    takes only that exact list), limit 500; (2) late-deliveries' read 2,
+    Supplier Delivery Record over 365 days, derived and skipped unless
+    read 1 names a purchase order. oe_connector does the allocation, as
+    the job's user: by promised date, reservations and linked orders,
+    stock, then open supply by its date; it never works out a date
+    (likely_date null when unknown). Every value is a code, a number, a
+    date or an ERPNext name; rows are held to the contract (row_kind
+    at_risk, work_order or back_order; status covered_late or
+    not_covered, a back order covered too; names capped at 140; finite
+    numbers; a whole days_late; dates) and dropped otherwise. The summary
+    is read by fieldname (whole counts only): orders_at_risk for a cut
+    read's note, lines_apart (APART_LINE), reach_narrowed
+    (NARROWED_LINE), not_counted (NOT_COUNTED_LINE). Order: soonest
+    promise (or planned start), larger value, name. Outputs: one CardSpec
+    "Customer orders at risk" (risk:<company>:<day>, up to 10 rows, orders
+    then Work Orders: order, promised, likely, lines (3, then a count),
+    waits on, the supplier's record in late-deliveries' words, value at
+    risk in the result's currency; notes RULES always (the report's own
+    words), more than 10, a cut read, apart, narrowed, not counted,
+    record cut, untasked); a ToDo DraftSpec per order at risk on the
+    Sales Order (SO_TEMPLATE "Tell <customer> about <order>: <qty> of
+    <item> [and k more lines] promised <date>, <likely>. <cause> Check
+    the date with the buyer before you give the customer one.") and per
+    Work Order short on the Work Order (WO_TEMPLATE "Plan around <wo>:
+    <qty> of <component> [and k more components] short for its start on
+    <date>, <likely>. <cause>"), likely "likely <date>", "likely date
+    unknown" or "likely date unknown: the supplier has given no new
+    date", the cause "It waits on <doc>[ from <supplier>][, n days late]."
+    or "Nothing is on order for <qty> of them."; priority High within 3
+    days of the promise or start, else Medium; date today. No card for a
+    cut read 1 (a to_principal orders-cut:<company>:<week> notice,
+    HELD_LINE), for a description fits_template refuses (UNTASKED_LINE),
+    while an earlier week's card for the same document still waits
+    (on_earlier_card), or with no assignee of its kind. On Mondays a
+    second CardSpec "Customers waiting on back orders"
+    (backlog:<company>:<week>, up to 20 lines by customer: order, what,
+    promised and days ago, likely or "nothing on order"), no card.
+    check_fields: create ToDo only, exactly the six ToDo fields, a Sales
+    Order (assignee() now) or Work Order (assignee(key=assign_to_planner)
+    now), High or Medium, the kind's template naming reference_name with
+    every name its own clean and the cause nameable, and _todo's output
+    unchanged. wakes: Purchase Order status and update_after_submit,
+    inert as late-deliveries' are; Sales Order, Purchase Receipt and
+    Delivery Note notices join when change notices accept those
+    DocTypes. Why - as decided (Nov 30, 2026: the
+    tell-the-customer ToDo to assign_to, else the reviewer; a likely date
+    of "unknown" rather than an estimate): the system never gives a
+    customer a date, a person does.
   project_status: |
     watch.jobs.project_status: 17:00 Fridays (weekdays {4}), company time,
     after the team's Project Updates; card_cap_day 1 (one notice a run);

@@ -727,6 +727,8 @@ def _month_notices(settings: Settings, today: date) -> Sequence[CardSpec]:
 JOB: WatchJob = WatchJob(
     id=JOB_ID,
     title="Invoice capture",
+    # A supplier's mailed invoice makes its draft: fill it within minutes.
+    wakes=frozenset({("Purchase Invoice", "insert")}),
     reads=(
         WatchRead("mail_invoices_to_fill", MAIL_SHAPE, _mail_args, "the mailed invoices to fill"),
         WatchRead("read_attachment", ATTACHMENT_SHAPE, _pdf_args, "the mailed invoices' PDFs", repeat=MAX_PDFS,
