@@ -198,14 +198,17 @@ def _backfill_notice_runs(conn: sqlite3.Connection, column: str) -> None:
             f"UPDATE {NOTICE_RUNS_TABLE} SET stamped_at = ? WHERE stamped_at = ''",  # noqa: S608
             (datetime.now(UTC).isoformat(),),
         )
-    elif column == "person_id":
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'").fetchone():
-            conn.execute(
-                f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = (SELECT routed_to_person_id FROM alerts "  # noqa: S608
-                f"WHERE alerts.source = 'watch' AND alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key "
-                "ORDER BY alerts.id DESC LIMIT 1) "
-                "WHERE person_id IS NULL"
-            )
+    elif column == "person_id" and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'"
+    ).fetchone():
+        conn.execute(
+            f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = (SELECT routed_to_person_id FROM alerts "  # noqa: S608
+            f"WHERE alerts.source = 'watch' AND alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key "
+            "ORDER BY alerts.id DESC LIMIT 1) "
+            "WHERE person_id IS NULL"
+        )
+
+
 # watch_chain_heads' columns added after it was first made.
 _HEAD_COLUMNS = {
     "pending_index": "INTEGER",
