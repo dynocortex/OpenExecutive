@@ -58,7 +58,7 @@ export default function NoticeRows({
       <ul className="space-y-1.5">
         {shown.map((r) => (
           <li key={r.row} className="flex items-center justify-between gap-3 text-sm">
-            <span className={r.dismissed ? "text-fg-subtle line-through" : "text-fg"}>{r.label || "A row"}</span>
+            <span className={r.dismissed ? "text-fg-subtle line-through" : "text-fg"}>{r.label || "A document"}</span>
             {r.dismissed ? (
               <span className="inline-flex items-center gap-1.5 text-fg-subtle">
                 {DISMISSED_LABEL} ·

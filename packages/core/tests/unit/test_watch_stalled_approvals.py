@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
@@ -1494,6 +1495,10 @@ def test_a_reader_sees_their_own_rows_on_home_and_nobody_else_sees_any(
     [principals] = [a for a in _alerts() if a.routed_to_person_id == team.principal]
     assert today._reader_rows(principals, team.principal) is None
     assert today._reader_rows(principals.model_copy(update={"routed_to_person_id": team.ellen}), team.ellen) is None
+    # Anything stored there that isn't a row digest is never listed.
+    good = (sa.row_digest("x"), "Purchase Order X", True)
+    with patch("openexecutive.watch.settings.notice_row_list", return_value=[("..", "Bad", True), good]):
+        assert [r.row for r in today._reader_rows(ellens, team.ellen) or []] == [good[0]]
 
 
 def test_a_dismissed_row_stays_listed_greyed_with_reopen(

@@ -13610,9 +13610,8 @@ watch:
     label). today._reader_rows puts them on that reader's own GET /today
     card only (ProposalItem.rows: {row, label, shown, dismissed}, the shown
     rows then the dismissed ones; never the principal's, a reviewer's or
-    another reader's), for Home's Dismiss / Reopen (ui NoticeRows); every
-    digest of theirs, dismissed
-    ones too. Rows the reader dismissed (watch.dismissals) are left out,
+    another reader's), for Home's Dismiss / Reopen (ui NoticeRows); only
+    rows whose id is a row digest are listed. Rows the reader dismissed (watch.dismissals) are left out,
     and a notice with none left isn't built. Built only with both apps'
     word (the read's readers == SITE_READERS "approvers" and
     watch.cards.readers_on: the job's id in ERPNEXT_NAMED_KINDS) and the

@@ -253,7 +253,7 @@ def _reader_rows(alert: Any, person_id: int | None) -> list[NoticeRow] | None:
         return None
     from openexecutive.alerts.readers import is_reader
     from openexecutive.watch.cards import notice_job
-    from openexecutive.watch.dismissals import dismissed_by
+    from openexecutive.watch.dismissals import ROW_RE, dismissed_by
     from openexecutive.watch.settings import notice_row_list
 
     try:
@@ -261,7 +261,8 @@ def _reader_rows(alert: Any, person_id: int | None) -> list[NoticeRow] | None:
         key = str(alert.dedup_key or "")
         if job_id is None or not key.startswith("private:") or not is_reader(alert, person_id):
             return None
-        rows = notice_row_list(key[len("private:"):])
+        # Only row digests, never anything else stored there.
+        rows = [r for r in notice_row_list(key[len("private:"):]) if ROW_RE.fullmatch(r[0])]
         marks = dismissed_by(person_id, job_id)
     except Exception:
         logger.warning("today: couldn't read a reader's notice rows; none listed")
