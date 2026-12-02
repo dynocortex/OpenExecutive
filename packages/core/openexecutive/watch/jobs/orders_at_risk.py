@@ -872,11 +872,10 @@ def check_fields(operation: str, doctype: str, fields: Mapping[str, Any], name: 
 JOB: WatchJob = WatchJob(
     id=JOB_ID,
     title="Orders at risk",
-    # A purchase order's dates changed (Update Items) or its status moved.
-    # Inert for now: oe_connector sends Purchase Order submit and cancel only,
-    # so this wakes the job once it sends status notices; until then, slots
-    # only. Sales Order, Purchase Receipt and Delivery Note notices join when
-    # change notices accept those DocTypes.
+    # A purchase order's dates changed (Update Items) or its status moved:
+    # oe_connector sends Purchase Order status notices, so either wakes the job
+    # between its slots. Sales Order, Purchase Receipt and Delivery Note
+    # notices join when change notices accept those DocTypes.
     wakes=frozenset({(PURCHASE_ORDER, "status"), (PURCHASE_ORDER, "update_after_submit")}),
     reads=(
         WatchRead("run_report", RISK_SHAPE, _risk, "the orders at risk report"),

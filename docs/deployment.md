@@ -1098,7 +1098,7 @@ own documentation.
 
 ### Watch jobs with cards: orders at risk
 
-The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 it reads oe_connector's Orders at Risk report and leaves a notice of customer orders whose promised date the stock and supply won't meet, a ToDo card per order for the sales desk to check the date with the buyer and then tell the customer, a ToDo card per Work Order short of a late component for a planner, and on Mondays a list of customers waiting on back orders. It never gives a customer a date. Each step is on the owner's words, one per nightly reset:
+The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 it reads oe_connector's Orders at Risk report and leaves a notice of customer orders whose promised date the stock and supply won't meet, a ToDo card per order for the sales desk to check the date with the buyer and then tell the customer, a ToDo card per Work Order short of a late component for a planner, and on Mondays a list of customers waiting on back orders. It never gives a customer a date. Each step is an operator's, one per nightly reset:
 
 - **On the ERPNext site:**
   - `oe-connector-setup-reader` again, so "OE Reader" reads Stock Reservation Entry and runs Orders at Risk;

@@ -11171,7 +11171,7 @@ integrations:
     message: Frappe's log_error without one stores a traceback with every
     frame's locals, which would hold oe_connector_panel_private_key (security
     review 3a). POST /webhook/erpnext/changes
-    (integrations/erpnext_change_notices.py, L1, exempt from
+    (integrations/erpnext_change_notices.py, exempt from
     BACKEND_SHARED_SECRET) - ERPNEXT_CHANGE_NOTICES off (default) or no
     panel keys, the same 503 not_enabled with Retry-After 900 before reading
     the body; 413 over
@@ -11192,7 +11192,7 @@ integrations:
     reach the SUBSCRIBERS (code only; the first wakes watch jobs); a store
     error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
     reads the highest seq kept (seq strictly increasing per site, never
-    reused, gaps normal, from oe_connector's autoincrement sequence), for P-18.
+    reused, gaps normal, from oe_connector's autoincrement sequence), for the keep-up job.
     200 {accepted, repeats, dropped} after the record; one private
     integration_inbound row a batch (kind erpnext_changes; counts per
     DocType, repeats, drops, wake outcomes; no name). Why - notify, then
@@ -12588,7 +12588,7 @@ watch:
     with watch.cards.reviewer_notices (newest per finding still open:
     unread, read or dismissed by the principal, not resolved or past TTL,
     the principal's snooze ignored), so the principal's dismiss and snooze
-    never change theirs either (the owner's L6 Q5 a). Approve, answer and
+    never change theirs either (by design). Approve, answer and
     the chat-app message don't change (the message still goes to the
     principal).
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
@@ -12629,17 +12629,16 @@ watch:
     Each ask writes a private watch_job_run_now audit row (job, outcome
     code, day, slot, person id). Why - the owner asked that a data fix in
     ERPNext needn't wait a day for the job's next slot.
-    Change notices (L1, integrations/erpnext_change_notices.py) wake a job
+    Change notices (integrations/erpnext_change_notices.py) wake a job
     early - runner.start_on_notice, for each job whose WatchJob.wakes (code,
     validated against the notices' DOCTYPES and EVENTS) holds one of a
     batch's (DocType, event) pairs, once a batch - invoice-capture on a
     Purchase Invoice insert, payment-checks on its submit, bank-matching on
     a Bank Transaction insert. late-deliveries and orders-at-risk declare
-    a Purchase Order status or update_after_submit, but oe_connector sends Purchase Order
-    submit and cancel only, so that wake doesn't fire yet; it fires once
-    oe_connector sends Purchase Order status notices (a follow-up adding
-    them to the shared change_notices_vector on both sides), and until
-    then the jobs run at their slots only. claim_now with prefix "notice@" (its own slots),
+    a Purchase Order status or update_after_submit, which oe_connector
+    sends (its Purchase Order status notices are in the shared
+    change_notices_vector, blob 84a76a26, "To Pay" among them), so the
+    jobs wake between their slots too. claim_now with prefix "notice@" (its own slots),
     cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
     minutes after the job's last notice@ row (too_soon); a scheduled run
     doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
@@ -12653,7 +12652,7 @@ watch:
     (job, day, slot), refusals counted only on the batch's
     integration_inbound row (security review, so a flood can't bury the
     audit log); GET /watch/jobs gives such a
-    last_run as woken with no slot. Why - the owner approved L1 (Nov 30,
+    last_run as woken with no slot. Why - change notices were approved (Nov 30,
     2026) - a mailed invoice or an imported bank line gets its card in
     minutes, not at the next slot; a refusal is counted, never queued,
     since the slot still catches up.
@@ -13399,7 +13398,7 @@ watch:
     unchanged. wakes: Purchase Order status and update_after_submit,
     inert as late-deliveries' are; Sales Order, Purchase Receipt and
     Delivery Note notices join when change notices accept those
-    DocTypes. Why - the owner's decisions on the plan (Nov 30, 2026: the
+    DocTypes. Why - as decided (Nov 30, 2026: the
     tell-the-customer ToDo to assign_to, else the reviewer; a likely date
     of "unknown" rather than an estimate): the system never gives a
     customer a date, a person does.
