@@ -26,25 +26,35 @@ role).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 PER_REQUEST = 2
+# The whole of a request's lines, so a slow or hung ERP never holds the list.
+DEADLINE_S = 8.0
+# A card whose line couldn't be worked out this many times gets none.
+ATTEMPTS_MAX = 3
 NEEDS = "Submitting it in the ERP needs {name}."
-NEEDS_WITH_REASON = "Submitting it in the ERP needs {name}, who {reason}."
+NEEDS_WITH_REASON = "Submitting it in the ERP needs {name}. The ERP's reason: {reason}"
 NOBODY = "Nobody on the team may submit it in the ERP by its rules."
 CUT = "None of the first {asked} team members asked may submit it in the ERP; the rest weren't checked."
 
 _DDL = """CREATE TABLE IF NOT EXISTS erpnext_card_submit_lines (
     decision_id INTEGER PRIMARY KEY,
-    line TEXT NOT NULL,
+    approver_id INTEGER NOT NULL,
+    line TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
     worked_out_at TEXT NOT NULL
 )"""
+# Rows older than this go (a card lives three days).
+KEEP_DAYS = 7
 
 
 def decide_facts(doctype: str, fields: dict[str, Any], summary: Any) -> dict[str, Any] | None:
@@ -56,17 +66,25 @@ def decide_facts(doctype: str, fields: dict[str, Any], summary: Any) -> dict[str
     if doctype not in authority.DECIDE_DOCTYPES or not isinstance(summary, dict):
         return None
     company = fields.get("company")
-    currency = summary.get("company_currency") or summary.get("currency")
+    # The company's own currency, only as the check states it.
+    currency = summary.get("company_currency")
     total = summary.get("base_grand_total")
     if total is None and summary.get("currency") == currency:
         total = summary.get("grand_total")
     if (
         not isinstance(company, str) or not company.strip() or not isinstance(currency, str)
         or not authority._CURRENCY_RE.fullmatch(currency) or isinstance(total, bool)
-        or not isinstance(total, int | float) or total < 0
+        or not isinstance(total, int | float) or not _finite(total) or total < 0
     ):
         return None
     return {"company": company, "amount": float(total), "currency": currency}
+
+
+def _finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _conn(db_path: Path | None) -> Any:
@@ -75,34 +93,67 @@ def _conn(db_path: Path | None) -> Any:
     return store._get_conn(db_path)
 
 
-def _kept(decision_ids: list[int], db_path: Path | None = None) -> dict[int, str]:
+def _kept(decision_ids: list[int], approver_id: int, db_path: Path | None = None) -> dict[int, tuple[str | None, int]]:
+    """Each card's kept line (None: not worked out yet) and attempts, for
+    this approver only."""
     if not decision_ids:
         return {}
     try:
         with _conn(db_path) as conn:
             conn.execute(_DDL)
+            conn.execute(
+                "DELETE FROM erpnext_card_submit_lines WHERE worked_out_at < ?",
+                ((datetime.now(UTC) - timedelta(days=KEEP_DAYS)).isoformat(),),
+            )
             rows = conn.execute(
-                "SELECT decision_id, line FROM erpnext_card_submit_lines WHERE decision_id IN "
-                f"({','.join('?' * len(decision_ids))})", decision_ids,
+                "SELECT decision_id, line, attempts FROM erpnext_card_submit_lines WHERE approver_id = ? AND "
+                f"decision_id IN ({','.join('?' * len(decision_ids))})", [approver_id, *decision_ids],
             ).fetchall()
     except sqlite3.Error:
         logger.warning("erpnext card authority: couldn't read the kept lines", exc_info=True)
         return {}
-    return {int(r[0]): str(r[1]) for r in rows}
+    return {int(r[0]): (r[1], int(r[2])) for r in rows}
 
 
-def _keep(decision_id: int, line: str, db_path: Path | None = None) -> None:
+def _keep(decision_id: int, approver_id: int, line: str | None, db_path: Path | None = None) -> None:
+    """Keep a worked-out line, or count a failed attempt (after
+    ``ATTEMPTS_MAX`` the card gets no line)."""
+    now = datetime.now(UTC).isoformat()
     with _conn(db_path) as conn:
         conn.execute(_DDL)
-        conn.execute(
-            "INSERT OR IGNORE INTO erpnext_card_submit_lines (decision_id, line, worked_out_at) VALUES (?, ?, ?)",
-            (decision_id, line, datetime.now(UTC).isoformat()),
-        )
+        if line is not None:
+            conn.execute(
+                "INSERT INTO erpnext_card_submit_lines (decision_id, approver_id, line, attempts, worked_out_at) "
+                "VALUES (?, ?, ?, 0, ?) ON CONFLICT(decision_id) DO UPDATE SET line = excluded.line, "
+                "worked_out_at = excluded.worked_out_at",
+                (decision_id, approver_id, line, now),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO erpnext_card_submit_lines (decision_id, approver_id, line, attempts, worked_out_at) "
+                "VALUES (?, ?, NULL, 1, ?) ON CONFLICT(decision_id) DO UPDATE SET attempts = attempts + 1, "
+                "line = CASE WHEN line IS NULL AND attempts + 1 >= ? THEN '' ELSE line END",
+                (decision_id, approver_id, now, ATTEMPTS_MAX),
+            )
 
 
-async def _line(viewer: Any, doctype: str, facts: dict[str, Any]) -> str | None:
-    """The line for a card ``viewer`` approves, "" for none, or None when it
-    couldn't be worked out now."""
+# Fallbacks that pass with time (the hour's reads, a site briefly off):
+# tried again later without counting against the card.
+PASSING = frozenset({"limited", "off"})
+
+
+class _Unread(Exception):
+    """The line couldn't be worked out now; ``lasting`` when asking again
+    won't help (an answer this side can't use)."""
+
+    def __init__(self, lasting: bool) -> None:
+        super().__init__()
+        self.lasting = lasting
+
+
+async def _line(viewer: Any, doctype: str, facts: dict[str, Any]) -> str:
+    """The line for a card ``viewer`` approves, "" for none; raises
+    ``_Unread`` when it couldn't be worked out now."""
     from openexecutive.integrations import erpnext_authority as authority
 
     common = {
@@ -111,27 +162,38 @@ async def _line(viewer: Any, doctype: str, facts: dict[str, Any]) -> str | None:
     }
     own = await authority.may_decide(int(viewer.id), own=True, **common)
     if own.fallback:
-        return None
+        raise _Unread(own.fallback not in PASSING)
     if own.yes:
         return ""
     found, fallback = await authority.erp_deciders(exclude=frozenset({int(viewer.id)}), want=1, **common)
     if found:
+        from openexecutive.integrations.erpnext_drafts import NAME_MAX, _one_line
+
         person, verdict = found[0]
-        name = person.full_name or "a team member"
+        name = _one_line(person.full_name, NAME_MAX) or "a team member"
         if getattr(viewer, "is_principal", False):
             return NEEDS_WITH_REASON.format(name=name, reason=verdict.reason)
         return NEEDS.format(name=name)
     if fallback:
-        return None
+        raise _Unread(fallback not in PASSING)
     if len([p for p in authority.team() if p.id != viewer.id]) > authority.ASK_MAX:
         return CUT.format(asked=authority.ASK_MAX)
     return NOBODY
 
 
 async def annotate(viewer: Any, cards: list[Any], caller: Any) -> None:
+    """``_annotate`` within ``DEADLINE_S``: a slow ERP leaves the rest for a
+    later look, never holding the list. Never raises."""
+    try:
+        await asyncio.wait_for(_annotate(viewer, cards, caller), timeout=DEADLINE_S)
+    except Exception:
+        logger.warning("erpnext card authority: the who-submits lines took too long or failed")
+
+
+async def _annotate(viewer: Any, cards: list[Any], caller: Any) -> None:
     """Add each card's line to its notes (``viewer``'s own cards only, the
     API knowing the caller is them); work out at most ``PER_REQUEST`` new
-    ones. Never raises: a card with no line yet shows none."""
+    ones, a card that failed ``ATTEMPTS_MAX`` times getting none."""
     from openexecutive.delegation.gmail import normalize_email
     from openexecutive.delegation.verified import caller_refusal
     from openexecutive.integrations import erpnext_drafts as drafts
@@ -144,10 +206,15 @@ async def annotate(viewer: Any, cards: list[Any], caller: Any) -> None:
         email = normalize_email(viewer.email or "")
         if "@" not in email or caller_refusal(caller, email) is not None:
             return
-        kept = _kept([c.decision_id for c in cards])
+        kept = _kept([c.decision_id for c in cards], int(viewer.id))
+        # Kept lines first, so a slow lookup below never hides them.
+        for card in cards:
+            line = kept.get(card.decision_id, (None, 0))[0]
+            if line:
+                card.notes = [*card.notes, line]
         worked = 0
         for card in cards:
-            line = kept.get(card.decision_id)
+            line = kept.get(card.decision_id, (None, 0))[0]
             if line is None and worked < PER_REQUEST:
                 instance = get_decision_instance(card.decision_id)
                 payload = drafts._payload(instance) if instance is not None else {}
@@ -158,11 +225,14 @@ async def annotate(viewer: Any, cards: list[Any], caller: Any) -> None:
                 ):
                     continue
                 worked += 1
-                line = await _line(viewer, card.doctype, facts)
-                if line is None:
+                try:
+                    line = await _line(viewer, card.doctype, facts)
+                except _Unread as unread:
+                    if unread.lasting:
+                        _keep(card.decision_id, int(viewer.id), None)
                     continue
-                _keep(card.decision_id, line)
-            if line:
-                card.notes = [*card.notes, line]
+                _keep(card.decision_id, int(viewer.id), line)
+                if line:
+                    card.notes = [*card.notes, line]
     except Exception:
         logger.warning("erpnext card authority: couldn't add the who-submits lines", exc_info=True)

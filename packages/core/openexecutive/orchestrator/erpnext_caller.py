@@ -382,6 +382,19 @@ def draft_check_as(arguments: dict[str, Any], email: str) -> Any:
     return _marked(DraftCall(DRAFT_CHECK_TOOL, arguments_digest(arguments), ErpnextCaller("user", asker)))
 
 
+def draft_check_for_approver(arguments: dict[str, Any], approver_email: str) -> Any:
+    """Mark the one ``erpnext__draft_check`` call with exactly ``arguments``
+    that a credit raise makes as the approver chosen for it, before a card is
+    left for someone other than the tapper (``integrations.erpnext_credit``,
+    with who decides read from ERPNext's rules): so the card shows only what
+    ERPNext gives its approver. Inside the tapper's verified request; reads,
+    never writes. Code only."""
+    email = approver_email.strip().lower()
+    if "@" not in email:
+        raise ValueError("a draft is checked as the approver's own ERPNext user")
+    return _marked(DraftCall(DRAFT_CHECK_TOOL, arguments_digest(arguments), ErpnextCaller("user", email)))
+
+
 def draft_recheck_as(arguments: dict[str, Any], approver_email: str) -> Any:
     """Mark the one ``erpnext__draft_check`` call with exactly ``arguments``
     that the card list makes to read a waiting credit-raise card again, as

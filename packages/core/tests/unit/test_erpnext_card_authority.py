@@ -34,8 +34,11 @@ def test_the_facts_come_from_erpnexts_check_only_for_a_priced_draft_the_read_tak
     fields = {"company": COMPANY, "supplier": "Orion"}
     priced = {"grand_total": 5000.0, "currency": "EUR", "base_grand_total": 6000.0, "company_currency": "USD"}
     assert card_authority.decide_facts("Purchase Order", fields, priced) == FACTS
-    same = {"grand_total": 6000.0, "currency": "USD"}
+    same = {"grand_total": 6000.0, "currency": "USD", "company_currency": "USD"}
     assert card_authority.decide_facts("Purchase Order", fields, same) == FACTS
+    # No company currency stated: no facts, rather than a document's currency.
+    assert card_authority.decide_facts("Purchase Order", fields, {"grand_total": 6000.0, "currency": "USD"}) is None
+    assert card_authority.decide_facts("Purchase Order", fields, {**priced, "base_grand_total": float("inf")}) is None
     assert card_authority.decide_facts("ToDo", fields, priced) is None
     assert card_authority.decide_facts("Purchase Order", {}, priced) is None
     assert card_authority.decide_facts("Purchase Order", fields, {"currency": "usd", "grand_total": 1}) is None
@@ -85,6 +88,7 @@ def test_the_principal_sees_who_may_with_the_reason_a_teammate_the_name_only(
     erp.replies.extend([NO, NO, _answer()])
     [line] = _notes(live.principal)[card]
     assert line == card_authority.NEEDS_WITH_REASON.format(name="Nina Petrov", reason=VECTOR["result"]["reason"])
+    assert line.startswith("Submitting it in the ERP needs Nina Petrov. The ERP's reason: ")
     monkeypatch.setenv("ERPNEXT_DRAFTS_TEAMMATES", "true")
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
     theirs = _card(live.teammate)
@@ -102,6 +106,58 @@ def test_nobody_or_an_unread_rule(
     assert _notes(live.principal)[card] == []
     erp.replies.extend([NO, NO, NO])
     assert _notes(live.principal)[card] == [card_authority.NOBODY]
+
+
+def test_a_card_that_keeps_failing_stops_being_asked(
+    erp: FakeErpnext, live: SimpleNamespace, signed: dict[str, Any], alerts_db: Any,
+) -> None:
+    card = _card(live.principal)
+    # The hour's reads used up passes with time: not counted, asked again.
+    for _ in range(card_authority.ATTEMPTS_MAX + 1):
+        erp.replies.append(json.dumps({"error": "Too many who-decides reads now."}))
+        assert _notes(live.principal)[card] == []
+    # An answer this side can't use (another currency) is lasting: counted.
+    for _ in range(card_authority.ATTEMPTS_MAX):
+        authority._cache.clear()
+        erp.replies.append(_answer(currency="EUR"))
+        assert _notes(live.principal)[card] == []
+    calls = len(erp.calls)
+    assert _notes(live.principal)[card] == [] and len(erp.calls) == calls
+
+
+def test_another_sites_page_never_triggers_the_reads(
+    erp: FakeErpnext, live: SimpleNamespace, signed: dict[str, Any], alerts_db: Any,
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openexecutive.api.routes import erpnext_drafts as drafts_route
+
+    _card(live.principal)
+    app = FastAPI()
+    app.include_router(drafts_route.router)
+    client = TestClient(app)
+    for site in ("cross-site", "same-site"):
+        client.get("/erpnext/drafts", headers={"x-caller-email": OWNER, "sec-fetch-site": site})
+    assert [t for t, _a in erp.calls if t == "erpnext__may_decide"] == []
+
+
+def test_a_slow_erp_never_holds_the_list(
+    erp: FakeErpnext, live: SimpleNamespace, signed: dict[str, Any], alerts_db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _card(live.principal)
+    monkeypatch.setattr(card_authority, "DEADLINE_S", 0.05)
+
+    async def hang(*_a: Any, **_k: Any) -> Any:
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(card_authority, "_line", hang)
+    import time
+
+    started = time.monotonic()
+    _notes(live.principal)
+    assert time.monotonic() - started < 2
 
 
 def test_only_the_approvers_own_cards_and_only_verified(
@@ -128,8 +184,18 @@ def _credit_holder(roster: SimpleNamespace) -> Any:
     return people_store.get_person(person_id)
 
 
-def _approver(tapper: Any, principal: Any) -> Any:
-    return asyncio.run(credit.erp_approver(tapper, principal, COMPANY, "USD"))
+def _approver(tapper: Any, principal: Any, refuse: frozenset[int] = frozenset()) -> Any:
+    """The approver chosen (or why none), each accepted unless in ``refuse``
+    (ERPNext's check as them refused: they can't see that customer)."""
+    async def accept(person: Any) -> dict[str, Any] | None:
+        return None if person.id in refuse else {"ok": True, "as": person.id}
+
+    got = asyncio.run(credit.erp_approver(tapper, principal, COMPANY, "USD", accept))
+    if isinstance(got, str):
+        return got
+    person, checked = got
+    assert checked["as"] == person.id
+    return person
 
 
 def test_the_raise_goes_to_someone_who_passes_both_gates(
@@ -179,3 +245,19 @@ def test_with_separation_of_duties_the_principals_raise_goes_to_someone_else(
     erp.replies.append(_answer(doctype="Customer", action="raise_credit", amount=None, code="credit_role",
                                reason="holds Credit Manager, the role that may raise credit limits here"))
     assert _approver(principal, principal).id == cara.id
+
+
+def test_someone_erpnexts_check_refuses_is_skipped_never_shown_the_tappers_read(
+    erp: FakeErpnext, live: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ERPNEXT_DRAFTS_TEAMMATES", "true")
+    monkeypatch.setattr(credit, "_sod", lambda: True)
+    cara = _credit_holder(live)
+    principal = people_store.get_person(live.principal)
+    yes = _answer(doctype="Customer", action="raise_credit", amount=None, code="credit_role",
+                  reason="holds Credit Manager, the role that may raise credit limits here")
+    dan_id = people_store.upsert_person(full_name="Dan Credit", email="dan.credit@co.example")
+    people_store.set_authority_scope(dan_id, [AuthorityScope.CUSTOMER_CREDIT])
+    # The principal taps; Cara can't see the customer in ERPNext: Dan gets it.
+    erp.replies.extend([yes, yes])
+    assert _approver(principal, principal, refuse=frozenset({cara.id})).id == dan_id

@@ -46,6 +46,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -281,6 +282,10 @@ def choose_approver(tapper: Any, principal: Any) -> Any | str:
 # a raise's approver passes both gates: People's (has_authority) and
 # ERPNext's (may_decide, raise_credit on Customer). Approval keeps People's
 # gate, and oe_connector checks the role again as the approver.
+# After ERPNext refused a raise checked as a chosen approver, that person
+# isn't checked again for the same tapper and customer for this long.
+APPROVER_COOL_S = 600.0
+_APPROVER_REFUSED: dict[tuple[int, int, str], float] = {}
 NOBODY_BOTH = (
     "Nobody on the team may approve this raise: it needs customer credit authority here and the role that may "
     "raise credit limits in ERPNext. No card was left."
@@ -297,12 +302,22 @@ def _people_gate(person: Any) -> bool:
     )
 
 
-async def erp_approver(tapper: Any, principal: Any, company: str, currency: str) -> Any | str:
-    """Who approves ``tapper``'s raise when ERPNext's rules are read: the
-    tapper when separation of duties is off and they pass both gates, else
-    the first other person who does (the team in ``find_approvers``' order);
-    with nobody, or the rules unread, why no card is left. Never a fall back
-    to People's gate alone: routing that can't be checked leaves no card."""
+# An accepted approver's own check of the raise, or None: the tapper's own
+# check for the tapper, ERPNext's check as the approver for anyone else.
+Accept = Callable[[Any], Awaitable[dict[str, Any] | None]]
+
+
+async def erp_approver(
+    tapper: Any, principal: Any, company: str, currency: str, accept: Accept,
+) -> tuple[Any, dict[str, Any]] | str:
+    """Who approves ``tapper``'s raise when ERPNext's rules are read, with
+    the check its card shows: the tapper when separation of duties is off
+    and they pass both gates, else the first other person who passes both
+    and whom ``accept`` takes (ERPNext's check of the raise as them: a
+    teammate who can't see that customer is skipped, and never shown what
+    the tapper read). Each gate is read again after every await. With
+    nobody, or the rules unread, why no card is left: routing never falls
+    back to People's gate alone."""
     from openexecutive.integrations import erpnext_authority as authority
     from openexecutive.people.store import get_person
 
@@ -317,20 +332,31 @@ async def erp_approver(tapper: Any, principal: Any, company: str, currency: str)
         ok = await passes(tapper)
         if ok is None:
             return RULES_UNREAD
-        if ok:
-            return tapper
+        fresh = get_person(int(tapper.id))
+        if ok and not _sod() and _people_gate(fresh):
+            checked = await accept(fresh)
+            if checked is not None and not _sod() and _people_gate(get_person(int(tapper.id))):
+                return fresh, checked
     candidates = [p for p in authority.team() if p.id != tapper.id]
     if principal is not None and principal.id != tapper.id and all(p.id != principal.id for p in candidates):
         candidates.append(principal)
     for listed in candidates:
-        person = get_person(int(listed.id))
-        if not _people_gate(person):
+        if not _people_gate(get_person(int(listed.id))):
             continue
-        ok = await passes(person)
+        ok = await passes(listed)
         if ok is None:
             return RULES_UNREAD
-        if ok:
-            return person
+        person = get_person(int(listed.id))
+        if not ok or not _people_gate(person):
+            continue
+        checked = await accept(person)
+        fresh = get_person(int(listed.id))
+        if (
+            checked is not None and _people_gate(fresh)
+            # The address the check ran as is still theirs.
+            and (fresh.email or "").strip().lower() == (person.email or "").strip().lower()
+        ):
+            return fresh, checked
     return NOBODY_BOTH
 
 
@@ -444,7 +470,8 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
 
     # With ERPNext's rules read, the approver is chosen after the check (its
     # currency is the company's); People's choice holds the place until then.
-    erp_rules = erpnext_who_decides.live()
+    # A demo person's raise goes as before (to the principal): they never ask.
+    erp_rules = erpnext_who_decides.live() and not tapper.demo
     approver = principal if erp_rules else choose_approver(tapper, principal)
     if isinstance(approver, str):
         raise refused(409, "no_approver", approver)
@@ -453,7 +480,10 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
         "company": suggestion["company"], "credit_limit": suggestion["credit_limit"],
         "sales_order": suggestion["sales_order"],
     }}
-    _room(tapper, approver, fields, name)
+    if not erp_rules:
+        # With ERPNext's rules the approver isn't known yet: the caps are
+        # checked once it is, below.
+        _room(tapper, approver, fields, name)
     args = check_args(name, fields)
     try:
         with erpnext_caller.draft_check_as(args, email):
@@ -476,10 +506,42 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
     if why_not_card is not None:
         raise refused(409, "no_card", why_not_card)
     if erp_rules:
-        chosen = await erp_approver(tapper, principal, suggestion["company"], checked["summary"]["credit"]["currency"])
+        tapper_checked = checked
+
+        async def accept(person: Any) -> dict[str, Any] | None:
+            if person.id == tapper.id:
+                return tapper_checked
+            other = normalize_email(person.email or "")
+            cooled = (int(tapper.id), int(person.id), name)
+            if "@" not in other or time.monotonic() - _APPROVER_REFUSED.get(cooled, -APPROVER_COOL_S) < APPROVER_COOL_S:
+                return None
+            try:
+                with erpnext_caller.draft_check_for_approver(args, other):
+                    raw_as = await drafts._call(erpnext_caller.DRAFT_CHECK_TOOL, args)
+            except Exception:
+                logger.warning("erpnext_credit: the check as the chosen approver failed", exc_info=True)
+                raw_as = None
+            theirs = drafts._result(raw_as) if raw_as is not None else {}
+            ok = theirs.get("ok") is True and summary_refusal(name, fields, theirs) is None
+            drafts.audit(
+                "erpnext_credit_approver_checked",
+                f"Checked a raise as the approver chosen for it: {'accepted' if ok else 'refused'}",
+                # Private to the tapper, who asked.
+                {"person_id": tapper.id, "approver_person_id": person.id, "accepted": ok},
+            )
+            if not ok:
+                # Not asked again for a while: a tap repeated can't make
+                # repeated reads as someone ERPNext refused.
+                _APPROVER_REFUSED[cooled] = time.monotonic()
+                return None
+            return theirs
+
+        chosen = await erp_approver(
+            tapper, principal, suggestion["company"], checked["summary"]["credit"]["currency"], accept,
+        )
         if isinstance(chosen, str):
             return Prepared(None, False, chosen)
-        approver = chosen
+        approver, checked = chosen
     prepared_by = tapper.full_name if approver.id != tapper.id else None
     view = card_view(name, fields, checked["summary"], prepared_by)
     why = f"Raise {drafts._one_line(name, drafts.NAME_MAX)}'s credit limit for order {suggestion['sales_order']} (ERPNext alert)"

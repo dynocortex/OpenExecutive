@@ -12207,16 +12207,33 @@ integrations:
     erp_deciders(exclude the approver, want 1). Lines (added to the card's
     notes): NEEDS "Submitting it in the ERP needs <name>." (the principal's
     card adds ", who <reason>"), NOBODY, or CUT for a team past ASK_MAX; a
-    fallback keeps no line and asks again on a later look. Never from a
-    runner: a job's card gets its line when its reviewer opens the list.
+    fallback that passes with time (limited, off) asks again on a later
+    look; a lasting one (an answer this side can't use) counts an attempt,
+    and after ATTEMPTS_MAX (3) the card gets none; a worked-out line is
+    never overwritten, and kept lines are shown before any lookup. Lines are kept per approver
+    (approver_id) and dropped after KEEP_DAYS (7); the whole of a
+    request's lines has a DEADLINE_S (8 s) so a slow ERP never holds the
+    list; the GET skips them for another site's page (Sec-Fetch-Site
+    present and not in api.main._OWN_PAGE_FETCH_SITES). Names are one line, NAME_MAX; the
+    reason is labelled "The ERP's reason:". Only cards left from a turn
+    carry the facts (a watch job's card has none, so no line). Never from
+    a runner.
     (2) The credit raise (erpnext_credit.erp_approver): with the read live,
     the approver is chosen after ERPNext's check (its currency): with
     separation of duties off, the tapper when they pass People's gate
     (_people_gate: authority, team, not demo, a teammate only with
     teammates' drafts on) and may_decide (Customer, raise_credit, use
     credit); else the first other person in team() order (the principal
-    included) who passes both. Nobody -> NOBODY_BOTH, the rules unread ->
-    RULES_UNREAD: no card either way, never People's gate alone. With
+    included) who passes both and whom ERPNext's check of the raise as
+    them accepts (erpnext_caller.draft_check_for_approver; the card's view
+    and fingerprint are that check's, never the tapper's read; each such
+    check writes a private erpnext_credit_approver_checked audit row for the
+    tapper, and a refused one isn't repeated for the same tapper, approver
+    and customer for APPROVER_COOL_S, 10 minutes); each gate read again after
+    every await. Nobody -> NOBODY_BOTH, the rules unread
+    -> RULES_UNREAD: no card either way, never People's gate alone. A demo
+    tapper's raise goes as before (to the principal); the caps are checked
+    once the approver is known. With
     separation of duties on, a raise the principal prepares now goes to
     someone else who passes both. Approval keeps People's gate.
   own_gmail: |
