@@ -11171,7 +11171,7 @@ integrations:
     message: Frappe's log_error without one stores a traceback with every
     frame's locals, which would hold oe_connector_panel_private_key (security
     review 3a). POST /webhook/erpnext/changes
-    (integrations/erpnext_change_notices.py, L1, exempt from
+    (integrations/erpnext_change_notices.py, exempt from
     BACKEND_SHARED_SECRET) - ERPNEXT_CHANGE_NOTICES off (default) or no
     panel keys, the same 503 not_enabled with Retry-After 900 before reading
     the body; 413 over
@@ -11180,16 +11180,21 @@ integrations:
     POSTs a minute or 2,000 an hour (the site's own room); 400 only for an
     envelope other than one key, notices, a list of at most 50. Each notice is
     exactly {doctype, name, company, events, status, modified, seq}:
-    doctype in DOCTYPES: STATUSES' (Purchase Invoice, Bank Transaction,
-    Purchase Order), APPROVAL_DOCTYPES (the nine whose approvals wait in
-    ERPNext's workflows, the stalled-approvals job's contract's list) and
-    Workflow Action (its insert is an approval opening), name
-    [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
-    events unique from EVENTS (any order, kept sorted; "workflow" says the
-    document's workflow state moved, with no state name, since states are
-    free text), status non-null with "status"
-    and from that DocType's list (STATUSES.get: a DocType with no list yet
-    takes no status, so such a notice is dropped), modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
+    doctype in DOCTYPES (the shared vector's fourteen - Purchase Invoice,
+    Purchase Order, Purchase Receipt, Sales Order, Sales Invoice,
+    Quotation, Delivery Note, Material Request, Dunning, Payment Entry,
+    Journal Entry, Stock Entry, Stock Reconciliation, Workflow Action -
+    plus Bank Transaction, not in the vector yet), name [A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}, company printable 1-140,
+    events unique from EVENTS (insert, submit, cancel, update_after_submit,
+    status, workflow - the workflow state moved on a save, no state named;
+    any order, kept sorted) and a subset of EVENTS_BY_DOCTYPE[doctype], the
+    vector's events_by_doctype exactly (a DocType not in it, Bank
+    Transaction, may send any of EVENTS; a Workflow Action only insert,
+    named as the action), status non-null exactly with "status"
+    and from STATUSES[doctype] (Purchase Invoice, Purchase Order, Sales
+    Invoice, Material Request, Bank Transaction; the vector's empty lists
+    are DocTypes with none; APPROVAL_DOCTYPES are the nine that send
+    workflow, the stalled-approvals job's), modified "YYYY-MM-DD HH:MM:SS[.ffffff]"
     (kept with six digits), seq a positive int; else dropped, logged by
     DocType only, the batch still 200. record() inserts (doctype, name,
     modified, event) rows (INSERT OR IGNORE, table erpnext_change_notices,
@@ -11198,7 +11203,7 @@ integrations:
     reach the SUBSCRIBERS (code only; the first wakes watch jobs); a store
     error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
     reads the highest seq kept (seq strictly increasing per site, never
-    reused, gaps normal, from oe_connector's autoincrement sequence), for P-18.
+    reused, gaps normal, from oe_connector's autoincrement sequence), for the keep-up job.
     200 {accepted, repeats, dropped} after the record; one private
     integration_inbound row a batch (kind erpnext_changes; counts per
     DocType, repeats, drops, wake outcomes; no name). Why - notify, then
@@ -12594,7 +12599,7 @@ watch:
     with watch.cards.reviewer_notices (newest per finding still open:
     unread, read or dismissed by the principal, not resolved or past TTL,
     the principal's snooze ignored), so the principal's dismiss and snooze
-    never change theirs either (the owner's L6 Q5 a). Approve, answer and
+    never change theirs either (by design). Approve, answer and
     the chat-app message don't change (the message still goes to the
     principal).
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
@@ -12635,16 +12640,19 @@ watch:
     Each ask writes a private watch_job_run_now audit row (job, outcome
     code, day, slot, person id). Why - the owner asked that a data fix in
     ERPNext needn't wait a day for the job's next slot.
-    Change notices (L1, integrations/erpnext_change_notices.py) wake a job
+    Change notices (integrations/erpnext_change_notices.py) wake a job
     early - runner.start_on_notice, for each job whose WatchJob.wakes (code,
-    validated against the notices' DOCTYPES and EVENTS) holds one of a
+    validated against the notices' DOCTYPES and EVENTS_BY_DOCTYPE, so a
+    job can't declare an event its DocType never sends) holds one of a
     batch's (DocType, event) pairs, once a batch - invoice-capture on a
     Purchase Invoice insert, payment-checks on its submit, bank-matching on
     a Bank Transaction insert. late-deliveries declares a Purchase Order
     status or update_after_submit, which oe_connector sends (its Purchase
     Order status notices are in the shared change_notices_vector, blob
-    84a76a26, "To Pay" among them), so the job wakes between its slots
-    too. claim_now with prefix "notice@" (its own slots),
+    5b005c2e, "To Pay" among them), so the job wakes between its slots
+    too. stalled-approvals declares a Workflow Action insert and each of
+    its nine DocTypes' workflow and cancel; the notices no job declares are
+    recorded and wake nothing. claim_now with prefix "notice@" (its own slots),
     cap NOTICE_RUNS_CAP_DAY = 12 (notice_cap) and gap NOTICE_GAP = 10
     minutes after the job's last notice@ row (too_soon); a scheduled run
     doesn't hold a wake back, and RUN_NOW_CAP_DAY is apart. Refused, too,
@@ -12658,7 +12666,7 @@ watch:
     (job, day, slot), refusals counted only on the batch's
     integration_inbound row (security review, so a flood can't bury the
     audit log); GET /watch/jobs gives such a
-    last_run as woken with no slot. Why - the owner approved L1 (Nov 30,
+    last_run as woken with no slot. Why - change notices were approved (Nov 30,
     2026) - a mailed invoice or an imported bank line gets its card in
     minutes, not at the next slot; a refusal is counted, never queued,
     since the slot still catches up.
@@ -13497,8 +13505,8 @@ watch:
     read_refused; the text is never kept (refusal_record only).
     Wakes (declared beside the read, which names no DocType): (Workflow
     Action, insert) and (each of the nine, workflow | cancel); the change
-    notices' DOCTYPES and EVENTS were extended for them (APPROVAL_DOCTYPES,
-    "workflow").
+    notices' DOCTYPES and EVENTS_BY_DOCTYPE (the shared vector's) allow
+    each, and APPROVAL_DOCTYPES is the nine.
     Availability from People only (no calendar, no ERPNext): team members
     (kind team, active, not demo) matched by normalized address or alias
     (team_by_address; an address two people share matches nobody). Unavailable:
