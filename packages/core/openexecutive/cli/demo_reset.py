@@ -571,15 +571,20 @@ def seed_correspondents(rows: tuple[Correspondent, ...]) -> tuple[int, int]:
     dates and counts in the contact notes (``people.contact_notes``) and
     nothing else. The roster seeding already replaced yesterday's (they are
     fictional). One whose address a kept Person already holds is skipped, so
-    no second Person ever has it. Returns (seeded, skipped)."""
+    no second Person ever has it; so is one whose domain is, or is under, the
+    domain of any address a kept Person holds, so no correspondent can pass
+    for staff. Returns (seeded, skipped)."""
     from openexecutive.people import contact_notes
     from openexecutive.people import store as people_store
 
     taken = _taken_addresses()
+    kept_domains = {address.rpartition("@")[2] for address in taken if "@" in address}
+    kept_domains.discard("")
     skipped = 0
     seeded = 0
     for row in rows:
-        if row.email in taken:
+        domain = row.email.rpartition("@")[2]
+        if row.email in taken or any(domain == kept or domain.endswith("." + kept) for kept in kept_domains):
             skipped += 1
             continue
         seeded += 1
@@ -590,7 +595,9 @@ def seed_correspondents(rows: tuple[Correspondent, ...]) -> tuple[int, int]:
             met_count=row.met_count, last_heard_at=row.last_heard_at,
         )
     if skipped:
-        logger.warning("demo_reset: %d correspondents skipped: their address is a kept person's", skipped)
+        logger.warning(
+            "demo_reset: %d correspondents skipped: their address or domain is a kept person's", skipped,
+        )
     return seeded, skipped
 
 

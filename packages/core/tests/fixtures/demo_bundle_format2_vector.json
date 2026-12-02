@@ -13,8 +13,8 @@
 	"correspondents": {
 		"max": 40,
 		"fields": {
-			"full_name": "required; 2 to 80 characters, one line, in NFKC form: Latin letters only (Basic Latin, Latin-1, Latin Extended-A and Latin Extended Additional, never the dotless i, no combining mark) with space . ' - , as the only other characters; anything else is refused",
-			"email": "required; one address, written in lowercase (an address with an uppercase letter is refused, never lowercased by the reader), whose domain is a .example domain of two or more labels (never example itself, never a subdomain of a domain named in people.yaml)",
+			"full_name": "required; 2 to 80 characters, one line, in NFKC form: Latin letters only (Basic Latin, Latin-1, Latin Extended-A and Latin Extended Additional, never the dotless i or the kra, no combining mark), at least one letter, no space at either end; with space . ' - , as the only other characters; anything else is refused",
+			"email": "required; one address, its local part only a-z, 0-9 and . _ % + -, written in lowercase (an address with an uppercase letter is refused, never lowercased by the reader), whose domain is a .example domain of two or more labels (never example itself); a correspondent whose domain is, or is under, a domain of a person the reset keeps is skipped and counted by the reader, which alone knows those domains, and the rest load",
 			"last_emailed_at": "optional; a date written YYYY-MM-DD exactly, on or before made_at's UTC date",
 			"last_heard_at": "optional; a date written YYYY-MM-DD exactly, on or before made_at's UTC date",
 			"last_met_at": "optional; a date written YYYY-MM-DD exactly, on or before made_at's UTC date",
@@ -64,7 +64,7 @@
 			"case": "real_domain",
 			"entry": {
 				"full_name": "Ann Real",
-				"email": "ann@metrotransit.com",
+				"email": "ann@metrotransit.test",
 				"last_met_at": "2026-11-20"
 			}
 		},

@@ -115,7 +115,7 @@ async def test_a_version_2_bundle_loads_and_replaces_the_correspondents(env: Sim
 async def test_a_bad_correspondent_changes_nothing(env: SimpleNamespace) -> None:
     _person("Pat Principal", principal=True)
     fictional = _person("Old Head")
-    bad = {"correspondents": [{"full_name": "Ann Real", "email": "ann@metrotransit.com", "last_met_at": "2026-11-20"}]}
+    bad = {"correspondents": [{"full_name": "Ann Real", "email": "ann@metrotransit.test", "last_met_at": "2026-11-20"}]}
     with pytest.raises(dr.BundleError, match=".example"):
         await dr.demo_reset(_v2(env.tmp, bad), env.settings)
     assert _count(env.db, "SELECT COUNT(*) FROM people WHERE id = ?", fictional) == 1
@@ -238,3 +238,26 @@ async def test_a_correspondent_on_a_kept_persons_address_is_skipped(env: SimpleN
             "SELECT COUNT(*) FROM people WHERE email = 'marcus.bell@harborelectric.example'"
         ).fetchone()[0]
     assert holders == 1 and people_store.get_person(team) is not None
+
+
+async def test_a_correspondent_on_or_under_a_kept_persons_domain_is_skipped_and_counted(
+    env: SimpleNamespace,
+) -> None:
+    from openexecutive.people import store as people_store
+
+    _person("Pat Principal", principal=True)
+    # Staff kept by the reset hold addresses on these two domains.
+    people_store.upsert_person(full_name="Sam Staff", email="sam@harborelectric.example", kind="team")
+    people_store.upsert_person(full_name="Ola Ops", email="ola@ops.example", kind="team")
+    rows = {"correspondents": [
+        *EXAMPLE["correspondents.yaml"]["correspondents"],
+        {"full_name": "Una Under", "email": "una@mail.ops.example", "last_met_at": "2026-11-20"},
+        {"full_name": "Ned Near", "email": "ned@notops.example", "last_met_at": "2026-11-20"},
+    ]}
+    summary = await dr.demo_reset(_v2(env.tmp, rows), env.settings)
+    # Marcus (the same domain as Sam) and Una (under ops.example) are skipped;
+    # Ned's domain only ends in the same letters, so he loads.
+    assert (summary["correspondents_seeded"], summary["correspondents_skipped"]) == (2, 2)
+    assert [email for _, email in _contacts(env.db)] == [
+        "lorraine.castillo@metrotransit.example", "ned@notops.example",
+    ]

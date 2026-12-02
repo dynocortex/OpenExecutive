@@ -12221,7 +12221,9 @@ integrations:
     seed_correspondents after clear_people_state: upsert_person(kind
     contact, email) and contact_notes.put_activity (no title, no note);
     one whose address a kept Person holds (email or alias) is skipped and
-    counted (correspondents_skipped), so no second Person has it.
+    counted (correspondents_skipped), so no second Person has it; so is one
+    whose domain is, or is under, the domain of any address a kept Person
+    holds, so none can pass for staff.
     FICTIONAL_PEOPLE now also takes a contact whose email is lowercase on
     a .example domain (no handle, alias or directory link), so they are
     replaced nightly (one plain address only: no other character, no
