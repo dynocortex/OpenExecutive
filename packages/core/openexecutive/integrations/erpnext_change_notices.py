@@ -105,7 +105,7 @@ STATUSES: Mapping[str, frozenset[str]] = {
     }),
     "Bank Transaction": frozenset({"Pending", "Settled", "Unreconciled", "Reconciled", "Cancelled"}),
     "Purchase Order": frozenset({
-        "Draft", "On Hold", "To Receive and Bill", "To Bill", "To Receive", "Completed", "Cancelled", "Closed",
+        "Draft", "On Hold", "To Pay", "To Receive and Bill", "To Bill", "To Receive", "Completed", "Cancelled", "Closed",
         "Delivered",
     }),
 }

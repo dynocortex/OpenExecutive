@@ -730,9 +730,9 @@ def check_fields(operation: str, doctype: str, fields: Mapping[str, Any], name: 
 JOB: WatchJob = WatchJob(
     id=JOB_ID,
     title="Late deliveries",
-    # An order's dates changed (Update Items) or its status moved. Inert for
-    # now: oe_connector sends Purchase Order submit and cancel only, so this
-    # wakes the job once it sends status notices; until then, slots only.
+    # An order's dates changed (Update Items) or its status moved: oe_connector
+    # sends Purchase Order status notices, so either wakes the job between its
+    # slots.
     wakes=frozenset({("Purchase Order", "status"), ("Purchase Order", "update_after_submit")}),
     reads=(
         WatchRead("list_records", ORDERS_SHAPE, _orders, "the late purchase orders to receive and bill"),
