@@ -57,7 +57,7 @@ export function meetingWhen(item: { day: string; start: string; end: string }, n
   return times ? `${label}, ${times}` : label;
 }
 
-/** "1 outside" / "3 outside". */
+/** "1 person from outside the company" / "3 people from outside the company". */
 export function outsideLabel(count: number): string {
-  return `${count} outside`;
+  return `${count} ${count === 1 ? "person" : "people"} from outside the company`;
 }

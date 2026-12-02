@@ -82,7 +82,7 @@ function MeetingBody({ detail }: { detail: MeetingDetail }) {
       {parties.length > 0 && (
         <section aria-labelledby="sec-parties" className="mb-6">
           <h2 id="sec-parties" className="mb-2 text-base font-semibold text-fg">
-            In ERPNext
+            In the ERP
           </h2>
           <ul className="rounded-2xl border border-line bg-surface-elevated px-4 sm:px-5">
             {parties.map((p) => (

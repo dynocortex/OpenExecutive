@@ -36,6 +36,6 @@ test("a row's when and its count", () => {
   const now = new Date("2026-12-02T08:00:00Z");
   const item = { day: "2026-12-02", start: "2026-12-02T14:00:00+01:00", end: "2026-12-02T15:00:00+01:00" };
   assert.equal(meetingWhen(item, now), "Today, 14:00–15:00");
-  assert.equal(outsideLabel(1), "1 outside");
-  assert.equal(outsideLabel(3), "3 outside");
+  assert.equal(outsideLabel(1), "1 person from outside the company");
+  assert.equal(outsideLabel(3), "3 people from outside the company");
 });
