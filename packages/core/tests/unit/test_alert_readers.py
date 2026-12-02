@@ -1,5 +1,5 @@
-"""L6: a reader group's own copy of an ERPNext alert (oe_connector's
-alert-readers plan, the owner's Q1-Q5 a).
+"""A reader group's own copy of an ERPNext alert (oe_connector's
+alert readers).
 
 oe_connector sends the principal's event with everything and one more event
 per group of readers who may read the same rows, ``readers_only``, with the
