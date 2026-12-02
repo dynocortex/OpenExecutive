@@ -34,8 +34,9 @@ offset), the title cut to one line of 80 characters, how many people
 outside, ``prepared`` (nothing prepares a meeting yet, so always false), and
 an opaque ``ref``: a keyed hash of the person's id and the event's id
 (``ref_for``), never a provider's id. Never an attendee or a party. The key
-is this install's own: derived from ``BACKEND_SHARED_SECRET`` when it is
-set, else a random key made once and kept in ``meeting_brief_key``.
+is this install's own: a random key made the first time a ref is, kept in
+``meeting_brief_key``, and never derived from any secret, so nothing outside
+the install can work a ref out.
 
 **How it is read.** Never on the request path and never by the scheduler:
 ``GET /today`` serves what this process already holds (``rows_for``), then
@@ -106,8 +107,6 @@ _ATTENDING = frozenset({"organizer", "accepted", "tentative"})
 # What a ref looks like (the desk skips any other): URL-safe base64.
 REF_LENGTH = 22
 REF_RE = re.compile(r"[A-Za-z0-9_-]{8,32}")
-# What the ref key is derived from BACKEND_SHARED_SECRET with.
-_REF_KEY_LABEL = b"meeting-brief-ref"
 # "Name <address>", as the calendar reads give an attendee, and an address.
 _NAMED = re.compile(r"(.*?)\s*<([^<>]*)>")
 _ADDRESS = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
@@ -363,11 +362,7 @@ def _install_key(db_path: Path | None = None) -> bytes:
 
 
 def _ref_key() -> bytes:
-    """The key refs are made with: derived from ``BACKEND_SHARED_SECRET``
-    (never the secret itself) when it is set, else the install's own."""
-    secret = os.environ.get("BACKEND_SHARED_SECRET", "").strip()
-    if secret:
-        return hmac.new(secret.encode(), _REF_KEY_LABEL, hashlib.sha256).digest()
+    """The key refs are made with: the install's own random key."""
     return _install_key()
 
 
@@ -527,6 +522,8 @@ def rows_for(person: Person, now: datetime | None = None) -> list[Meeting]:
         forget(person.id)
         return []
     if not held[1] or held[1] != _address(person):
+        # Read for an address that isn't theirs now: never served again.
+        forget(person.id)
         return []
     now = now or _now()
     out: list[Meeting] = []
@@ -548,13 +545,43 @@ def due(person_id: int) -> bool:
     return True
 
 
+def _still_covered(person_id: int, address: str) -> bool:
+    """Whether ``person_id`` still passes every check a background read can
+    make (all but the request's, which it has none of), at the address
+    ``address`` (or any, when ""). Never raises."""
+    mode = switch()
+    if not mode:
+        return False
+    try:
+        person = _load_person(person_id)
+        return bool(
+            person is not None
+            and person.id is not None
+            and person.active
+            and person.kind == "team"
+            and _address(person)
+            and (not address or _address(person) == address)
+            and _covers(person, mode)
+            and not _is_demo(person)
+            and _erp_access_on()
+            and _delegation_on(person)
+        )
+    except Exception as exc:
+        logger.warning("meeting_brief: checking the person again failed (%s)", type(exc).__name__)
+        return False
+
+
 async def refresh(person_id: int) -> None:
     """The background read after ``GET /today``: check the person again,
-    read their two days, keep the rows, and note the day's offer. Never
-    raises; logs counts and error types only."""
+    read their two days, check again, keep the rows, and note the day's
+    offer. A check that fails either time keeps nothing. Never raises; logs
+    counts and error types only."""
     try:
         person = await asyncio.to_thread(_load_person, person_id)
         if person is None or person.id is None or not person.email:
+            return
+        if not await asyncio.to_thread(_still_covered, person_id, _address(person)):
+            forget(person_id)
             return
         now = _now()
         found = await _meetings_now(person, now)
@@ -566,6 +593,11 @@ async def refresh(person_id: int) -> None:
         logger.warning("meeting_brief: reading the meetings failed (%s)", type(exc).__name__)
         return
     rows = tuple(m for m, _ in found)
+    # Turned off, or re-pointed, while the calendar was being read: keep nothing.
+    if not await asyncio.to_thread(_still_covered, person_id, _address(person)):
+        forget(person_id)
+        logger.info("meeting_brief: checks no longer pass; nothing kept")
+        return
     _cache[person_id] = (time.monotonic(), _address(person), rows)
     logger.info("meeting_brief: listed %d meeting(s)", len(rows))
     if rows:

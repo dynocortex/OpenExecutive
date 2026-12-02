@@ -245,7 +245,7 @@ def test_ref_is_stable_opaque_and_the_desks_shape(monkeypatch: pytest.MonkeyPatc
     assert ref != meeting_brief.ref_for(2, outlook_id)
     assert outlook_id[:8] not in ref and "/" not in ref and "+" not in ref and "=" not in ref
     monkeypatch.setenv("BACKEND_SHARED_SECRET", "s3cret-for-the-test")
-    assert meeting_brief.ref_for(1, outlook_id) != ref  # keyed with the server's secret
+    assert meeting_brief.ref_for(1, outlook_id) == ref  # the server's secret plays no part
 
 
 @pytest.mark.parametrize("secret", ["", "a-server-secret"])
@@ -474,7 +474,7 @@ async def test_the_scheduler_tick_never_reads_a_calendar_for_it(
 
 
 async def test_the_offered_row_holds_a_count_alone_once_a_day(
-    db: Path, monkeypatch: pytest.MonkeyPatch, logged: Any
+    db: Path, monkeypatch: pytest.MonkeyPatch, logged: Any, gates: dict[str, Any]
 ) -> None:
     events = [
         _event("secret", 2, title=SECRET_TITLE, attendees=(f"Quill Vantablack <{SECRET_ADDRESS}>",)),
@@ -525,7 +525,7 @@ def test_the_offered_row_is_the_principals_alone(db: Path) -> None:
 
 
 async def test_a_failed_read_logs_its_type_alone(
-    monkeypatch: pytest.MonkeyPatch, logged: Any
+    monkeypatch: pytest.MonkeyPatch, logged: Any, gates: dict[str, Any]
 ) -> None:
     monkeypatch.setattr(meeting_brief, "_load_person", lambda pid: TEAMMATE)
 
@@ -680,6 +680,7 @@ def test_a_list_read_for_another_address_is_not_served() -> None:
     assert len(meeting_brief.rows_for(TEAMMATE)) == 1
     repointed = TEAMMATE.model_copy(update={"email": "someone.else@acme.com"})
     assert meeting_brief.rows_for(repointed) == []
+    _hold(2, "tess@acme.com")
     assert meeting_brief.rows_for(TEAMMATE.model_copy(update={"email": " Tess@ACME.com "})) != []
 
 
@@ -713,12 +714,13 @@ def test_turning_act_as_me_or_read_my_calendar_off_drops_it(db: Path) -> None:
     assert 2 not in meeting_brief._cache
 
 
-def test_with_no_secret_refs_are_stable_per_install_and_differ_between_installs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("secret", ["", "the-same-server-secret"])
+def test_refs_are_stable_per_install_and_differ_between_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, secret: str
 ) -> None:
     from openexecutive.memory import episodic
 
-    monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
+    monkeypatch.setenv("BACKEND_SHARED_SECRET", secret)
     monkeypatch.setattr(episodic, "DB_PATH", tmp_path / "one.db")
     first = meeting_brief.ref_for(1, "e1")
     meeting_brief.reset()  # a restart reads the same key back
@@ -729,18 +731,81 @@ def test_with_no_secret_refs_are_stable_per_install_and_differ_between_installs(
     assert meeting_brief.ref_for(1, "e1") == first
 
 
-def test_the_secret_is_never_the_key_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_key_is_the_installs_random_one(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import base64
     import hashlib
     import hmac
 
     monkeypatch.setenv("BACKEND_SHARED_SECRET", "a-server-secret")
-    raw = hmac.new(b"a-server-secret", b"1:e1", hashlib.sha256).digest()
-    assert meeting_brief.ref_for(1, "e1") != base64.urlsafe_b64encode(raw).decode()[:22]
-    derived = hmac.new(b"a-server-secret", b"meeting-brief-ref", hashlib.sha256).digest()
-    want = base64.urlsafe_b64encode(hmac.new(derived, b"1:e1", hashlib.sha256).digest()).decode()[:22]
-    assert meeting_brief.ref_for(1, "e1") == want
-    assert meeting_brief.ref_for(1, "e1") == meeting_brief.ref_for(1, "e1")
+    ref = meeting_brief.ref_for(1, "e1")
+    conn = sqlite3.connect(str(db))
+    (key,) = conn.execute("SELECT key FROM meeting_brief_key").fetchone()
+    conn.close()
+    assert len(key) == 32
+    want = base64.urlsafe_b64encode(hmac.new(key, b"1:e1", hashlib.sha256).digest()).decode()[:22]
+    assert ref == want
+    for guess in (b"a-server-secret", hmac.new(b"a-server-secret", b"meeting-brief-ref", hashlib.sha256).digest()):
+        assert ref != base64.urlsafe_b64encode(hmac.new(guess, b"1:e1", hashlib.sha256).digest()).decode()[:22]
+
+
+def test_a_key_that_cant_be_made_is_a_404_on_the_page(
+    page: TestClient, monkeypatch: pytest.MonkeyPatch, logged: Any
+) -> None:
+    _stub_reads(monkeypatch, [_event("e1", 2)])
+    ref = meeting_brief.ref_for(1, "e1")
+    meeting_brief.reset()
+
+    def _locked(*_a: object, **_k: object) -> bytes:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(meeting_brief, "_install_key", _locked)
+    today_logger = logging.getLogger(today_route.__name__)
+    seen = _Records()
+    today_logger.addHandler(seen)
+    monkeypatch.setattr(today_logger, "level", logging.DEBUG)
+    try:
+        res = page.get(f"/today/meetings/{ref}")
+    finally:
+        today_logger.removeHandler(seen)
+    assert res.status_code == 404 and res.json()["detail"]["code"] == "gone"
+    assert "OperationalError" in seen.text and "locked" not in seen.text
+
+
+def test_a_mismatched_address_drops_the_entry() -> None:
+    _hold(2, "tess@acme.com")
+    assert meeting_brief.rows_for(TEAMMATE.model_copy(update={"email": "new.holder@acme.com"})) == []
+    assert 2 not in meeting_brief._cache
+    assert meeting_brief.rows_for(TEAMMATE) == []  # gone for the old address too
+
+
+@pytest.mark.parametrize("off", ["delegation", "switch", "repointed"])
+async def test_a_read_finished_after_a_switch_went_off_keeps_nothing(
+    gates: dict[str, Any], monkeypatch: pytest.MonkeyPatch, off: str
+) -> None:
+    monkeypatch.setattr(meeting_brief, "_now", lambda: NOW)
+
+    async def _read(person: Person, now: datetime, tz: Any) -> list[CalendarEvent]:
+        # Turned off while the calendar was being read.
+        if off == "delegation":
+            gates["delegation"].discard(2)
+        elif off == "switch":
+            gates["switch"] = ""
+        else:
+            gates["people"][2] = TEAMMATE.model_copy(update={"email": "new.holder@acme.com"})
+        return [_event("e1", 2)]
+
+    monkeypatch.setattr(meeting_brief, "_read_window", _read)
+    await meeting_brief.refresh(2)
+    assert 2 not in meeting_brief._cache
+
+
+async def test_a_read_for_someone_already_off_reads_nothing(
+    gates: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = _stub_reads(monkeypatch, [_event("e1", 2)])
+    gates["erp"] = False
+    await meeting_brief.refresh(2)
+    assert reads == [] and 2 not in meeting_brief._cache
 
 
 async def test_the_reads_record_no_sign_in_notice(monkeypatch: pytest.MonkeyPatch) -> None:

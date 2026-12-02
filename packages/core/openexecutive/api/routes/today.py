@@ -2869,7 +2869,9 @@ async def get_meeting_to_prepare(ref: str, request: Request) -> MeetingDetail:
     """One of the caller's meetings to prepare, read again from their own
     calendar: its time and title, and who is outside the company. Theirs
     alone: anyone else, or a meeting no longer listed, is a 404. Reads no
-    ERPNext and writes nothing. Never from a host's page."""
+    ERPNext and writes nothing, but for the install's ref key: the first ref
+    an install makes writes its one ``meeting_brief_key`` row, and if that
+    write fails the answer is the same 404. Never from a host's page."""
     from openexecutive.api import caller as api_caller
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.briefing import meeting_brief
@@ -2892,6 +2894,10 @@ async def get_meeting_to_prepare(ref: str, request: Request) -> MeetingDetail:
             status_code=503,
             detail={"code": "calendar_unavailable", "message": "Your calendar couldn't be read just now."},
         ) from None
+    except Exception as exc:
+        # The install's ref key couldn't be made or read: the type alone.
+        logger.warning("today: a meeting's page failed (%s)", type(exc).__name__)
+        raise gone from None
     if found is None:
         raise gone
     return MeetingDetail(
