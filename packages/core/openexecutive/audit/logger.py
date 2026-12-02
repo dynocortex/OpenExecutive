@@ -151,6 +151,13 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), or "unknown" when unanswered
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
+    # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
+    # their owner; never a party's name, a quote or an amount.
+    "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
+    "promise_checked",    # a check read its document: the state and a reason code
+    "promise_closed",     # it closed: state, reason, day and the document that moved it
+    "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
+    "promise_forgotten",  # its owner forgot their promises: counts
 )
 
 

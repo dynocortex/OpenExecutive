@@ -48,6 +48,7 @@ from openexecutive.api.routes import (
     onboarding,
     people,
     personas,
+    promises,
     python_jobs,
     reflection,
     review,
@@ -1085,6 +1086,7 @@ def create_app() -> FastAPI:
     app.include_router(erpnext_demo_people_router, tags=["erpnext"])
     app.include_router(erpnext_a2a_router, tags=["erpnext"])
     app.include_router(erpnext_drafts.router, tags=["erpnext"])
+    app.include_router(promises.router, tags=["erpnext"])
     app.include_router(watch_jobs.router, tags=["erpnext"])
     app.include_router(architecture.router, tags=["architecture"])
     app.include_router(guide.router, tags=["guide"])
