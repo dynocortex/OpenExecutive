@@ -92,20 +92,34 @@ def test_the_vector_is_the_routes_contract() -> None:
     # Each DocType the site notifies lists the statuses we take, exactly.
     assert VECTOR["statuses"]
     for doctype, statuses in VECTOR["statuses"].items():
-        assert notices.STATUSES[doctype] == frozenset(statuses), doctype
+        # An empty list: the DocType is sent with no status of its own.
+        assert notices.STATUSES.get(doctype, frozenset()) == frozenset(statuses), doctype
+    assert {d: frozenset(e) for d, e in VECTOR["events_by_doctype"].items()} == notices.EVENTS_BY_DOCTYPE
+    assert set(notices.EVENTS_BY_DOCTYPE) <= notices.DOCTYPES
     parsed = [notices.parse_notice(n) for n in VECTOR["body"]["notices"]]
     assert all(p is not None for p in parsed)
     assert [(p.doctype, p.events, p.status, p.seq) for p in parsed if p is not None] == [
         ("Purchase Invoice", ("status", "submit"), "Unpaid", 18232),
         ("Purchase Invoice", ("insert",), None, 18233),
         ("Bank Transaction", ("insert",), None, 18234),
+        ("Sales Order", ("workflow",), None, 18235),
+        ("Workflow Action", ("insert",), None, 18236),
     ]
+
+
+@pytest.mark.parametrize(("doctype", "event"), [
+    ("Purchase Order", "insert"), ("Purchase Invoice", "update_after_submit"), ("Workflow Action", "workflow"),
+    ("Dunning", "submit"),
+])
+def test_an_event_its_doctype_doesnt_send_is_dropped(doctype: str, event: str) -> None:
+    raw = {**VECTOR["body"]["notices"][3], "doctype": doctype, "events": [event]}
+    assert notices.parse_notice(raw) is None
 
 
 def test_the_vectors_batch_through_the_route(site: SimpleNamespace) -> None:
     reply = _post(site, VECTOR["body"])
     assert reply.status_code == 200
-    assert reply.json() == {"accepted": 3, "repeats": 0, "dropped": 0}
+    assert reply.json() == {"accepted": 5, "repeats": 0, "dropped": 0}
     # The subscriber takes the submit, the insert and the bank line.
     [batch] = site.handed
     assert [(n.doctype, n.events) for n in batch] == [
