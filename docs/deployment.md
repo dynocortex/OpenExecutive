@@ -842,7 +842,9 @@ MEETING_BRIEF=principal   # the API's environment: `principal` alone, or `all` f
 
 The list is read in the background after Home loads, at most every 15
 minutes per person, and held in memory without attendees; neither it nor the
-meeting's page calls ERPNext, and the scheduler never reads it. Once a day per
+meeting's page calls ERPNext, and the scheduler never reads it. Its links are
+keyed per install: from `BACKEND_SHARED_SECRET` when set, else from a random
+key the API keeps in its own database, so changing that secret changes them. Once a day per
 person a `meeting_brief_offered` audit row records how many were listed, and
 nothing else. Unset it and restart the API to stop it: the block leaves Home
 and the meeting pages answer 404.

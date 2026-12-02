@@ -77,8 +77,36 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(identity, "resolve_email_sender", lambda addr, **_k: TEAM.get((addr or "").lower()))
 
 
+class _Records(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+    @property
+    def text(self) -> str:
+        return "\n".join(r.getMessage() for r in self.records)
+
+
 @pytest.fixture()
+def logged(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Every record the module logs, caught on its own logger: an app built
+    earlier in the same process (create_app's logging setup) can stop
+    records reaching caplog, which would pass a "nothing logged" check by
+    seeing nothing at all."""
+    handler = _Records()
+    module_logger = logging.getLogger(meeting_brief.__name__)
+    monkeypatch.setattr(module_logger, "level", logging.DEBUG)
+    module_logger.addHandler(handler)
+    yield handler
+    module_logger.removeHandler(handler)
+
+
+@pytest.fixture(autouse=True)
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test's own database: refs read this install's key from it."""
     from openexecutive.audit import logger as audit_logger
     from openexecutive.memory import episodic
 
@@ -374,7 +402,7 @@ def test_meetings_to_prepare_comes_from_the_held_list_and_queues_a_read(
         ref="AbCdEfGhIjKlMnOpQrStUv", day="2099-01-01", start="2099-01-01T10:00:00+01:00",
         end="2099-01-01T11:00:00+01:00", title="Review", outside=2,
     )
-    meeting_brief._cache[2] = (meeting_brief.time.monotonic(), (row,))
+    meeting_brief._cache[2] = (meeting_brief.time.monotonic(), "tess@acme.com", (row,))
     again = BackgroundTasks()
     items = today_route._meetings_to_prepare(2, who, again)
     assert again.tasks == []  # at most once in 15 minutes
@@ -437,7 +465,7 @@ async def test_the_scheduler_tick_never_reads_a_calendar_for_it(
         ref="AbCdEfGhIjKlMnOpQrStUv", day="2099-01-01", start="2099-01-01T10:00:00+01:00",
         end="2099-01-01T11:00:00+01:00", title="Review", outside=1,
     )
-    meeting_brief._cache[1] = (meeting_brief.time.monotonic(), (row,))
+    meeting_brief._cache[1] = (meeting_brief.time.monotonic(), "pat@acme.com", (row,))
 
     await today_route.refresh_principal_narrative()
 
@@ -446,9 +474,8 @@ async def test_the_scheduler_tick_never_reads_a_calendar_for_it(
 
 
 async def test_the_offered_row_holds_a_count_alone_once_a_day(
-    db: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    db: Path, monkeypatch: pytest.MonkeyPatch, logged: Any
 ) -> None:
-    caplog.set_level(logging.DEBUG)
     events = [
         _event("secret", 2, title=SECRET_TITLE, attendees=(f"Quill Vantablack <{SECRET_ADDRESS}>",)),
         _event("other", 5),
@@ -463,7 +490,7 @@ async def test_the_offered_row_holds_a_count_alone_once_a_day(
     await meeting_brief.refresh(2)  # a second read the same day writes nothing more
     after = _table_counts(db)
 
-    assert [m.title for m in meeting_brief.rows_for(2, NOW)] == [SECRET_TITLE, "Quarterly review"]
+    assert [m.title for m in meeting_brief.rows_for(TEAMMATE, NOW)] == [SECRET_TITLE, "Quarterly review"]
     conn = sqlite3.connect(str(db))
     conn.row_factory = sqlite3.Row
     rows = [dict(r) for r in conn.execute("SELECT * FROM audit_log")]
@@ -471,16 +498,18 @@ async def test_the_offered_row_holds_a_count_alone_once_a_day(
     assert [r["event_type"] for r in rows] == ["meeting_brief_offered"]
     assert json.loads(rows[0]["details_json"]) == {"listed": 2}
     assert rows[0]["private_to_person"] == 2
-    # The only writes: that row, and the day it was written.
+    # The only writes: that row, the day it was written, and the install's
+    # ref key, made once the first time any ref is.
     changed = {t for t in set(before) | set(after) if before.get(t) != after.get(t)}
-    assert changed <= {"audit_log", "meeting_brief_days", "sqlite_sequence"}
-    assert after["audit_log"] == 1 and after["meeting_brief_days"] == 1
+    assert changed <= {"audit_log", "meeting_brief_days", "meeting_brief_key", "sqlite_sequence"}
+    assert after["audit_log"] == 1 and after["meeting_brief_days"] == 1 and after["meeting_brief_key"] == 1
 
     held = json.dumps(rows) + json.dumps(meeting_brief._cache, default=repr)
-    logged = "\n".join(r.getMessage() for r in caplog.records)
+    assert "listed 2 meeting(s)" in logged.text  # the capture works
+    text = logged.text
     for secret in (SECRET_TITLE, SECRET_ADDRESS, SECRET_DOMAIN, "Quill", "Vantablack"):
         assert secret not in json.dumps(rows)
-        assert secret not in logged
+        assert secret not in text
     # What is held in memory has the title, but no attendee.
     assert SECRET_ADDRESS not in held and "Quill" not in held
 
@@ -496,9 +525,8 @@ def test_the_offered_row_is_the_principals_alone(db: Path) -> None:
 
 
 async def test_a_failed_read_logs_its_type_alone(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, logged: Any
 ) -> None:
-    caplog.set_level(logging.DEBUG)
     monkeypatch.setattr(meeting_brief, "_load_person", lambda pid: TEAMMATE)
 
     async def _boom(*_a: object) -> list[Any]:
@@ -506,8 +534,8 @@ async def test_a_failed_read_logs_its_type_alone(
 
     monkeypatch.setattr(meeting_brief, "_read_window", _boom)
     await meeting_brief.refresh(2)
-    assert meeting_brief.rows_for(2) == []
-    assert "TimeoutError" in caplog.text and "tess" not in caplog.text
+    assert meeting_brief.rows_for(TEAMMATE) == []
+    assert "TimeoutError" in logged.text and "tess" not in logged.text
 
 
 def _table_counts(db: Path) -> dict[str, int]:
@@ -617,7 +645,8 @@ async def test_the_read_needs_the_mailbox_open_as_theirs(monkeypatch: pytest.Mon
 
     asked: list[Any] = []
 
-    async def _status(email: str, *, gmail: Any = None) -> str:
+    async def _status(email: str, *, gmail: Any = None, notify: bool = True) -> str:
+        assert notify is False
         return "error"
 
     async def _events(*a: Any, **k: Any) -> list[Any]:
@@ -630,6 +659,108 @@ async def test_the_read_needs_the_mailbox_open_as_theirs(monkeypatch: pytest.Mon
     with pytest.raises(meeting_brief.CalendarUnavailable, match=meeting_brief.NOT_CONNECTED):
         await meeting_brief._read_window(PRINCIPAL, NOW, TZ)
     assert asked == []
+
+
+# --------------------------------------------------------------------------- #
+# What is held, and for whom
+# --------------------------------------------------------------------------- #
+
+
+def _hold(person_id: int, email: str, *, age: float = 0) -> meeting_brief.Meeting:
+    row = meeting_brief.Meeting(
+        ref="AbCdEfGhIjKlMnOpQrStUv", day="2099-01-01", start="2099-01-01T10:00:00+01:00",
+        end="2099-01-01T11:00:00+01:00", title="Review", outside=1,
+    )
+    meeting_brief._cache[person_id] = (meeting_brief.time.monotonic() - age, email, (row,))
+    return row
+
+
+def test_a_list_read_for_another_address_is_not_served() -> None:
+    _hold(2, "tess@acme.com")
+    assert len(meeting_brief.rows_for(TEAMMATE)) == 1
+    repointed = TEAMMATE.model_copy(update={"email": "someone.else@acme.com"})
+    assert meeting_brief.rows_for(repointed) == []
+    assert meeting_brief.rows_for(TEAMMATE.model_copy(update={"email": " Tess@ACME.com "})) != []
+
+
+def test_a_list_past_its_age_is_dropped() -> None:
+    _hold(2, "tess@acme.com", age=meeting_brief._HARD_MAX_AGE_SECONDS + 1)
+    assert meeting_brief.rows_for(TEAMMATE) == []
+    assert 2 not in meeting_brief._cache
+
+
+def test_a_refused_load_drops_the_held_list(gates: dict[str, Any]) -> None:
+    _hold(2, "tess@acme.com")
+    meeting_brief._queued[2] = meeting_brief.time.monotonic()
+    assert meeting_brief.home_person(2, _request(Caller("user", "tess@acme.com"))) == TEAMMATE
+    assert 2 in meeting_brief._cache
+    gates["delegation"].discard(2)
+    assert meeting_brief.home_person(2, _request(Caller("user", "tess@acme.com"))) is None
+    assert 2 not in meeting_brief._cache and 2 not in meeting_brief._queued
+
+
+def test_turning_act_as_me_or_read_my_calendar_off_drops_it(db: Path) -> None:
+    from openexecutive.delegation import calendar
+    from openexecutive.delegation import settings as delegation_settings
+
+    _hold(2, "tess@acme.com")
+    calendar.set_enabled(2, True, updated_by="test", db_path=db)
+    assert 2 in meeting_brief._cache
+    calendar.set_enabled(2, False, updated_by="test", db_path=db)
+    assert 2 not in meeting_brief._cache
+    _hold(2, "tess@acme.com")
+    delegation_settings.set_enabled(2, False, updated_by="test", db_path=db)
+    assert 2 not in meeting_brief._cache
+
+
+def test_with_no_secret_refs_are_stable_per_install_and_differ_between_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import episodic
+
+    monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
+    monkeypatch.setattr(episodic, "DB_PATH", tmp_path / "one.db")
+    first = meeting_brief.ref_for(1, "e1")
+    meeting_brief.reset()  # a restart reads the same key back
+    assert meeting_brief.ref_for(1, "e1") == first
+    monkeypatch.setattr(episodic, "DB_PATH", tmp_path / "two.db")
+    assert meeting_brief.ref_for(1, "e1") != first
+    monkeypatch.setattr(episodic, "DB_PATH", tmp_path / "one.db")
+    assert meeting_brief.ref_for(1, "e1") == first
+
+
+def test_the_secret_is_never_the_key_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+    import hashlib
+    import hmac
+
+    monkeypatch.setenv("BACKEND_SHARED_SECRET", "a-server-secret")
+    raw = hmac.new(b"a-server-secret", b"1:e1", hashlib.sha256).digest()
+    assert meeting_brief.ref_for(1, "e1") != base64.urlsafe_b64encode(raw).decode()[:22]
+    derived = hmac.new(b"a-server-secret", b"meeting-brief-ref", hashlib.sha256).digest()
+    want = base64.urlsafe_b64encode(hmac.new(derived, b"1:e1", hashlib.sha256).digest()).decode()[:22]
+    assert meeting_brief.ref_for(1, "e1") == want
+    assert meeting_brief.ref_for(1, "e1") == meeting_brief.ref_for(1, "e1")
+
+
+async def test_the_reads_record_no_sign_in_notice(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.delegation import gmail, sign_in_notice
+
+    recorded: list[tuple[str, str]] = []
+    monkeypatch.setattr(sign_in_notice, "record", lambda email, status: recorded.append((email, status)))
+
+    async def _broken(address: str, *, gmail: Any = None) -> str:
+        return "auth_error"
+
+    monkeypatch.setattr(gmail, "_gmail_status", _broken)
+    client = gmail.DelegateGmail.__new__(gmail.DelegateGmail)  # a real client's type, never opened
+    monkeypatch.setattr(gmail, "gmail_for", lambda email: client)
+    with pytest.raises(meeting_brief.CalendarUnavailable):
+        await meeting_brief._read_window(PRINCIPAL, NOW, TZ)
+    assert recorded == []
+    # Any other caller still records it.
+    await gmail.gmail_status("pat@acme.com", gmail=client)
+    assert recorded == [("pat@acme.com", "auth_error")]
 
 
 # --------------------------------------------------------------------------- #

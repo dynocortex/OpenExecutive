@@ -33,14 +33,21 @@ attendee (Outlook lists them apart). At most ``MAX_MEETINGS``, soonest first.
 offset), the title cut to one line of 80 characters, how many people
 outside, ``prepared`` (nothing prepares a meeting yet, so always false), and
 an opaque ``ref``: a keyed hash of the person's id and the event's id
-(``ref_for``), never a provider's id. Never an attendee or a party.
+(``ref_for``), never a provider's id. Never an attendee or a party. The key
+is this install's own: derived from ``BACKEND_SHARED_SECRET`` when it is
+set, else a random key made once and kept in ``meeting_brief_key``.
 
 **How it is read.** Never on the request path and never by the scheduler:
 ``GET /today`` serves what this process already holds (``rows_for``), then
 queues one background read (``refresh``) at most every
 ``READ_EVERY_SECONDS`` per person. A miss shows nothing until the next
 load. The read is one call to their calendar with a ``READ_TIMEOUT_SECONDS``
-timeout, and what is kept is the rows alone, in memory, with no attendee.
+timeout, and what is kept is the rows alone, in memory, with no attendee,
+under the address they had when it was read: a held list is served only
+while that is still their address, and is dropped when a load finds the
+checks no longer pass, when it is too old, or when they turn Act as me or
+Read my calendar off. Neither read records a sign-in notice
+(``gmail_status(notify=False)``): a GET tells nobody their sign-in broke.
 It is attached last in ``today._today_for``, never in ``_build_today``, so
 the scheduler's tick (which builds Home for the principal's narrative) never
 reads a calendar for it, and the narrative never sees the list.
@@ -50,7 +57,8 @@ calendar again for the two days and finds the meeting by ``ref``, then
 returns its outside attendees' names and addresses, from their own
 calendar, to them alone. It reads no ERPNext and writes nothing. Its
 ``parties`` list stays empty: a meeting's parties come from the person's
-own party links, and this release has no links code to ask.
+own party links, and this release has no links code to ask. (The first
+ref an install ever makes writes its key; nothing else.)
 
 **The one write.** The first background read of a local day that lists a
 meeting writes one ``meeting_brief_offered`` audit row for that person,
@@ -68,6 +76,7 @@ import hmac
 import logging
 import os
 import re
+import secrets
 import sqlite3
 import time
 from collections.abc import Callable, Iterable
@@ -97,13 +106,15 @@ _ATTENDING = frozenset({"organizer", "accepted", "tentative"})
 # What a ref looks like (the desk skips any other): URL-safe base64.
 REF_LENGTH = 22
 REF_RE = re.compile(r"[A-Za-z0-9_-]{8,32}")
-_REF_KEY_FALLBACK = b"openexecutive.meeting_brief.ref.v1"
+# What the ref key is derived from BACKEND_SHARED_SECRET with.
+_REF_KEY_LABEL = b"meeting-brief-ref"
 # "Name <address>", as the calendar reads give an attendee, and an address.
 _NAMED = re.compile(r"(.*?)\s*<([^<>]*)>")
 _ADDRESS = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
 
 OFFERED_EVENT = "meeting_brief_offered"
 DAYS_TABLE = "meeting_brief_days"
+KEY_TABLE = "meeting_brief_key"
 
 
 @dataclass(frozen=True)
@@ -216,7 +227,15 @@ def verified_as(person: Person, request: Any) -> bool:
 def home_person(person_id: int | None, request: Any) -> Person | None:
     """The person whose Home may list meetings to prepare, or None. Every
     check but the mailbox's (made at each read) runs here, on every load.
-    Never raises: anything unreadable is a no."""
+    Never raises: anything unreadable is a no. A no drops whatever this
+    process holds for ``person_id``."""
+    person = _home_person(person_id, request)
+    if person is None and person_id is not None:
+        forget(person_id)
+    return person
+
+
+def _home_person(person_id: int | None, request: Any) -> Person | None:
     mode = switch()
     if not mode or person_id is None:
         return None
@@ -312,9 +331,44 @@ def outside_attendees(
 # --------------------------------------------------------------------------- #
 
 
+# DB path → this install's own key, once read.
+_install_keys: dict[str, bytes] = {}
+
+
+def _install_key(db_path: Path | None = None) -> bytes:
+    """A random key made the first time an install needs one and kept in
+    its own database (``meeting_brief_key``), so refs are stable for the
+    install and differ between installs."""
+    path = str(_db_path(db_path))
+    held = _install_keys.get(path)
+    if held is not None:
+        return held
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            f"CREATE TABLE IF NOT EXISTS {KEY_TABLE} ("
+            "id INTEGER PRIMARY KEY CHECK (id = 1), key BLOB NOT NULL)"
+        )
+        conn.execute(
+            f"INSERT OR IGNORE INTO {KEY_TABLE} (id, key) VALUES (1, ?)",  # noqa: S608 — constant table name
+            (secrets.token_bytes(32),),
+        )
+        conn.commit()
+        row = conn.execute(f"SELECT key FROM {KEY_TABLE} WHERE id = 1").fetchone()  # noqa: S608
+    finally:
+        conn.close()
+    key = bytes(row[0])
+    _install_keys[path] = key
+    return key
+
+
 def _ref_key() -> bytes:
+    """The key refs are made with: derived from ``BACKEND_SHARED_SECRET``
+    (never the secret itself) when it is set, else the install's own."""
     secret = os.environ.get("BACKEND_SHARED_SECRET", "").strip()
-    return secret.encode() if secret else _REF_KEY_FALLBACK
+    if secret:
+        return hmac.new(secret.encode(), _REF_KEY_LABEL, hashlib.sha256).digest()
+    return _install_key()
 
 
 def ref_for(person_id: int, event_id: str) -> str:
@@ -405,7 +459,8 @@ async def _read_window(person: Person, now: datetime, tz: tzinfo) -> list[Any]:
     email = (person.email or "").strip()
     try:
         mailbox = gmail_for(email)
-        if await gmail_status(email, gmail=mailbox) != "connected":
+        # A GET never tells anyone their sign-in broke.
+        if await gmail_status(email, gmail=mailbox, notify=False) != "connected":
             raise CalendarUnavailable(NOT_CONNECTED)
         _, start, end = _window(now, tz)
         events: list[Any] = await asyncio.wait_for(
@@ -433,27 +488,49 @@ async def _meetings_now(
 # The in-memory list, and the background read
 # --------------------------------------------------------------------------- #
 
-# person id → (monotonic read time, the rows). Never an attendee.
-_cache: dict[int, tuple[float, tuple[Meeting, ...]]] = {}
+# person id → (monotonic read time, the address it was read for, the rows).
+# Never an attendee.
+_cache: dict[int, tuple[float, str, tuple[Meeting, ...]]] = {}
 # person id → monotonic time a read was last queued.
 _queued: dict[int, float] = {}
 
 
+def _address(person: Person) -> str:
+    return (person.email or "").strip().lower()
+
+
 def reset() -> None:
-    """Forget every held list (tests; a calendar reconnect)."""
+    """Forget every held list and key (tests; a calendar reconnect)."""
     _cache.clear()
     _queued.clear()
+    _install_keys.clear()
 
 
-def rows_for(person_id: int, now: datetime | None = None) -> list[Meeting]:
-    """What this process holds for ``person_id``, minus what has ended since.
-    Never calls out."""
-    held = _cache.get(person_id)
-    if held is None or time.monotonic() - held[0] > _HARD_MAX_AGE_SECONDS:
+def forget(person_id: int) -> None:
+    """Drop what this process holds for ``person_id``, so their next load
+    reads again: Act as me or Read my calendar going off, or a load that
+    finds the checks no longer pass. Never raises."""
+    _cache.pop(person_id, None)
+    _queued.pop(person_id, None)
+
+
+def rows_for(person: Person, now: datetime | None = None) -> list[Meeting]:
+    """What this process holds for ``person``, minus what has ended since:
+    only while it was read for the address they have now, and dropped once
+    too old. Never calls out."""
+    if person.id is None:
+        return []
+    held = _cache.get(person.id)
+    if held is None:
+        return []
+    if time.monotonic() - held[0] > _HARD_MAX_AGE_SECONDS:
+        forget(person.id)
+        return []
+    if not held[1] or held[1] != _address(person):
         return []
     now = now or _now()
     out: list[Meeting] = []
-    for meeting in held[1]:
+    for meeting in held[2]:
         end = _moment(meeting.end)
         if end is not None and end > now:
             out.append(meeting)
@@ -483,13 +560,13 @@ async def refresh(person_id: int) -> None:
         found = await _meetings_now(person, now)
     except CalendarUnavailable as exc:
         logger.info("meeting_brief: calendar unavailable (%s)", exc)
-        _cache[person_id] = (time.monotonic(), ())
+        _cache.pop(person_id, None)
         return
     except Exception as exc:
         logger.warning("meeting_brief: reading the meetings failed (%s)", type(exc).__name__)
         return
     rows = tuple(m for m, _ in found)
-    _cache[person_id] = (time.monotonic(), rows)
+    _cache[person_id] = (time.monotonic(), _address(person), rows)
     logger.info("meeting_brief: listed %d meeting(s)", len(rows))
     if rows:
         await asyncio.to_thread(note_offered, person, len(rows), now)
@@ -588,6 +665,7 @@ __all__ = [
     "claim_day",
     "default_inside",
     "due",
+    "forget",
     "home_person",
     "is_room",
     "meeting",

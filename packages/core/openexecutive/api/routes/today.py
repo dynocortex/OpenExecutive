@@ -2855,7 +2855,7 @@ def _meetings_to_prepare(
             return []
         if meeting_brief.due(person.id):
             background_tasks.add_task(meeting_brief.refresh, person.id)
-        return [_meeting_item(row) for row in meeting_brief.rows_for(person.id)]
+        return [_meeting_item(row) for row in meeting_brief.rows_for(person)]
     except Exception as exc:
         logger.warning("today: meetings to prepare failed (%s)", type(exc).__name__)
         return []
