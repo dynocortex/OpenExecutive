@@ -13717,14 +13717,16 @@ watch:
     type. Calendar absence counts on the principal's notice and on cover
     and assigned rows; build passes people_away (People's leave and hours
     only) to reader_rows for the requester's line, which is left only when
-    that view has stalled it too. _build passes calendar_away.away_now (People ids, switch still
+    that view has stalled it too; a requester's rows sort by that view alone
+    (asked_order: away by People first, then days, amount, DocType, name). _build passes calendar_away.away_now (People ids, switch still
     on) to build(calendar_away=...), which counts them unavailable.
     I'll take it (integrations.erpnext_cover): ReaderRow.cover marks cover
     rows; CardSpec.covers (digest, action, DocType, name) of every cover
     row of theirs is kept in watch_notice_runs.covers (replaced with rows).
     today._reader_rows sets NoticeRow.take (a cover row, offered(person):
-    erpnext_tool_pin.DECLARE_WAITING holding draft_check and draft_todo
-    (empty until their pin pair), ToDo in ERPNEXT_DRAFT_DOCTYPES, drafts
+    erpnext_tool_pin.DECLARE_WAITING (tool -> digest, empty until their pin
+    pair) naming draft_check and draft_todo each with the digest
+    TOOL_DIGESTS pins (waiting_pinned, also required at approval), ToDo in ERPNEXT_DRAFT_DOCTYPES, drafts
     on, teammates' drafts for a non-principal) and card_id (a waiting card, read without tidying).
     POST /alerts/{id}/rows/{row}/take (_readers_row's gate) -> take(): a
     signed caller, the row in notice_covers, once per person and row
@@ -13739,7 +13741,8 @@ watch:
     (alerts.readers.is_reader: signing on, the job on and listed, fresh)
     and notice_covers still holding the row with the same action, else
     close_externally not_a_cover with proposed_only (audited only when it
-    closed; 409 either way); _carry_out adds waiting to draft_todo, closes
+    closed; a card being made meanwhile answers 409 "That card is already
+    being made."); _carry_out adds waiting to draft_todo, closes
     no_longer_waiting on "This approval is no longer waiting." (409), and
     on success records the take (watch.takes, table watch_cover_takes:
     job, row, person_id, taken_at, told; 30 days). _build reads untold

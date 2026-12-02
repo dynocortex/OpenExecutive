@@ -67,11 +67,12 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # The pinned tools whose pinned input schema declares ``waiting`` (the
-# Workflow Action a ToDo covers, the shared draft_todo_waiting vector): set
-# by the pin pair that pins those definitions. Until both draft_check and
-# draft_todo are here, nobody is offered "I'll take it"
-# (``integrations.erpnext_cover.offered``).
-DECLARE_WAITING: frozenset[str] = frozenset()
+# Workflow Action a ToDo covers, the shared draft_todo_waiting vector), each
+# with the digest of that definition: set by the pin pair that pins it.
+# Until both draft_check and draft_todo are here with the digest
+# TOOL_DIGESTS pins, nobody is offered "I'll take it" and no such card is
+# approved (``integrations.erpnext_cover.waiting_pinned``).
+DECLARE_WAITING: dict[str, str] = {}
 
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
 TOOLS_DIGEST = "d0c3a6f00787e73867f45c28d90ade79c471540834714551874ad2a20bf5965d"

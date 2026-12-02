@@ -511,13 +511,22 @@ def stalled(
 class ReaderRow:
     """One line in one reader's notice: ``notice`` "act" (theirs to act on)
     or "asked" (their own request). ``cover``: a cover reader's row, which
-    they may take on themselves ("I'll take it")."""
+    they may take on themselves ("I'll take it"). ``order``: where a
+    requester's row sorts in their notice (``asked_order``), by People's
+    view alone, so its place never says what their calendar did."""
 
     reader: int
     notice: str
     found: Stalled
     line: str
     cover: bool = False
+    order: tuple[Any, ...] = ()
+
+
+def asked_order(f: Stalled, away_by_people: bool) -> tuple[Any, ...]:
+    """A requester's row's place: those away by People's leave and hours
+    first, then the longest waiting, the largest, by DocType and name."""
+    return (not away_by_people, -f.days, -(f.item.amount or 0.0), f.item.doctype, f.item.name)
 
 
 def _name(person: Person) -> str:
@@ -592,7 +601,7 @@ def reader_rows(
                 line = f"{_names(f.waits_on, team)}, to whom it's assigned, {verb} unavailable. {tail}"
             else:
                 line = f"{_names(f.waits_on, team)}, who may act on it, {verb} unavailable. {tail}"
-            out.append(ReaderRow(person.id, "asked", f, line))
+            out.append(ReaderRow(person.id, "asked", f, line, order=asked_order(f, by_people)))
     return out
 
 
@@ -627,6 +636,9 @@ def reader_notices(
     out: list[CardSpec] = []
     left_out = 0
     for (reader, notice), mine in sorted(grouped.items()):
+        if notice == "asked":
+            # A requester's own order, by People's view only.
+            mine = sorted(mine, key=lambda r: r.order)
         marks = dismissed.get(reader, frozenset())
         kept = [r for r in mine if row_digest(r.found.item.action) not in marks]
         left_out += len(mine) - len(kept)
@@ -680,7 +692,8 @@ def took_rows(
             continue
         days = working_days(item.since, today)
         name = " ".join(taker.split())[:NAME_MAX] or "Someone on the team"
-        out.append(ReaderRow(reader, notice, Stalled(item, days, False, (), ()), TOOK_IT.format(name=name)))
+        took_it = Stalled(item, days, False, (), ())
+        out.append(ReaderRow(reader, notice, took_it, TOOK_IT.format(name=name), order=asked_order(took_it, False)))
     return out
 
 

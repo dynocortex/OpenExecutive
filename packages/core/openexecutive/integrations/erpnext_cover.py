@@ -46,6 +46,7 @@ NOT_A_COVER = (
     "You're no longer one of those who may act on this approval, so nothing was made and the card is closed."
 )
 ALREADY_TAKEN = "You already took this one: its task is in the ERP."
+BEING_MADE = "That card is already being made."
 # The card's own code for why it closed (erpnext_drafts._CLOSED_SAYS).
 CLOSED_NOT_WAITING = "no_longer_waiting"
 CLOSED_NOT_A_COVER = "not_a_cover"
@@ -55,10 +56,14 @@ WAITING_TOOLS = frozenset({"draft_check", "draft_todo"})
 
 
 def waiting_pinned() -> bool:
-    """Whether the pinned draft_check and draft_todo take ``waiting``."""
-    from openexecutive.orchestrator.erpnext_tool_pin import DECLARE_WAITING
+    """Whether the pinned draft_check and draft_todo take ``waiting``: both
+    named in ``DECLARE_WAITING`` with the digest ``TOOL_DIGESTS`` pins."""
+    from openexecutive.orchestrator.erpnext_tool_pin import DECLARE_WAITING, TOOL_DIGESTS
 
-    return WAITING_TOOLS <= DECLARE_WAITING
+    return all(
+        name in DECLARE_WAITING and name in TOOL_DIGESTS and DECLARE_WAITING[name] == TOOL_DIGESTS[name]
+        for name in WAITING_TOOLS
+    )
 
 
 def offered(person: Any) -> bool:
@@ -232,14 +237,16 @@ def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) -> Non
     cover = cover_payload(payload)
     if cover is None or payload.get("doctype") != DOCTYPE or payload.get("operation", "create") != "create":
         raise drafts.ApproveRefused(409, "malformed", "This card can't be carried out. Dismiss it.")
-    if _still_a_cover(cover, person):
+    # The pin gate too: once off, no such card is carried out.
+    if waiting_pinned() and _still_a_cover(cover, person):
         return
     # Only a card still waiting: one being carried out meanwhile is that
     # approval's, and isn't closed or audited as closed here.
-    if close_externally(instance.id, reason=CLOSED_NOT_A_COVER, proposed_only=True):
-        drafts.audit("erpnext_cover_closed", f"Person {person.id}'s ToDo card covering an approval closed", {
-            "person_id": person.id, "decision_id": instance.id, "row": cover["row"], "reason": CLOSED_NOT_A_COVER,
-        })
+    if not close_externally(instance.id, reason=CLOSED_NOT_A_COVER, proposed_only=True):
+        raise drafts.ApproveRefused(409, "already_handled", BEING_MADE)
+    drafts.audit("erpnext_cover_closed", f"Person {person.id}'s ToDo card covering an approval closed", {
+        "person_id": person.id, "decision_id": instance.id, "row": cover["row"], "reason": CLOSED_NOT_A_COVER,
+    })
     raise drafts.ApproveRefused(409, CLOSED_NOT_A_COVER, NOT_A_COVER)
 
 

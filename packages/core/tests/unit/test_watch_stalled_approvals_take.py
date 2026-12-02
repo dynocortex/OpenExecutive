@@ -23,6 +23,7 @@ from openexecutive.delegation.gmail import CalendarEvent, parse_google_event
 from openexecutive.delegation.outlook import parse_event
 from openexecutive.integrations import erpnext_cover
 from openexecutive.integrations import erpnext_drafts as drafts
+from openexecutive.orchestrator import erpnext_tool_pin
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.watch import settings as watch_settings
@@ -39,8 +40,10 @@ from .test_watch_stalled_approvals import (  # noqa: F401
     DAY,
     DIGEST,
     HOURS,
+    MORGAN,
     NOW,
     SETTINGS,
+    TEAM,
     TODAY,
     VECTOR,
     _item,
@@ -242,9 +245,7 @@ def takes_on(readers_on: WatchJob, monkeypatch: pytest.MonkeyPatch) -> WatchJob:
     monkeypatch.setattr("openexecutive.delegation.verified.caller_refusal", lambda caller, email: None)
     monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda *_a: UTC)
     monkeypatch.setattr(erpnext_cover, "_today", lambda: TODAY)
-    monkeypatch.setattr(
-        "openexecutive.orchestrator.erpnext_tool_pin.DECLARE_WAITING", frozenset({"draft_check", "draft_todo"}),
-    )
+    monkeypatch.setattr(erpnext_tool_pin, "DECLARE_WAITING", {n: erpnext_tool_pin.TOOL_DIGESTS[n] for n in ("draft_check", "draft_todo")})
     monkeypatch.setattr("openexecutive.api.caller.caller", lambda _request: None)
     return readers_on
 
@@ -446,17 +447,20 @@ def test_no_button_until_the_pinned_draft_tools_declare_waiting(
     erp.replies.append(_reply())
     _run()
     [ellens] = _mine(team.ellen)
-    for pinned in (frozenset(), frozenset({"draft_todo"}), frozenset({"draft_check"})):
-        monkeypatch.setattr("openexecutive.orchestrator.erpnext_tool_pin.DECLARE_WAITING", pinned)
+    real = dict(erpnext_tool_pin.TOOL_DIGESTS)
+    for pinned in (
+        {}, {"draft_todo": real["draft_todo"]}, {"draft_check": real["draft_check"]},
+        # Both named, one with a digest that isn't the one pinned.
+        {"draft_check": real["draft_check"], "draft_todo": "0" * 64},
+    ):
+        monkeypatch.setattr(erpnext_tool_pin, "DECLARE_WAITING", pinned)
         [row] = today._reader_rows(ellens, team.ellen) or []
         assert row.take is False
         _as(monkeypatch, team.ellen)
         with pytest.raises(HTTPException) as refused:
             _take(ellens.id, DIGEST)
         assert refused.value.status_code == 409
-    monkeypatch.setattr(
-        "openexecutive.orchestrator.erpnext_tool_pin.DECLARE_WAITING", frozenset({"draft_check", "draft_todo"}),
-    )
+    monkeypatch.setattr(erpnext_tool_pin, "DECLARE_WAITING", {n: erpnext_tool_pin.TOOL_DIGESTS[n] for n in ("draft_check", "draft_todo")})
     [row] = today._reader_rows(ellens, team.ellen) or []
     assert row.take is True
 
@@ -524,8 +528,10 @@ def test_a_card_being_carried_out_is_neither_closed_nor_audited_as_closed(
                         set_reviewer=False, configured_by_person_id=team.principal, now=NOW)
     # Another process claimed it meanwhile.
     assert claim_for_execution(card.id, resolver_person_id=team.ellen)
-    with pytest.raises(drafts.ApproveRefused):
+    with pytest.raises(drafts.ApproveRefused) as refused:
         erpnext_cover.approval_refusal(card, drafts._payload(card), people_store.get_person(team.ellen))
+    # Never "nothing was made and the card is closed": it is being made.
+    assert (refused.value.code, refused.value.message) == ("already_handled", "That card is already being made.")
     assert _card(card.id).status == "executing"
     assert list(audit_logger.get_audit_logger().query(event_type="erpnext_cover_closed")) == []
 
@@ -558,3 +564,47 @@ def test_a_requester_is_never_told_someone_is_unavailable_from_their_calendar_al
     [ninas] = _mine(team.nina)
     assert "Stalled: Waiting 5 working days. Ellen Brooks may act on it too." in ninas.body
     assert "unavailable" not in ninas.body
+
+
+def test_the_shipped_pin_declares_no_tool_takes_waiting_yet() -> None:
+    assert erpnext_tool_pin.DECLARE_WAITING == {}
+    assert erpnext_cover.waiting_pinned() is False
+
+
+def test_the_pin_gate_off_at_approval_closes_the_card(
+    takes_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _taken_card(erp, team, monkeypatch)
+    monkeypatch.setattr(erpnext_tool_pin, "DECLARE_WAITING", {})
+    calls = len(erp.calls)
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert refused.value.code == "not_a_cover" and len(erp.calls) == calls
+    assert _card(card.id).status == "closed_externally"
+
+
+def test_a_requesters_rows_keep_the_order_peoples_view_gives_them() -> None:
+    req = {"email": "nina@aurora.example", "part": "requester"}
+    po1 = _item("PO-1", opened="2026-11-24 09:00:00", assigned_since=None, people=[
+        req, {"email": "morgan@aurora.example", "part": "assigned", "role": "Purchase Manager"},
+        {"email": "ellen@aurora.example", "part": "may_act", "role": "Purchase Manager"},
+    ])
+    po2 = _item("PO-2", opened="2026-11-19 09:00:00", assigned_since=None, people=[
+        req, {"email": "ellen@aurora.example", "part": "assigned", "role": "Purchase Manager"},
+    ])
+    result = _result(waiting=[po1, po2])
+
+    def asked(calendar: frozenset[int]) -> list[str]:
+        specs = sa.build((result,), SETTINGS, TODAY, roster=TEAM, now=NOW, zone=UTC, hours=HOURS,
+                         readers_on=True, calendar_away=calendar)
+        [ninas] = [s for s in specs if s.reader == TEAM[2].id and s.summary == sa.ASKED_TITLE]
+        return [r.summary for r in ninas.items]
+
+    # Morgan out by his calendar only: those who may act see PO-1 first, but
+    # the requester's order is the one with no out-of-office at all.
+    with_calendar = asked(frozenset({MORGAN.id}))
+    assert with_calendar == asked(frozenset()) == ["Purchase Order PO-2", "Purchase Order PO-1"]
+    specs = sa.build((result,), SETTINGS, TODAY, roster=TEAM, now=NOW, zone=UTC, hours=HOURS, readers_on=True,
+                     calendar_away=frozenset({MORGAN.id}))
+    assert [r.summary for r in specs[0].items][0] == "Purchase Order PO-1"
