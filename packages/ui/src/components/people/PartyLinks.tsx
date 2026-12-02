@@ -10,7 +10,6 @@ import { useEffect, useState } from "react";
 import Button from "@/components/ui/Button";
 import {
   answerPartyCard,
-  dismissPartyCard,
   forgetPartyLinks,
   getContactPartyLink,
   getPartyLinks,
@@ -77,7 +76,7 @@ function CardRow({ card, onDone }: { card: PartyCard; onDone: () => void }) {
             <Button variant="primary" disabled={busy} onClick={() => run(() => answerPartyCard(card.decision_id))}>
               Yes
             </Button>
-            <Button variant="secondary" disabled={busy} onClick={() => run(() => dismissPartyCard(card.decision_id))}>
+            <Button variant="secondary" disabled={busy} onClick={() => run(() => answerPartyCard(card.decision_id, []))}>
               No
             </Button>
           </>

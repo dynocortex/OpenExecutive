@@ -12,8 +12,8 @@ the caller's own links to ERPNext customers and suppliers, by web domain.
   clear it with ``null``.
 
 The cards themselves are answered through ``POST /decisions/{id}/approve``
-(``edits.ticked``: the parties that are the domain's, ``[]`` for none) and
-``/reject`` (No).
+(``edits.ticked``: the parties that are the domain's, ``[]`` for none, which
+is No); ``/reject`` only closes a card, answering nothing.
 
 Everything here is the caller's own: every route answers only for them, and
 404 when links aren't on for them, or for a contact that isn't the
@@ -32,7 +32,10 @@ from openexecutive.people import party_cards, party_links
 
 router = APIRouter()
 
-_GONE = HTTPException(status_code=404, detail="Not found")
+def _gone() -> HTTPException:
+    # A fresh one each time: a shared exception would keep every raise's
+    # traceback (and its request) alive.
+    return HTTPException(status_code=404, detail="Not found")
 
 
 class PartyOut(BaseModel):
@@ -75,7 +78,7 @@ def _caller(request: Request) -> tuple[Any, Any]:
     person_id = _resolve_caller_person_id(request)
     person = get_person(person_id) if person_id is not None else None
     if person is None or person.id is None or not party_links.in_use(int(person.id)):
-        raise _GONE
+        raise _gone()
     return person, api_caller.caller(request)
 
 
@@ -115,11 +118,12 @@ async def forget_party_links(request: Request) -> None:
     _theirs(person, caller)
 
     def forget() -> None:
-        from openexecutive.memory.decision_ledger import close_externally
-
-        for card in party_cards.open_cards(int(person.id)):
-            close_externally(card.id, reason="forgotten", proposed_only=True)
+        # Their list, links and answers, and every card they had (open or
+        # answered): nothing of it stays, and a domain may be asked again.
+        # The list first, so a pass that starts later finds nothing to ask
+        # about; then the cards, after any pass in flight (its lock).
         party_links.forget(int(person.id))
+        party_cards.forget(int(person.id))
         party_cards._audit(int(person.id), "party_links_forgotten", "Forgot your links to ERPNext parties", {})
 
     await asyncio.to_thread(forget)
@@ -130,7 +134,7 @@ def _contact(person: Any, contact_id: int) -> Any:
 
     contact = get_person(contact_id)
     if not person.is_principal or contact is None or contact.kind != "contact" or not contact.active:
-        raise _GONE
+        raise _gone()
     return contact
 
 

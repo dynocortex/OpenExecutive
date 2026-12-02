@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,6 +41,9 @@ CARD_TTL = timedelta(days=14)
 NEW_PER_DAY = 5
 OPEN_MAX = 10
 MET_THROUGH_MAX = 120
+# offer() runs from the keeper's pass and Home's, in worker threads: one at a
+# time, so the limits hold.
+_OFFER_LOCK = threading.Lock()
 
 
 class AnswerRefused(Exception):
@@ -116,6 +120,11 @@ def offer(person_id: int, candidates: Iterable[tuple[str, str]], now: datetime |
     People name it was met through or "") match on their own list, busiest
     first as given, within the day's and the open limits. Calls nothing.
     Returns how many new cards were left."""
+    with _OFFER_LOCK:
+        return _offer(person_id, candidates, now)
+
+
+def _offer(person_id: int, candidates: Iterable[tuple[str, str]], now: datetime | None) -> int:
     from openexecutive.memory.decision_ledger import create_decision_instance
 
     if not party_links.in_use(person_id):
@@ -230,15 +239,31 @@ def answer(card: Any, person: Any, caller: Any, ticked: list[int] | None) -> Non
 
 
 def dismissed(card: Any) -> None:
-    """Dismiss is No for every party offered."""
-    payload = _payload(card)
-    person_id = payload.get("person_id")
-    if not isinstance(person_id, int) or person_id != card.approver_person_id:
-        return
-    parties = _parties(payload)
-    party_links.answer(person_id, str(payload.get("domain") or ""), yes=[], no=parties)
-    _audit(person_id, "party_link_answered", "Answered which ERPNext party a web domain is",
-           {"yes": 0, "no": len(parties)})
+    """Dismiss only closes the card, answering nothing: like one ignored,
+    it isn't asked again. A No is an answer (``answer`` with none ticked),
+    which needs the request proven theirs."""
+    return None
+
+
+def forget(person_id: int) -> None:
+    """Forget my links, and archiving: every party_link card of theirs,
+    open or answered, is deleted, so nothing of their answers stays."""
+    from contextlib import closing
+
+    from openexecutive.memory import decision_ledger
+
+    # Under the offer lock: a pass in flight finishes first, so no card it
+    # leaves outlives the forget.
+    with _OFFER_LOCK, closing(sqlite3.connect(str(decision_ledger._db_path()), timeout=30)) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decision_instances'"
+        ).fetchone()
+        if exists:
+            conn.execute(
+                "DELETE FROM decision_instances WHERE decision_class = ? AND approver_person_id = ?",
+                (DECISION_CLASS, person_id),
+            )
+            conn.commit()
 
 
 def _audit(person_id: int, event: str, summary: str, counts: dict[str, int]) -> None:

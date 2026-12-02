@@ -4081,17 +4081,6 @@ export async function answerPartyCard(id: number, ticked?: number[]): Promise<vo
   if (!res.ok) throw new Error("Couldn't save that answer.");
 }
 
-/** No: this domain is never labelled with these parties for you. */
-export async function dismissPartyCard(id: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/decisions/${id}/reject`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason: "" }),
-  });
-  if (res.status === 404 || res.status === 409) return;
-  if (!res.ok) throw new Error("Couldn't save that answer.");
-}
-
 export async function forgetPartyLinks(): Promise<void> {
   const res = await fetch(`${API_BASE}/party-links/forget`, { method: "POST" });
   if (!res.ok) throw new Error("Couldn't forget your links.");

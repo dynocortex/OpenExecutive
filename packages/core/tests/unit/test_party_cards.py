@@ -99,8 +99,15 @@ def test_none_of_them_and_dismiss_are_no(linked: SimpleNamespace) -> None:
     cards = {pc._payload(c)["domain"]: c for c in _cards(linked.principal)}
     pc.answer(cards["brightline.example"], _person(linked.principal), _me(), [])
     assert pl.match(linked.principal, "jo@brightline.example") is None
-    pc.dismissed(cards["metrotransit.example"])
+    pc.answer(cards["metrotransit.example"], _person(linked.principal), _me(), [])
     assert pl.match(linked.principal, LORRAINE) is None
+
+
+def test_dismiss_only_closes_the_card(linked: SimpleNamespace) -> None:
+    pc.offer(linked.principal, [(LORRAINE, "")])
+    [card] = _cards(linked.principal)
+    pc.dismissed(card)
+    assert pl.match(linked.principal, LORRAINE) is not None
 
 
 def test_only_its_person_proven_theirs_answers_and_never_with_links_off(
@@ -194,6 +201,8 @@ def test_the_people_page_shows_answers_and_forgets_ones_own(
     assert pl.party_for(linked.principal, LORRAINE).source == "confirmed"  # type: ignore[union-attr]
     assert client.post("/party-links/forget", headers=_as(OWNER)).status_code == 204
     assert pl.listed(linked.principal) == [] and pl.party_for(linked.principal, LORRAINE) is None
+    # Nothing of the answers stays in the ledger.
+    assert list_instances(pc.DECISION_CLASS, approver_person_id=linked.principal) == []
 
 
 def test_a_contacts_link_is_the_principals_and_set_from_their_list(

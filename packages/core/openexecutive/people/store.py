@@ -1183,6 +1183,12 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             party_links.forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the party links failed", exc_info=True)
+        try:
+            from openexecutive.people import party_cards
+
+            party_cards.forget(person_id)
+        except Exception:
+            logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
 
 
 

@@ -901,7 +901,7 @@ async def _party_link_dismissed(instance: DecisionInstance) -> None:
 
 
 # Which ERPNext party a web domain is (people.party_cards): its person's
-# alone, never an alert, never in a chat app; Dismiss is No.
+# alone, never an alert, never in a chat app; Dismiss only closes it.
 _PARTY_LINK = DecisionClassSpec(
     name="party_link",
     principal_only=False,
