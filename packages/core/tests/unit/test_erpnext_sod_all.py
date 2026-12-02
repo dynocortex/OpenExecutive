@@ -196,21 +196,54 @@ def test_a_todo_stays_the_askers(erp: FakeErpnext, all_on: SimpleNamespace, sign
     assert [name for name, _s in erp.calls] == ["erpnext__draft_check"]
 
 
-def test_someone_away_today_is_passed_over_for_the_next_who_may(
-    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any],
+def _teammate_turn(all_on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Any:
+    from openexecutive.orchestrator.session import Session
+
+    from .test_erpnext_drafts import pin_turn_delegation
+
+    # Signed in to the web chat, with signed sign-ins on, as the drafts tests' teammate.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    session = Session(from_web_chat=True, caller_person_id=all_on.nina, web_caller_signed_in=True)
+    pin_turn_delegation(session, "order 40 more ITEM-1 for Stores")
+    return session
+
+
+def test_a_teammate_on_leave_is_passed_over_when_someone_else_asks(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import date, timedelta
 
     from openexecutive.people.store import get_person, update_person
 
-    # Ben is on leave through tomorrow: the card goes to Nina, the next who may.
+    audited: list[dict[str, Any]] = []
+    monkeypatch.setattr(sod, "_audit", lambda event, summary, details: audited.append(details))
     update_person(all_on.teammate, on_leave_until=date.today() + timedelta(days=1))
-    assert sod.away_today(get_person(all_on.teammate))
+    assert sod.on_leave_today(get_person(all_on.teammate))
+    # Nina asks; Ben is on leave, so the principal, the next who may, gets it.
     erp.replies.extend([ORDER_CHECK, _yes(), _yes(), ORDER_CHECK])
+    got = _propose(_teammate_turn(all_on, monkeypatch), ASK)
+    assert got.get("waits_for") == "Olivia Owner", got
+    assert [a.get("reason") for a in audited][:1] == ["away"]
+    assert all("until" not in str(a) and str(date.today().year) not in str(a) for a in audited)
+
+
+def test_the_principal_asking_never_passes_over_leave(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    from datetime import date, timedelta
+
+    from openexecutive.people.store import update_person
+
+    # The principal sets leave, so their own ask doesn't skip on it.
+    update_person(all_on.teammate, on_leave_until=date.today() + timedelta(days=1))
+    erp.replies.extend([ORDER_CHECK, _yes(), ORDER_CHECK])
     got = _propose(_owner_turn(all_on), ASK)
-    assert got["waits_for"] == "Nina Petrov"
-    assert drafts.open_cards(all_on.teammate) == []
+    assert got["waits_for"] == "Ben Teammate"
 
 
-def test_availability_that_cant_be_read_counts_as_there(all_on: SimpleNamespace) -> None:
-    assert not sod.away_today(SimpleNamespace())
+def test_daily_hours_never_pass_anyone_over_and_unknown_is_there(all_on: SimpleNamespace) -> None:
+    from openexecutive.people.store import get_person
+
+    ben = get_person(all_on.teammate)
+    assert not sod.on_leave_today(ben)
+    assert not sod.on_leave_today(SimpleNamespace())

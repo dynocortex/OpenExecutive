@@ -12252,9 +12252,13 @@ integrations:
     with teammates' drafts on; ERPNext checks the draft as them
     (erpnext_caller.draft_check_for_approver; a private
     erpnext_draft_routed_check audit row for the asker), and a refusal, no
-    fingerprint or an email changed meanwhile skips them; so does someone
-    away for the rest of today's working hours by People's leave and hours
-    (away_today; unknown is available), so a card never waits on them. Nobody ->
+    fingerprint or an email changed meanwhile skips them. A teammate on
+    dated leave today by People (on_leave_today; never daily hours) is
+    passed over too, at most AWAY_MAX (5) a route, not counted against
+    ASK_WANT, with a principal-only row (ids, reason away, no date); only
+    when the install has a principal and the asker isn't them
+    (_leave_set_by_another), since the principal sets leave. Nobody left
+    but people on leave -> AWAY_ONLY, no card. Nobody ->
     NOBODY, the rules unread -> RULES_UNREAD, no figures -> NO_FIGURES; no
     card in each. The card is the approver's (scope asked:<asker id>), its
     view and fingerprint from their check, its title code's (title(): the
