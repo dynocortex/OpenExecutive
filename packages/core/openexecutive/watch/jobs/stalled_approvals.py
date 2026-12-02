@@ -109,11 +109,11 @@ SUBJECT = "Stalled approvals: {n}"
 SUBJECT_NONE = "Stalled approvals: none now"
 SUBJECTS = r"Stalled approvals: (?:\d{1,3}|none now)"
 MORE_LINE = "and {n} more stalled approvals, not shown here."
-CUT_LINE = "ERPNext listed only the first 50 approvals waiting, so more may have stalled."
+CUT_LINE = "The ERP listed only the first 50 approvals waiting, so more may have stalled."
 BREAKER_LINE = (
     "More than 25 people would be told of these approvals, so only this notice was left: nobody else was told."
 )
-NONE_LINE = "No approval waiting in ERPNext has stalled now."
+NONE_LINE = "No approval waiting in the ERP has stalled now."
 NOBODY_ELSE = "nobody else on the team who may act on it is available"
 NOBODY_NAMED = "nobody who may act on it could be named"
 _STAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
