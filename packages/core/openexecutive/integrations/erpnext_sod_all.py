@@ -42,8 +42,14 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 PER_ASKER_MAX = 3
+# Routed cards waiting for one approver at most: others' asks never fill
+# a person's (or a watch job reviewer's) room.
+PER_APPROVER_MAX = PER_ASKER_MAX + 1  # one asker alone never fills an approver
+# Routes that left no card, a turn: each costs reads as colleagues.
+FAILED_PER_TURN = 2
 LEFT_OUT = frozenset({"ToDo"})
 ASK_WANT = 3
+_failed_turns: dict[str, int] = {}
 
 ASKED_THERE = (
     "With separation of duties on, a draft asked for here goes to someone else to approve, so ask for it in the "
@@ -59,6 +65,12 @@ NOBODY = (
     "be yours. No card was left; the principal decides who should hold that role."
 )
 RULES_UNREAD = "ERPNext's rules on who may approve this couldn't be checked just now, so no card was left. Try again shortly."
+NOT_ROUTED = (
+    "With separation of duties on, a draft is approved by someone else than who asked for it, and this card wasn't "
+    "routed that way. Dismiss it and ask again in the chat."
+)
+NO_MORE_TRIES = "That's as many routing tries as this conversation gets for now. No card was left."
+APPROVER_FULL = "The person who'd approve it has as many routed cards waiting as they can take. Try again later."
 THIRD_NOTE = (
     "ERPNext's workflow will need a third person to approve the document itself, since its approver will have "
     "made the draft."
@@ -74,6 +86,66 @@ def all_on() -> bool:
 def routes(doctype: str, operation: str) -> bool:
     """Whether a person's card of this kind is routed to someone else."""
     return all_on() and operation == "create" and doctype not in LEFT_OUT
+
+
+def waiting_routed(*, asker_id: int | None = None, approver_id: int | None = None) -> int:
+    """Routed cards still waiting: an asker's, or an approver's."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+    from openexecutive.memory.decision_ledger import STATUS_PROPOSED, list_instances
+
+    now = datetime.now(UTC)
+    count = 0
+    for card in list_instances(drafts.DECISION_CLASS, status=STATUS_PROPOSED, limit=1000):
+        payload = drafts._payload(card)
+        if payload.get("routed") is not True or not drafts._live(card, now):
+            continue
+        if (asker_id is not None and payload.get("asked_by_person_id") == asker_id) or (
+            approver_id is not None and card.approver_person_id == approver_id
+        ):
+            count += 1
+    return count
+
+
+def note_failed(turn: str | None) -> None:
+    if turn:
+        _failed_turns[turn] = _failed_turns.get(turn, 0) + 1
+        if len(_failed_turns) > 1000:
+            for old in list(_failed_turns)[:500]:
+                _failed_turns.pop(old, None)
+
+
+def tries_left(turn: str | None) -> bool:
+    return bool(turn) and _failed_turns.get(str(turn), 0) < FAILED_PER_TURN
+
+
+def _audit(event: str, summary: str, details: dict[str, Any]) -> None:
+    """A routing row, private to the principal: it says how a colleague's
+    check went, which isn't the asker's to read."""
+    from openexecutive.audit import log_event
+
+    try:
+        log_event(event, summary, actor="executive", details=details, private=True, principal_only=True)
+    except Exception:
+        logger.warning("erpnext_sod_all: couldn't write the audit row", exc_info=True)
+
+
+def already_waiting(asker_id: int, digest: str) -> bool:
+    """Whether the asker already has this same draft waiting on anyone."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+    from openexecutive.memory.decision_ledger import STATUS_PROPOSED, list_instances
+
+    now = datetime.now(UTC)
+    for card in list_instances(drafts.DECISION_CLASS, status=STATUS_PROPOSED, limit=1000):
+        payload = drafts._payload(card)
+        if (
+            payload.get("routed") is True and payload.get("asked_by_person_id") == asker_id
+            and payload.get("asked_digest") == digest and drafts._live(card, now)
+        ):
+            return True
+    return False
+
+
+ALREADY = "This same draft is already waiting for someone's approval. No second card was left."
 
 
 def waiting_on_others(asker_id: int) -> int:
@@ -111,9 +183,11 @@ async def route(
         "doctype": doctype, "company": facts["company"], "amount": facts["amount"], "action": "approve",
         "expected_currency": facts["currency"], "asker_id": int(asker.id), "use": "route", "want": 1,
     }
+    asker_email = normalize_email(getattr(asker, "email", None) or "")
+    # One at a time, so nobody past the first who passes is asked about, and
+    # nobody checked twice across the two passes.
+    tried: set[int] = {int(asker.id)}
     for own, third in ((True, False), (False, True)):
-        # One at a time, so nobody past the first who passes is asked about.
-        tried: set[int] = {int(asker.id)}
         for _ in range(ASK_WANT):
             found, fallback = await authority.erp_deciders(own=own, exclude=frozenset(tried), **common)
             if fallback and not found:
@@ -126,20 +200,25 @@ async def route(
             email = normalize_email(getattr(person, "email", None) or "")
             if (
                 person is None or person.id == asker.id or not person.active or person.demo or "@" not in email
-                or not (person.is_principal or drafts.teammates_on())
+                or email == asker_email or not (person.is_principal or drafts.teammates_on())
             ):
                 continue
+            if waiting_routed(approver_id=int(listed.id)) >= PER_APPROVER_MAX:
+                # Stop rather than skip: filling one approver must never be a
+                # way to choose the next.
+                return APPROVER_FULL
             try:
                 with erpnext_caller.draft_check_for_approver(check_args, email):
                     raw = await drafts._call(erpnext_caller.DRAFT_CHECK_TOOL, check_args)
             except Exception:
+                # Fail closed: a check that didn't run says nothing about them.
                 logger.warning("erpnext_sod_all: the check as the chosen approver failed", exc_info=True)
-                continue
+                return RULES_UNREAD
             theirs = drafts._result(raw)
-            drafts.audit(
+            _audit(
                 "erpnext_draft_routed_check",
                 f"Checked person {asker.id}'s draft as the approver chosen for it",
-                {"person_id": asker.id, "approver_person_id": person.id, "doctype": doctype,
+                {"asker_id": asker.id, "approver_person_id": person.id, "doctype": doctype,
                  "accepted": theirs.get("ok") is True},
             )
             fresh = get_person(int(listed.id))
@@ -167,10 +246,12 @@ def title(doctype: str, fields: dict[str, Any], facts: dict[str, Any] | None, as
     return ", ".join(parts)
 
 
-def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) -> str | None:
+async def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) -> str | None:
     """Why a routed card may not be approved by ``person`` now, or None:
-    never by its asker, and only while both people are those it names."""
+    never by its asker (by id or email), only while both people are those it
+    names, and only while ERPNext's rules still let them decide it."""
     from openexecutive.delegation.gmail import normalize_email
+    from openexecutive.integrations import erpnext_authority as authority
     from openexecutive.people.store import get_person
 
     asker_id, approver_id = payload.get("asked_by_person_id"), payload.get("approver_person_id")
@@ -182,9 +263,25 @@ def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) -> str
         return "This card is someone else's to approve."
     if normalize_email(person.email or "") != payload.get("approver_email"):
         return "Your email changed since this card was left. Dismiss it and ask again."
+    if normalize_email(person.email or "") == normalize_email(str(payload.get("asked_by") or "")):
+        return "Separation of duties is on: a draft you asked for is approved by someone else."
     asker = get_person(asker_id)
     if asker is None or not asker.active or normalize_email(asker.email or "") != normalize_email(
         str(payload.get("asked_by") or "")
     ):
         return "The person who asked for this draft changed since the card was left. Dismiss it."
-    return None
+    facts = payload.get("decide")
+    if not isinstance(facts, dict):
+        return "This card can't be carried out. Dismiss it and ask again."
+    # As routing asked: with own first (they will make the draft), then without.
+    for own in (True, False):
+        verdict = await authority.may_decide(
+            int(person.id), doctype=str(payload.get("doctype")), company=str(facts.get("company")),
+            amount=facts.get("amount"), action="approve", own=own, expected_currency=str(facts.get("currency")),
+            asker_id=int(person.id), use="route",
+        )
+        if verdict.fallback:
+            return "ERPNext's rules couldn't be checked just now. Try again shortly."
+        if verdict.yes:
+            return None
+    return "ERPNext's rules no longer let you decide this. Dismiss it."

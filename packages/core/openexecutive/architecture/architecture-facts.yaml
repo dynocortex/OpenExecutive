@@ -12266,7 +12266,25 @@ integrations:
     approval_refusal (never the asker; the approver and their email still
     those on the card; the asker active with the same email) instead of
     the asked_by == approver check. erpnext_credit._sod treats "all" as
-    "agent". Watch jobs keep agent's rule.
+    "agent". Watch jobs keep agent's rule. Also: with all on, approval
+    refuses any person's own create card (not ToDo, not a job's, not a
+    credit raise) that wasn't routed (NOT_ROUTED: one left before the
+    switch, or by another path); an alert's Prepare tap leaves none
+    (erpnext_alert_drafts); routed cards don't count against a watch job
+    reviewer's room (job_room) and are capped at PER_APPROVER_MAX (4) per
+    approver; FAILED_PER_TURN (2) routes that left no card a turn (keyed by
+    the turn, else the conversation); one tried set across both passes; a
+    candidate whose email equals the asker's is never chosen, and a check
+    that fails to run fails closed (RULES_UNREAD); the routing rows are
+    private to the principal; the asker's result carries the approver's
+    name as data (waits_for) and the card labels the asker's words "In the
+    asker's own words:"; approval reads ERPNext's rules again (own, then
+    not) and refuses an approver whose email equals asked_by.
+    A full approver (PER_APPROVER_MAX) stops the route (APPROVER_FULL),
+    never skipped to the next; the same draft waiting on anyone (by the
+    asked_digest, without the approver) leaves no second card (ALREADY);
+    every route that leaves no card counts towards FAILED_PER_TURN; a
+    card without the figures to re-check by (decide) isn't left.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

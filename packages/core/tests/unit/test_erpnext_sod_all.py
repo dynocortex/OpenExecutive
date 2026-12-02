@@ -5,6 +5,7 @@ as them, the asker told only whom it waits for, approval never the asker's,
 and no card with nobody or the rules unread."""
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -67,7 +68,7 @@ def test_the_card_goes_to_someone_else_checked_as_them(
     erp.replies.extend([ORDER_CHECK, _yes(), ORDER_CHECK])
     got = _propose(_owner_turn(all_on), ASK)
     assert got["status"] == "waiting_for_someone"
-    assert "Ben Teammate" in got["note"] and "card" not in got
+    assert got["waits_for"] == "Ben Teammate" and "Ben" not in got["note"] and "card" not in got
     tools = [name for name, _sent in erp.calls]
     assert tools == ["erpnext__draft_check", "erpnext__may_decide", "erpnext__draft_check"]
     assert erp.claims(0)["sub"] == OWNER and erp.claims(2)["sub"] == TEAM
@@ -90,10 +91,20 @@ def test_approval_is_never_the_askers_and_only_while_both_are_the_same(
     instance = get_decision_instance(card.id)
     payload = drafts._payload(card)
     ben, olivia = get_person(all_on.teammate), get_person(all_on.principal)
-    assert sod.approval_refusal(instance, payload, ben) is None
-    assert "someone else" in str(sod.approval_refusal(instance, payload, olivia))
+
+    def refusal(person: Any) -> str | None:
+        return asyncio.run(sod.approval_refusal(instance, payload, person))
+
+    # Approval reads ERPNext's rules again (cached from the routing here).
+    assert refusal(ben) is None
+    assert "someone else" in str(refusal(olivia))
+    # The rules no longer let Ben decide it.
+    authority._cache.clear()
+    erp.replies.extend([_answer(decides="no", code="no_submit", reason="may not submit Purchase Orders in ERPNext",
+                                doctype="Purchase Order", company="Acme", amount=320.0, currency="EUR")] * 2)
+    assert "no longer" in str(refusal(ben))
     update_person(all_on.principal, email="olivia.new@co.example")
-    assert "changed" in str(sod.approval_refusal(instance, payload, ben))
+    assert "changed" in str(refusal(ben))
 
 
 @pytest.mark.parametrize(("replies", "words"), [
@@ -117,8 +128,64 @@ def test_one_erpnext_refuses_as_approver_is_skipped(
     # Ben may by the rules but ERPNext's check as Ben refuses; Nina may and passes.
     erp.replies.extend([ORDER_CHECK, _yes(), json.dumps({"error": "Not permitted"}), _yes(), ORDER_CHECK])
     got = _propose(_owner_turn(all_on), ASK)
-    assert "Nina Petrov" in got["note"]
+    assert got["waits_for"] == "Nina Petrov"
     assert len(drafts.open_cards(all_on.nina)) == 1
+
+
+def test_failed_routes_are_capped_a_turn_and_routed_cards_per_approver(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sod, "_failed_turns", {})
+    session = _owner_turn(all_on)
+    off = json.dumps({"error": "Reading who decides is off on this site."})
+    for _ in range(sod.FAILED_PER_TURN):
+        erp.replies.extend([ORDER_CHECK, off])
+        authority._cache.clear()
+        assert sod.RULES_UNREAD in _propose(session, ASK)["error"]
+    erp.replies.append(ORDER_CHECK)
+    assert sod.NO_MORE_TRIES in _propose(session, ASK)["error"]
+    # Routed cards waiting for one approver are capped apart.
+    monkeypatch.setattr(sod, "waiting_routed", lambda **k: sod.PER_APPROVER_MAX if "approver_id" in k else 0)
+    monkeypatch.setattr(sod, "_failed_turns", {})
+    erp.replies.extend([ORDER_CHECK, _yes(), _yes()])
+    assert "error" in _propose(_owner_turn(all_on), ASK)
+
+
+def test_a_job_reviewers_room_never_counts_routed_cards(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cards = [SimpleNamespace(proposed_payload_json=json.dumps({"routed": True}))] * drafts.OPEN_CARDS_MAX
+    monkeypatch.setattr(drafts, "open_cards", lambda _pid: cards)
+    monkeypatch.setattr(drafts, "job_cards", lambda _job: [])
+    assert drafts.job_room("late-deliveries", all_on.teammate) is None
+
+
+def test_a_card_not_routed_is_never_approved_under_all(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    from openexecutive.people.store import get_person
+
+    from .test_erpnext_drafts import _approve
+
+    # A card left before the switch (or by any other path), the asker's own.
+    card_id, _new, _view = drafts.propose(
+        get_person(all_on.principal), "Purchase Order", ORDER_FROM_REQUEST, {"fields": [], "lines": [], "notes": []}, "why", asked_by=OWNER,
+        session_id=None, fingerprint="a" * 64,
+    )
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(get_decision_instance(card_id))
+    assert refused.value.code == "not_routed"
+    assert erp.calls == []
+
+
+def test_the_same_draft_waits_once_whoever_approves_it(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sod, "_failed_turns", {})
+    erp.replies.extend([ORDER_CHECK, _yes(), ORDER_CHECK])
+    _propose(_owner_turn(all_on), ASK)
+    erp.replies.append(ORDER_CHECK)
+    assert sod.ALREADY in _propose(_owner_turn(all_on), ASK)["error"]
 
 
 def test_a_todo_stays_the_askers(erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any]) -> None:
