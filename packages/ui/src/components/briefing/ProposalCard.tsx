@@ -16,6 +16,7 @@ import { ageLabel, daysUntil, proposalStatusChip } from "@/lib/briefingSummary";
 import CardAsk from "./CardAsk";
 import HeldActionCard from "./HeldActionCard";
 import LeadTrainingCard from "./LeadTrainingCard";
+import NoticeRows from "./NoticeRows";
 import { Chip, TONE_TEXT, type ContinueHandler } from "./shared";
 import WhatMoved from "./WhatMoved";
 
@@ -139,6 +140,7 @@ export default function ProposalCard({
   onRerun,
   onApproveWithEdits,
   onAnswer,
+  onRowsChanged,
   busy = false,
   defaultBodyExpanded = false,
   emphasized = false,
@@ -156,6 +158,8 @@ export default function ProposalCard({
   // Answer a card that asks something (needs "answer" or
   // "choice"); rejects with the reason when it couldn't be sent.
   onAnswer?: (p: ProposalItem, answer: string) => Promise<void>;
+  // Reload Home when a row's dismiss or reopen found the card out of date.
+  onRowsChanged?: () => void;
   busy?: boolean;
   // Show the whole body while closed (no clamp) — the first card in the
   // queue, so its full text reads without a click.
@@ -439,6 +443,11 @@ export default function ProposalCard({
 
       {/* An ERP alert's records behind it, as ERPNext sent them. */}
       {proposal.evidence && proposal.evidence.length > 0 && <WhatMoved tables={proposal.evidence} />}
+
+      {/* A watch notice for its own reader: Dismiss or Reopen each row. */}
+      {proposal.rows && proposal.rows.length > 0 && (
+        <NoticeRows alertId={proposal.alert_id} rows={proposal.rows} onChanged={onRowsChanged} />
+      )}
 
       {expanded && (
         <div className="mt-3 space-y-2.5">

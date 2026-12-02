@@ -625,8 +625,11 @@ def reader_notices(
             subject=title,
             reader=reader,
             # Every row of theirs, dismissed ones too: the rows they may
-            # dismiss or reopen on it.
-            rows=tuple(row_digest(r.found.item.action) for r in mine),
+            # dismiss or reopen on it, the shown ones first, in their order.
+            rows=tuple(
+                (row_digest(r.found.item.action), _reader_item(r).summary, n < min(len(kept), NOTICE_MAX))
+                for n, r in enumerate([*kept, *(r for r in mine if r not in kept)])
+            ),
         ))
     return out, left_out
 

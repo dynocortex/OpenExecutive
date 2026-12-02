@@ -15,6 +15,8 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 // like any other).
 const NOT_CARDS = new Set([
   "/watchlist/12/approve", "/watchlist/12/decline", "/review/bulk-approve", "/today/right-now/dismiss",
+  // A row of a watch notice for its own reader: a reminder off, undone by Reopen.
+  "/alerts/12/rows/12/dismiss",
 ]);
 
 test("every approve, reject, cancel or decide call in lib/api.ts is a card action or named as none", () => {

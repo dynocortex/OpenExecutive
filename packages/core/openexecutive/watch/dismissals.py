@@ -111,6 +111,18 @@ def dismissed(job_id: str, *, path: Path | None = None) -> dict[int, frozenset[s
     return {k: frozenset(v) for k, v in out.items()}
 
 
+def dismissed_by(person_id: int, job_id: str, *, path: Path | None = None) -> frozenset[str]:
+    """The rows of ``job_id``'s notices ``person_id`` dismissed."""
+    conn = _connect(path)
+    try:
+        rows = conn.execute(
+            f"SELECT row FROM {TABLE} WHERE person_id = ? AND job = ?", (person_id, job_id),  # noqa: S608
+        ).fetchall()
+    finally:
+        conn.close()
+    return frozenset(str(r[0]) for r in rows)
+
+
 def prune(
     job_id: str, waiting: Iterable[str] | None, *, now: datetime | None = None, path: Path | None = None,
 ) -> int:

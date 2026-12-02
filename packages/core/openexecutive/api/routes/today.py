@@ -219,6 +219,58 @@ class EvidenceTable(BaseModel):
     rows: list[dict[str, Any]]
 
 
+class NoticeRow(BaseModel):
+    """One row of a watch job's notice for its own reader (stalled
+    approvals'), for a Dismiss or a Reopen beside it."""
+
+    # The row's id: the sha256 of its Workflow Action's name
+    # (POST /alerts/{id}/rows/{row}/dismiss and /reopen).
+    row: str
+    # Its document, as the notice names it ("Purchase Order PUR-ORD-...").
+    label: str
+    # One of the notice's numbered rows, in their order; a row left out as
+    # dismissed isn't.
+    shown: bool
+    # The reader dismissed it: shown greyed with Reopen.
+    dismissed: bool
+
+
+def _reader_rows(alert: Any, person_id: int | None) -> list[NoticeRow] | None:
+    """The rows of a watch job's notice for its own reader, ``person_id``,
+    with whether they dismissed each: only on their own copy (a readers-only
+    notice routed to them that they still read, ``alerts.readers.is_reader``),
+    never the principal's, a reviewer's or another reader's. The rows the run
+    that wrote it kept (``watch.settings.notice_row_list``): the shown ones in
+    order, then the dismissed ones; a row past the notice's cap that wasn't
+    dismissed isn't listed. None on any other card. Fails closed."""
+    from openexecutive.alerts.models import is_readers_only
+
+    if (
+        getattr(alert, "source", None) != "watch" or not is_readers_only(alert)
+        or not isinstance(person_id, int) or isinstance(person_id, bool)
+        or getattr(alert, "routed_to_person_id", None) != person_id
+    ):
+        return None
+    from openexecutive.alerts.readers import is_reader
+    from openexecutive.watch.cards import notice_job
+    from openexecutive.watch.dismissals import dismissed_by
+    from openexecutive.watch.settings import notice_row_list
+
+    try:
+        job_id = notice_job(alert)
+        key = str(alert.dedup_key or "")
+        if job_id is None or not key.startswith("private:") or not is_reader(alert, person_id):
+            return None
+        rows = notice_row_list(key[len("private:"):])
+        marks = dismissed_by(person_id, job_id)
+    except Exception:
+        logger.warning("today: couldn't read a reader's notice rows; none listed")
+        return None
+    shown = [NoticeRow(row=r, label=label, shown=True, dismissed=r in marks) for r, label, s in rows if s]
+    gone = [NoticeRow(row=r, label=label, shown=False, dismissed=True) for r, label, s in rows if not s and r in marks]
+    return shown + gone
+
+
 class ProposalItem(BaseModel):
     alert_id: int
     headline: str
@@ -297,6 +349,10 @@ class ProposalItem(BaseModel):
     # What moved: the records behind an ERP alert, as ERPNext sent them; None
     # on every other card and on an alert that came without any.
     evidence: list[EvidenceTable] | None = None
+    # A watch job's notice for one reader, on that reader's own Home only:
+    # its numbered rows in order, then the ones they dismissed
+    # (``_reader_rows``). None on every other card, and on anyone else's.
+    rows: list[NoticeRow] | None = None
 
     # Approvals one request held together (the same chat turn asking for the
     # same kind of step, e.g. saving four files): every card of the request
@@ -1296,6 +1352,7 @@ def _build_today(
             artifact_url=alert.artifact_url if alert.source == "artifact" else None,
             record=_erp_record(alert),
             evidence=_erp_evidence(alert),
+            rows=_reader_rows(alert, getattr(viewer, "person_id", None)),
         ))
 
     # Action items first (sharpest by score), monitoring noise after; ties

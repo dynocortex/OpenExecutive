@@ -5789,6 +5789,20 @@ export interface ProposalItem {
   // (integrations/erpnext_evidence.py). Every cell is shown as text; null on
   // every other card.
   evidence?: EvidenceTable[] | null;
+  // A watch job's notice for its own reader (stalled approvals'), on their
+  // own Home only: its numbered rows in order, then those they dismissed.
+  // null on every other card (components/briefing/NoticeRows.tsx).
+  rows?: NoticeRow[] | null;
+}
+
+export interface NoticeRow {
+  // The row's id (a digest), for its dismiss and reopen.
+  row: string;
+  // Its document, as the notice names it.
+  label: string;
+  // One of the notice's numbered rows; a row left out as dismissed isn't.
+  shown: boolean;
+  dismissed: boolean;
 }
 
 export type EvidenceCell = string | number | { doctype: string; name: string } | null;
@@ -6246,6 +6260,20 @@ export async function rerunWorkflowRun(runId: string): Promise<void> {
     const body = await res.json().catch(() => ({}));
     throw new Error(typeof body?.detail === "string" ? body.detail : `Failed to run it again: ${res.statusText}`);
   }
+}
+
+// One row of a watch notice for its own reader: don't remind me about this
+// one (dismiss), or again (reopen). Returns the HTTP status, which
+// lib/noticeRows.ts's rowOutcome reads (404: not theirs any more; 409: out
+// of date, so the card reloads).
+export async function dismissNoticeRow(alertId: number, row: string): Promise<number> {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/rows/${encodeURIComponent(row)}/dismiss`, { method: "POST" });
+  return res.status;
+}
+
+export async function reopenNoticeRow(alertId: number, row: string): Promise<number> {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/rows/${encodeURIComponent(row)}/reopen`, { method: "POST" });
+  return res.status;
 }
 
 // Undo for an autonomous close / expiry / dismiss: back to the live queue.

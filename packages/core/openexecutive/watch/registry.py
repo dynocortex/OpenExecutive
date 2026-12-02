@@ -264,10 +264,14 @@ class CardSpec:
     # of every shared read, and dropped unless the job is listed for readers
     # (``watch.cards.readers_on``). None: the run's route decides.
     reader: int | None = None
-    # A reader's notice's rows, as ids (digests), shown or left out as
-    # dismissed: kept with the notice (``settings.stamp_notice``), the only
-    # rows its reader may dismiss or reopen. Never shown.
-    rows: tuple[str, ...] = ()
+    # A reader's notice's rows, each (id, label, shown): the id a digest,
+    # the label the row's own summary (ERPNext's names, cleaned when kept),
+    # shown whether it is one of the notice's displayed rows; those past the
+    # cap and those left out as dismissed are listed too. Kept with the
+    # notice (``settings.stamp_notice``): the only rows its reader may
+    # dismiss or reopen, and the rows their Home lists with a Dismiss or a
+    # Reopen beside each (``today.ProposalItem.rows``).
+    rows: tuple[tuple[str, str, bool], ...] = ()
 
 
 @dataclass(frozen=True)

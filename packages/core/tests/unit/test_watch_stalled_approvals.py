@@ -861,7 +861,7 @@ def test_the_marks_are_on_the_blank_slot_wipe_list_before_people_and_go_with_an_
         assert tables.index(table) < tables.index("people")
     dismissals.dismiss(roster.teammate, sa.JOB_ID, DIGEST)
     dismissals.dismiss(roster.principal, sa.JOB_ID, DIGEST)
-    assert watch_settings.stamp_notice(sa.JOB_ID, "k", 1, rows=[DIGEST], person_id=roster.teammate)
+    assert watch_settings.stamp_notice(sa.JOB_ID, "k", 1, rows=[(DIGEST, "x", True)], person_id=roster.teammate)
     assert watch_settings.take_reader_push(sa.JOB_ID, roster.teammate, DAY, 3)
     assert people_store.archive_person(roster.teammate)
     assert dismissals.dismissed(sa.JOB_ID) == {roster.principal: frozenset({DIGEST})}
@@ -1444,3 +1444,84 @@ def test_old_notice_runs_rows_get_a_stamp_and_their_reader(tmp_path: Path) -> No
         dismissals.forget_person(conn, 9)
         assert dict(conn.execute("SELECT key, person_id FROM watch_notice_runs").fetchall()) == {
             "watch:stalled-approvals:000000000000000000000042": None}
+
+
+# --------------------------------------------------------------------------- #
+# The rows on a reader's own Home
+# --------------------------------------------------------------------------- #
+
+
+def _home(person: int, *, principal: bool = False) -> list[Any]:
+    from openexecutive.api.routes import today
+    from openexecutive.orchestrator.artifact_records import viewer_for_person
+
+    return today._build_today(include_private=principal, viewer=viewer_for_person(person)).proposals
+
+
+def test_a_reader_sees_their_own_rows_on_home_and_nobody_else_sees_any(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]],
+) -> None:
+    from openexecutive.api.routes import today
+
+    erp.replies.append(_reply(_two()))
+    _run()
+    [ellens] = _mine(team.ellen)
+    [card] = [p for p in _home(team.ellen) if p.alert_id == ellens.id]
+    assert [(r.row, r.label, r.shown, r.dismissed) for r in card.rows] == [
+        (sa.row_digest("act-PUR-ORD-2026-00912"), "Purchase Order PUR-ORD-2026-00912", True, False),
+        (sa.row_digest("act-PUR-ORD-2026-00913"), "Purchase Order PUR-ORD-2026-00913", True, False),
+    ]
+    # Nina's own card has her rows; never Ellen's card or its digests.
+    ninas = _home(team.nina)
+    assert ellens.id not in {p.alert_id for p in ninas}
+    [nina_card] = [p for p in ninas if p.rows]
+    assert {r.row for r in nina_card.rows} == {r.row for r in card.rows} and nina_card.alert_id != ellens.id
+    # The principal's Home has their own notice, with no rows; nor does any card.
+    assert all(p.rows is None for p in _home(team.principal, principal=True))
+    # Another reader, the principal or the job's reviewer reading Ellen's copy
+    # gets nothing, whoever asks (Ellen reviews the job: her reviewer notices
+    # have none either).
+    for who in (team.nina, team.principal, team.morgan):
+        assert today._reader_rows(ellens, who) is None
+    [principals] = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    assert today._reader_rows(principals, team.principal) is None
+    assert today._reader_rows(principals.model_copy(update={"routed_to_person_id": team.ellen}), team.ellen) is None
+
+
+def test_a_dismissed_row_stays_listed_greyed_with_reopen(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.api.routes import alerts as alerts_route
+
+    erp.replies.append(_reply(_two()))
+    _run()
+    [ellens] = _mine(team.ellen)
+    first = sa.row_digest("act-PUR-ORD-2026-00912")
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda _r: team.ellen)
+    alerts_route.dismiss_row(ellens.id, first, object())  # type: ignore[arg-type]
+    [card] = [p for p in _home(team.ellen) if p.alert_id == ellens.id]
+    assert [(r.row == first, r.shown, r.dismissed) for r in card.rows] == [(True, True, True), (False, True, False)]
+    # The next run leaves it out of the notice; it is still listed, to reopen.
+    erp.replies.append(_reply(_two()))
+    _run_at(DAY, "14:00", 14)
+    [card] = [p for p in _home(team.ellen) if p.alert_id == ellens.id]
+    assert [(r.label, r.shown, r.dismissed) for r in card.rows] == [
+        ("Purchase Order PUR-ORD-2026-00913", True, False), ("Purchase Order PUR-ORD-2026-00912", False, True),
+    ]
+
+
+def test_rows_past_the_cap_are_kept_but_not_listed(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]],
+) -> None:
+    from openexecutive.api.routes import today
+
+    erp.replies.append(_reply(_result(waiting=[_item(f"PO-{n:02d}", people=[MAY]) for n in range(12)])))
+    _run()
+    [ellens] = _mine(team.ellen)
+    key = ellens.dedup_key[len("private:"):]
+    assert len(watch_settings.notice_rows(key)) == 12
+    listed = today._reader_rows(ellens, team.ellen)
+    assert listed is not None and len(listed) == sa.NOTICE_MAX and all(r.shown for r in listed)

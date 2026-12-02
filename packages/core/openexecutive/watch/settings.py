@@ -198,14 +198,17 @@ def _backfill_notice_runs(conn: sqlite3.Connection, column: str) -> None:
             f"UPDATE {NOTICE_RUNS_TABLE} SET stamped_at = ? WHERE stamped_at = ''",  # noqa: S608
             (datetime.now(UTC).isoformat(),),
         )
-    elif column == "person_id":
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'").fetchone():
-            conn.execute(
-                f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = (SELECT routed_to_person_id FROM alerts "  # noqa: S608
-                f"WHERE alerts.source = 'watch' AND alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key "
-                "ORDER BY alerts.id DESC LIMIT 1) "
-                "WHERE person_id IS NULL"
-            )
+    elif column == "person_id" and conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'"
+    ).fetchone():
+        conn.execute(
+            f"UPDATE {NOTICE_RUNS_TABLE} SET person_id = (SELECT routed_to_person_id FROM alerts "  # noqa: S608
+            f"WHERE alerts.source = 'watch' AND alerts.dedup_key = 'private:' || {NOTICE_RUNS_TABLE}.key "
+            "ORDER BY alerts.id DESC LIMIT 1) "
+            "WHERE person_id IS NULL"
+        )
+
+
 # watch_chain_heads' columns added after it was first made.
 _HEAD_COLUMNS = {
     "pending_index": "INTEGER",
@@ -511,16 +514,21 @@ def take_run_number(job_id: str, *, path: Path | None = None) -> int:
 
 
 def stamp_notice(
-    job_id: str, key: str, run: int, *, rows: Sequence[str] | None = None, person_id: int | None = None,
-    fresh: bool = True, now: datetime | None = None, path: Path | None = None,
+    job_id: str, key: str, run: int, *, rows: Sequence[tuple[str, str, bool]] | None = None,
+    person_id: int | None = None, fresh: bool = True, now: datetime | None = None, path: Path | None = None,
 ) -> bool:
     """Record that run ``run`` writes the reader's notice ``key`` (its
-    dedupe key), with its ``rows`` (their digests) and its reader when
-    given, unless a run with a higher number wrote it already: then False,
-    and this run's write is dropped. ``fresh`` marks it stamped now; a close
-    for being off or stale passes False, so it stays as old as it was. One
-    statement, so two writers never both pass."""
-    kept = json.dumps(sorted(set(rows))) if rows is not None else None
+    dedupe key), with its ``rows`` (each id, label and whether it is shown,
+    in order) and its reader when given, unless a run with a higher number
+    wrote it already: then False, and this run's write is dropped. ``fresh``
+    marks it stamped now; a close for being off or stale passes False, so it
+    stays as old as it was. One statement, so two writers never both pass."""
+    kept = None
+    if rows is not None:
+        seen: dict[str, dict[str, Any]] = {}
+        for row, label, shown in rows:
+            seen.setdefault(str(row), {"row": str(row), "label": str(label)[:200], "shown": bool(shown)})
+        kept = json.dumps(list(seen.values()))
     when = (now or _now()).isoformat() if fresh else None
     conn = connect(path)
     try:
@@ -587,21 +595,34 @@ def notice_fresh(
     return run_days_since(job, stamped, now or _now(), zone) <= READER_NOTICE_STALE_DAYS
 
 
-def notice_rows(key: str, *, path: Path | None = None) -> frozenset[str]:
-    """The rows (digests) the run that last wrote the reader's notice ``key``
-    put on it, shown or dismissed; none when it was never written."""
+def notice_row_list(key: str, *, path: Path | None = None) -> list[tuple[str, str, bool]]:
+    """The rows the run that last wrote the reader's notice ``key`` put on
+    it, in order: each (id, label, shown). A row kept before labels were
+    (a bare id) has an empty label and isn't shown. None when never written."""
     conn = connect(path)
     try:
         row = conn.execute(f"SELECT rows FROM {NOTICE_RUNS_TABLE} WHERE key = ?", (key,)).fetchone()  # noqa: S608
     finally:
         conn.close()
     if row is None:
-        return frozenset()
+        return []
     try:
         rows = json.loads(row[0] or "[]")
     except ValueError:
-        return frozenset()
-    return frozenset(r for r in rows if isinstance(r, str)) if isinstance(rows, list) else frozenset()
+        return []
+    out: list[tuple[str, str, bool]] = []
+    for entry in rows if isinstance(rows, list) else []:
+        if isinstance(entry, str):
+            out.append((entry, "", False))
+        elif isinstance(entry, dict) and isinstance(entry.get("row"), str):
+            out.append((entry["row"], str(entry.get("label") or ""), entry.get("shown") is True))
+    return out
+
+
+def notice_rows(key: str, *, path: Path | None = None) -> frozenset[str]:
+    """The rows (ids) the run that last wrote the reader's notice ``key``
+    put on it, shown or dismissed; none when it was never written."""
+    return frozenset(row for row, _label, _shown in notice_row_list(key, path=path))
 
 
 def give_back_reader_push(job_id: str, person_id: int, day: str, *, path: Path | None = None) -> None:

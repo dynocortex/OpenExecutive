@@ -1443,7 +1443,11 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         dest = reader if reader is not None else (_principal_id() if spec.to_principal else to)
         if reader is not None and (
             run_number is None or not _may_tell_reader(job, reader)
-            or not _stamped(job, key, run_number, rows=spec.rows, person_id=reader)
+            or not _stamped(
+                job, key, run_number, person_id=reader,
+                # Labels are ERPNext's names: cleaned as the body's are.
+                rows=[(row, clean(label), shown) for row, label, shown in spec.rows],
+            )
         ):
             # A run with a higher number wrote it already: this write is dropped.
             readers_counts["dropped"] += 1
@@ -1559,7 +1563,7 @@ def _a_reader(person_id: object, principal_id: int | None) -> bool:
 
 
 def _stamped(
-    job: registry.WatchJob, key: str, run_number: int, *, rows: Sequence[str] | None = None,
+    job: registry.WatchJob, key: str, run_number: int, *, rows: Sequence[tuple[str, str, bool]] | None = None,
     person_id: int | None = None, fresh: bool = True,
 ) -> bool:
     """Whether this run may write the reader's notice ``key``

@@ -13603,7 +13603,15 @@ watch:
     READER_MORE_LINE "and N more, not shown here."; each row key
     approval:<sha256 of the action name>, summary "<DocType> <name>",
     values Amount, Party, State, Stalled (the line); never a role, a reason
-    or a date; CardSpec.rows holds every row's digest of theirs, dismissed
+    or a date; CardSpec.rows holds every row of theirs as (digest, label,
+    shown), the shown ones first in order, dismissed ones too (stored as
+    JSON {row, label, shown} in watch_notice_runs.rows, labels cleaned;
+    settings.notice_row_list; a bare digest from before reads with no
+    label). today._reader_rows puts them on that reader's own GET /today
+    card only (ProposalItem.rows: {row, label, shown, dismissed}, the shown
+    rows then the dismissed ones; never the principal's, a reviewer's or
+    another reader's), for Home's Dismiss / Reopen (ui NoticeRows); every
+    digest of theirs, dismissed
     ones too. Rows the reader dismissed (watch.dismissals) are left out,
     and a notice with none left isn't built. Built only with both apps'
     word (the read's readers == SITE_READERS "approvers" and

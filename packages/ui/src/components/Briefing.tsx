@@ -705,6 +705,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
             onRerun={handleRerun}
             onApproveWithEdits={handleApproveWithEdits}
             onAnswer={handleAnswer}
+            onRowsChanged={refreshToday}
             defaultBodyExpanded={emphasized}
             emphasized={emphasized}
           />
@@ -856,6 +857,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                   onRerun={handleRerun}
                   onApproveWithEdits={handleApproveWithEdits}
                   onAnswer={handleAnswer}
+                  onRowsChanged={refreshToday}
                 />
               ))}
               {otherProposals.length === 0 && (
