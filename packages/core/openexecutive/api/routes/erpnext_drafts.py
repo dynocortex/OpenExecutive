@@ -199,7 +199,7 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
 
 
 def _add_promises(person: Any, listed: list[DraftCardOut], caller: Any) -> None:
-    """Each card's "Your promise" line, from the viewer's own promises: only
+    """Each card's promise line, from the viewer's own promises: only
     for a request verified as them by the promise routes' rule
     (``erpnext_promise_cards.caller_is_owner``) while ``ERPNEXT_PROMISES``
     covers them; null otherwise."""

@@ -25,11 +25,11 @@ export function money(amount: number, currency: string | null): string {
   return currency ? `${shown} ${currency}` : shown;
 }
 
-/** The "Your promise" line on your own card. */
+/** The promise line (Customer promised / Supplier promised) on your own card. */
 export function yourPromiseLine(p: PromiseLineInput): string {
   const by = shortDay(p.by);
   if (p.kind === "pay") {
-    return p.amount !== null ? `Customer promised: ${money(p.amount, p.currency)} by ${by}` : `Customer promised: paid by ${by}`;
+    return p.amount !== null ? `Customer promised: ${money(p.amount, p.currency)} by ${by}` : `Customer promised: everything outstanding by ${by}`;
   }
   const n = p.lines ?? 0;
   return `Supplier promised: ${n} ${n === 1 ? "line" : "lines"} delivered by ${by}`;

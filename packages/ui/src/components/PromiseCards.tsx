@@ -273,7 +273,7 @@ export function RecordPromise({ decisionId, alertId }: { decisionId?: number; al
   );
 }
 
-// ── Your promise, on your own card ──────────────────────────────────────────
+// ── The promise line, on your own card ──────────────────────────────────────────
 
 export function YourPromise({ promise, onPrepared }: { promise: ErpnextCardPromise; onPrepared?: () => void }) {
   const { mine } = usePromiseState();
