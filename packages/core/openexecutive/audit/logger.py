@@ -151,6 +151,8 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), or "unknown" when unanswered
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
+    # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
+    "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
 )
 
 

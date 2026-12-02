@@ -74,6 +74,7 @@ import {
   useOpenLoops,
   useWeeklyReview,
 } from "./briefing/SoloPanels";
+import MeetingsToPrepare from "./briefing/MeetingsToPrepare";
 import { DepartmentsPanelBody, PeoplePanelBody } from "./briefing/TeamPanels";
 import { buttonClass } from "./ui/Button";
 import OverflowMenu from "./ui/OverflowMenu";
@@ -1130,6 +1131,8 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 ) : null}
                 </section>
               )}
+
+              <MeetingsToPrepare items={today?.meetings_to_prepare ?? []} />
 
               <DoneForYou
                 rows={doneRows}

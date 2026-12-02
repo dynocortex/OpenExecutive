@@ -458,7 +458,7 @@ class AuditLogRequest(BaseModel):
     details: dict[str, Any] | None = None
 
 
-CODE_ONLY_EVENT_TYPES = frozenset({"watch_proposal", "watch_run", "watch_job_configured"})
+CODE_ONLY_EVENT_TYPES = frozenset({"watch_proposal", "watch_run", "watch_job_configured", "meeting_brief_offered"})
 
 
 @router.post("/audit/log", status_code=201)
@@ -466,8 +466,9 @@ def create_audit_log(body: AuditLogRequest, request: Request) -> dict[str, int |
     if body.event_type not in EVENT_TYPES:
         raise HTTPException(status_code=422, detail=f"Unknown event_type: {body.event_type!r}")
     if body.event_type in CODE_ONLY_EVENT_TYPES:
-        # Rows only a watch job's own code writes (a proposal's seal, a run's
-        # counts): never posted, or the record that checks ERPNext's log could be padded.
+        # Rows only the app's own code writes (a watch job's proposal seal and
+        # run counts, Home's daily count of meetings to prepare): never posted,
+        # or the record that checks ERPNext's log could be padded.
         raise HTTPException(status_code=422, detail=f"{body.event_type!r} is written by the app itself")
     audit = _resolve_logger(request)
     row_id = audit.log(
