@@ -12210,12 +12210,13 @@ integrations:
     BUNDLE_FORMAT_VERSION = 2 is the newest). Version 2 requires
     correspondents.yaml (CORRESPONDENTS_FILE, staged only when present,
     links refused): check_correspondents per the shared vector
-    (tests/fixtures/demo_bundle_format2_vector.json, blob d470f5cc):
+    (tests/fixtures/demo_bundle_format2_vector.json, blob 66a251b1):
     top-level {correspondents: [...]}, at most 40; keys full_name, email,
     last_emailed_at, last_heard_at, last_met_at, next_meeting_at,
     emailed_count (0-500), met_count (0-100) only; full_name one visible
     line of 2 to 80, never a kept Person's; email lowercase on a .example
-    domain of two labels or more, each once; ISO dates, past ones on or
+    domain of two labels or more (local part only a-z 0-9 . _ % + -),
+    each once; ISO dates, past ones on or
     before made_at's UTC date, the next meeting from it to 60 days on; at
     least one date. A version 1 bundle with the file is refused.
     seed_correspondents after clear_people_state: upsert_person(kind
@@ -12229,15 +12230,14 @@ integrations:
     replaced nightly (one plain address only: no other character, no
     second @); seed_demo_people deletes the replaced ids' contact_notes
     (never a demo directory person's) and party_links rows keyed
-    contact:<replaced id>. Names: NFKC, Latin letters, at most two marks
-    in a row, space . ' - , only, no blank-looking or variation selector.
-    Dates YYYY-MM-DD exactly; an overflowing made_at refuses.
+    contact:<replaced id>. Dates YYYY-MM-DD exactly; an overflowing made_at refuses.
     On a demo install (DEMO_RESET_COMPANY set) identity.unowned_demo_address
     says a .example address stands for no one: email_poller._contact_of
     (every path: _is_contact, _private_to_principal_mail, _run_executive)
     and roster_requests.resolves_now never take it as a contact.
-    Names: Latin letters only (Basic, Latin-1, Ext-A, Ext Additional, no
-    dotless i, no combining mark) and space . ' - ,; made_at at most a day
+    Names: NFKC, Latin letters only (Basic, Latin-1, Ext-A, Ext Additional,
+    never the dotless i or the kra, no combining mark) and space . ' - and ,;
+    at least one letter, no space at either end; made_at at most a day
     past the clock.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
