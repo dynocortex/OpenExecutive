@@ -298,20 +298,32 @@ def card_view(instance: Any) -> dict[str, Any] | None:
     }
 
 
-def caller_is_owner(caller: Any, person: Any) -> bool:
+def caller_is_owner(caller: Any, person: Any, *, allow_host: bool = False) -> bool:
     """Whether the API caller is verified as ``person``, by the rule every
     promise route keeps (``api.routes.promises._owner``): never a call a
     host origin's page made, ``verified.caller_refusal`` passing for their
-    email, and for a teammate signed sign-ins (local login's open mode takes
-    any email at its word). Fails closed."""
+    email, an active team member who isn't a demo person, and for a teammate
+    signed sign-ins (local login's open mode takes any email at its word).
+    Fails closed.
+
+    ``allow_host``: a host origin's page is accepted too, every other rule
+    standing. Only for the read-only fields the ERP's own screens show the
+    signed-in person: their promise line on their own cards
+    (``cards[].promise``) and their promises on Home (GET /today). Never the
+    card's view, its Dismiss or approval, or a /promises route: those carry
+    quotes and actions the desk doesn't need."""
     from openexecutive.api.caller import HOST_SURFACE, signing_on
     from openexecutive.delegation.verified import caller_refusal
 
     try:
         email = store.email_of(person)
-        if caller is None or not email or getattr(caller, "surface", "") == HOST_SURFACE:
+        if caller is None or not email:
+            return False
+        if getattr(caller, "surface", "") == HOST_SURFACE and not allow_host:
             return False
         if getattr(person, "active", False) is not True or getattr(person, "kind", None) != "team":
+            return False
+        if getattr(person, "demo", False) is not False:
             return False
         if caller_refusal(caller, email) is not None:
             return False

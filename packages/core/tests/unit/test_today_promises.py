@@ -235,10 +235,13 @@ def test_only_a_request_verified_as_the_owner(home: dict[str, Any], monkeypatch:
     _seed(pat, PAT, "ACC-SINV-1", by="2026-11-25", state="missed")
     person = people_store.get_person(pat)
     assert promises_route.home_viewer(person, Caller("open", PAT)) is True
-    # A host origin's page: never, whoever it names (the promise routes' rule).
+    # A host origin's page signed in as them: the ERP's own Home shows these
+    # read-only rows, so it gets them and their count; never for anyone else.
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
-    assert promises_route.home_viewer(person, Caller("user", PAT, HOST_SURFACE)) is False
-    assert promises_route.needs_you_promises(pat, Caller("user", PAT, HOST_SURFACE)) == 0
+    assert promises_route.home_viewer(person, Caller("user", PAT, HOST_SURFACE)) is True
+    assert promises_route.needs_you_promises(pat, Caller("user", PAT, HOST_SURFACE)) == 1
+    assert promises_route.home_viewer(person, Caller("user", DANA, HOST_SURFACE)) is False
+    assert promises_route.needs_you_promises(pat, Caller("user", DANA, HOST_SURFACE)) == 0
     assert promises_route.needs_you_promises(pat, Caller("user", PAT)) == 1
     # Shared secret only (no signing, no local login): not verified, so no
     # promises and no count, on Home and its badge alike.
@@ -248,6 +251,37 @@ def test_only_a_request_verified_as_the_owner(home: dict[str, Any], monkeypatch:
     body = client.get("/today", headers=_as(PAT)).json()
     assert (body["promises"], body["needs_you_count"]) == ([], 1)
     assert client.get("/badges", headers=_as(PAT)).json()["counts"]["home"] == 1
+
+
+def test_the_host_surface_gets_the_owners_promises_in_today_and_the_count(
+    home: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pat = home["principal"]
+    missed = _seed(pat, PAT, "ACC-SINV-1", by="2026-11-25", state="missed")
+    _seed(home["dana"], DANA, "ACC-SINV-2", by="2026-11-25", state="missed")
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def signed(request: Any, call_next: Any) -> Any:
+        raw = request.headers.get("x-test-caller")
+        if raw:
+            kind, email, surface = (raw.split("|") + ["", ""])[:3]
+            request.state.caller = Caller(kind, email, surface)  # type: ignore[arg-type]
+        return await call_next(request)
+
+    for module in (today_route, badges_route, promises_route):
+        app.include_router(module.router)
+    client = TestClient(app)
+    host = {"x-test-caller": f"user|{PAT}|{HOST_SURFACE}", **_as(PAT)}
+    body = client.get("/today", headers=host).json()
+    assert _ids(body) == [missed] and body["promises_total"] == 1
+    # The board's one unrouted card and the missed promise.
+    assert body["needs_you_count"] == 2
+    assert client.get("/badges", headers=host).json()["counts"]["home"] == 2
+    # The promise routes themselves still refuse a host origin's page.
+    assert client.get("/promises", headers=host).status_code == 404
+    assert client.post("/promises/check", json={}, headers=host).status_code == 404
 
 
 def test_a_demo_person_a_contact_or_someone_inactive_gets_none(home: dict[str, Any]) -> None:

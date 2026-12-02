@@ -13019,9 +13019,12 @@ watch:
     teammate only with ERPNEXT_DRAFTS_TEAMMATES. Audit promise_proposed.
     The card's view, Dismiss (DecisionClassSpec.pre_reject) and
     cards[].promise answer only a request verified as the owner by the
-    routes' rule (caller_is_owner: not host surface, caller_refusal, signed
-    for a teammate), cards[].promise also only while the switch covers
-    them. Quotes are at least 12 characters and two words; after a mail
+    routes' rule (caller_is_owner: not host surface, caller_refusal, an
+    active non-demo team member, signed for a teammate), cards[].promise
+    also only while the switch covers them. cards[].promise alone passes
+    allow_host=True: the ERP's own Dunning and late-deliveries cards show
+    the signed-in person that read-only line; the view, Dismiss, approval
+    and every /promises route still refuse a host origin's page. Quotes are at least 12 characters and two words; after a mail
     read the document must be in the speaker's own words; 10 cards a turn
     (TurnDelegation.promise_cards). A proposal and its card are made
     together. Forget, archive and the sweep drop a proposal only once its
@@ -13037,8 +13040,10 @@ watch:
     shape is agreed with the ERP's own Home and pinned by a test of the
     OpenAPI description. The viewer's own only, on a request verified as
     them (api.routes.promises.home_viewer: erpnext_promise_cards.
-    caller_is_owner, so never a host origin's page, plus not demo and
-    covered by ERPNEXT_PROMISES), never the principal reading a teammate's. erpnext_promises.home: missed, then
+    caller_is_owner(allow_host=True), plus not demo and covered by
+    ERPNEXT_PROMISES), never the principal reading a teammate's. The host
+    surface is accepted here (and for the count): the ERP's own Home shows
+    the signed-in person these read-only rows; /promises routes refuse it. erpnext_promises.home: missed, then
     due, then open by date, HOME_MAX 10; due = open, past its date, not
     checked since the day after it (or since its grace ended, once it has).
     outstanding = outstanding_checked, the invoice outstanding each check

@@ -202,13 +202,15 @@ def _add_promises(person: Any, listed: list[DraftCardOut], caller: Any) -> None:
     """Each card's promise line, from the viewer's own promises: only
     for a request verified as them by the promise routes' rule
     (``erpnext_promise_cards.caller_is_owner``) while ``ERPNEXT_PROMISES``
-    covers them; null otherwise."""
+    covers them; null otherwise. A host origin's page is accepted
+    (``allow_host``): the ERP's own Dunning and late-deliveries cards show
+    the signed-in person this read-only line."""
     from openexecutive.integrations.erpnext_promise_cards import caller_is_owner, promise_line
     from openexecutive.integrations.erpnext_promises import covers
     from openexecutive.memory.decision_ledger import get_decision_instances
 
     try:
-        if not caller_is_owner(caller, person) or not covers(person):
+        if not caller_is_owner(caller, person, allow_host=True) or not covers(person):
             return
         stored = get_decision_instances([c.decision_id for c in listed])
         for card in listed:

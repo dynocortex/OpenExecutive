@@ -28,7 +28,8 @@
 
 Home shows the viewer's own (GET /today's ``promises`` and
 ``promises_total``, built by ``home_for``) to a request verified as them by
-the same rule (``erpnext_promise_cards.caller_is_owner``), their missed and
+the same rule (``erpnext_promise_cards.caller_is_owner``), a host origin's
+page included (the ERP's own Home shows them), their missed and
 due ones count in its Needs you and GET /badges' Home count
 (``needs_you_promises``), and those a check closed in the last day join its
 Done for you. All of it reads this app's own rows, read only, never ERPNext. GET
@@ -225,14 +226,17 @@ def home_viewer(person: Any, who: Any) -> bool:
     """Whether Home shows ``person``'s own promises to the API caller
     ``who``: verified as them by the rule every promise route keeps
     (``erpnext_promise_cards.caller_is_owner``: an active team member with an
-    email, never a host origin's page, ``caller_refusal`` passing, signed
-    sign-ins for a teammate), not a demo person, and covered by the switch."""
+    email who isn't a demo person, ``caller_refusal`` passing, signed
+    sign-ins for a teammate), and covered by the switch. A host origin's
+    page is accepted (``allow_host``): the ERP's own Home shows the
+    signed-in person these read-only rows and their count. The /promises
+    routes still refuse it."""
     from openexecutive.integrations import erpnext_promises as store
     from openexecutive.integrations.erpnext_promise_cards import caller_is_owner
 
     if person is None or getattr(person, "id", None) is None or getattr(person, "demo", False) is not False:
         return False
-    return caller_is_owner(who, person) and store.covers(person)
+    return caller_is_owner(who, person, allow_host=True) and store.covers(person)
 
 
 def home_for(person: Any, who: Any) -> Any:
