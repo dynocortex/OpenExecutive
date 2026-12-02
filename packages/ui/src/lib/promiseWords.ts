@@ -86,7 +86,7 @@ export interface PromiseHomeInput {
 
 /** "8,320.00 USD" to pay, "2 lines" to deliver. */
 export function promisedWhat(p: { kind: "pay" | "deliver"; amount: number | null; currency: string | null; lines: number | null }): string {
-  if (p.kind === "pay") return p.amount !== null ? money(p.amount, p.currency) : "what is outstanding";
+  if (p.kind === "pay") return p.amount !== null ? money(p.amount, p.currency) : "everything outstanding";
   const n = p.lines ?? 0;
   return `${n} ${n === 1 ? "line" : "lines"}`;
 }
