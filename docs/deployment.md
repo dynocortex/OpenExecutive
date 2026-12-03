@@ -1496,6 +1496,16 @@ and the process log carries counts only, never a party, an address or a
 subject. The usage report counts a turn that called `party_activity` as
 `party_story`.
 
+**How it's told:** the ERP's side first, on its own, then the person's own
+side; the model opens at most the three newest threads that bear on the
+question, and answers in the conversation in three parts: what the ERP shows
+(with its company, currency and period), what their own mail and meetings
+show, with dates, and what is open now. It describes and doesn't advise, and
+says nothing about credit. The answer check holds the reply's figures and
+names to the ERP's answer, as on any turn that read the ERP. With the switch
+on, the cached system prompt carries one more constant paragraph saying so,
+so turning it on (or off) misses the prompt cache once.
+
 **On the ERPNext site:** `oe_connector_party_activity: 1`, and the caller key
 (`oe_connector_caller_public_keys`), as for every per-person read.
 

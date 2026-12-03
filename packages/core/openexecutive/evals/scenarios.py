@@ -644,9 +644,25 @@ def _scenario_attachments(raw: Any, block: str) -> list[Any]:
     ]
 
 
+def _scenario_date(m: dict[str, Any]) -> str:
+    """A scenario message's date: its ``date`` as written, or with
+    ``days_ago`` (a number of days before the run) a date that stays inside a
+    window counted back from today, as an RFC 2822 date. Raises ValueError on
+    a bad ``days_ago``."""
+    if m.get("days_ago") is None:
+        return str(m.get("date") or "")
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    days = m["days_ago"]
+    if isinstance(days, bool) or not isinstance(days, int | float) or not 0 <= days <= 3650:
+        raise ValueError("a message's days_ago is a number of days from 0 to 3650")
+    return format_datetime((datetime.now(UTC) - timedelta(days=days)).replace(microsecond=0))
+
+
 def _scenario_thread(t: Any, email: str, block: str) -> Any:
     """One thread of a ``delegation`` or ``inbox`` block as a ``MailThread``:
-    ``{id, subject, messages: [{from, text, date?, cc?, reply_to?, verified?}]}``.
+    ``{id, subject, messages: [{from, text, date? or days_ago?, to?, cc?, reply_to?, verified?}]}``.
     A message from ``email`` is the person's own (SENT)."""
     from email.utils import getaddresses
 
@@ -671,7 +687,7 @@ def _scenario_thread(t: Any, email: str, block: str) -> Any:
             cc=[str(c).strip().lower() for c in m.get("cc") or []],
             reply_to=str(m.get("reply_to") or "").strip().lower(),
             subject=str(t.get("subject") or ""),
-            date=str(m.get("date") or ""),
+            date=_scenario_date(m),
             message_id_header=f"<{t['id']}-{i}@eval.example>",
             labels=["SENT"] if mine else ["INBOX"],
             text=m["text"],
@@ -1111,6 +1127,15 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             raise ValueError(f"`erpnext_attachments`: {e}") from e
         if scenario_kind(s) not in ("chat", "mcp"):
             raise ValueError("`erpnext_attachments`: only a chat or mcp scenario reads attachments")
+    if s.get("party_story") is not None:
+        from openexecutive.evals.party_story_stub import scenario_story
+
+        try:
+            scenario_story(s)
+        except ValueError as e:
+            raise ValueError(f"`party_story`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`party_story`: only a chat or mcp scenario tells a story")
     if s.get("inbox") is not None:
         try:
             scenario_inbox(s)

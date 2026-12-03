@@ -91,8 +91,12 @@ CONFIRM_BUDGET_S = 20.0
 # The ERPNext reads whose results figures come from (gateway names).
 # A meeting's brief (``erpnext__party_brief``) is read by code alone, never in
 # a turn; its result is what the brief's summary is held to (``hold_to_results``).
+# A customer's or supplier's story (``erpnext__party_activity``,
+# orchestrator.party_story) is read in a person's own turn, and that turn's
+# reply is held to it like any other read's.
 _FIGURE_TOOLS = frozenset({
     "erpnext__list_records", "erpnext__get_record", "erpnext__run_report", "erpnext__party_brief",
+    "erpnext__party_activity",
 })
 # An ERPNext result as the model read it. A result cut to the reading budget
 # loses its closing tag, so the block may run to the end of its text.

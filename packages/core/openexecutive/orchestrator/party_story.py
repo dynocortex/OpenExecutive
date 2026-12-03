@@ -40,11 +40,22 @@ from __future__ import annotations
 
 import json
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 from openexecutive.orchestrator.erpnext_caller import STORY_TOOL
 
 logger = logging.getLogger(__name__)
+
+# An eval's stand-in for the ERP's story read (evals.party_story_stub), bound
+# by the eval runner around one scenario's turn and nowhere else. It stands
+# in for the switch and per-person access on that turn (story_on,
+# erpnext_caller.story_turn), for the session store's word that the
+# conversation is the speaker's (speakers_own: the eval's own session, never
+# stored), and for the speaker's party links (mail_read_tools). Every other
+# rule of the turn still applies, and nothing reaches the ERP: the stand-in
+# answers party_activity itself. mint never reads it.
+eval_story: ContextVar[Any] = ContextVar("party_story_eval", default=None)
 
 MY_DEALINGS_WITH = "my_dealings_with"
 # Calls of each tool a turn: two stories at most.
@@ -122,10 +133,11 @@ CAP_REFUSAL = (
 
 
 def story_on() -> bool:
-    """``ERPNEXT_PARTY_STORY``. Fails closed."""
+    """``ERPNEXT_PARTY_STORY``, or an eval's stand-in bound for its turn
+    (``eval_story``). Fails closed."""
     from openexecutive.orchestrator.erpnext_caller import party_story_on
 
-    return party_story_on()
+    return party_story_on() or eval_story.get() is not None
 
 
 def words(reason: str) -> str:
@@ -159,6 +171,11 @@ def speakers_own(session: Any) -> bool:
         session_id = str(getattr(session, "session_id", "") or "")
         if not isinstance(pid, int) or isinstance(pid, bool) or not session_id:
             return False
+        case = eval_story.get()
+        if case is not None:
+            # The eval's own turn: the runner binds the stand-in to that
+            # session alone, which no store holds.
+            return bool(getattr(case, "session_id", "")) and case.session_id == session_id
         exists, owner = session_store.get_session_owner(session_id, db_path=episodic.DB_PATH)
         return exists and owner is not None and owner == pid
     except Exception:

@@ -1027,15 +1027,21 @@ def _linked_domains(person_id: int, party_type: str, party: str) -> tuple[list[s
     """The web domains the person's links give this party, each checked again
     as a host name, and how the link stands: ``confirmed`` when they confirmed
     one of them, else ``by web domain``."""
+    from openexecutive.orchestrator.party_story import eval_story
     from openexecutive.people import party_links
 
-    found = party_links.domains_for(person_id, party_type, party)
+    case = eval_story.get()
+    # An eval's stand-in gives the speaker's links as its scenario sets them
+    # (evals.party_story_stub); they are checked here like any others.
+    found = case.domains_for(party_type, party) if case is not None else party_links.domains_for(
+        person_id, party_type, party,
+    )
     domains = [
         d for d in found
         if party_links.is_host(d) and not party_links._country_second_level(d)
     ]
     confirmed = False
-    for domain in domains:
+    for domain in domains if case is None else ():
         try:
             if (party_type, party) in party_links.answered(person_id, domain):
                 confirmed = True
@@ -1262,12 +1268,16 @@ def _dealings_contacts(writer: Any, party_type: str, party: str) -> list[dict[st
     """For the principal only: their People contacts linked to the party, by
     hand or by their address's web domain, with name, role, note and dates;
     never a phone number, an address or an email. None on anyone else's turn."""
+    from openexecutive.orchestrator.party_story import eval_story
     from openexecutive.people import contact_notes, party_links
     from openexecutive.people import store as people_store
 
     person = writer.person
     if getattr(person, "is_principal", False) is not True or person.id is None:
         return None
+    if eval_story.get() is not None:
+        # An eval's turn never reads the install's own People.
+        return []
     matched: list[Any] = []
     for contact in people_store.list_people(include_contacts=True):
         # list_people leaves archived people out; active is the access check.

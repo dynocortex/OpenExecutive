@@ -793,6 +793,50 @@ _PARTY_BRIEF_NOT_MONEY = frozenset({
     ("credit", "record", "most_days_after_due"),
 })
 
+# A customer's or supplier's story (oe_connector's ``party_activity``, read
+# as the person in their own turn; the contract is
+# tests/fixtures/erpnext/party_activity_vector.json), read by its own parts
+# rather than a DocType's fields: each list part's rows as one list of rows,
+# its ``count`` (how many the person may read in all, which may be more than
+# the rows) a count of that part, and the single values of its other parts by
+# what they mean. Every money figure is in the result's ``currency``, the
+# company's.
+PARTY_ACTIVITY_TOOL = "erpnext__party_activity"
+_STORY_LISTS: dict[str, str] = {
+    "open_orders": "open orders",
+    "deliveries": "deliveries, delivery notes",
+    "receipts": "receipts, purchase receipts",
+    "unpaid_invoices": "unpaid invoices",
+    "settled": "settlements: payments, journal entries, credit notes",
+    "reminders": "reminders, dunning letters",
+    "quotations": "open quotations",
+    "projects": "projects",
+    "issues": "open issues",
+    "feedback": "feedback records",
+    "contracts": "contracts",
+}
+_STORY_MONEY_FIELDS = frozenset({"base_net_total", "base_grand_total", "outstanding_amount", "amount"})
+_STORY_COUNTS: dict[tuple[str, str], str] = {
+    ("overdue", "invoices"): "overdue invoices",
+    ("record", "settled_invoices"): "settled invoices",
+    ("record", "paid_late"): "invoices paid late",
+    ("delivery_record", "lines_received"): "received receipt lines, items",
+    ("delivery_record", "lines_late"): "late receipt lines, items",
+    ("delivery_record", "lines_short"): "short receipt lines, items",
+    ("delivery_record", "lines_rejected"): "rejected receipt lines, items",
+    ("delivery_record", "open_lines_past_due"): "open order lines past due, items",
+}
+_STORY_MONEY: frozenset[tuple[str, str]] = frozenset({
+    ("overdue", "amount"),
+    ("sales", "invoiced_last_12_months"),
+    ("sales", "invoiced_12_months_before"),
+    ("purchases", "billed_last_12_months"),
+    ("purchases", "billed_12_months_before"),
+})
+# Parts that hold no figure the reply gives: the party's own flags, the
+# windows, and what was withheld.
+_STORY_NOT_FIGURES = frozenset({"profile", "period", "withheld"})
+
 
 class _Reader:
     """Reads the turn's results into lists of rows and single values."""
@@ -925,12 +969,60 @@ class _Reader:
 
         walk(payload, ())
 
+    def party_activity(self, payload: dict[str, Any]) -> None:
+        """A customer's or supplier's story (``PARTY_ACTIVITY_TOOL``): each
+        list part as a list of rows and a count, the other parts' numbers as
+        single values, by what each means."""
+        currency = payload.get("currency")
+        self._company = currency if isinstance(currency, str) else None
+        self._document = None
+        self._currency_fields = _STORY_MONEY_FIELDS
+        try:
+            for part, value in payload.items():
+                if not isinstance(part, str) or part.startswith("_") or part in _STORY_NOT_FIGURES:
+                    continue
+                if not isinstance(value, dict):
+                    continue
+                label = _STORY_LISTS.get(part)
+                if label is not None:
+                    self._doctype = label
+                    rows = value.get("rows")
+                    if isinstance(rows, list):
+                        self.rows(rows, label, value.get("truncated") is True, _STORY_MONEY_FIELDS)
+                    count = _number(value.get("count"), False)
+                    if count is not None:
+                        self.cells.append((count, False))
+                        self.headline.append(count)
+                        self.counts.append((abs(count), label))
+                        self.other.add(round(abs(count), 6))
+                    continue
+                for key, item in value.items():
+                    got = _number(item, False)
+                    if not isinstance(key, str) or got is None:
+                        continue
+                    path = (part, key)
+                    self.cells.append((got, False))
+                    self.headline.append(got)
+                    counted = _STORY_COUNTS.get(path)
+                    if counted is not None:
+                        self.counts.append((abs(got), counted))
+                    if path in _STORY_MONEY:
+                        self.money.add(round(abs(got), 6))
+                        self._note_currency(got, key)
+                    else:
+                        self.other.add(round(abs(got), 6))
+        finally:
+            self._currency_fields = frozenset()
+
     def result(self, result: ErpnextResult) -> None:
         payload = result.payload
         if not isinstance(payload, dict):
             return
         if result.tool == PARTY_BRIEF_TOOL:
             self.party_brief(payload)
+            return
+        if result.tool == PARTY_ACTIVITY_TOOL:
+            self.party_activity(payload)
             return
         truncated = payload.get("truncated") is True
         doctype = payload.get("doctype") or result.arguments.get("doctype")

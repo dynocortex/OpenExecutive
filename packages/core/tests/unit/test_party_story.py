@@ -1506,3 +1506,150 @@ def test_the_reflection_pass_never_reads_a_story(
     with set_session(session):
         asyncio.run(handlers["call_tool"](_story()))
     assert seen == [True] and not erpnext_caller.in_workflow_call()
+
+
+# --------------------------------------------------------------------------- #
+# How a turn tells it: the prompt, and the answer check
+# --------------------------------------------------------------------------- #
+
+
+def _blocks(monkeypatch: pytest.MonkeyPatch, *, story: bool, key: bool = True) -> str:
+    from openexecutive.prompts.cache_manager import build_system_blocks
+
+    if story:
+        monkeypatch.setenv("ERPNEXT_PARTY_STORY", "true")
+    else:
+        monkeypatch.delenv("ERPNEXT_PARTY_STORY", raising=False)
+    if key:
+        monkeypatch.setenv("ERPNEXT_CALLER_PRIVATE_KEY", VECTOR_PRIVATE_KEY)
+    else:
+        monkeypatch.delenv("ERPNEXT_CALLER_PRIVATE_KEY", raising=False)
+    blocks = build_system_blocks(mcp_servers=("erpnext",), delegation=True)
+    assert blocks[0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+    text: str = blocks[0]["text"]
+    return text
+
+
+def test_block_0_tells_the_story_only_with_its_switch_and_stays_byte_stable(monkeypatch: pytest.MonkeyPatch) -> None:
+    off = _blocks(monkeypatch, story=False)
+    on = _blocks(monkeypatch, story=True)
+    assert cs._ERPNEXT_STORY not in off
+    assert on.count(cs._ERPNEXT_STORY) == 1
+    # Off, block 0 is exactly what it was without the addendum; on, it is
+    # that plus one constant line, the same on every turn.
+    assert on.replace("\n" + cs._ERPNEXT_STORY, "", 1).encode() == off.encode()
+    assert _blocks(monkeypatch, story=True).encode() == on.encode()
+    # Without per-person access no story can be told, so none is described.
+    assert cs._ERPNEXT_STORY not in _blocks(monkeypatch, story=True, key=False)
+    # Without the ERP connected, nothing names it.
+    from openexecutive.prompts.cache_manager import build_system_blocks
+
+    assert cs._ERPNEXT_STORY not in build_system_blocks(mcp_servers=("fetch",))[0]["text"]
+
+
+def test_the_addendum_is_constant_and_says_what_the_turn_does() -> None:
+    import inspect
+
+    text = cs._ERPNEXT_STORY
+    assert isinstance(text, str)
+    # A literal, never formatted: nothing in it varies by turn or speaker.
+    source = inspect.getsource(cs)
+    start = source.index("_ERPNEXT_STORY = (")
+    assert 'f"' not in source[start:source.index("\n)\n", start)]
+    # The order (the ERP's side alone first, then the person's own mail),
+    # the three threads, the shape, and the words it keeps.
+    assert text.index(STORY_TOOL) < text.index("my_dealings_with") < text.index("read_my_email")
+    assert "alone, with no other call in that round" in text
+    assert "at most the three newest threads" in text
+    assert "company, currency and period" in text
+    assert "Describe, don't advise" in text and "nothing about credit" in text
+    assert "Settings → Act as me" in text
+
+
+def _story_turn_check(result: dict[str, Any]) -> Any:
+    from openexecutive.orchestrator import answer_check
+
+    turn = answer_check.AnswerCheckTurn()
+    turn.note_result(STORY_TOOL, dict(ARGS), json.dumps(result))
+    return turn
+
+
+def _vector_result() -> dict[str, Any]:
+    return {**{k: v for k, v in VECTOR["result"].items() if k != "_note"}, **VECTOR["customer_parts"]}
+
+
+@pytest.fixture
+def plain_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No gateway: the check reads the plain number format."""
+    monkeypatch.setattr(mcp_gateway, "_active_gateway", None)
+
+
+@pytest.mark.parametrize("text", [
+    "Example Customer Ltd has 1 open order, SO-0001, worth USD 1,200.00, and 1 overdue invoice, SINV-0001, "
+    "for USD 900.00, due Oct 31.",
+    "Of 9 settled invoices in the last 12 months, 3 were paid late, 4 days after the due date at the median "
+    "and 21 at most.",
+    "They were invoiced USD 14,000.00 in the last 12 months against USD 12,500.00 the 12 before.",
+    "PROJ-0001 (Example rollout) is 40% complete; the last payment, PAY-0001, settled USD 450.00.",
+])
+def test_the_answer_check_holds_a_storys_figures_and_names_to_its_result(plain_format: None, text: str) -> None:
+    from openexecutive.orchestrator import answer_check
+
+    assert asyncio.run(answer_check.hold_to_results(text, _story_turn_check(_vector_result()))) == text
+
+
+def test_the_answer_check_removes_a_figure_the_story_doesnt_hold(plain_format: None) -> None:
+    from openexecutive.orchestrator import answer_check
+
+    held = asyncio.run(answer_check.hold_to_results(
+        "They have 1 overdue invoice for USD 900.00. They also owe USD 77,777.00 on SINV-0099.",
+        _story_turn_check(_vector_result()),
+    ))
+    assert held is not None and "USD 900.00" in held
+    assert "77,777" not in held and "SINV-0099" not in held
+
+
+def test_the_story_is_one_of_the_turns_figure_sources(plain_format: None) -> None:
+    from openexecutive.orchestrator import answer_check, figure_check, name_check
+
+    assert STORY_TOOL in answer_check._FIGURE_TOOLS
+    turn = _story_turn_check(_vector_result())
+    _fmt, sources, names = asyncio.run(answer_check._sources(turn))
+    for value in (1200.0, 900.0, 450.0, 14000.0, 12500.0, 9.0):
+        assert value in sources.values
+    # Counts with what they count: a list part's count, and the record's.
+    assert (1.0, "open orders") in sources.counts and (3.0, "invoices paid late") in sources.counts
+    # Money is the company's currency; a percent is not money.
+    assert 1200.0 in sources.money and 40.0 not in sources.money
+    for name in ("SO-0001", "SINV-0001", "PAY-0001", "Example rollout", "Example Customer Ltd", "Example Company"):
+        assert name_check.normalize(name) in names.by_norm
+    # A party withheld as a person gives no record figures to hold to.
+    person = {**_vector_result(), "withheld": {"parts": ["record", "sales"], "reason": "not_a_company"}}
+    person.pop("record")
+    person.pop("sales")
+    _fmt, held, _names = asyncio.run(answer_check._sources(_story_turn_check(person)))
+    assert 14000.0 not in held.values and 21.0 not in held.values
+    assert isinstance(figure_check.PARTY_ACTIVITY_TOOL, str)
+
+
+def test_the_gateway_notes_the_storys_result_for_the_answer_check(
+    erp: FakeErpnext, roster: Any, on: None, pinned: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import answer_check
+
+    noted: list[tuple[str, Any, bool]] = []
+    monkeypatch.setattr(
+        answer_check, "note_erpnext_result",
+        lambda name, arguments, text, *, failed: noted.append((name, arguments, failed)),
+    )
+    from tests.unit import test_erpnext_drafts
+
+    # A reply as MCP gives one: isError false (a bare MagicMock's is truthy).
+    monkeypatch.setattr(
+        test_erpnext_drafts, "_reply",
+        lambda text: SimpleNamespace(content=[SimpleNamespace(text=text)], isError=False),
+    )
+    result = {**VECTOR["result"], **VECTOR["customer_parts"]}
+    erp.replies.append(json.dumps(result))
+    assert _in_turn(_owner_turn(roster), _story()) == result
+    assert [(n, f) for n, _a, f in noted] == [(STORY_TOOL, False)]
