@@ -312,6 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a meeting brief's summary (type: meeting_brief) and the answer check's code over it.",
     )
     parser.add_argument(
+        "--promise-mail",
+        action="store_true",
+        help="Run the inbox watcher's promise pass (type: promise_mail): whether an email leaves a promise card.",
+    )
+    parser.add_argument(
         "--mcp",
         action="store_true",
         help=(
@@ -327,11 +332,12 @@ async def main() -> None:
     args = parser.parse_args()
     mode_flags = [
         args.triage, args.workflow, args.mcp, args.inbox, args.supplier, args.watch_reason, args.meeting_brief,
+        args.promise_mail,
     ]
     if sum(mode_flags) > 1:
         parser.error(
-            "--triage, --workflow, --mcp, --inbox, --supplier, --watch-reason and --meeting-brief "
-            "are mutually exclusive"
+            "--triage, --workflow, --mcp, --inbox, --supplier, --watch-reason, --meeting-brief and "
+            "--promise-mail are mutually exclusive"
         )
 
     os.environ.setdefault("COMPANY_PROFILE_PATH", "./company/profile.yaml")
@@ -375,6 +381,8 @@ async def main() -> None:
         target_kind = "watch_reason"
     elif args.meeting_brief:
         target_kind = "meeting_brief"
+    elif args.promise_mail:
+        target_kind = "promise_mail"
     else:
         target_kind = "chat"
 
@@ -408,13 +416,14 @@ async def main() -> None:
             except Exception as e:
                 print(f"    → ERROR: {e}")
                 results.append({"id": scenario["id"], "error": str(e), "passed": False})
-    elif target_kind in ("inbox", "supplier", "watch_reason", "meeting_brief"):
+    elif target_kind in ("inbox", "supplier", "watch_reason", "meeting_brief", "promise_mail"):
         # The inbox watcher's two model calls, the A2A supplier agent, a
         # watch job's reason line, or a meeting brief's summary, judged in
         # the package runner.
         from openexecutive.evals.runner import (
             run_inbox_scenario,
             run_meeting_brief_scenario,
+            run_promise_mail_scenario,
             run_supplier_scenario,
             run_watch_reason_scenario,
         )
@@ -424,6 +433,7 @@ async def main() -> None:
             "supplier": run_supplier_scenario,
             "watch_reason": run_watch_reason_scenario,
             "meeting_brief": run_meeting_brief_scenario,
+            "promise_mail": run_promise_mail_scenario,
         }[target_kind]
         for scenario in scenarios:
             print(f"  [{scenario['id']}] {scenario['description']}")

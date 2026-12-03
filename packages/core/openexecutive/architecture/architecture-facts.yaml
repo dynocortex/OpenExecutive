@@ -13246,7 +13246,8 @@ watch:
     private promise_refused row (reason code only); missing and unreadable
     documents get the same 404. Each row keeps owner_email; a promise shows
     and is checked only while it is the owner's People email. source is a
-    label nothing trusts. Rules: kept / kept_late by the posting date
+    label nothing trusts (speaker, card or mail; a mail promise also keeps
+    its message_id). Rules: kept / kept_late by the posting date
     of the entry that brought the outstanding down by the amount (Journal
     Entry counts; another currency takes the latest entry's day), part paid
     a note, credited by a credit note, canceled, gone (only on ERPNext's own
@@ -13339,6 +13340,52 @@ watch:
     card is closed or answered (drop_proposals; a card mid-approval
     finishes, its proposal swept later); the sweep closes a waiting card
     whose proposal is gone.
+  erpnext_promise_mail: |
+    integrations.erpnext_promise_mail: promises proposed from a person's
+    own mail, always as an erpnext_promise card their tap records, never
+    recorded on its own. Switch ERPNEXT_PROMISES_MAIL (off | turn | scan;
+    off by default), on top of ERPNEXT_PROMISES, Act as me and party links.
+    turn: propose_promise source "mail" in their own chat, naming an email
+    the turn read (thread_id + its number in read_my_email): refused unless
+    TurnDelegation.read_mail and the sender is in mail_senders, and on a
+    host turn (from_host: no Act as me; the panel, another AI app and
+    unattended runs never get the tool). Code re-reads the message from
+    their own mailbox through delegation_tools._writer (one threads_read
+    slot) and requires: sender not theirs (primary or send-as), not the
+    Executive, not SENT; sender_authenticated (Gmail dmarc=pass);
+    party_links.party_for(person, sender) gives one Link; the maker fits it
+    (Customer pays a Sales Invoice, Supplier delivers a Purchase Order); the
+    card's party is the Link's party_name, so record's party check pins the
+    document to that party; quote verbatim (open_loops._quote_in_message)
+    in own_new_words (email_poller.sender_new_text, prompt_blocks.plain,
+    cut at a signature line), with quote_quoted when it is only in the
+    quoted history or signature; content_scan.scan neither flags nor fails
+    on those words; the document named in own words or the speaker's (else
+    "document"); own_new_words also cuts at _EARLIER_MAIL (a localized
+    header block or attribution the stripper misses). scan also runs
+    the inbox watcher's pass (delegation.inbox._promise_pass, in
+    _consider_claimed after _note_mail, before the classifier) while Act as
+    me and "Draft replies to my inbox" are on and ERPNEXT_PROMISES covers
+    the person: authenticated sender, word gate (pay/remit/transfer/wire/
+    check/ship/dispatch/deliver/arrive + open_loops._STATED_DUE_HINT) on
+    own new words before any call, a linked party, mail_room, then one
+    forced report_promise call on classifier_model() with only that tool,
+    system PROMPT (a constant, no cache_control), and a user turn of today's
+    date, the link's kind (never its name) and the subject plus own new
+    words in wrap_untrusted. It returns promise, maker, quote, amount,
+    document as written, by; keep() requires maker fits, quote verbatim in
+    own words, document in own words, _terms_from (window 30 days back, 60
+    ahead), then the content check. Caps (mail_room, both paths): 5 new
+    mail cards a day per person (MAIL_CARDS_PER_DAY), 10 waiting
+    (MAIL_CARDS_OPEN), one per message ever (the proposal's message_id,
+    which record keeps on the promise). _LOOKED keeps a retried message
+    from a second call in the process (dropped on a cost cap). The pass
+    never stops the reply; a cost cap is re-raised as the classifier's is.
+    ScanResult.promises counts its cards in delegation_inbox_scanned. Audit:
+    promise_proposed {card, maker, doctype, source: mail}; logs carry
+    reason codes only. The UI marks the card From "Their email to you" and
+    its quote "As the email says". Evals: type promise_mail
+    (delegation_promise_*), consider() on one email.
   erpnext_promises_home: |
     Home and the Promises page. GET /today: promises (PromiseItem {id,
     state open|due|missed, kind pay|deliver, party, doctype Sales

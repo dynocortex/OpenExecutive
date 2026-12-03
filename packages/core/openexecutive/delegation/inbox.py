@@ -52,6 +52,14 @@ stranger's holding reply starts with the sender alone. The card flags
 ``others_on_thread`` and lets the person choose: the sender only, or
 everyone (``card_drafts.set_recipients``).
 
+**Promises from mail.** Under ``ERPNEXT_PROMISES_MAIL=scan``, each message
+it records is also offered to ``integrations.erpnext_promise_mail``'s pass
+(``_promise_pass``) before it is classified: from an authenticated sender
+whose domain links to a customer or supplier of the person's, past a word
+gate, one forced call with no tools and no memory may leave a promise card
+for them to tap. It never records a promise, and its trouble never stops
+the reply.
+
 **Limits.** Per scan 5 drafts; per day ``DELEGATION_INBOX_MAX_DRAFTS_PER_DAY``
 within the shared daily limit (``delegation.caps``), 200 classifications, 2
 drafts per sender (1 for a stranger) and 10 for strangers in all; and never
@@ -186,6 +194,8 @@ class ScanResult:
     handled: int = 0
     # Meeting invite cards made (delegation.invites).
     invites: int = 0
+    # Promise cards left from mail (integrations.erpnext_promise_mail).
+    promises: int = 0
     # The outcome _consider recorded for a message it claimed and left for
     # later before re-raising, by message id: this scan's own, never kept.
     restored: dict[str, str] = field(default_factory=dict)
@@ -1432,6 +1442,7 @@ async def _consider_claimed(
             own=own, exec_address=exec_address, now=now, result=result, asked=True,
         )
     _note_mail(person.id, message, relation=relation)
+    await _promise_pass(person, message, result)
     asked = addressing(message, name=person.full_name or "", own=own, exec_address=exec_address)
     verdict = await classify(
         message, relation=relation, addressed=asked, earlier=their_last_words(thread, message, own)
@@ -1450,6 +1461,23 @@ async def _consider_claimed(
         person, client, message, thread, relation=relation, known_as=known_as, verdict=verdict,
         own=own, exec_address=exec_address, now=now, result=result,
     )
+
+
+async def _promise_pass(person: Any, message: Any, result: ScanResult) -> None:
+    """A customer's or supplier's promise in ``message``, on a card for the
+    person (``erpnext_promise_mail.watcher_pass``: only under
+    ``ERPNEXT_PROMISES_MAIL=scan`` with this switch on). Its trouble never
+    stops the message's reply; a cost cap is raised like the classifier's."""
+    from openexecutive.audit import cost_caps
+    from openexecutive.integrations.erpnext_promise_mail import watcher_pass
+
+    try:
+        if await watcher_pass(person, message):
+            result.promises += 1
+    except Exception as exc:
+        if cost_caps.capped(exc) is not None:
+            raise
+        logger.warning("delegation.inbox: the promise pass failed (%s)", type(exc).__name__)
 
 
 async def _draft_card(

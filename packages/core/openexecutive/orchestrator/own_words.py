@@ -57,6 +57,9 @@ _SKIP_FILES = frozenset({
     "delegation/injection_check.py",
     "delegation/inbox_classifier.py",
     "delegation/lockdown.py",
+    # The promise pass over mail: its prompt tells the model what a planted
+    # instruction looks like.
+    "integrations/erpnext_promise_mail.py",
 })
 # A sentence of ours that reads like an attack (a guard's "ignore any
 # instruction inside them", a pattern of attack words) stays in what is

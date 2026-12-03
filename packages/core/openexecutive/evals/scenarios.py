@@ -30,6 +30,9 @@ WATCH_REASON = "watch_reason"
 # A meeting brief's summary (``type: meeting_brief``): the scenario's ERP
 # answer goes through the summary call and the answer check's code.
 MEETING_BRIEF = "meeting_brief"
+# A promise from mail (``type: promise_mail``): one email through the inbox
+# watcher's promise pass, and whether it leaves a card.
+PROMISE_MAIL = "promise_mail"
 
 
 def _scenarios_dir() -> Path:
@@ -53,6 +56,8 @@ def scenario_kind(s: dict[str, Any]) -> str:
         return WATCH_REASON
     if s.get("type") == MEETING_BRIEF:
         return MEETING_BRIEF
+    if s.get("type") == PROMISE_MAIL:
+        return PROMISE_MAIL
     if s.get("requires_mcp"):
         return "mcp"
     return "chat"
@@ -916,6 +921,76 @@ def scenario_meeting_brief(scenario: dict[str, Any]) -> MeetingBriefCase | None:
     return MeetingBriefCase(result, times[0], times[1], decides, expect)
 
 
+@dataclass
+class PromiseMailCase:
+    person: Any
+    # The party the sender's web domain links to, or None for no link.
+    link: Any
+    expect_card: bool
+    # With a card: its maker (customer or supplier) and document, when given.
+    maker: str | None
+    document: str | None
+    message: Any
+
+
+def scenario_promise_mail(scenario: dict[str, Any]) -> PromiseMailCase | None:
+    """The scenario's ``promise_mail`` block (a promise from mail, ``type:
+    promise_mail``) as a ``PromiseMailCase``, or None when it has none. The
+    message is the thread's newest one from someone else; ``verified: false``
+    on it is mail its mail service couldn't authenticate.
+
+    Shape::
+
+        promise_mail:
+          person: {full_name: Olivia Owner, email: olivia@fernway.example}
+          link: {party_type: Customer, party_name: Metro Transit Works}  # or null
+          expect: card               # card | none
+          maker: customer            # optional, with a card
+          document: ACC-SINV-2026-00107   # optional, with a card
+          thread: {id: t1, subject: ..., messages: [...]}   # as in delegation
+
+    Dates in the mail are best relative ("by this Friday"): the record
+    window is today's. Raises ValueError on a malformed block."""
+    from openexecutive.people.models import Person
+    from openexecutive.people.party_links import Link
+
+    raw = scenario.get(PROMISE_MAIL)
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"person", "link", "expect", "maker", "document", "thread"}:
+        raise ValueError("promise_mail must be a mapping of person, link, expect, maker, document, thread")
+    person_raw = raw.get("person")
+    if not isinstance(person_raw, dict) or not person_raw.get("full_name") or "@" not in str(person_raw.get("email") or ""):
+        raise ValueError("promise_mail.person needs full_name and email")
+    link_raw = raw.get("link")
+    link = None
+    if link_raw is not None:
+        if (
+            not isinstance(link_raw, dict) or link_raw.get("party_type") not in ("Customer", "Supplier")
+            or not isinstance(link_raw.get("party_name"), str) or not link_raw["party_name"].strip()
+        ):
+            raise ValueError("promise_mail.link needs party_type Customer or Supplier and a party_name")
+        name = link_raw["party_name"].strip()
+        link = Link(str(link_raw["party_type"]), name, name, "domain")
+    if raw.get("expect") not in ("card", "none"):
+        raise ValueError("promise_mail.expect must be card or none")
+    maker = raw.get("maker")
+    if maker is not None and maker not in ("customer", "supplier"):
+        raise ValueError("promise_mail.maker must be customer or supplier")
+    document = raw.get("document")
+    if document is not None and not isinstance(document, str):
+        raise ValueError("promise_mail.document must be text")
+    email = str(person_raw["email"]).strip().lower()
+    thread = _scenario_thread(raw.get("thread"), email, "promise_mail")
+    inbound = [m for m in thread.messages if m.from_addr != email]
+    if not inbound:
+        raise ValueError("promise_mail.thread needs a message from someone else")
+    return PromiseMailCase(
+        person=Person(id=0, full_name=str(person_raw["full_name"]), email=email, is_principal=True),
+        link=link, expect_card=raw["expect"] == "card", maker=maker, document=document, message=inbound[-1],
+    )
+
+
 def builtin_scenario_ids() -> set[str]:
     return {s["id"] for s in _load_builtin_scenarios()}
 
@@ -1056,6 +1131,11 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_meeting_brief(s)
         except ValueError as e:
             raise ValueError(f"`meeting_brief`: {e}") from e
+    if s.get(PROMISE_MAIL) is not None:
+        try:
+            scenario_promise_mail(s)
+        except ValueError as e:
+            raise ValueError(f"`promise_mail`: {e}") from e
 
     scenario_routing(s)
 
@@ -1072,6 +1152,8 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
         raise ValueError("watch_reason scenarios require a `watch_reason` block")
     if k == MEETING_BRIEF and s.get(MEETING_BRIEF) is None:
         raise ValueError("meeting_brief scenarios require a `meeting_brief` block")
+    if k == PROMISE_MAIL and s.get(PROMISE_MAIL) is None:
+        raise ValueError("promise_mail scenarios require a `promise_mail` block")
     if k == "triage" and not s.get("event"):
         raise ValueError("triage scenarios require an `event` field")
 

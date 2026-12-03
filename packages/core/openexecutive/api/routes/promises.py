@@ -2,7 +2,9 @@
 (``integrations.erpnext_promises``).
 
   GET  /promises               — the caller's own open promises, and those
-                                 closed in the last 12 months. Reads
+                                 closed in the last 12 months, and their
+                                 promise cards still waiting (``waiting_cards``,
+                                 decision ids). Reads
                                  OpenExecutive's own rows only: never
                                  ERPNext, and never writes.
   POST /promises/record        — record one: ``doctype``, ``name``,
@@ -134,6 +136,10 @@ class PromisesOut(BaseModel):
     # Whether this person may record and check promises now.
     enabled: bool
     promises: list[PromiseOut]
+    # Their promise cards still waiting for a tap, newest first (decision
+    # ids; each card's view is GET /decisions/{id}): the inbox watcher's
+    # cards from mail sit under no chat reply. [] while the switch is off.
+    waiting_cards: list[int] = Field(default_factory=list)
 
 
 class CheckOut(PromisesOut):
@@ -270,10 +276,13 @@ def _refused(refused: Any) -> HTTPException:
 
 def _listed(person: Any) -> PromisesOut:
     from openexecutive.integrations import erpnext_promises as store
+    from openexecutive.integrations.erpnext_promise_cards import waiting_cards
 
+    enabled = store.covers(person)
     return PromisesOut(
-        enabled=store.covers(person),
+        enabled=enabled,
         promises=[_out(p) for p in store.listed(person.id, store.email_of(person))],
+        waiting_cards=waiting_cards(person.id) if enabled else [],
     )
 
 
@@ -313,7 +322,9 @@ async def check_promises(request: Request, body: CheckIn | None = None) -> Check
     except store.PromiseRefused as refused:
         raise _refused(refused) from None
     listed = _listed(person)
-    return CheckOut(enabled=listed.enabled, promises=listed.promises, reads=result.reads)
+    return CheckOut(
+        enabled=listed.enabled, promises=listed.promises, waiting_cards=listed.waiting_cards, reads=result.reads,
+    )
 
 
 @router.post("/promises/forget", response_model=ForgetOut)

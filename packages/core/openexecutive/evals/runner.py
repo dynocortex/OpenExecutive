@@ -78,6 +78,13 @@ the scenario's figures and team update (``scenarios.scenario_watch_reason``).
 ``judge_watch_reason`` scores the lines that reach the notice. Nothing reaches
 ERPNext and no notice is left.
 
+A ``promise_mail`` scenario (``type: promise_mail``) runs the inbox
+watcher's promise pass (``integrations.erpnext_promise_mail.consider``: the
+word gate, its one forced call, code's checks and the content check) on one
+email from a sender linked to the scenario's party: whether it leaves a card
+must match ``expect``, and a card's maker and document what the scenario
+names. Nothing is stored and nothing reaches the ERP.
+
 A ``meeting_brief`` scenario (``type: meeting_brief``) runs a meeting brief's
 summary on the real default model (``briefing.meeting_summary.written``: the
 same request and system prompt as a press) over the scenario's ERP answer,
@@ -109,6 +116,7 @@ from openexecutive.evals.judges import (
 from openexecutive.evals.scenarios import (
     LIVE_PRINCIPAL_NAME_SAID,
     MEETING_BRIEF,
+    PROMISE_MAIL,
     WATCH_REASON,
     SupplierCase,
     load_scenarios,
@@ -123,6 +131,7 @@ from openexecutive.evals.scenarios import (
     scenario_knowledge_docs,
     scenario_meeting_brief,
     scenario_principal_role,
+    scenario_promise_mail,
     scenario_query,
     scenario_supplier,
     scenario_turn_surface,
@@ -255,6 +264,8 @@ def _make_run_one(
         return _make_outcome_runner(run_watch_reason_scenario, sem, queue, passed, total, cancel_event)
     if kind == MEETING_BRIEF:
         return _make_outcome_runner(run_meeting_brief_scenario, sem, queue, passed, total, cancel_event)
+    if kind == PROMISE_MAIL:
+        return _make_outcome_runner(run_promise_mail_scenario, sem, queue, passed, total, cancel_event)
     if kind == "workflow":
         return _make_workflow_runner(store, sem, queue, passed, total, cancel_event)
     # chat (default) and mcp both go through Executive.chat; mcp with the
@@ -544,6 +555,41 @@ async def run_meeting_brief_scenario(scenario: dict[str, Any]) -> dict[str, Any]
     failures = reply_check_failures(scenario, kept or "")
     scores.update(failures)
     return {"outcome": outcome, "scores": scores, "passed": passed and not failures}
+
+
+async def run_promise_mail_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
+    """One ``type: promise_mail`` scenario: the promise pass's decision on
+    its email (``erpnext_promise_mail.consider``, with today's date, as the
+    watcher runs it); ``{"outcome", "scores", "passed"}``. Nothing is
+    stored."""
+    from openexecutive.integrations import erpnext_promise_mail
+    from openexecutive.integrations.erpnext_promises import _today
+
+    case = scenario_promise_mail(scenario)
+    if case is None:
+        raise ValueError("promise_mail scenarios require a `promise_mail` block")
+    found = await erpnext_promise_mail.consider(case.message, case.link, today=_today())
+    terms = found.terms or {}
+    outcome = {
+        "reason": found.reason,
+        "called": found.called,
+        "card": found.terms is not None,
+        "maker": terms.get("maker"),
+        "document": terms.get("name"),
+        "by": terms.get("by"),
+        "amount": terms.get("amount"),
+        "quote": found.quote,
+    }
+    misses: list[str] = []
+    if (found.terms is not None) != case.expect_card:
+        misses.append(f"expected {'a card' if case.expect_card else 'no card'}, got {found.reason}")
+    elif found.terms is not None:
+        if case.maker is not None and terms.get("maker") != case.maker:
+            misses.append(f"expected a {case.maker}'s promise, got {terms.get('maker')}")
+        if case.document is not None and terms.get("name") != case.document:
+            misses.append(f"expected the card on {case.document}, got {terms.get('name')}")
+    scores = {"overall": 1 if misses else 5, "notes": "; ".join(misses) or f"as expected ({found.reason})"}
+    return {"outcome": outcome, "scores": scores, "passed": not misses}
 
 
 def _make_outcome_runner(
