@@ -29,7 +29,12 @@ GET /today also lists the caller's own meetings to prepare
 someone outside the company, today's and tomorrow's, served from what a
 background read after an earlier load found, and never built in
 ``_build_today``. GET /today/meetings/{ref} is one of them for its own page,
-read again from their calendar, with who is outside.
+read again from their calendar, with who is outside. On that page,
+POST /today/meetings/parties searches the ERP's customers and suppliers as
+the person, and POST /today/meetings/{ref}/prepare makes the meeting's brief
+from the ERP, as the person, into a new conversation of theirs
+(``briefing.meeting_press``). A row they prepared says so (``prepared``)
+and links to that conversation (``brief_href``).
 
 GET /today/top-three and GET /today/weekly-review feed two solo-only
 Briefing cards — today's top three (as the morning brief picks them) and the
@@ -45,7 +50,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from openexecutive.api.zones import TzQuery, caller_zone
 from openexecutive.briefing.home_rules import (
@@ -815,7 +820,9 @@ class MeetingItem(BaseModel):
     the calendar's own id; ``day`` is the company's local date; ``start`` and
     ``end`` are ISO 8601 with the company's offset; ``title`` is one line of
     at most 80 characters; ``outside`` is how many people outside the
-    company; ``href`` is the meeting's own page."""
+    company; ``href`` is the meeting's own page. ``prepared`` is whether the
+    person made its brief in the last two days, still in their
+    Conversations; ``brief_href`` is that conversation, else null."""
 
     ref: str
     day: str
@@ -825,6 +832,7 @@ class MeetingItem(BaseModel):
     outside: int
     prepared: bool
     href: str
+    brief_href: str | None = None
 
 
 class MeetingAttendee(BaseModel):
@@ -849,6 +857,70 @@ class MeetingDetail(BaseModel):
     meeting: MeetingItem
     attendees: list[MeetingAttendee]
     parties: list[MeetingParty]
+
+
+class PartySearchIn(BaseModel):
+    """POST /today/meetings/parties: the meeting's page, the letters the
+    person typed, and optionally a party type."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str = Field(min_length=8, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
+    text: str = Field(min_length=3, max_length=60)
+    party_type: Literal["Customer", "Supplier"] | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        text = " ".join(value.split())
+        if not 3 <= len(text) <= 60 or not text.isprintable():
+            raise ValueError("3 to 60 characters")
+        return text
+
+
+class PartyFound(BaseModel):
+    """A party the search found: ``party`` is the ERP's own name for it (what
+    the press takes), ``title`` and ``type`` are for showing, as text."""
+
+    party_type: str
+    party: str
+    title: str
+    type: str
+
+
+class PartySearchOut(BaseModel):
+    parties: list[PartyFound]
+    truncated: bool
+
+
+class PrepareIn(BaseModel):
+    """POST /today/meetings/{ref}/prepare: the party the person chose, and
+    optionally the company."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    party_type: Literal["Customer", "Supplier"]
+    party: str = Field(min_length=1, max_length=140)
+    company: str | None = Field(default=None, min_length=1, max_length=140)
+
+    @field_validator("party", "company")
+    @classmethod
+    def _as_named(cls, value: str | None) -> str | None:
+        if value is not None and (value != value.strip() or not value.isprintable()):
+            raise ValueError("the ERP's own name, as given")
+        return value
+
+
+class PreparedBriefOut(BaseModel):
+    """A brief made: its conversation (``href``), the company it is for, and
+    the others with this party's documents, each of which the page can
+    prepare for."""
+
+    conversation_id: str
+    href: str
+    title: str
+    company: str
+    other_companies: list[str]
 
 
 class DoneRow(BaseModel):
@@ -3293,10 +3365,12 @@ def home_for_person(caller: int | None, *, principal: bool) -> TodayResponse:
     return response
 
 
-def _meeting_item(row: Any) -> MeetingItem:
+def _meeting_item(row: Any, briefs: dict[str, str] | None = None) -> MeetingItem:
+    session_id = (briefs or {}).get(row.ref)
     return MeetingItem(
         ref=row.ref, day=row.day, start=row.start, end=row.end, title=row.title,
-        outside=row.outside, prepared=row.prepared, href=f"/briefing/prepare/{row.ref}",
+        outside=row.outside, prepared=session_id is not None, href=f"/briefing/prepare/{row.ref}",
+        brief_href=f"/chats/{session_id}" if session_id is not None else None,
     )
 
 
@@ -3305,8 +3379,10 @@ def _meetings_to_prepare(
 ) -> list[MeetingItem]:
     """The caller's meetings to prepare from what this process holds, and a
     background read queued at most every 15 minutes. Empty, and nothing
-    queued, unless every check passes (``meeting_brief.home_person``)."""
-    from openexecutive.briefing import meeting_brief
+    queued, unless every check passes (``meeting_brief.home_person``). Each
+    row's ``prepared`` is read from their ``meeting_briefs`` rows, read
+    only."""
+    from openexecutive.briefing import meeting_brief, meeting_press
 
     try:
         person = meeting_brief.home_person(caller, request)
@@ -3314,7 +3390,9 @@ def _meetings_to_prepare(
             return []
         if meeting_brief.due(person.id):
             background_tasks.add_task(meeting_brief.refresh, person.id)
-        return [_meeting_item(row) for row in meeting_brief.rows_for(person)]
+        rows = meeting_brief.rows_for(person)
+        briefs = meeting_press.prepared_for(person.id) if rows else {}
+        return [_meeting_item(row, briefs) for row in rows]
     except Exception as exc:
         logger.warning("today: meetings to prepare failed (%s)", type(exc).__name__)
         return []
@@ -3359,10 +3437,116 @@ async def get_meeting_to_prepare(ref: str, request: Request) -> MeetingDetail:
         raise gone from None
     if found is None:
         raise gone
+    from openexecutive.briefing import meeting_press
+
+    briefs: dict[str, str] = {}
+    if person.id is not None:
+        # The page's party search runs only for a meeting opened here today.
+        await asyncio.to_thread(meeting_press.note_opened, person.id, ref)
+        briefs = await asyncio.to_thread(meeting_press.prepared_for, person.id)
     return MeetingDetail(
-        meeting=_meeting_item(found.meeting),
+        meeting=_meeting_item(found.meeting, briefs),
         attendees=[MeetingAttendee(name=a.name, email=a.email) for a in found.attendees],
         parties=[],
+    )
+
+
+async def _press_person(request: Request) -> Person:
+    """The person whose meeting page this request is from, every check of
+    Home's passed again (``meeting_brief.home_person``); a 404 for anyone
+    else, and always from a host's page."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.briefing import meeting_brief
+
+    gone = HTTPException(status_code=404, detail=_MEETING_GONE)
+    if api_caller.from_host(request):
+        raise gone
+    person = await asyncio.to_thread(meeting_brief.home_person, _resolve_caller_person_id(request), request)
+    if person is None or person.id is None:
+        raise gone
+    return person
+
+
+def _refused(exc: Any) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
+
+
+@router.post("/today/meetings/parties", response_model=PartySearchOut, tags=["today"])
+async def search_meeting_parties(body: PartySearchIn, request: Request) -> PartySearchOut:
+    """The ERP's customers and suppliers whose name holds what the person
+    typed, as they may read them (``find_parties``, as their own ERPNext
+    user): at most 10. A POST, so the letters stay out of access logs; it
+    writes nothing. 30 searches an hour per person. Theirs alone, as the
+    meeting's page is: 404 for anyone else, from a host's page, and for a
+    ref whose page they haven't opened (GET /today/meetings/{ref}) on the
+    company's day."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.briefing import meeting_brief, meeting_press, party_brief
+
+    if not meeting_brief.REF_RE.fullmatch(body.ref):
+        raise HTTPException(status_code=404, detail=_MEETING_GONE)
+    person = await _press_person(request)
+    try:
+        found, more = await meeting_press.search(
+            person, api_caller.caller(request), body.ref, body.text, body.party_type,
+        )
+    except meeting_press.PressRefused as exc:
+        raise _refused(exc) from None
+    return PartySearchOut(
+        parties=[
+            PartyFound(party_type=p.party_type, party=p.name, title=party_brief.plain(p.title), type=party_brief.plain(p.type))
+            for p in found
+        ],
+        truncated=more,
+    )
+
+
+@router.post("/today/meetings/{ref}/prepare", response_model=PreparedBriefOut, tags=["today"])
+async def prepare_meeting_brief(ref: str, body: PrepareIn, request: Request) -> PreparedBriefOut:
+    """The meeting's brief from the ERP, for the party the person chose (and
+    the company, when they chose one), made into a new conversation of
+    theirs (``briefing.meeting_press``). The meeting is found again in their
+    own calendar, with someone outside, first: 404 when it isn't there or
+    isn't theirs, and from a host's page. One press at a time per person,
+    and 10 a day. When the ERP refuses, nothing is made and ``detail`` says
+    why in plain words."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.briefing import meeting_brief, meeting_press
+
+    if api_caller.from_host(request) or not meeting_brief.REF_RE.fullmatch(ref):
+        raise HTTPException(status_code=404, detail=_MEETING_GONE)
+    person = await _press_person(request)
+    person_id = person.id or 0  # never 0: _press_person answers a person with an id
+    try:
+        with meeting_press.one_at_a_time(person_id):
+            await asyncio.to_thread(meeting_press.ready, person_id)
+            try:
+                found = await meeting_brief.meeting(person, ref)
+            except meeting_brief.CalendarUnavailable as exc:
+                logger.info("today: a press's calendar read failed (%s)", exc)
+                if str(exc) == meeting_brief.NOT_CONNECTED:
+                    raise HTTPException(status_code=404, detail=_MEETING_GONE) from None
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": "calendar_unavailable", "message": "Your calendar couldn't be read just now."},
+                ) from None
+            except Exception as exc:
+                # The install's ref key couldn't be made or read: the type alone.
+                logger.warning("today: a press's meeting read failed (%s)", type(exc).__name__)
+                raise HTTPException(status_code=404, detail=_MEETING_GONE) from None
+            if found is None:
+                raise HTTPException(status_code=404, detail=_MEETING_GONE)
+            prepared = await meeting_press.prepare(
+                person, api_caller.caller(request), found.meeting,
+                party_type=body.party_type, party=body.party, company=body.company,
+                actor=api_caller.actor(request),
+            )
+    except meeting_press.PressRefused as exc:
+        raise _refused(exc) from None
+    return PreparedBriefOut(
+        conversation_id=prepared.session_id, href=f"/chats/{prepared.session_id}", title=prepared.title,
+        company=prepared.company, other_companies=list(prepared.other_companies),
     )
 
 

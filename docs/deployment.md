@@ -851,6 +851,32 @@ person a `meeting_brief_offered` audit row records how many were listed, and
 nothing else. Unset it and restart the API to stop it: the block leaves Home
 and the meeting pages answer 404.
 
+On a meeting's page the person picks the customer or supplier (typing part
+of its name searches ERPNext as them) and presses **Prepare**: one
+`party_brief` call to oe_connector as their own ERPNext user makes a
+one-page brief, saved as a new conversation of theirs, private to them and
+counted as having read ERPNext. It never sends ERPNext the meeting's title or
+who is coming, only the party, its type and, when chosen, the company. Before
+a brief is saved, the ERP's answer goes through the same content check as
+every other ERP read; if it is flagged or can't be checked, no brief is made.
+Each brief writes a `meeting_brief_prepared` audit row (the tool and the party
+type only, private to the person) and a `meeting_briefs` row kept two days. A
+person can press Prepare 10 times a day, one at a time (a press the ERP
+answered counts even when it made no brief), and search 30 times an hour,
+from a meeting's page they opened that day. Nothing runs unattended, and
+neither route is on the host list. These caps, the one-press-at-a-time
+lock and the record of which meeting pages a person opened are kept in the
+API process: with more than one worker each keeps its own, so the caps
+multiply and a search can miss the page opened on another worker. Run one
+API worker, or move them to shared storage first.
+
+The two tools, `party_brief` and `find_parties`, are oe_connector's
+(`oe_connector_party_brief: 1` in its site config) and come with their own
+pin pair (`orchestrator/erpnext_tool_pin.py`, from `bench
+oe-connector-tool-digests`). Until this install pins them, Prepare answers
+that the ERP doesn't share briefs here yet and calls nothing; with them off on
+the site, it says the ERP doesn't share briefs.
+
 **ERPNext alerts (phase 3).** oe_connector can raise alerts on the
 principal's board: a receivable overdue past a threshold, stock below its
 reorder level on a best-selling item (both checked daily, as the service
@@ -1464,7 +1490,12 @@ Each setting below is read at start, so restart the API after changing it.
   The route answers 503, the site keeps its notices, and every watch job
   keeps its schedule.
 - **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
-  the meeting pages answer 404; nothing reads a calendar for them.
+  the meeting pages answer 404; nothing reads a calendar for them, and
+  nobody can prepare a brief. Briefs already made stay in their owners'
+  Conversations.
+- **No meeting briefs from ERPNext:** unset `oe_connector_party_brief` in
+  the site config. Both tools refuse, and Prepare says the ERP doesn't share
+  briefs; the meetings list stays.
 - **No unattended ERP calls:** leave `ERPNEXT_BRIEF_COMPANY` unset. The
   brief drops its ERP block and scheduled metrics send nothing, so neither
   calls ERPNext. Conversations still can.

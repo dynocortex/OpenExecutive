@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  briefPath,
   dayLabel,
   isMeetingRef,
   meetingWhen,
   outsideLabel,
+  partyKind,
   preparePath,
+  searchText,
   wallTime,
 } from "../src/lib/meetingsToPrepare.ts";
 
@@ -38,4 +41,21 @@ test("a row's when and its count", () => {
   assert.equal(meetingWhen(item, now), "Today, 14:00–15:00");
   assert.equal(outsideLabel(1), "1 person from outside the company");
   assert.equal(outsideLabel(3), "3 people from outside the company");
+});
+
+test("Open links only to a prepared meeting's own conversation", () => {
+  const id = "3f2c1d7e-9a4b-4c1e-8f00-1234567890ab";
+  assert.equal(briefPath({ prepared: true, brief_href: `/chats/${id}` }), `/chats/${id}`);
+  assert.equal(briefPath({ prepared: false, brief_href: `/chats/${id}` }), null);
+  assert.equal(briefPath({ prepared: true }), null);
+  assert.equal(briefPath({ prepared: true, brief_href: "https://elsewhere.example/chats/abc" }), null);
+  assert.equal(briefPath({ prepared: true, brief_href: "/chats/../settings" }), null);
+});
+
+test("the picker sends 3 to 60 letters as one line", () => {
+  assert.equal(searchText("  Example   Customer "), "Example Customer");
+  assert.equal(searchText("ab"), null);
+  assert.equal(searchText("x".repeat(61)), null);
+  assert.equal(partyKind("Supplier"), "supplier");
+  assert.equal(partyKind("Customer"), "customer");
 });
