@@ -106,7 +106,9 @@ def _stub_spec(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
         return decision_ledger.get_decision_instance(instance.id)
 
     approve = AsyncMock(side_effect=_approve)
-    spec = SimpleNamespace(name="app_action", approve=approve, alert_source=None, after_reject=None, cancel=None)
+    spec = SimpleNamespace(
+        name="app_action", approve=approve, alert_source=None, pre_reject=None, after_reject=None, cancel=None,
+    )
     monkeypatch.setattr(decisions_route, "_spec_for", lambda _instance: spec)
     return approve
 

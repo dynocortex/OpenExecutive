@@ -1,8 +1,8 @@
 """The answer check: a reply's figures held to what ERPNext returned that turn,
 and corrected before the person keeps it.
 
-oe_connector's ``docs/answer-check-plan.md`` (PR (a): numbers). Decided by the
-owner on Nov 4, 2026: a figure that doesn't match ERPNext is corrected, the
+oe_connector's ``docs/answer-check-plan.md`` (PR (a): numbers). By design, a
+figure that doesn't match ERPNext is corrected, the
 reply never says so, and it streams as today and is replaced when it ends
 ("stream it and correct in place").
 
@@ -308,7 +308,7 @@ def enabled() -> bool:
 def _keep_whole() -> bool:
     """``ERPNEXT_ANSWER_CHECK=correct_keep``: figures are put right in place,
     and a reply the check would replace whole is kept with its known values
-    written in, never replaced (decided Nov 5, 2026)."""
+    written in, never replaced."""
     from openexecutive.config import get_settings
 
     return get_settings().erpnext_answer_check == "correct_keep"
@@ -757,8 +757,8 @@ def _why(c: answer_correct.Correction) -> str:
     return f"{why}; {'written as ' + answer_correct.written(c) if c.right is not None else 'left out'}"
 
 
-# How long the record of what the check changed keeps its sentences (the
-# owner, Nov 8, 2026): the row and its counts stay, the text goes.
+# How long the record of what the check changed keeps its sentences:
+# the row and its counts stay, the text goes.
 CHANGES_KEPT_DAYS = 30
 # At most this many changed sentences per reply, each cut to this length.
 _CHANGES_MAX = 12

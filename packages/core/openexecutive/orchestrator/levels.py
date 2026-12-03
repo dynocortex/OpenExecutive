@@ -58,7 +58,7 @@ REASONS: frozenset[str] = frozenset({
     OUTSIDE, OWN_MAIL, PRIVATE, SHARED, AI_APP, NOT_OWNER, UNATTENDED, STRANGER, NEW_PERSON, FILE_PLACE,
 })
 
-# What the card says it waited for, in the owner's words.
+# What the card says it waited for, in plain words.
 _WHY: dict[str, str] = {
     OUTSIDE: "it read something from outside the company that tried to give it instructions",
     OWN_MAIL: "it read your own mail first",
@@ -72,7 +72,7 @@ _WHY: dict[str, str] = {
     FILE_PLACE: "the folder it goes in is shared outside the company",
 }
 
-# A step the owner approved on a card is being carried out
+# A step approved on a card is being carried out
 # (``take_the_lead.carry_out``): their tap is the OK, so nothing waits again.
 # Skills that run further steps of their own: approving one doesn't relax
 # the checks for those.
@@ -84,7 +84,7 @@ _APPROVED: contextvars.ContextVar[bool] = contextvars.ContextVar("levels_approve
 
 @contextlib.contextmanager
 def approved() -> Iterator[None]:
-    """Carry out a step the owner approved: inside it, ``relaxed`` is true."""
+    """Carry out a step approved on a card: inside it, ``relaxed`` is true."""
     token = _APPROVED.set(True)
     try:
         yield
@@ -201,7 +201,7 @@ def only_to_owner(tool_name: str, tool_input: Any) -> bool:
     or their own unattended run. On someone else's turn (a teammate, a
     stranger's mail, another AI app, a host page, a teammate's queued run)
     it waits on a card like any other send: the words are someone else's,
-    and they could press the owner for anything (the owner, Nov 9, 2026).
+    and they could press the owner for anything.
     Fails closed."""
     try:
         from openexecutive.orchestrator import take_the_lead

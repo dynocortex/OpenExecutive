@@ -766,7 +766,7 @@ async def handle_create_calendar_event(tool_input: dict[str, Any]) -> str:
         })
 
     # 5. Cap: business hours / weekday, in the company's time zone. Not under
-    # Hands-off (orchestrator.levels): the owner chose to let it act.
+    # Hands-off (orchestrator.levels): that level lets it act.
     from openexecutive.orchestrator import levels
 
     if not levels.relaxed() and not _check_business_hours(start, settings.calendar_business_hours_start,

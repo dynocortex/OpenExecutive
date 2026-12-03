@@ -152,6 +152,15 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
     "watch_job_run_notice",  # a change notice from ERPNext woke a job, or why not: the job and a code only
+    # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
+    # their owner; never a party's name, a quote or an amount.
+    "promise_proposed",   # a card to record a promise was left: its id, maker, DocType and source
+    "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
+    "promise_refused",    # a record attempt was refused: its reason code only
+    "promise_checked",    # a check read its document: the state and a reason code
+    "promise_closed",     # it closed: state, reason, day and the type of the document that moved it
+    "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
+    "promise_forgotten",  # its owner forgot their promises: counts
     # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
     "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
     # A meeting's brief (briefing/meeting_press.py) — private to the person;
@@ -588,7 +597,7 @@ class AuditLogger:
                 details = {**(details or {}), "via": via}
             # ``principal_only``: the principal's alone, whoever's turn wrote
             # it, never a team member's own row (the answer check's record of
-            # what it changed: the owner, Nov 8, 2026).
+            # what it changed).
             # Never over someone's own mailbox work, which is theirs alone,
             # the principal included: the usual rule then (fails closed).
             if principal_only and _mailbox_scope():

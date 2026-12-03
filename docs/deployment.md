@@ -1072,6 +1072,54 @@ credit authority role in ERPNext as well, within the site's cap. Keep
 and off here, ERPNext refuses the approval and the card closes; on here and
 off there, only the owner approves raises. Demo people never approve one.
 
+**Promises from customers and suppliers.** A person can record what a
+customer promised to pay on a Sales Invoice, or what a supplier promised to
+deliver on a Purchase Order, and have it checked against that document. The
+promise is theirs alone: nobody else lists, checks or closes it, the
+principal included. Recording reads the document in ERPNext as that person,
+and keeps it only when it is submitted, belongs to the party, still has
+something to pay or receive, and the date is from 30 days ago to 60 days
+ahead. Checks also read as that person, only on their own request (at most
+three reads a request, each promise at most once a minute), and close a
+promise as kept, kept late, credited, canceled or gone. One still unkept a
+working day after its date shows as missed. Nothing is ever written to
+ERPNext, and no message is sent. Off by default:
+
+```bash
+ERPNEXT_PROMISES=principal       # or "all" for verified teammates too
+ERPNEXT_PROMISE_GRACE_DAYS=1     # working days before an unkept one is missed
+```
+
+It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`) and a request the
+API can verify as the person (signed sign-ins, or local login for the
+principal); a teammate always needs signed sign-ins. Demo people never get
+one, and a promise shows only while its owner keeps the People email it was
+recorded under. At most 20 record attempts a day count per person. Unset again, nothing is
+recorded or checked, and people can still list and forget their own. An
+open promise ends 30 days after its date, a quote is dropped 30 days after
+its promise closes, and a closed promise is deleted after 12 months. The
+nightly demo reset closes the demo company's open promises.
+
+In chat, someone can say what a customer or supplier promised, and a card
+under the reply shows what would be kept; nothing is recorded until they tap
+Record. Their own reminder (Dunning) and late-delivery cards, and the
+principal's overdue-invoice alerts, offer **Record a promise**, show
+**Customer promised** or **Supplier promised** once one is recorded, and offer **Prepare follow-up** (a ToDo draft
+card) once it is missed. The chat tools come with the ERPNext extension, so
+`OPENEXECUTIVE_EXTENSIONS` must list `openexecutive.integrations.erpnext_extension`;
+Prepare follow-up needs ERPNext drafts on (`ERPNEXT_DRAFTS_ENABLED`, with ToDo
+listed), and for teammates `ERPNEXT_DRAFTS_TEAMMATES`.
+
+Home lists each person's own missed promises, and those past their date and
+not checked since, and counts them in its Needs you; the rest are counted.
+**Work → Promises** (`/promises`) lists their open promises and those closed
+in the last 12 months, and records, checks, closes, reopens and forgets them;
+it shows in the navigation only for someone the switch covers. Opening Home
+with a promise past its date, or the Promises page, checks it against
+ERPNext as that person (at most three reads each time). `GET /today` and
+`GET /badges` read only the app's own rows; the check is a separate call Home
+makes when it shows a promise past its date (at most three reads).
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
@@ -1317,7 +1365,7 @@ the account's limit stops the principal too, while the total cap stops only
 demo people and tells the principal. Stop it by setting `ERPNEXT_HOST_PAGE_TURNS=false` and restarting the
 API, or with `oe_connector_panel_via_chat: 0` on the site.
 
-**The trade the owner accepted (Nov 2, 2026).** A panel conversation is saved as
+**The trade accepted by design.** A panel conversation is saved as
 the person's, as a native Chats one is. Any script on ERPNext's origin can read
 it with the person's Open Executive session, through the host list's
 `/sessions` reads, as it can read native Chats today. F1 adds no endpoint or

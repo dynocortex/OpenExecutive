@@ -266,7 +266,7 @@ def shared_drive(drive: list, monkeypatch: pytest.MonkeyPatch) -> list:
 def test_a_folder_shared_outside_waits_for_a_card(
     company: Session, shared_drive: list, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The owner, Nov 8, 2026: nothing is saved unseen into a company folder
+    """Nothing is saved unseen into a company folder
     shared with named people outside it (the fork's rule over
     SenteLabsAI/OpenExecutive#686): it waits for their tap on a card."""
     conversation_files.keep(company.session_id, {"bill.pdf": b"x"})

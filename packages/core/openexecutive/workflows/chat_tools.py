@@ -15,7 +15,7 @@ always decided for workflows too:
   the person is in (most are ``schedule_tools.UNATTENDED_WITHHELD_TOOLS``). A
   workflow reads outside text (mail, pages), and a line in it must not
   quietly rewrite memory with nobody watching. Goal progress and the
-  watchlist are the exception, by the owner's choice: keeping them current
+  watchlist are the exception, by design: keeping them current
   is what a scheduled workflow is for, the step has to be given the tool by
   name when the workflow is saved, and each change is audited.
 

@@ -461,6 +461,8 @@ class AuditLogRequest(BaseModel):
 CODE_ONLY_EVENT_TYPES = frozenset({
     "watch_proposal", "watch_run", "watch_job_configured", "watch_job_run_notice", "meeting_brief_offered",
     "meeting_brief_prepared",
+    # A promise's record of what moved it: written by its own code only.
+    "promise_proposed", "promise_recorded", "promise_refused", "promise_checked", "promise_closed", "promise_reopened", "promise_forgotten",
 })
 
 

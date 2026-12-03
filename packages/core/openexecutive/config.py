@@ -265,6 +265,14 @@ class Settings(BaseSettings):
     # servers bill by length, which a file can misstate; bytes it can't.
     transcription_max_mb_per_day: int = Field(200, alias="TRANSCRIPTION_MAX_MB_PER_DAY")
 
+    @field_validator("erpnext_promises", mode="before")
+    @classmethod
+    def _parse_promises(cls, v: Any) -> Any:
+        """Unset, blank or a comment is off; any case is accepted."""
+        if _blank_or_comment(v):
+            return "off"
+        return v.strip().lower() if isinstance(v, str) else v
+
     @field_validator("erpnext_watch_quiet_hours", mode="before")
     @classmethod
     def _parse_watch_quiet_hours(cls, v: Any) -> Any:
@@ -1063,6 +1071,17 @@ class Settings(BaseSettings):
     # there, and this on with the site off only sends more cards to the
     # principal.
     erpnext_draft_sod: Literal["off", "agent"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
+    # Promises a customer made to pay or a supplier made to deliver, each
+    # kept to one ERPNext document and checked against it as the person who
+    # recorded it (integrations/erpnext_promises.py). Unset or "off": no
+    # promise is recorded, checked, closed or reopened; a person may still
+    # list theirs and forget them. "principal": the principal only. "all":
+    # verified teammates too, each for themselves. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    erpnext_promises: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_PROMISES")
+    # Working days (Monday to Friday) after a promise's date before it counts
+    # as missed, so a payment entered the next morning is still on time.
+    erpnext_promise_grace_days: int = Field(1, ge=0, le=10, alias="ERPNEXT_PROMISE_GRACE_DAYS")
     # Watch jobs (watch/): the operator's master switch for the unattended
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.

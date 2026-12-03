@@ -1850,7 +1850,7 @@ def has_number_word(line: str) -> bool:
 # Not barred, though they once were: request(ed), approval, invoice, wire and
 # transfer are ordinary project words ("the tenant's request", "design approval
 # is done", "wire runs", "no invoice until handover"), so a line using them is
-# kept (the review of ladislav-urban/OpenExecutive#232, the owner's 5.a).
+# kept (the review of ladislav-urban/OpenExecutive#232).
 BARRED_WORDS: frozenset[str] = frozenset({
     "link", "links", "url", "urls", "http", "https", "www", "click", "email", "e-mail",
     "pay", "paid", "payment", "payments", "approve", "approved",
