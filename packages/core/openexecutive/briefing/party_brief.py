@@ -314,6 +314,43 @@ def text(value: Any, high: int = NAME_MAX) -> str:
     return f"{fence}{pad}{out}{pad}{fence}"
 
 
+# A summary's word that GFM could make a link of: a bare www. host, a
+# scheme with something after its colon (https://, mailto:, xmpp:) or an
+# address. Set as a code span, as the ERP's names are.
+_LINKY = re.compile(r"www\.|[a-z][a-z0-9+.\-]*:[^\s]|@", re.I)
+# Every other character Markdown could read as markup, escaped with a
+# backslash (CommonMark escapes any ASCII punctuation this way).
+_MARKUP = re.compile(r"([\\`*_\[\]()<>#+\-!|~{}&])")
+SUMMARY_MAX = 1200
+# Above the one-pager, in the same first message.
+SUMMARY_LEAD = "**In short:**"
+
+
+def summary_text(value: Any, high: int = SUMMARY_MAX) -> str:
+    """A model's summary of the one-pager (``briefing.meeting_summary``) as
+    one inert paragraph: ``plain`` (one line, control and format characters
+    dropped, cut to ``high``); a word GFM could link (``www.``, a scheme, an
+    address) or holding a backtick set as an inline code span (``text``);
+    every other Markdown character escaped. So the model, which may repeat
+    a name the ERP sent, never makes a link, an image, HTML, emphasis, a
+    heading or a list in the web chat. Empty for empty text."""
+    words: list[str] = []
+    for word in plain(value, high).split(" "):
+        if not word:
+            continue
+        if "`" in word or _LINKY.search(word):
+            words.append(text(word, high))
+        else:
+            words.append(_MARKUP.sub(r"\\\1", word))
+    return " ".join(words)
+
+
+def with_summary(summary: str, one_pager: str) -> str:
+    """The brief's first message: the summary (already ``summary_text``)
+    under ``SUMMARY_LEAD``, then the one-pager as it is."""
+    return f"{SUMMARY_LEAD} {summary}\n\n{one_pager}" if summary else one_pager
+
+
 def erp_text(result: dict[str, Any]) -> str:
     """Every string the ERP sent in ``result`` (an answer that passed
     ``brief``), once each, one per line: what the content check reads, apart
@@ -677,6 +714,7 @@ __all__ = [
     "PARTY_TYPES",
     "PICKED_BY_YOU",
     "SECTIONS",
+    "SUMMARY_LEAD",
     "UNCHECKED",
     "Party",
     "brief",
@@ -687,5 +725,7 @@ __all__ = [
     "parties",
     "plain",
     "refusal",
+    "summary_text",
     "text",
+    "with_summary",
 ]

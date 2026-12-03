@@ -117,6 +117,17 @@ def checked(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return state
 
 
+@pytest.fixture(autouse=True)
+def no_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The brief's summary call fails here, so the one-pager stands alone
+    (test_meeting_summary.py stubs the model and tests the summary)."""
+
+    def _provider(_model: str) -> Any:
+        raise RuntimeError("no model in these tests")
+
+    monkeypatch.setattr("openexecutive.providers.get_provider", _provider)
+
+
 def _call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
     gateway = mcp_gateway.get_active_gateway()
     assert gateway is not None
@@ -749,9 +760,16 @@ def _inert() -> dict[str, Any]:
     result["credit"]["decides"] = INERT_SAMPLES[14]
     result["other_companies"] = [INERT_SAMPLES[0], INERT_SAMPLES[8]]
     result["not_shown"] = [{"doctype": INERT_SAMPLES[16], "reason": "cannot_read"}]
+    one_pager = party_brief.one_pager(result, start=START, end=END)
+    # A summary that repeats every sample, with Markdown of its own.
+    said = " ".join(f"They are {v}, **bold** and # not a heading." for v in INERT_SAMPLES)
+    summary = party_brief.summary_text(said, high=10_000)
     return {
         "samples": [{"value": v, "text": party_brief.text(v), "plain": party_brief.plain(v)} for v in INERT_SAMPLES],
-        "one_pager": party_brief.one_pager(result, start=START, end=END),
+        "one_pager": one_pager,
+        "summary_said": said,
+        "summary": summary,
+        "brief": party_brief.with_summary(summary, one_pager),
     }
 
 
