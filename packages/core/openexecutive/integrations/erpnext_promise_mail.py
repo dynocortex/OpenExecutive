@@ -29,6 +29,9 @@ read mail from:
 - the quote is verbatim in the sender's own new words (``own_new_words``:
   quoted replies, forwards and the signature left out), and the document
   is named there or in what the speaker typed this turn;
+- an amount stays on the card only when the quote states that figure
+  (``amount_in_quote``); otherwise the card has none, which records the
+  invoice's whole outstanding;
 - the content check (``orchestrator.content_scan``) finds nothing steering
   an assistant in those words: one it flags, or can't check, leaves no card.
 
@@ -44,7 +47,8 @@ no other tool, no company context and no memory, its prompt a constant
 the quote, the amount, the document as written and the date. Code keeps it
 only when the quote and the document are in the sender's own new words, the
 maker fits the link, the date is in the record window, and the content
-check passes (``consider``).
+check passes (``consider``); its amount only when the quote states it, as
+in a turn.
 
 **Limits** (``mail_room``, both ways): ``MAIL_CARDS_PER_DAY`` new mail cards
 a day per person, ``MAIL_CARDS_OPEN`` waiting, and one per message ever.
@@ -64,6 +68,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from openexecutive.integrations import erpnext_promise_cards as cards
@@ -98,6 +103,12 @@ _SIGNATURE_START = re.compile(
     r"^[ \t]*(?:--[ \t]*|_{3,}|—{2,}|sent from my\b.*|get outlook for\b.*)$",
     re.IGNORECASE | re.MULTILINE,
 )
+# A figure in a quote: digits with thousands separators (",", ".", "'",
+# spaces, no-break and narrow no-break spaces) and a decimal mark ("." or
+# ","). A sign or a currency before or after it isn't part of it.
+_FIGURE = re.compile(r"\d(?:[\d,.'\s]*\d)?")
+_GROUPING = re.compile(r"['\s]")
+_CENT = Decimal("0.01")
 
 
 # Where earlier mail starts in a form the reply stripper doesn't know (a
@@ -133,8 +144,8 @@ def own_new_words(text: str) -> str:
     """What the sender wrote in this message: quoted replies and forwarded
     mail left out (``email_poller.sender_new_text``), as a model reads it
     (``prompt_blocks.plain``), cut where a signature starts and where any
-    earlier mail in a form that doesn't recognise starts (``_EARLIER_MAIL``:
-    it cuts too much rather than too little)."""
+    earlier mail in a form the reply stripper doesn't recognise starts
+    (``_EARLIER_MAIL``: it cuts too much rather than too little)."""
     from openexecutive.integrations.email_poller import sender_new_text
     from openexecutive.utils.prompt_blocks import plain
 
@@ -175,6 +186,38 @@ def quote_refusal(quote: Any, message_text: str, own: str) -> str | None:
     if _verbatim(plain, own):
         return None
     return "quote_quoted" if _verbatim(plain, message_text or "") else "quote_not_verbatim"
+
+
+def _readings(figure: str) -> set[Decimal]:
+    """What ``figure`` may mean: every "," or "." a thousands separator, or
+    the last one the decimal mark ("1.234" is 1234 or 1.234)."""
+    digits = _GROUPING.sub("", figure)
+    whole = digits.replace(",", "").replace(".", "")
+    out = {Decimal(whole)}
+    last = max(digits.rfind(","), digits.rfind("."))
+    if last >= 0:
+        out.add(Decimal(digits[:last].replace(",", "").replace(".", "") + "." + digits[last + 1:]))
+    return out
+
+
+def amount_in_quote(amount: Any, quote: str) -> bool:
+    """Whether ``amount`` is a figure the quote states, to the cent, under
+    any reading of its separators ("USD 6,310.50", "6.310,50 €", "6 310,50").
+    A mail card's amount is kept only then: a lower figure the email doesn't
+    state would let a part payment keep the promise."""
+    if isinstance(amount, bool) or not isinstance(amount, int | float):
+        return False
+    try:
+        wanted = Decimal(str(amount))
+        if not wanted.is_finite() or wanted != wanted.quantize(_CENT):
+            return False
+    except (InvalidOperation, ValueError):
+        return False
+    for run in _FIGURE.findall(quote or ""):
+        for figure in {run, *run.split()}:
+            if any(reading == wanted for reading in _readings(figure)):
+                return True
+    return False
 
 
 def _names(document: str, own: str) -> bool:
@@ -373,7 +416,8 @@ async def propose_from_turn(tool_input: dict[str, Any], session: Any, who: Any) 
         return _refused("document")
     if await _content_flagged(own):
         return _refused("flagged")
-    terms = {**terms, "source": "mail", "party": link.party_name}
+    unstated = terms.get("amount") is not None and not amount_in_quote(terms["amount"], str(quote))
+    terms = {**terms, "source": "mail", "party": link.party_name, **({"amount": None} if unstated else {})}
     try:
         card_id, new = cards.leave_card(
             who, terms, " ".join(str(quote).split()), session_id=getattr(session, "session_id", None),
@@ -384,10 +428,13 @@ async def propose_from_turn(tool_input: dict[str, Any], session: Any, who: Any) 
     if new:
         pinned.promise_cards += 1
     logger.info("erpnext_promise_mail: a card from mail in a turn (new=%s)", new)
-    return json.dumps({
-        "status": "waiting_for_approval", "decision_id": card_id, "new": new,
-        "note": "A card is waiting under your reply. Nothing is recorded until they tap Record on it.",
-    })
+    note = "A card is waiting under your reply. Nothing is recorded until they tap Record on it."
+    if unstated:
+        note += (
+            " The amount was left off it, since the quote doesn't state that figure: the card covers "
+            "everything outstanding on the invoice."
+        )
+    return json.dumps({"status": "waiting_for_approval", "decision_id": card_id, "new": new, "note": note})
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +576,8 @@ class Considered:
 def keep(found: Found, link: Any, message_text: str, own: str) -> dict[str, Any] | str:
     """The card's terms from what the call found, or why not (a code): the
     maker fits the link, the quote and the document are in the sender's own
-    new words, and the terms fit a card (the date in the window)."""
+    new words, and the terms fit a card (the date in the window). The amount
+    is kept only when the quote states it (``amount_in_quote``)."""
     if not fits(link, found.maker):
         return "maker"
     why = quote_refusal(found.quote, message_text, own)
@@ -539,7 +587,7 @@ def keep(found: Found, link: Any, message_text: str, own: str) -> dict[str, Any]
     if not store._text(document) or len(document) > 140 or not _names(document, own):
         return "document"
     raw: dict[str, Any] = {"doctype": DOCTYPE_FOR[found.maker], "name": document, "by": found.by}
-    if found.maker == "customer" and found.amount is not None:
+    if found.maker == "customer" and found.amount is not None and amount_in_quote(found.amount, found.quote):
         raw["amount"] = found.amount
     terms = cards._terms_from(raw)
     if isinstance(terms, str):
