@@ -334,6 +334,8 @@ def _chunk(found: dict[str, Any], export_id: str, index: int, chunks: int) -> by
     """One chunk's decoded bytes, held to the vector's chunk and its own
     SHA-256, or ``_Failed``."""
     data = found.get("data")
+    if isinstance(data, str) and len(data) > 4 * (erpnext_caller.EXPORT_CHUNK_BYTES // 3 + 1):
+        raise _Failed("erp-file-bad-chunk")
     if not (
         found.get("export_id") == export_id and found.get("chunk") == index and found.get("chunks") == chunks
         and found.get("last") is (index == chunks - 1) and isinstance(data, str)
@@ -422,10 +424,16 @@ def label_of(manifest: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     period = manifest.get("period") if isinstance(manifest.get("period"), dict) else None
     found_notes = manifest.get("notes")
     notes: list[Any] = found_notes if isinstance(found_notes, list) else []
-    try:
-        filters = json.loads(json.dumps(manifest.get("filters_applied") or []))[:30]
-    except (TypeError, ValueError):
-        filters = []
+    filters: list[Any] = []
+    applied = manifest.get("filters_applied")
+    if isinstance(applied, list):
+        try:
+            # The ERP's own text: at most 30 filters and 4,000 characters in all.
+            copied = json.loads(json.dumps(applied[:30]))
+            if len(json.dumps(copied)) <= FILTERS_MAX_CHARS:
+                filters = copied
+        except (TypeError, ValueError, RecursionError):
+            filters = []
     return {
         "source": source,
         "grain": grain,
@@ -527,6 +535,10 @@ async def handle_erp_file(tool_input: dict[str, Any]) -> str:
         if isinstance(found, str):
             return _error(found)
         manifest, data = found
+        try:
+            manifest = _manifest(manifest, args)
+        except _Failed as failed:
+            return _error(failed.words)
         label = label_of(manifest, args)
         name = erp_files.safe_name(tool_input.get("name"), _default_name(label))
         return render(erp_files.unkept(owner, name, label, data, manifest["sha256"], manifest["as_of"]))
@@ -545,6 +557,9 @@ async def handle_erp_file(tool_input: dict[str, Any]) -> str:
     try:
         with erpnext_caller.export_run(args, person) as run:
             manifest, data = await _fetch(gateway, run, args, owner)
+            # The email the export was signed as: the file opens only while
+            # it is still theirs in People.
+            run_email = run.caller.email
     except erpnext_caller.ExportRefused as refusal:
         erp_files.audit_refused(owner, refusal.reason)
         logger.info("erp_file: refused (%s)", refusal.reason)
@@ -561,7 +576,7 @@ async def handle_erp_file(tool_input: dict[str, Any]) -> str:
     label = label_of(manifest, args)
     name = erp_files.safe_name(tool_input.get("name"), _default_name(label))
     try:
-        row = erp_files.keep(owner, name, label, data, manifest["sha256"], manifest["as_of"])
+        row = erp_files.keep(owner, run_email, name, label, data, manifest["sha256"], manifest["as_of"])
     except erp_files.FileRefused as refusal:
         erp_files.audit_refused(owner, refusal.code)
         logger.info("erp_file: refused (%s)", refusal.code)

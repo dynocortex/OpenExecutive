@@ -163,7 +163,8 @@ def _person(pid: int) -> Any:
 def _keep(owner: int, *, as_of: str | None = None, data: bytes | None = None, name: str = "f.csv") -> erp_files.ErpFile:
     payload = _csv() if data is None else data
     label = {"source": {"kind": "doctype", "name": "Sales Invoice"}, "rows": 2, "columns": []}
-    return erp_files.keep(owner, name, label, payload, hashlib.sha256(payload).hexdigest(), as_of or _now_iso())
+    return erp_files.keep(owner, erp_files._current_email(owner), name, label, payload,
+                          hashlib.sha256(payload).hexdigest(), as_of or _now_iso())
 
 
 # --------------------------------------------------------------------------- #
@@ -232,6 +233,21 @@ def test_the_vectors_manifest_reads_with_its_per_column_mask_and_offset() -> Non
     ):
         with pytest.raises(erp_file_tools._Failed):
             erp_file_tools._manifest({**VECTOR["manifest"], **wrong}, ARGS)
+
+
+def test_the_erps_filters_in_a_label_are_bounded_whatever_their_shape() -> None:
+    base = erp_file_tools._manifest(dict(VECTOR["manifest"]), ARGS)
+    for applied in ({"company": "X"}, "text", None, [["x", "=", "y" * 5000]]):
+        assert erp_file_tools.label_of({**base, "filters_applied": applied}, ARGS)["filters"] == []
+    many = [["f", "=", str(i)] for i in range(40)]
+    assert len(erp_file_tools.label_of({**base, "filters_applied": many}, ARGS)["filters"]) == 30
+
+
+def test_an_oversized_chunk_is_refused_before_it_is_decoded() -> None:
+    huge = {"export_id": EXPORT_ID, "chunk": 0, "chunks": 1, "last": True, "chunk_sha256": "0" * 64,
+            "data": "A" * (4 * (erpnext_caller.EXPORT_CHUNK_BYTES // 3 + 2))}
+    with pytest.raises(erp_file_tools._Failed, match="erp-file-bad-chunk"):
+        erp_file_tools._chunk(huge, EXPORT_ID, 0, 1)
 
 
 def test_the_tool_offers_exactly_the_vectors_sources() -> None:

@@ -9,9 +9,11 @@ export of ERP rows, read once as its person in the ERP
   folder per file, made readable by this process's user alone. The folder
   name ``erp_files`` is used for nothing else: backups leave it out by that
   name, so a file is never in one.
-- **Whose:** the person who made it, by People id. Nobody else sees it, the
-  principal included. Every read checks the owner, and anyone else's file
-  answers as one that doesn't exist.
+- **Whose:** the person who made it, by People id and the email the export
+  was signed as. Nobody else sees it, the principal included. Every read
+  checks both against People now, so a row whose email changed (a reused
+  row, an address edited to someone else's) opens for nobody and the sweep
+  deletes it; anyone else's file answers as one that doesn't exist.
 - **The handle:** ``erp:<32 hex>``, random. It can't be guessed, and the
   owner is checked anyway.
 - **How long:** ``KEEP_DAYS`` from the export's ``as_of`` (never later than
@@ -84,6 +86,7 @@ class FileRefused(Exception):
 class ErpFile:
     id: str
     owner_person_id: int
+    owner_email: str
     name: str
     label: dict[str, Any]
     bytes: int
@@ -170,7 +173,8 @@ def _db() -> Path:
 def _create(conn: sqlite3.Connection) -> None:
     conn.execute(
         f"CREATE TABLE IF NOT EXISTS {TABLE} ("
-        "id TEXT PRIMARY KEY, owner_person_id INTEGER NOT NULL, name TEXT NOT NULL, label TEXT NOT NULL, "
+        "id TEXT PRIMARY KEY, owner_person_id INTEGER NOT NULL, owner_email TEXT NOT NULL, "
+        "name TEXT NOT NULL, label TEXT NOT NULL, "
         "bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, as_of TEXT NOT NULL, expires_at TEXT NOT NULL, "
         "created_at TEXT NOT NULL)"
     )
@@ -192,19 +196,19 @@ def _connect() -> Iterator[sqlite3.Connection]:
 
 def _row(values: tuple[Any, ...]) -> ErpFile | None:
     try:
-        label = json.loads(values[3])
+        label = json.loads(values[4])
     except (TypeError, ValueError):
         label = {}
     if not isinstance(label, dict):
         label = {}
     return ErpFile(
-        id=str(values[0]), owner_person_id=int(values[1]), name=str(values[2]), label=label,
-        bytes=int(values[4]), sha256=str(values[5]), as_of=str(values[6]), expires_at=str(values[7]),
-        created_at=str(values[8]),
+        id=str(values[0]), owner_person_id=int(values[1]), owner_email=str(values[2]), name=str(values[3]),
+        label=label, bytes=int(values[5]), sha256=str(values[6]), as_of=str(values[7]),
+        expires_at=str(values[8]), created_at=str(values[9]),
     )
 
 
-_COLUMNS = "id, owner_person_id, name, label, bytes, sha256, as_of, expires_at, created_at"
+_COLUMNS = "id, owner_person_id, owner_email, name, label, bytes, sha256, as_of, expires_at, created_at"
 
 
 def _all_rows() -> list[ErpFile]:
@@ -215,7 +219,28 @@ def _all_rows() -> list[ErpFile]:
     return [r for r in found if r is not None]
 
 
+def _current_email(person_id: int) -> str:
+    """``person_id``'s email in People now, lowercased; "" when there is
+    none or the roster can't be read (nothing opens then)."""
+    try:
+        from openexecutive.people.store import get_person
+
+        person = get_person(person_id)
+    except Exception:
+        return ""
+    email = getattr(person, "email", None)
+    return email.strip().lower() if isinstance(email, str) and "@" in email else ""
+
+
 def _owned_rows(person_id: int) -> list[ErpFile]:
+    """``person_id``'s rows whose email is still theirs in People."""
+    email = _current_email(person_id)
+    if not email:
+        return []
+    return [r for r in _person_rows(person_id) if r.owner_email == email]
+
+
+def _person_rows(person_id: int) -> list[ErpFile]:
     if not _db().exists():
         return []
     with _connect() as conn:
@@ -297,8 +322,8 @@ def safe_name(name: object, fallback: str) -> str:
     return cleaned[: NAME_MAX - 4] + ".csv"
 
 
-def keep(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: str, as_of: str,
-         *, now: datetime | None = None) -> ErpFile:
+def keep(person_id: int, owner_email: str, name: str, label: dict[str, Any], data: bytes, sha256: str,
+         as_of: str, *, now: datetime | None = None) -> ErpFile:
     """Keep one file for ``person_id``: its bytes on disk, its label in the
     table, and an ``erp_file_made`` row. Raises ``FileRefused`` past a cap or
     for an ``as_of`` that names no instant, and on a write that fails (with
@@ -307,6 +332,9 @@ def keep(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: 
     ends = expires_for(as_of, moment)
     if ends is None or ends <= moment.astimezone(UTC):
         raise FileRefused("erp-file-as-of")
+    email = owner_email.strip().lower()
+    if "@" not in email or email != _current_email(person_id):
+        raise FileRefused("erp-file-owner")
     with _lock:
         rows = [r for r in _all_rows() if not _expired(r, moment)]
         refused = _room_refusal(person_id, len(data), rows)
@@ -315,12 +343,14 @@ def keep(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: 
         file_id = secrets.token_hex(16)
         folder = _folder(file_id)
         row = ErpFile(
-            id=file_id, owner_person_id=person_id, name=name,
+            id=file_id, owner_person_id=person_id, owner_email=email, name=name,
             label={**label, "handle": HANDLE_PREFIX + file_id, "name": name, "expires": _iso(ends)},
             bytes=len(data), sha256=sha256, as_of=as_of, expires_at=_iso(ends), created_at=_iso(moment),
         )
         try:
             root().mkdir(mode=0o700, parents=True, exist_ok=True)
+            # An existing folder keeps its mode under mkdir: tighten it.
+            os.chmod(root(), 0o700)
             folder.mkdir(mode=0o700)
             _write_private(folder / _DATA, data)
             _write_private(folder / _META, json.dumps(
@@ -328,8 +358,8 @@ def keep(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: 
             ).encode("utf-8"))
             with _connect() as conn:
                 conn.execute(
-                    f"INSERT INTO {TABLE} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (row.id, row.owner_person_id, row.name, json.dumps(row.label, ensure_ascii=False),
+                    f"INSERT INTO {TABLE} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (row.id, row.owner_person_id, row.owner_email, row.name, json.dumps(row.label, ensure_ascii=False),
                      row.bytes, row.sha256, row.as_of, row.expires_at, row.created_at),
                 )
         except Exception:
@@ -364,7 +394,7 @@ def unkept(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256
     ends = expires_for(as_of, moment) or moment
     file_id = secrets.token_hex(16)
     return ErpFile(
-        id=file_id, owner_person_id=person_id, name=name,
+        id=file_id, owner_person_id=person_id, owner_email="", name=name,
         label={**label, "handle": HANDLE_PREFIX + file_id, "name": name, "expires": _iso(ends)},
         bytes=len(data), sha256=sha256, as_of=as_of, expires_at=_iso(ends), created_at=_iso(moment),
     )
@@ -430,11 +460,12 @@ def delete_file(person_id: int, file_id: str) -> bool:
 
 
 def delete_for_person(person_id: int, code: str) -> int:
-    """Delete every file of ``person_id`` (archived, suspended); how many.
-    Never raises: the sweep deletes what this leaves."""
+    """Delete every file of ``person_id`` (archived, suspended), whatever
+    email it was made under; how many. Never raises: the sweep deletes what
+    this leaves."""
     try:
         with _lock:
-            rows = _owned_rows(person_id)
+            rows = _person_rows(person_id)
             for row in rows:
                 _remove(row, code)
     except Exception:
@@ -471,19 +502,22 @@ def delete_all(code: str) -> int:
     return len(rows)
 
 
-def _owner_refusal(person_id: int) -> bool:
-    """Whether ``person_id`` may no longer hold files: not an active,
-    non-demo team member (archived, suspended, made a contact). False when
-    the roster can't be read: the next sweep decides."""
+def _owner_refusal(row: ErpFile) -> bool:
+    """Whether the file's owner may no longer hold it: not an active,
+    non-demo team member (archived, suspended, made a contact), or no longer
+    under the email it was made as. False when the roster can't be read:
+    the next sweep decides."""
     try:
         from openexecutive.people.store import get_person
 
-        person = get_person(person_id)
+        person = get_person(row.owner_person_id)
     except Exception:
         return False
+    email = getattr(person, "email", None)
     return (
         person is None or getattr(person, "active", False) is not True
         or getattr(person, "kind", "") != "team" or getattr(person, "demo", False) is not False
+        or not isinstance(email, str) or email.strip().lower() != row.owner_email
     )
 
 
@@ -524,7 +558,7 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
             if _expired(row, moment):
                 _remove(row, "erp-file-expired")
                 counts["expired"] += 1
-            elif _owner_refusal(row.owner_person_id):
+            elif _owner_refusal(row):
                 _remove(row, "erp-file-owner-gone")
                 counts["owner_gone"] += 1
             elif not (_folder(row.id) / _DATA).is_file():

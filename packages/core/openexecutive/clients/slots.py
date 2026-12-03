@@ -399,6 +399,18 @@ def _save_slot_state(settings: Any, slot: Path) -> dict[str, Any]:
             db_saved = True
         finally:
             conn.close()
+        # Files of ERP rows never go into a slot: the saved copy keeps no
+        # row of them, so no label outlives its file (orchestrator/erp_files.py).
+        saved = sqlite3.connect(str(state_dst))
+        try:
+            if saved.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (ERP_FILE_TABLES[0],)
+            ).fetchone():
+                saved.execute(f"DELETE FROM {ERP_FILE_TABLES[0]}")
+                saved.commit()
+                saved.execute("VACUUM")
+        finally:
+            saved.close()
 
     _write_meta(slot, saved_at=datetime.now(UTC).isoformat())
     return {"docs_saved": docs_copied, "db_saved": db_saved}

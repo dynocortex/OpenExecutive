@@ -58,7 +58,8 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _keep(owner: int, *, as_of: str | None = None, data: bytes | None = None, name: str = "f.csv") -> erp_files.ErpFile:
     payload = _csv() if data is None else data
     label = {"source": {"kind": "doctype", "name": "Sales Invoice"}, "rows": 1, "columns": []}
-    return erp_files.keep(owner, name, label, payload, hashlib.sha256(payload).hexdigest(), as_of or _now_iso())
+    return erp_files.keep(owner, erp_files._current_email(owner), name, label, payload,
+                          hashlib.sha256(payload).hexdigest(), as_of or _now_iso())
 
 
 # --------------------------------------------------------------------------- #
@@ -164,6 +165,45 @@ def test_archiving_or_suspending_someone_deletes_their_files_at_once(roster: Sim
     people_store.archive_person(roster.teammate)
     assert erp_files.count() == 1 and not (store / again.id).exists()
     assert erp_files.get_file(roster.principal, mine.id) == mine
+
+
+def test_a_file_opens_only_under_the_email_it_was_made_as(
+    roster: SimpleNamespace, store: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    theirs = _keep(roster.teammate)
+    # The row's address moved to someone else (an edit, a reused row).
+    people_store.update_person(roster.teammate, email="someone.else@co.example")
+    assert erp_files.list_files(roster.teammate) == []
+    assert erp_files.get_file(roster.teammate, theirs.id) is None
+    assert not erp_files.delete_file(roster.teammate, theirs.id)
+    assert client.get("/erp-files", headers=_as("user", "someone.else@co.example")).json()["files"] == []
+    assert client.get(f"/erp-files/{theirs.id}/download",
+                      headers=_as("user", "someone.else@co.example")).status_code == 404
+    # The sweep deletes it; and no file is kept under an address not theirs.
+    assert erp_files.sweep()["owner_gone"] == 1 and not (store / theirs.id).exists()
+    with pytest.raises(erp_files.FileRefused, match="erp-file-owner"):
+        erp_files.keep(roster.principal, TEAM, "f.csv", {}, _csv(), hashlib.sha256(_csv()).hexdigest(), _now_iso())
+
+
+def test_a_saved_client_slot_keeps_no_row_of_a_file(
+    roster: SimpleNamespace, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+
+    from openexecutive.clients import slots
+    from openexecutive.config import get_settings
+    from openexecutive.memory import episodic
+
+    monkeypatch.setattr(slots, "_episodic_db_path", lambda: Path(episodic.DB_PATH))
+    _keep(roster.principal)
+    slot = tmp_path / "slot"
+    slot.mkdir()
+    slots._save_slot_state(get_settings(), slot)
+    with sqlite3.connect(str(slot / "state.db")) as saved:
+        assert saved.execute("SELECT COUNT(*) FROM erp_files").fetchone() == (0,)
+    # The live install keeps its own until the switch deletes them.
+    assert erp_files.count() == 1
 
 
 def test_a_slot_switch_or_the_operator_deletes_every_file(roster: SimpleNamespace, store: Path) -> None:
