@@ -1146,14 +1146,22 @@ makes when it shows a promise past its date (at most three reads).
 
 With [change notices](#change-notices-from-erpnext-optional) on as well, a
 payment, credit note, receipt or a change to the invoice or order flags the
-promises it may have moved, and the owner's next look at Home or the
-Promises page checks the flagged ones first, so a paid invoice closes as
-kept on that look rather than once its date has passed. A flag is all a
-notice does: nothing reads ERPNext, calls a model or sends a message until
-the owner looks, and the check still reads as them. Without notices, a
-promise is checked on **Check now**, and on a look once its date has passed.
-At most 100 promises close by a check in an hour across the install; past
-that the rest stay open and flagged for a later look.
+promises it may have moved. The Promises page checks the flagged ones
+first when its owner opens it, and so does **Check now**, so a paid invoice
+closes as kept then rather than once its date has passed. Home checks only
+when it shows a promise past its date, so a promise flagged before its date
+waits for the Promises page or **Check now**. A flag is all a notice does:
+nothing reads ERPNext, calls a model or sends a message until the owner
+checks, and the check still reads as them. Without notices, a promise is
+checked on **Check now**, and on a look once its date has passed. At most
+100 promises close by a check in an hour across the install; past that the
+rest stay open and flagged for a later check.
+
+After restoring ERPNext from an older backup, its change notices number
+from where that backup left off, so a promise flagged since then stays
+unflagged by new notices until the numbers pass the old ones. Clear the
+open promises' `flag_seq` and `checked_seq` after such a restore; their
+checks on the Promises page and **Check now** work either way.
 
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
@@ -1315,8 +1323,9 @@ under its own caps: at most 12 woken runs a job a day, 10 minutes apart.
   Receipt (submit, cancel) and Purchase Invoice (submit). A notice only flags
   the promises it may have moved: those on the invoice or order it names, or,
   for a payment, journal, credit note or receipt, which doesn't say what it
-  settles, every open promise in its company. The owner's next look checks
-  them as that person. Without a DocType, its promises are checked only on
+  settles, every open promise in its company. The owner's Promises page or
+  **Check now** checks them as that person, and Home does for a promise it
+  shows past its date. Without a DocType, its promises are checked only on
   Check now and once past their date.
 - **Checking it:** a woken run shows in Settings → Watch jobs as "after a
   change in ERPNext". The audit has one `integration_inbound` row (kind

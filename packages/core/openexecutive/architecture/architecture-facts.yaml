@@ -13149,9 +13149,9 @@ watch:
     notices it took, never how many promises, which would tell the
     principal a teammate holds one); flagged ones are read least recently
     checked first, so company-wide flags reach every promise in turn;
-    notice_pairs() is empty while ERPNEXT_PROMISES is off. A subscriber of its
-    own so a card keep-up subscriber can take these pairs beside its own,
-    or absorb it, later. Breaker: a check closes at most BREAKER_CLOSES =
+    notice_pairs() is empty while ERPNEXT_PROMISES is off. The owner's
+    Promises page and Check now check flagged promises; Home checks only a
+    promise it shows past its date. Breaker: a check closes at most BREAKER_CLOSES =
     100 promises an hour across the install (closed_by code in the last
     BREAKER_WINDOW); past it _apply answers "breaker", changes nothing,
     and the promise stays flagged for a later look; 3 reads a request, each promise once a minute (read_at). Applied

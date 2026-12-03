@@ -16,9 +16,8 @@ party, an amount, text or a person.
   document, an argument or an action.
 - ``promises`` flags the open promises a notice may have moved
   (``erpnext_promises.flag_notices``), with no read, model or message; the
-  owner's next look reads the document again as them. It is a subscriber
-  of its own for now: one that keeps cards up to date from the same
-  notices can take its pairs beside its own, or absorb it, later.
+  owner's check (the Promises page, Check now, or Home for a promise past
+  its date) reads the document again as them.
 
 A handler reads the document again, so an old or reordered notice does no
 harm.

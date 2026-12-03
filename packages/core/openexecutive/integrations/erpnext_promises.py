@@ -42,8 +42,9 @@ document it names, or every one in its company when it names a payment,
 a journal, a receipt or a credit note, none of which says which invoice
 or order it settles. That is all it does: no ERPNext read, no model, no
 message, no audit row of its own (the receiver's batch row counts it).
-The owner's next look checks what is flagged. Without notices, a promise
-is checked on Check now and, once past its date, on a look.
+The owner's Promises page and Check now check what is flagged; Home
+checks a promise it shows past its date. Without notices, a promise is
+checked on Check now and, once past its date, on a look.
 
 **A breaker.** A check closes at most ``BREAKER_CLOSES`` promises an hour
 across the install; past that it leaves them open and flagged, for a
