@@ -13376,7 +13376,14 @@ watch:
     ERPNEXT_RULE_CARD_AWAITING_PIN holds propose_rule at its bank-only digest;
     erpnext_caller.rule_cards_awaiting_pin keeps the tool off and both
     markers refused until the pin pair removes both. Evals approval_limits_001
-    and 002 (live ERP, after the pin pair).
+    and 002 (live ERP, after the pin pair). Whenever the check answers (card
+    or no card) the handler marks the turn as an ERP read, sets
+    session.read_erpnext and writes the audit row erpnext_rule_checked
+    (details person_id only, private to the person, the conversation's
+    session_id), which audit.erpnext_reads.session_read_erpnext counts
+    (RULE_CHECK_EVENT): the check is made from code, so no mcp:erpnext__ row
+    names it, and a later Session of that conversation still keeps it out of
+    shared memory.
   erpnext_promises: |
     integrations.erpnext_promises: promises a customer made to pay one
     submitted Sales Invoice, or a supplier to deliver one submitted Purchase

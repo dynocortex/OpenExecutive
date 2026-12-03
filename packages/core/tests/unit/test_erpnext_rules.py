@@ -1019,6 +1019,37 @@ def test_mint_never_signs_a_persons_rule_call_without_the_rule_purpose(rules: Fa
                                     purpose=purpose)
 
 
+@pytest.mark.parametrize("left_a_card", [True, False])
+def test_a_conversation_whose_only_erp_read_is_the_rule_check_counts_as_one_on_a_fresh_session(
+    rules: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, left_a_card: bool,
+) -> None:
+    """The check is made from code, so no mcp:erpnext__ row names it; its own
+    lasting record does, card or no card (a no_role finding included)."""
+    from openexecutive.audit import logger as audit_logger
+    from openexecutive.audit.erpnext_reads import RULE_CHECK_EVENT, conversation_read_erpnext
+
+    # A real audit log, in a temp database (the autouse fixture only
+    # replaces log_event).
+    monkeypatch.setattr(audit_logger, "_default_logger", audit_logger.AuditLogger(db_path=tmp_path / "audit.db"))
+    session = _owner_turn(roster)
+    if left_a_card:
+        rules.replies.append(_checked())
+        assert _propose(session)["status"] == "waiting_for_approval"
+    else:
+        finding = VECTOR["rule_check"]["no_role_finding_example"]
+        rules.replies.append(_checked(ok=False, findings=[finding], rule={
+            **VECTOR["rule_check"]["result"]["rule"], "approving_role": "Accounts Mgr",
+        }))
+        assert "error" in _propose(session, {**ASK, "approving_role": "Accounts Mgr"})
+    rows = audit_logger.get_audit_logger().query(
+        event_type=RULE_CHECK_EVENT, session_id=session.session_id, limit=5, all_owners=True,
+    )
+    assert len(rows) == 1 and set(rows[0].details) == {"person_id"}
+    fresh = Session(from_web_chat=True, caller_person_id=roster.principal, session_id=session.session_id)
+    assert conversation_read_erpnext(fresh)
+    assert not conversation_read_erpnext(Session(from_web_chat=True, caller_person_id=roster.principal))
+
+
 @pytest.fixture(autouse=True)
 def _forget_approvals() -> Iterator[None]:
     yield

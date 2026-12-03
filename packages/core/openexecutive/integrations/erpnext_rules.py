@@ -52,6 +52,7 @@ never the ERP's words or the rule's values.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -873,15 +874,37 @@ def _check_refused_words(refusals: tuple[dict[str, Any], ...]) -> str:
     return " ".join(parts)
 
 
-def _mark_erp_read() -> None:
-    """The check answered: the turn read the ERP, as any ERP read marks it
-    (``outside_content.mark_erpnext_read``). Never raises."""
+def _mark_erp_read(session: Any, person: Any) -> None:
+    """The check answered (a card or not): the turn read the ERP, as any ERP
+    read marks it (``outside_content.mark_erpnext_read``), the session's own
+    flag is set, and a lasting record is written for the conversation
+    (``audit.erpnext_reads.RULE_CHECK_EVENT``, private to the person, ids
+    only), so its later turns on a new Session, or after a restart, still
+    count as having read the ERP and keep out of shared memory. Never
+    raises."""
     try:
         from openexecutive.orchestrator import outside_content
 
         outside_content.mark_erpnext_read()
     except Exception:
         logger.warning("erpnext_rules: couldn't mark the turn as an ERP read")
+    with contextlib.suppress(Exception):
+        session.read_erpnext = True
+    session_id = getattr(session, "session_id", None)
+    if not isinstance(session_id, str) or not session_id:
+        return
+    try:
+        from openexecutive.audit.erpnext_reads import RULE_CHECK_EVENT
+        from openexecutive.audit.logger import get_audit_logger
+
+        person_id = getattr(person, "id", None)
+        get_audit_logger().log(
+            RULE_CHECK_EVENT, "Checked an approval limit in the ERP", session_id=session_id, actor="executive",
+            details={"person_id": person_id}, private=True,
+            private_to_person=person_id if isinstance(person_id, int) else None,
+        )
+    except Exception:
+        logger.warning("erpnext_rules: couldn't record that the conversation read the ERP")
 
 
 async def handle_propose(tool_input: dict[str, Any]) -> str:
@@ -949,7 +972,7 @@ async def _check_and_leave(
     except Exception as exc:
         logger.warning("erpnext_rules: rule_check failed (%s)", type(exc).__name__)
         return _error("The ERP didn't answer the check, so no card was left. Try again in a moment."), False
-    _mark_erp_read()
+    _mark_erp_read(session, person)
     parsed = _result(raw)
     if "error" in parsed or not parsed:
         code = refusal_code(_said(raw))
