@@ -1162,9 +1162,10 @@ supplier to deliver, the quoted words are the sender's own (not earlier mail
 quoted below or a signature), the email or the person's own words name the
 invoice or order, and the safety check finds nothing in them trying to steer
 an assistant. Otherwise, when neither names an invoice or order, it leaves
-no card. A card shows an amount only when the email's quoted words state
-that figure; otherwise it shows none, and recording it keeps the invoice's
-whole outstanding. Never on the ERP's panel, in the desk's
+no card. A card shows an amount only when the sentence it quotes from the
+email states that figure; otherwise it shows **Everything outstanding**, and
+recording it keeps the invoice's whole outstanding (the person taps
+**Dismiss** if only part was promised). Never on the ERP's panel, in the desk's
 Conversations or another AI app's turn. Under `scan`, the inbox watcher also
 looks at each email it handles for someone whose **Draft replies to my
 inbox** is on: from an authenticated, linked sender, an email that mentions
