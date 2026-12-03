@@ -49,7 +49,7 @@ NOT_GRANTED = (
     "Your saved sign-in doesn't include your calendar. Add it under Read my calendar "
     "in Delegate → Act as me, then turn Read my calendar on."
 )
-OFF = "Read my calendar is off. They can turn it on in Settings → Act as me."
+OFF = "Read my calendar is off. They can turn it on in Delegate → Act as me."
 
 
 def _db(db_path: Path | None) -> Path:

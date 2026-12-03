@@ -16135,7 +16135,7 @@ delegation:
     refusal or error leaves the card; the reconciler settles an
     unconfirmed auto-send as executed too. Runs inside the scan, so the
     pause gate stops it. GET /delegation/handled lists the caller's last 7
-    days (theirs alone); Settings → Act as me shows the switch, the
+    days (theirs alone); Delegate → Act as me shows the switch, the
     Careful / Balanced / Bold choice, sent_today and that list.
     Follow-ups as you (delegation.follow_ups): while on, inbox._scan calls
     follow_ups.look at most hourly (LOOK_EVERY): own sent mail 3-10 days
@@ -16317,7 +16317,7 @@ delegation:
     too. What it does for you links act_as_me rows to the first and handle_it
     rows to the second.
   surfaces: |
-    Settings → Act as me (ActAsMeCard): the Gmail status with the connect
+    Delegate → Act as me (ActAsMeCard): the Gmail status with the connect
     command and Check again, the Write drafts as me switch, the Draft
     replies to my inbox switch with its status line, when it last checked
     and Check now (the card polls GET /delegation while a check runs), and
