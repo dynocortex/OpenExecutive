@@ -296,6 +296,9 @@ class TurnOutside:
     # Files read this turn from ERPNext records' attachments
     # (``erpnext_attachments.take_read_slot``; listings aren't counted).
     attachment_reads: int = 0
+    # Customers' and suppliers' stories read from the ERP this turn
+    # (``party_story.take_story_slot``).
+    story_reads: int = 0
 
     @property
     def read(self) -> bool:
@@ -1531,6 +1534,23 @@ def _another_attachment_read(tool_name: object) -> bool:
     return evidence_turn(current_session.get())
 
 
+def _story_read(tool_name: object) -> bool:
+    """A customer's or supplier's story from the ERP
+    (``erpnext__party_activity``) on a person's own turn
+    (``erpnext_caller.story_turn``): one of the ERP's reads, as the pinned
+    ones are. Never on a demo person's turn, which uses this same allowance.
+    Its own line, never ``PINNED_ERPNEXT_TOOLS``, which would also open the
+    host turns', the panel's and take-the-lead's lists."""
+    from openexecutive.orchestrator.erpnext_caller import STORY_TOOL, story_turn
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.people.demo import demo_turn
+
+    if not isinstance(tool_name, str) or tool_name.strip().lower().replace("-", "_") != STORY_TOOL:
+        return False
+    session = current_session.get()
+    return not demo_turn(session) and story_turn(session)
+
+
 def _is_erpnext_read(tool_name: object) -> bool:
     """One of ERPNext's pinned read tools (``PINNED_ERPNEXT_TOOLS``); never a
     write (``erpnext_caller.is_erpnext_write``: a draft tool, which the gateway
@@ -1591,7 +1611,8 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
     checks again, and the gateway allows it on ERPNext's panel only), the
     draft path's own marked check (``_is_marked_erpnext_draft_call``), and on
     a person's own turn another of a record's attachments
-    (``_another_attachment_read``). No write of any kind."""
+    (``_another_attachment_read``) and a customer's or supplier's story
+    (``_story_read``, never on a demo turn). No write of any kind."""
     from openexecutive.orchestrator.schedule_tools import (
         is_onedrive_file_read,
         mcp_client_allows_mcp_tool,
@@ -1605,6 +1626,7 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
         or _is_erpnext_show(named)
         or _is_marked_erpnext_draft_call(call_input)
         or _another_attachment_read(named)
+        or _story_read(named)
     )
 
 

@@ -131,6 +131,7 @@ _LABELS: dict[str, str] = {
     "search_my_email": "Searching your email…",
     "read_my_email": "Reading your email…",
     "read_my_email_attachment": "Reading an attachment…",
+    "my_dealings_with": "Reading your dealings with them…",
     "save_my_email_attachment": "Saving a file from your email…",
     "remind_me": "Setting a reminder…",
     "watch_for_email": "Watching for that email…",

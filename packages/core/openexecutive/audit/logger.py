@@ -369,13 +369,16 @@ def _zero_python_jobs() -> dict[str, float | int]:
 # The ERPNext work `erpnext_usage()` counts, in the order a turn is claimed:
 # a turn that left a draft card is a draft, a turn of ERPNext's panel
 # (session `erpnext:<person>:<conversation>`) a panel question, any other
-# turn that called an `erpnext__*` tool a question. The morning brief and
+# turn that called `erpnext__party_activity` a customer's or supplier's story
+# (orchestrator.party_story), any other turn that called an `erpnext__*`
+# tool a question. The morning brief and
 # the triage of ERPNext's alerts run unattended, each under a turn id of its
 # own (`brief-…`, `erpnext-alert:…`). A meeting's brief is a person's own
 # press (`meeting-brief:…`, its `meeting_brief_prepared` row), counted even
 # when it made no model call.
 ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
-    "watch_run_woken", "draft", "panel_question", "question", "morning_brief", "alert_triage", "meeting_brief",
+    "watch_run_woken", "draft", "panel_question", "party_story", "question", "morning_brief", "alert_triage",
+    "meeting_brief",
 )
 
 # `{scope}` is the window and, for a caller who may not read rows private to
@@ -394,15 +397,20 @@ _ERPNEXT_TURNS = """
     SELECT turn_id, 3 FROM audit_log
      WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
        AND json_extract(details_json,'$.kind') = 'mcp'
-       AND json_extract(details_json,'$.tool') LIKE 'erpnext\\_\\_%' ESCAPE '\\' {scope}
+       AND json_extract(details_json,'$.tool') = 'erpnext__party_activity' {scope}
     UNION ALL
     SELECT turn_id, 4 FROM audit_log
-     WHERE event_type = 'cache_event' AND turn_id LIKE 'brief-%' {scope}
+     WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
+       AND json_extract(details_json,'$.kind') = 'mcp'
+       AND json_extract(details_json,'$.tool') LIKE 'erpnext\\_\\_%' ESCAPE '\\' {scope}
     UNION ALL
     SELECT turn_id, 5 FROM audit_log
-     WHERE event_type = 'cache_event' AND turn_id LIKE 'erpnext-alert:%' {scope}
+     WHERE event_type = 'cache_event' AND turn_id LIKE 'brief-%' {scope}
     UNION ALL
     SELECT turn_id, 6 FROM audit_log
+     WHERE event_type = 'cache_event' AND turn_id LIKE 'erpnext-alert:%' {scope}
+    UNION ALL
+    SELECT turn_id, 7 FROM audit_log
      WHERE event_type = 'meeting_brief_prepared' AND turn_id LIKE 'meeting-brief:%' {scope}
 """
 # A watch job's run that a change notice woke (watch.runner.start_on_notice):

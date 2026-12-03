@@ -759,13 +759,19 @@ def test_every_erpnext_tool_the_model_calls_has_a_discovery_query() -> None:
         PINNED_ERPNEXT_TOOLS,
     )
 
+    from openexecutive.prompts.connected_systems import ERPNEXT_WITHHELD_AWAITING_PIN
+
     # And the answer check's own tool, which its code discovers on first use,
-    # and a record's attachment, which a person's own turn may call by name.
+    # a record's attachment and a party's story, which a person's own turn
+    # may call by name.
     assert set(ERPNEXT_DISCOVERY_QUERIES) == (
-        PINNED_ERPNEXT_TOOLS | {ERPNEXT_SHOW_TOOL} | ERPNEXT_CODE_ONLY_TOOLS | {"erpnext__read_attachment"}
+        PINNED_ERPNEXT_TOOLS | {ERPNEXT_SHOW_TOOL} | ERPNEXT_CODE_ONLY_TOOLS
+        | {"erpnext__read_attachment", "erpnext__party_activity"}
     )
     for name in ERPNEXT_DISCOVERY_QUERIES:
-        assert name.removeprefix(erpnext_tool_pin.ERPNEXT_PREFIX) in erpnext_tool_pin.TOOL_DIGESTS
+        # A tool still waiting for its pin pair has no digest yet.
+        if name not in ERPNEXT_WITHHELD_AWAITING_PIN:
+            assert name.removeprefix(erpnext_tool_pin.ERPNEXT_PREFIX) in erpnext_tool_pin.TOOL_DIGESTS
 
 
 def test_a_panel_turn_lists_records_it_never_searched_for(monkeypatch: pytest.MonkeyPatch) -> None:

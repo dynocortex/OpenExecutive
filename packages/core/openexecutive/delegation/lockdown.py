@@ -93,6 +93,9 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     # The owner's own mailbox (mail_read_tools, delegation_tools).
     "ghostwrite_email",
     "my_calendar",
+    # A customer's or supplier's story from their own mail and calendar
+    # (orchestrator.party_story): a read like the others.
+    "my_dealings_with",
     "my_email_awaiting_reply",
     "my_email_read_before",
     "read_my_email",

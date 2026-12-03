@@ -82,6 +82,9 @@ _SENSITIVE_SUBSTRINGS = (
     # their own calendar.
     "my_email",
     "my_calendar",
+    # my_dealings_with: their own mail and meetings with one customer or
+    # supplier (orchestrator.party_story).
+    "my_dealings",
     # Always in the loop: recall_history returns the speaker's own notes,
     # private to them.
     "recall_history",
@@ -95,6 +98,10 @@ _SENSITIVE_SUBSTRINGS = (
     # kept. The read writes its own row, without the text
     # (orchestrator.erpnext_attachments.audit_read).
     "read_attachment",
+    # A customer's or supplier's story from the ERP (erpnext__party_activity,
+    # orchestrator.party_story): its arguments name the party and its result
+    # is one party's dealings, read in the asker's own conversation.
+    "party_activity",
 )
 
 # Keys inside a tool_input dict whose values are stripped before being

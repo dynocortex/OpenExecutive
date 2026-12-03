@@ -155,6 +155,19 @@ progress, and read from the stores themselves that a turn is bound, the
 person is on the roster and no demo person, and the conversation is shared
 with nobody and no host page wrote in it. The invoice-capture job's own read of the same tool keeps its
 ``watch`` path, with no purpose.
+
+**A customer's or supplier's story** (``orchestrator.party_story``). A
+person reads what is going on with one party (``erpnext__party_activity``,
+``STORY_TOOL``) only on their own private turn in this app's own web
+Conversations (``story_turn``), with ``ERPNEXT_PARTY_STORY`` on: never on
+ERPNext's panel, a host page's turn (the desk's own Conversations screen is
+one), a chat app (Slack, Discord, Telegram, Google Chat), by email, in a
+conversation others read (the principal's included), on a demo person's
+turn, another AI app's, a queued or unattended run, inside a script, or
+under any code marker. The gateway signs that call with ``purpose:
+"story"``, and ``mint`` signs that purpose only for a ``user`` and that one
+tool, after the same independent checks as the evidence purpose: the route
+marks (``route_turn``), the switch, and its own reads of the stores.
 """
 from __future__ import annotations
 
@@ -188,6 +201,10 @@ PURPOSE_DRAFT = "draft"
 # (its caller.py); signed only for EVIDENCE_TOOL (``mint``).
 PURPOSE_EVIDENCE = "evidence"
 EVIDENCE_TOOL = "erpnext__read_attachment"
+# The claim oe_connector requires on a person's read of one customer's or
+# supplier's story (its caller.py); signed only for STORY_TOOL (``mint``).
+PURPOSE_STORY = "story"
+STORY_TOOL = "erpnext__party_activity"
 # Every oe_connector draft tool starts with this (normalized gateway names).
 # Matched as a prefix, so a draft tool oe_connector adds later is gated here
 # with no list to keep in step. Whether a tool writes is ``is_erpnext_write``.
@@ -403,6 +420,27 @@ def script_calls() -> Iterator[None]:
 
 def in_script_call() -> bool:
     return _script_call.get()
+
+
+# Set by a workflow step around each gateway call it makes (its own, or its
+# script's: workflows.action_step._dispatch). A step's result goes into the
+# run's later steps and its report, so a person's own-turn reads (a record's
+# attachment, a party's story) are never made from one.
+_workflow_call: ContextVar[bool] = ContextVar("erpnext_workflow_call", default=False)
+
+
+@contextmanager
+def workflow_calls() -> Iterator[None]:
+    """Mark the gateway calls made inside as a workflow step's. Code only."""
+    token = _workflow_call.set(True)
+    try:
+        yield
+    finally:
+        _workflow_call.reset(token)
+
+
+def in_workflow_call() -> bool:
+    return _workflow_call.get()
 
 
 @dataclass(frozen=True)
@@ -1635,7 +1673,7 @@ def evidence_turn(session: Any) -> bool:
             return False
         if not ((attachment_reads_on() and signing_setting()) or _evaluating(session)):
             return False
-        if route_turn_kind() or any_marker_bound() or in_script_call():
+        if route_turn_kind() or any_marker_bound() or in_script_call() or in_workflow_call():
             return False
         if getattr(session, "unattended", False) is not False:
             return False
@@ -1654,6 +1692,46 @@ def evidence_turn(session: Any) -> bool:
         from openexecutive.memory.history_chat import private_chat
 
         if not private_chat(session):
+            return False
+        return caller_for(session).kind == "user"
+    except Exception:
+        return False
+
+
+def party_story_on() -> bool:
+    """``ERPNEXT_PARTY_STORY``: whether a person may have a customer's or
+    supplier's story told at all. Fails closed."""
+    try:
+        from openexecutive.config import get_settings
+
+        return get_settings().erpnext_party_story is True
+    except Exception:
+        return False
+
+
+def story_turn(session: Any) -> bool:
+    """Whether ``session``'s turn is a person's own, on which they may read a
+    customer's or supplier's story (``STORY_TOOL``). Plain code, true only
+    when all of these hold:
+
+    - ``ERPNEXT_PARTY_STORY`` is on and per-person access is
+      (``ERPNEXT_CALLER_PRIVATE_KEY``): without signed callers oe_connector
+      refuses it anyway;
+    - the turn is on no surface ``party_story.surface_refusal`` names: no
+      route turn or code marker is bound, the call isn't a script's, and the
+      session is an attended turn of this app's own web Conversations, in a
+      conversation private to the speaker (the principal's included), never
+      ERPNext's panel, a host page's, a chat app's, an email's, another AI
+      app's, a demo person's, a queued run or a replay;
+    - ``caller_for`` signs the turn as a ``user``.
+
+    Never raises; fails closed."""
+    try:
+        if session is None or not signing_setting():
+            return False
+        from openexecutive.orchestrator.party_story import surface_refusal
+
+        if surface_refusal(session) is not None:
             return False
         return caller_for(session).kind == "user"
     except Exception:
@@ -1684,12 +1762,13 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _evidence_store_refusal(email: str) -> str | None:
-    """``mint``'s own reads before it signs the evidence purpose, from the
-    stores rather than the session's flags: a turn is bound (an unattended
-    run with none never signs it), the person signed for is on the roster
-    and no demo person, and the conversation is shared with nobody and no
-    host origin's page wrote in it. Why not, or None. Fails closed."""
+def _evidence_store_refusal(email: str, purpose: str = PURPOSE_EVIDENCE) -> str | None:
+    """``mint``'s own reads before it signs the evidence or story purpose,
+    from the stores rather than the session's flags: a turn is bound (an
+    unattended run with none never signs it), the person signed for is on
+    the roster and no demo person, and the conversation is shared with
+    nobody and no host origin's page wrote in it. Why not, or None. Fails
+    closed."""
     try:
         from openexecutive.memory import episodic, session_store
         from openexecutive.orchestrator.schedule_tools import current_session
@@ -1697,21 +1776,57 @@ def _evidence_store_refusal(email: str) -> str | None:
 
         session = current_session.get()
         if session is None or getattr(session, "unattended", False) is not False:
-            return "no evidence purpose outside a person's attended turn"
+            return f"no {purpose} purpose outside a person's attended turn"
         person = find_person_by_email(email)
         if person is None or getattr(person, "demo", True) is not False:
-            return "no evidence purpose for a demo person or one off the roster"
+            return f"no {purpose} purpose for a demo person or one off the roster"
         session_id = str(getattr(session, "session_id", "") or "")
         if not session_id:
-            return "no evidence purpose outside a stored conversation"
+            return f"no {purpose} purpose outside a stored conversation"
         db_path = episodic.DB_PATH
         if session_store.shared_with(session_id, db_path=db_path):
-            return "no evidence purpose in a shared conversation"
+            return f"no {purpose} purpose in a shared conversation"
         if session_store.host_wrote(session_id, db_path=db_path):
-            return "no evidence purpose in a conversation a host page wrote in"
+            return f"no {purpose} purpose in a conversation a host page wrote in"
     except Exception:
-        logger.warning("erpnext_caller: evidence store checks unreadable — refusing", exc_info=True)
-        return "no evidence purpose while its checks can't be read"
+        logger.warning("erpnext_caller: %s store checks unreadable — refusing", purpose, exc_info=True)
+        return f"no {purpose} purpose while its checks can't be read"
+    return None
+
+
+def _story_session_refusal(email: str) -> str | None:
+    """``mint``'s own read of the bound turn before it signs the story
+    purpose, beside the stores': a turn of this app's own web chat that no
+    chat app, panel, email, AI app, demo person, queued run or off-team
+    sender sent, whose speaker (read from People by the turn's
+    ``caller_person_id``) is the person signed for. Why not, or None."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    session = current_session.get()
+    if session is None or getattr(session, "from_web_chat", False) is not True:
+        return "no story purpose outside the web app's own Conversations"
+    if str(getattr(session, "origin_channel", "") or "").strip():
+        return "no story purpose on a chat app's, ERPNext's or an email's turn"
+    if any(
+        getattr(session, flag, False) is not False
+        for flag in ("from_host", "from_mcp_client", "demo_caller", "replay", "shared_chat")
+    ) or str(getattr(session, "erpnext_panel_email", None) or ""):
+        return "no story purpose on a host page's, an AI app's, a demo person's or a shared turn"
+    if (
+        getattr(session, "run_for_person_id", None) is not None
+        or getattr(session, "sender_off_team", False) is not False
+        or str(getattr(session, "email_from", None) or "")
+    ):
+        return "no story purpose on a queued run's, an email's or an off-team sender's turn"
+    pid = getattr(session, "caller_person_id", None)
+    try:
+        from openexecutive.people.store import get_person
+
+        speaker = get_person(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None
+    except Exception:
+        return "no story purpose while its checks can't be read"
+    if speaker is None or _email_of(speaker) != email:
+        return "no story purpose for anyone but the turn's own speaker"
     return None
 
 
@@ -1729,7 +1844,9 @@ def mint(
     ``run_report``) with exactly ``arguments``; ``purpose`` adds that claim
     (``PURPOSE_DRAFT``, a person's only; ``PURPOSE_EVIDENCE``, a person's
     read of a record's attachment only, never on a route turn, and only
-    after ``_evidence_store_refusal``'s own reads). Raises
+    after ``_evidence_store_refusal``'s own reads; ``PURPOSE_STORY``, a
+    person's read of one party's story only, under the same checks and
+    ``_story_session_refusal``'s). Raises
     ``ValueError`` on a malformed key; the message never includes it."""
     if caller.kind == "watch":
         if caller.email or caller.supplier or not WATCH_JOB_ID.fullmatch(caller.job):
@@ -1760,11 +1877,26 @@ def mint(
             raise ValueError("only a person's read of a record's attachment carries the evidence purpose")
         if route_turn_kind():
             raise ValueError("no evidence purpose on the panel's, a host page's or an AI app's turn")
-        if in_script_call() or any_marker_bound():
-            raise ValueError("no evidence purpose inside a script or a code marker")
+        if in_script_call() or in_workflow_call() or any_marker_bound():
+            raise ValueError("no evidence purpose inside a script, a workflow or a code marker")
         if not attachment_reads_on():
             raise ValueError("attachment reads are off on this install")
         why = _evidence_store_refusal(caller.email)
+        if why is not None:
+            raise ValueError(why)
+    elif purpose == PURPOSE_STORY:
+        # Its own check, as the evidence purpose's: a person's read of one
+        # party's story, never on a route turn the panel, a host page or
+        # another AI app bound, whatever story_turn said.
+        if caller.kind != "user" or f"erpnext__{tool}" != STORY_TOOL:
+            raise ValueError("only a person's read of a party's story carries the story purpose")
+        if route_turn_kind():
+            raise ValueError("no story purpose on the panel's, a host page's or an AI app's turn")
+        if in_script_call() or in_workflow_call() or any_marker_bound():
+            raise ValueError("no story purpose inside a script, a workflow or a code marker")
+        if not party_story_on():
+            raise ValueError("a party's story is off on this install")
+        why = _story_session_refusal(caller.email) or _evidence_store_refusal(caller.email, PURPOSE_STORY)
         if why is not None:
             raise ValueError(why)
     elif purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):

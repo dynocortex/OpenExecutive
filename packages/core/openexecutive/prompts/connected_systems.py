@@ -135,6 +135,13 @@ ERPNEXT_DISCOVERY_QUERIES: dict[str, str] = {
     "erpnext__describe_report": "The filters an ERPNext report takes",
     "erpnext__get_record": "One ERPNext document with its child tables",
     "erpnext__list_records": "Filtered rows of one DocType, or totals with group_by and aggregates",
+    # A customer's or supplier's story, discovered only on a person's own turn
+    # in the web app's Conversations (erpnext_caller.story_turn): withheld
+    # everywhere else, and tool search hides it there.
+    "erpnext__party_activity": (
+        "What is going on with one customer or supplier: open orders, deliveries, unpaid invoices, "
+        "payments, reminders, quotations, projects, issues, feedback and contracts"
+    ),
     # Discovered only on a person's own turn (erpnext_caller.evidence_turn):
     # it is withheld everywhere else, and tool search hides it there.
     "erpnext__read_attachment": "The attachments of one ERPNext record, or one attachment's text and tables",
@@ -193,11 +200,14 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # (erpnext_caller.party_brief_as), and a person's own list of their
 # customers' and suppliers' web domains (party_domains) to party links,
 # read by code as that person's own caller (erpnext_caller.party_domains_as).
-# Tool search never shows them, and the model is never offered one, with one
-# exception: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
+# Tool search never shows them, and the model is never offered one, with two
+# exceptions: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
 # attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),
 # where the gateway lets it through and tool search shows it
-# (orchestrator.erpnext_attachments).
+# (orchestrator.erpnext_attachments); and with ERPNEXT_PARTY_STORY on, a
+# person reads a customer's or supplier's story (party_activity) on their own
+# private turn in the web app's Conversations (erpnext_caller.story_turn,
+# orchestrator.party_story).
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
@@ -205,6 +215,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__customer_payment_record",
     "erpnext__find_parties",
     "erpnext__mail_invoices_to_fill",
+    "erpnext__party_activity",
     "erpnext__party_brief",
     "erpnext__party_domains",
     "erpnext__propose_rule",
@@ -219,6 +230,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # it either way.
 ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
     "erpnext__find_parties",
+    "erpnext__party_activity",
     "erpnext__party_brief",
     "erpnext__party_domains",
 })
