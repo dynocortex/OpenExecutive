@@ -77,6 +77,7 @@ ACCESS: dict[str, tuple[str, str]] = {
     "run_workflow": (USE, "run another workflow"),
     "save_file": (CHAT_ONLY, "saves files into the company's Drive for the person who asked"),
     "run_python_job": (CHAT_ONLY, "reads the principal's Knowledge files; unattended runs never get it"),
+    "documents_about": (CHAT_ONLY, "reads documents tagged to an ERP record as the person asking"),
     "draft_artifact": (USE, "publish a document, sheet or report"),
     "get_artifact": (USE, "read a past deliverable"),
     "list_artifacts": (USE, "list past deliverables"),
@@ -174,12 +175,13 @@ def chat_tool_definitions() -> dict[str, dict[str, Any]]:
     from openexecutive.orchestrator.history_tools import HISTORY_TOOLS
     from openexecutive.orchestrator.knowledge_tools import KNOWLEDGE_TOOLS
     from openexecutive.orchestrator.mcp_gateway import MCP_TOOLS
+    from openexecutive.orchestrator.record_doc_tools import RECORD_DOC_TOOLS
     from openexecutive.orchestrator.router import SPECIALIST_TOOLS
     from openexecutive.workflows import step_script
 
     tools = [
         *SPECIALIST_TOOLS, *_offered_skill_tools(), *MCP_TOOLS, *DELEGATION_TOOLS,
-        *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS, *KNOWLEDGE_TOOLS, tool_groups.USE_TOOL_TOOL,
+        *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS, *RECORD_DOC_TOOLS, *KNOWLEDGE_TOOLS, tool_groups.USE_TOOL_TOOL,
         {"name": tool_groups.OPEN_TOOLS},
         {"name": turn_progress.SHOW_PROGRESS},
         {"name": step_script.RUN_SCRIPT_TOOL}, {"name": step_script.LIST_SAVED_TOOLS_TOOL},

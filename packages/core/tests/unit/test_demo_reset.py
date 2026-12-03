@@ -939,3 +939,20 @@ async def test_a_fixture_load_never_carries(env: SimpleNamespace, research: Simp
     summary = await fixture_loader._apply_state_from_source(_bundle(env.tmp), env.settings)
     assert summary["research_carried"] is None
     assert _ran_rows(env.db) == []
+
+async def test_the_reset_clears_the_tags_of_the_documents_it_loads(env: SimpleNamespace) -> None:
+    """A document of the demo's tagged to an ERP record by a presenter comes
+    back untagged, in everyone's search; a row of a document no longer there
+    goes (knowledge/record_docs.py)."""
+    from openexecutive.knowledge import record_docs
+
+    _person("Pat Principal", principal=True)
+    for name in ("company_overview.md", "gone.md"):
+        record_docs.note_upload(name, None, new=True, db_path=env.db)
+        record_docs.save_tag_row(
+            record_docs.new_tag(name, "Customer", "Metro Transit Works", company="", by=None), db_path=env.db,
+        )
+    await dr.demo_reset(_bundle(env.tmp), env.settings)
+    assert record_docs.tags(db_path=env.db) == {}
+    assert record_docs.get_row("gone.md", db_path=env.db) is None
+    assert "delete_record_docs" in _FakeStore.calls

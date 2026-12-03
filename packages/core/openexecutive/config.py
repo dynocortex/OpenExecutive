@@ -1095,6 +1095,14 @@ class Settings(BaseSettings):
     # Working days (Monday to Friday) after a promise's date before it counts
     # as missed, so a payment entered the next morning is still on time.
     erpnext_promise_grace_days: int = Field(1, ge=0, le=10, alias="ERPNEXT_PROMISE_GRACE_DAYS")
+    # Company documents tagged to an ERP record (knowledge/record_docs.py):
+    # a tagged document leaves the general search and is shown, opened and
+    # found by documents_about only for people who may read that record,
+    # checked as them. Off (the default): nothing is tagged or looked up, and
+    # documents already tagged stay hidden from every search until it is on
+    # again or the principal removes their tags. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    erpnext_record_tags: bool = Field(False, alias="ERPNEXT_RECORD_TAGS")
     # Promises proposed from a person's own mail (integrations/
     # erpnext_promise_mail.py), on a card they tap, never recorded on their own.
     # Unset or "off": nothing is proposed from mail. "turn": in their own chat,

@@ -85,6 +85,9 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "search_tools",
     "recall_history",
     "search_past_chats",
+    # Company documents tagged to an ERP record, read as the speaker
+    # (record_doc_tools): a read, which reaches nobody.
+    "documents_about",
     # The app's own user guide: a file shipped with it.
     "read_user_guide",
     # The owner's own mailbox (mail_read_tools, delegation_tools).

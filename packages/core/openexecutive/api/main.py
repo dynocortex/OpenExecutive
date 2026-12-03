@@ -400,6 +400,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logging.getLogger("openexecutive").exception("company_docs reconcile failed")
 
+        # Documents tagged to an ERP record: a tag or untag whose move a
+        # restart cut short is finished, and a tagged document missing from
+        # its own collection is indexed there, never into the company's.
+        try:
+            from openexecutive.knowledge import record_docs
+
+            moved, tagged_indexed = await record_docs.reconcile(
+                store, settings.company_profile_path.parent / "docs"
+            )
+            if moved or tagged_indexed:
+                logging.getLogger("openexecutive").info(
+                    "record_docs reconcile: moved %d chunk(s), indexed %d tagged document(s)",
+                    moved,
+                    tagged_indexed,
+                )
+        except Exception:
+            logging.getLogger("openexecutive").exception("record_docs reconcile failed")
+
     _reconcile_task = asyncio.create_task(_reconcile_company_docs())
     app.state.reconcile_task = _reconcile_task
 

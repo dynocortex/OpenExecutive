@@ -2467,6 +2467,67 @@ knowledge:
     value no specialist filters on — issue #114, silent and only observable by
     asking a specialist a question it should be able to answer and getting
     nothing back.
+  record_tags: |
+    knowledge.record_docs + knowledge.record_check (switch ERPNEXT_RECORD_TAGS,
+    off by default; needs ERPNEXT_CALLER_PRIVATE_KEY): a company upload tagged
+    to one ERP record of TAG_DOCTYPES (Customer, Supplier, Sales Order,
+    Delivery Note, Sales Invoice, Purchase Order, Purchase Receipt, Purchase
+    Invoice, Journal Entry, Asset, Project, Contract) leaves the general
+    search and is read only through its record, by people who may read that
+    record in the ERP, checked as them.
+
+    Why a collection of its own and not a filter: every search would
+    otherwise need an ERP call as the asker (the web chat searches before
+    its session binds, the panel, every specialist, unattended passes with
+    nobody to ask as). The collection is the boundary, as for every isolated
+    source; nothing but record_doc_tools.documents_about queries
+    ChromaDBStore.RECORD_COLLECTION ("record_docs").
+
+    Why a table first: Chroma is rebuilt from disk on several paths, so the
+    tag lives in document_records (shared SQLite, carried by client slots,
+    wiped by resets, cleared for the demo's own documents by a demo reset)
+    and the chunks' erp_company / erp_doctype / erp_name keys are its copy.
+    Every path that reaches company/docs reads it first: uploads, save_file,
+    a slot's restore and the fixture loader index through
+    record_docs.index_document; the boot's reconcile_company_docs never
+    indexes a tagged name into company_docs and indexes nothing when the
+    table can't be read; record_docs.reconcile finishes a move a restart cut
+    short; standing rules and the answer cards' document matches skip tagged
+    documents; read_document and a Python job refuse one by name unless the
+    asker's own turn passes the check; save_file never takes its name.
+
+    Order: tag = row, then chunks (written to record_docs, then deleted from
+    company_docs); untag = row cleared, then chunks back. A crash in between
+    leaves the document hidden, never open, until the boot's reconcile.
+
+    Who tags: the uploader (kept as uploaded_by from the first verified
+    upload under a name; uploading over someone's document never makes the
+    new uploader its owner) or the principal, verified as themselves
+    (record_check.request_viewer -> erpnext_caller.verified_as): never the
+    operator for a teammate, local login's open mode for a teammate, a demo
+    person or a host origin's request.
+
+    The check: erpnext__list_records as the person, arguments built in code
+    (record_check.check_arguments / search_arguments; arguments_fit refuses
+    anything else): name in up to 20 names, fields name (+company for
+    transactional DocTypes), every docstatus of a submittable DocType. An
+    unreadable and a missing record look the same. On the Knowledge page it
+    runs inside erpnext_caller.record_check_as (one call, once, no turn, no
+    other marker; refused off, without the key, for a demo person or an
+    unverified caller; the gateway's _check_record_check re-reads People,
+    re-verifies the caller and re-reads the switch). In a person's own turn
+    (record_check.lookup_turn) it runs as the turn's own caller. Cached 10
+    minutes per person and record; dropped on untag. A refused check writes
+    only the gateway's integration_outbound_blocked row; GET /documents runs
+    checks only for this app's own pages (Sec-Fetch-Site), so a cross-site
+    GET never reaches the ERP.
+
+    Off fails closed: no tag, check or lookup; tagged documents stay hidden
+    until it is on again or the principal removes their tags
+    (POST /documents/records/release), which works while it is off. A tagged
+    upload raises no alert. Proposals from party links are not built yet:
+    record_docs.TAG_SOURCES already has "proposed" and new_tag takes a
+    source; the routes set "person" only.
   general_catch_all: |
     `general` is the domain an upload gets when nobody classified it: the
     default on POST /documents (the knowledge page no longer offers a picker), and
