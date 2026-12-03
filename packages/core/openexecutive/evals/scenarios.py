@@ -1027,6 +1027,15 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_delegation(s)
         except ValueError as e:
             raise ValueError(f"`delegation`: {e}") from e
+    if s.get("erpnext_attachments") is not None:
+        from openexecutive.evals.attachment_stub import scenario_attachments
+
+        try:
+            scenario_attachments(s)
+        except ValueError as e:
+            raise ValueError(f"`erpnext_attachments`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`erpnext_attachments`: only a chat or mcp scenario reads attachments")
     if s.get("inbox") is not None:
         try:
             scenario_inbox(s)

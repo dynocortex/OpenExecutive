@@ -417,7 +417,9 @@ def test_ask_executive_plumbs_may_act_and_the_app(
     seen: dict[str, Any] = {}
 
     async def chat(self: Any, **kwargs: Any) -> str:
-        seen.update(kwargs, via=rows_via())
+        from openexecutive.orchestrator.erpnext_caller import route_turn_kind
+
+        seen.update(kwargs, via=rows_via(), route=route_turn_kind())
         return "done"
 
     profile = SimpleNamespace(is_empty=lambda: True)
@@ -433,6 +435,31 @@ def test_ask_executive_plumbs_may_act_and_the_app(
     assert seen["session"].caller_person_id == roster.principal
     assert seen["briefing_context"] == "<board/>"
     assert seen["via"] == "an AI app"
+    # The route's own mark, which mint reads before a person's evidence purpose.
+    assert seen["route"] == "ai_app"
+
+
+def test_a_read_only_ai_app_turn_is_marked_as_one_too(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator.erpnext_caller import route_turn_kind
+
+    monkeypatch.setattr(mcp_server, "may_act", lambda: False)
+    seen: list[str] = []
+
+    async def chat(self: Any, **kwargs: Any) -> str:
+        seen.append(route_turn_kind())
+        return "done"
+
+    profile = SimpleNamespace(is_empty=lambda: True)
+    with (
+        patch("openexecutive.onboarding.profile_builder.load_or_create_profile", return_value=profile),
+        patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
+        patch("openexecutive.orchestrator.executive.Executive.chat", new=chat),
+        patch.object(mcp_server, "_who", return_value=mcp_server.api_caller.Caller("open")),
+    ):
+        assert asyncio.run(mcp_server.ask_executive("what's open?")) == "done"
+    assert seen == ["ai_app"] and route_turn_kind() == ""
 
 
 def test_a_turn_that_read_outside_text_waits(act_as_me: SimpleNamespace, sends: list[Any]) -> None:

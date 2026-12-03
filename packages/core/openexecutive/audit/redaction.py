@@ -87,6 +87,11 @@ _SENSITIVE_SUBSTRINGS = (
     "recall_history",
     # search_past_chats returns the speaker's own earlier chats.
     "search_past_chats",
+    # A document attached to an ERPNext record (erpnext__read_attachment), an
+    # outsider's text read in the reader's own conversation: none of it is
+    # kept. The read writes its own row, without the text
+    # (orchestrator.erpnext_attachments.audit_read).
+    "read_attachment",
 )
 
 # Keys inside a tool_input dict whose values are stripped before being
@@ -99,8 +104,19 @@ _SENSITIVE_KEYS = re.compile(
 
 
 def _is_sensitive_tool(name: str) -> bool:
-    lowered = name.lower()
-    return any(s in lowered for s in _SENSITIVE_SUBSTRINGS)
+    """Whether ``name`` is on the sensitive list, spelled as the gateway
+    reads it (``mcp_gateway._normalize_tool_name``: lowercase, ``-`` as
+    ``_``), the list's entries too, so ``erpnext__read-attachment`` is as
+    sensitive as ``erpnext__read_attachment``. Done here, without importing
+    the gateway, so an audit write never depends on it."""
+    normalized = _normalized(str(name))
+    return any(_normalized(s) in normalized for s in _SENSITIVE_SUBSTRINGS)
+
+
+def _normalized(name: str) -> str:
+    """The gateway's spelling of a tool name (``_normalize_tool_name``):
+    trimmed, lowercase, ``-`` as ``_``."""
+    return name.strip().lower().replace("-", "_")
 
 
 def _scrub_input(value: Any) -> Any:

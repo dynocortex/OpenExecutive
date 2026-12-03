@@ -122,6 +122,22 @@ person, unless the request's API caller is verified as that person
 sign-ins are on and that caller is their own ``user``. The gateway lets only
 those two reads on those DocTypes through under it, and checks the person
 and the caller again when it signs.
+
+**Attachments read as evidence** (``orchestrator.erpnext_attachments``). A
+person reads a document attached to an ERPNext record
+(``erpnext__read_attachment``) only on their own turn (``evidence_turn``):
+signed as a ``user``, the principal or a verified teammate, in a
+conversation private to them, never by email, on ERPNext's panel, a host
+page's turn, another AI app's, a demo person's, a queued or unattended run,
+inside a script, or under any code marker, and only with
+``ERPNEXT_ATTACHMENT_READS`` on. The gateway signs that call with ``purpose:
+"evidence"``, and ``mint`` signs that purpose only for a ``user`` and that one
+tool, once it has asserted again, from the markers the panel, host and AI-app
+routes bind at their entry (``route_turn``), that none of those turns is in
+progress, and read from the stores themselves that a turn is bound, the
+person is on the roster and no demo person, and the conversation is shared
+with nobody and no host page wrote in it. The invoice-capture job's own read of the same tool keeps its
+``watch`` path, with no purpose.
 """
 from __future__ import annotations
 
@@ -151,6 +167,10 @@ LIFETIME_S = 60
 ASSERTION_ARG = "_oe_caller"
 # The claim oe_connector requires on every draft tool (its caller.py).
 PURPOSE_DRAFT = "draft"
+# The claim oe_connector requires on a person's read of a record's attachment
+# (its caller.py); signed only for EVIDENCE_TOOL (``mint``).
+PURPOSE_EVIDENCE = "evidence"
+EVIDENCE_TOOL = "erpnext__read_attachment"
 # Every oe_connector draft tool starts with this (normalized gateway names).
 # Matched as a prefix, so a draft tool oe_connector adds later is gated here
 # with no list to keep in step. Whether a tool writes is ``is_erpnext_write``.
@@ -310,6 +330,62 @@ def supplier_run(supplier: str) -> Iterator[None]:
 def in_supplier_run() -> str:
     """The Supplier this A2A turn answers, or "" outside one."""
     return _supplier_run.get()
+
+
+# Which kind of turn a route is answering, bound by the route itself at its
+# entry, never by a session flag or a tool: ERPNext's panel
+# (integrations.erpnext_panel), a host origin's page (the web chat route, for
+# a request that itself came from a host origin, api.caller.from_host, or a
+# conversation the store says a host page wrote in; never from
+# Session.from_host) or another AI app (mcp_server). ``mint`` reads it to
+# refuse the evidence purpose on such a turn, whatever ``evidence_turn``
+# said, so one faulty check can't sign it there.
+ROUTE_PANEL = "panel"
+ROUTE_HOST = "host"
+ROUTE_AI_APP = "ai_app"
+_ROUTE_KINDS = frozenset({ROUTE_PANEL, ROUTE_HOST, ROUTE_AI_APP})
+_route_turn: ContextVar[str] = ContextVar("erpnext_route_turn", default="")
+
+
+@contextmanager
+def route_turn(kind: str) -> Iterator[None]:
+    """Mark the turn a route answers inside as ``kind`` (``ROUTE_PANEL``,
+    ``ROUTE_HOST`` or ``ROUTE_AI_APP``). Saved and put back rather than reset
+    by token, as ``schedule_tools.set_session`` is, so it holds across the web
+    chat stream's task hops. Code only: no tool sets it."""
+    if kind not in _ROUTE_KINDS:
+        raise ValueError("a route turn is the panel's, a host page's or an AI app's")
+    previous = _route_turn.get()
+    _route_turn.set(kind)
+    try:
+        yield
+    finally:
+        _route_turn.set(previous)
+
+
+def route_turn_kind() -> str:
+    """The route turn in progress (``route_turn``), or "" for none."""
+    return _route_turn.get()
+
+
+# Set by the chat loop around each call a run_script program makes: a
+# script gets ERPNext's results as raw JSON, unlabelled, so a record's
+# attachment is never read from one (``evidence_turn``).
+_script_call: ContextVar[bool] = ContextVar("erpnext_script_call", default=False)
+
+
+@contextmanager
+def script_calls() -> Iterator[None]:
+    """Mark the gateway calls made inside as a script's. Code only."""
+    token = _script_call.set(True)
+    try:
+        yield
+    finally:
+        _script_call.reset(token)
+
+
+def in_script_call() -> bool:
+    return _script_call.get()
 
 
 @dataclass(frozen=True)
@@ -1336,6 +1412,81 @@ def caller_for(session: Any) -> ErpnextCaller:
     return ErpnextCaller("user", email)
 
 
+def attachment_reads_on() -> bool:
+    """``ERPNEXT_ATTACHMENT_READS``: whether a person may read a record's
+    attachment in their own conversation at all. Fails closed."""
+    try:
+        from openexecutive.config import get_settings
+
+        return get_settings().erpnext_attachment_reads is True
+    except Exception:
+        return False
+
+
+def any_marker_bound() -> bool:
+    """Whether any code marker is set, a watch read's and a promise check's
+    included."""
+    return other_marker_bound() or _watch_call.get() is not None
+
+
+def evidence_turn(session: Any) -> bool:
+    """Whether ``session``'s turn is a person's own, on which they may read a
+    document attached to an ERPNext record (``EVIDENCE_TOOL``). Plain code,
+    true only when all of these hold:
+
+    - ``ERPNEXT_ATTACHMENT_READS`` is on and per-person access is
+      (``ERPNEXT_CALLER_PRIVATE_KEY``): without signed callers oe_connector
+      refuses it anyway;
+    - no route turn (``route_turn``) and no code marker is bound, and the
+      call isn't a script's (``script_calls``);
+    - the session is attended, and is none of: ERPNext's panel, a host
+      origin's page, another AI app's turn, a run a teammate queued, a demo
+      person's turn, an email turn or a replay;
+    - the conversation is private to the speaker, the principal's included;
+    - ``caller_for`` signs the turn as a ``user``: the principal on a surface
+      that proved it, or a verified teammate, in the web app only under
+      signed sign-ins.
+
+    Never raises; fails closed."""
+    try:
+        if session is None:
+            return False
+        if not ((attachment_reads_on() and signing_setting()) or _evaluating(session)):
+            return False
+        if route_turn_kind() or any_marker_bound() or in_script_call():
+            return False
+        if getattr(session, "unattended", False) is not False:
+            return False
+        if any(
+            getattr(session, flag, False) is not False
+            for flag in ("from_host", "from_mcp_client", "demo_caller", "replay", "sender_off_team")
+        ):
+            return False
+        if getattr(session, "erpnext_panel_email", "") or getattr(session, "email_from", ""):
+            return False
+        if str(getattr(session, "origin_channel", "") or "").strip().lower() in ("email", "erpnext"):
+            return False
+        run_for = getattr(session, "run_for_person_id", None)
+        if run_for is not None:
+            return False
+        from openexecutive.memory.history_chat import private_chat
+
+        if not private_chat(session):
+            return False
+        return caller_for(session).kind == "user"
+    except Exception:
+        return False
+
+
+def _evaluating(session: Any) -> bool:
+    """Whether an eval's stand-in for the attachment tool is bound
+    (``erpnext_attachments.eval_attachments``): it stands in for the switch and
+    the key on that scenario's turn only, and reaches no ERPNext."""
+    from openexecutive.orchestrator.erpnext_attachments import eval_attachments
+
+    return eval_attachments.get() is not None and session is not None
+
+
 def canonical_json(value: Any) -> str:
     """The one spelling both sides hash: sorted keys, no spaces, UTF-8."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -1351,6 +1502,37 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _evidence_store_refusal(email: str) -> str | None:
+    """``mint``'s own reads before it signs the evidence purpose, from the
+    stores rather than the session's flags: a turn is bound (an unattended
+    run with none never signs it), the person signed for is on the roster
+    and no demo person, and the conversation is shared with nobody and no
+    host origin's page wrote in it. Why not, or None. Fails closed."""
+    try:
+        from openexecutive.memory import episodic, session_store
+        from openexecutive.orchestrator.schedule_tools import current_session
+        from openexecutive.people.store import find_person_by_email
+
+        session = current_session.get()
+        if session is None or getattr(session, "unattended", False) is not False:
+            return "no evidence purpose outside a person's attended turn"
+        person = find_person_by_email(email)
+        if person is None or getattr(person, "demo", True) is not False:
+            return "no evidence purpose for a demo person or one off the roster"
+        session_id = str(getattr(session, "session_id", "") or "")
+        if not session_id:
+            return "no evidence purpose outside a stored conversation"
+        db_path = episodic.DB_PATH
+        if session_store.shared_with(session_id, db_path=db_path):
+            return "no evidence purpose in a shared conversation"
+        if session_store.host_wrote(session_id, db_path=db_path):
+            return "no evidence purpose in a conversation a host page wrote in"
+    except Exception:
+        logger.warning("erpnext_caller: evidence store checks unreadable — refusing", exc_info=True)
+        return "no evidence purpose while its checks can't be read"
+    return None
+
+
 def mint(
     setting: str,
     caller: ErpnextCaller,
@@ -1363,8 +1545,10 @@ def mint(
 ) -> str:
     """One assertion for one call of ``tool`` (oe_connector's own name, e.g.
     ``run_report``) with exactly ``arguments``; ``purpose`` adds that claim
-    (``PURPOSE_DRAFT``, a person's only). Raises ``ValueError`` on a
-    malformed key; the message never includes it."""
+    (``PURPOSE_DRAFT``, a person's only; ``PURPOSE_EVIDENCE``, a person's
+    read of a record's attachment only, never on a route turn, and only
+    after ``_evidence_store_refusal``'s own reads). Raises
+    ``ValueError`` on a malformed key; the message never includes it."""
     if caller.kind == "watch":
         if caller.email or caller.supplier or not WATCH_JOB_ID.fullmatch(caller.job):
             raise ValueError("a watch caller is named by its job's id")
@@ -1386,7 +1570,22 @@ def mint(
         raise ValueError("a supplier caller is named by its Supplier in ERPNext")
     if caller.kind == "user" and caller.supplier:
         raise ValueError("a user is named by their email")
-    if purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):
+    if purpose == PURPOSE_EVIDENCE:
+        # Its own check, from its own source: a person's read of a record's
+        # attachment, never on a route turn the panel, a host page or another
+        # AI app bound, whatever the gateway's turn rule said.
+        if caller.kind != "user" or f"erpnext__{tool}" != EVIDENCE_TOOL:
+            raise ValueError("only a person's read of a record's attachment carries the evidence purpose")
+        if route_turn_kind():
+            raise ValueError("no evidence purpose on the panel's, a host page's or an AI app's turn")
+        if in_script_call() or any_marker_bound():
+            raise ValueError("no evidence purpose inside a script or a code marker")
+        if not attachment_reads_on():
+            raise ValueError("attachment reads are off on this install")
+        why = _evidence_store_refusal(caller.email)
+        if why is not None:
+            raise ValueError(why)
+    elif purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):
         raise ValueError("only a person's draft carries a purpose")
     kid, key = load_private_key(setting)
     iat = int(time.time()) if now is None else now
