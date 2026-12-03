@@ -417,6 +417,7 @@ def test_a_record_check_and_a_party_domains_evidence_or_promise_read_refuse_besi
     record check never runs under, so that side is asserted by construction:
     every turn condition an evidence read lives in refuses the record check."""
     monkeypatch.setenv("ERPNEXT_ATTACHMENT_READS", "true")
+    monkeypatch.setenv("ERPNEXT_PROMISES", "principal")
     monkeypatch.setattr("openexecutive.people.party_links.covers", lambda _p: True)
     monkeypatch.setattr(erpnext_caller, "caller_for", lambda _s: erpnext_caller.ErpnextCaller("user", OWNER))
     monkeypatch.setattr("openexecutive.memory.history_chat.private_chat", lambda _s: True)
