@@ -1388,6 +1388,7 @@ def test_every_withheld_name_is_a_real_tool() -> None:
         ERPNEXT_DRAFT_TOOL_HANDLERS,
         draft_tools,
     )
+    from openexecutive.orchestrator.erp_file_tools import ERP_FILE_TOOL_HANDLERS, ERP_FILE_TOOLS
     from openexecutive.orchestrator.executive import _ALL_SKILL_HANDLERS, _ALL_SKILL_TOOLS
     from openexecutive.orchestrator.mcp_gateway import MCP_TOOL_NAMES
     from openexecutive.orchestrator.schedule_tools import PRIVATE_TURN_WITHHELD_TOOLS
@@ -1396,11 +1397,18 @@ def test_every_withheld_name_is_a_real_tool() -> None:
     # run_script and list_saved_tools are dispatched beside the gateway's
     # meta-tools (step_script).
     gateway_side = MCP_TOOL_NAMES | {RUN_SCRIPT_TOOL, LIST_SAVED_TOOLS_TOOL}
-    # propose_erpnext_draft has its own registry, offered per turn
-    # (integrations.erpnext_drafts), never in _ALL_SKILL_TOOLS.
-    names = {t["name"] for t in _ALL_SKILL_TOOLS} | {t["name"] for t in draft_tools()} | gateway_side
+    # propose_erpnext_draft and erp_file have their own registries, offered
+    # per turn (integrations.erpnext_drafts, orchestrator.erp_file_tools),
+    # never in _ALL_SKILL_TOOLS.
+    names = (
+        {t["name"] for t in _ALL_SKILL_TOOLS} | {t["name"] for t in draft_tools()}
+        | {t["name"] for t in ERP_FILE_TOOLS} | gateway_side
+    )
     assert names >= PRIVATE_TURN_WITHHELD_TOOLS
-    assert set(_ALL_SKILL_HANDLERS) | set(ERPNEXT_DRAFT_TOOL_HANDLERS) | gateway_side >= PRIVATE_TURN_WITHHELD_TOOLS
+    assert (
+        set(_ALL_SKILL_HANDLERS) | set(ERPNEXT_DRAFT_TOOL_HANDLERS) | set(ERP_FILE_TOOL_HANDLERS) | gateway_side
+        >= PRIVATE_TURN_WITHHELD_TOOLS
+    )
 
 
 def test_a_private_turn_has_its_cache_marker_on_its_last_tool(roster: SimpleNamespace) -> None:
@@ -1777,7 +1785,8 @@ def test_a_normal_turn_offers_and_runs_them_unchanged(roster: SimpleNamespace) -
     handler.assert_awaited_once()
     offered = _offered(provider)
     # A teammate's turn is offered every tool; the one check decides at dispatch.
-    assert set(offered) >= PRIVATE_TURN_WITHHELD_TOOLS - {"run_python_job"}
+    # erp_file joins only where ERPNEXT_FILES and its pin let it (erp_file_tools.offered).
+    assert set(offered) >= PRIVATE_TURN_WITHHELD_TOOLS - {"run_python_job", "erp_file"}
     from openexecutive.workflows.step_script import (
         CHAT_TOOL_DEFINITION,
         LIST_SAVED_TOOLS_DEFINITION,
