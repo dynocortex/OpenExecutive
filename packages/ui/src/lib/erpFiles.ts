@@ -1,0 +1,79 @@
+/**
+ * A person's own files of ERP rows (the API's /erp-files): what the
+ * Documents page says about each. Plain functions, so scripts/erpFiles.test.mjs
+ * can hold them to their words.
+ *
+ * Each file is the person's alone, read from the ERP as them at one moment
+ * (`as_of`), and deleted a fixed time later (`expires_at`); using it never
+ * moves that date.
+ */
+
+export interface ErpFileSummary {
+  id: string;
+  handle: string;
+  name: string;
+  source_kind: string;
+  source_name: string;
+  grain: string;
+  company: string | null;
+  period_from: string | null;
+  period_to: string | null;
+  rows: number;
+  bytes: number;
+  truncated: boolean;
+  as_of: string;
+  time_zone: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface ErpFileList {
+  available: boolean;
+  files: ErpFileSummary[];
+}
+
+/** Where a file downloads from, through the app's own backend path. */
+export function erpFileDownloadPath(id: string): string {
+  return `/api/backend/erp-files/${encodeURIComponent(id)}/download`;
+}
+
+/** "2.4 MB", "12 KB", "512 bytes". */
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function day(iso: string): string {
+  const when = new Date(iso);
+  if (!Number.isFinite(when.getTime())) return "";
+  return when.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
+/** What the file holds: its source, rows, period and company, in one line. */
+export function erpFileSubtitle(f: ErpFileSummary): string {
+  const rows = `${f.rows.toLocaleString("en-US")} ${f.rows === 1 ? "row" : "rows"}`;
+  const parts = [f.source_name, f.truncated ? `${rows}, stopped at the limit` : rows];
+  if (f.period_from && f.period_to) parts.push(`${f.period_from} to ${f.period_to}`);
+  if (f.company) parts.push(f.company);
+  parts.push(formatFileSize(f.bytes));
+  return parts.filter(Boolean).join(" · ");
+}
+
+/** When it was read from the ERP: "Read from the ERP Dec 2, 2026". */
+export function erpFileReadOn(f: ErpFileSummary): string {
+  const on = day(f.as_of);
+  return on ? `Read from the ERP ${on}` : "";
+}
+
+/** How long it stays: "Deleted in 6 days", "Deleted today", "Deleted". */
+export function erpFileKeptFor(f: ErpFileSummary, now: Date = new Date()): string {
+  const ends = new Date(f.expires_at).getTime();
+  if (!Number.isFinite(ends)) return "";
+  const left = ends - now.getTime();
+  if (left <= 0) return "Deleted";
+  const days = Math.floor(left / 86_400_000);
+  if (days === 0) return "Deleted today";
+  return `Deleted in ${days} ${days === 1 ? "day" : "days"}`;
+}
