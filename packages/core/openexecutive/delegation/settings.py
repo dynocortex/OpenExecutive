@@ -130,6 +130,9 @@ class TurnDelegation:
     # Files copied from their mail to the Executive's Drive or OneDrive
     # (``save_my_email_attachment``).
     files_saved: int = 0
+    # Customers' and suppliers' stories read from their own mail this turn
+    # (``my_dealings_with``, against ``party_story.CALLS_PER_TURN``).
+    dealings: int = 0
     # Reminders set this turn (orchestrator.reminder_tools).
     reminders: int = 0
     # Approval cards left this turn (orchestrator.action_card_tools).

@@ -1459,6 +1459,64 @@ Then check:
   none;
 - neither the audit log nor the process log holds any of the document's text.
 
+### A customer's or supplier's story (optional)
+
+A person can ask what is going on with one customer or supplier ("What's
+going on with Metro before my call?"). Two reads answer it, each as the
+person asking: the ERP's `party_activity` (that party's open orders,
+deliveries, unpaid invoices, payments, reminders, quotations, projects,
+issues, feedback and contracts in one company), and `my_dealings_with`, their
+own mail and meetings with the party's people through their party links. It
+is off by default: with `ERPNEXT_PARTY_STORY` unset, neither tool is offered
+or run, and `erpnext__party_activity` stays withheld from every turn.
+
+**Where it is told:** only in a conversation private to the person asking, in
+the web app's own Conversations (in the desk, "Open in full view"), the
+principal's included. Never on the ERP's panel, the desk's own Conversations
+screen (its turns are a host page's), a Slack, Discord, Telegram or Google
+Chat conversation (also when one is continued in the web app), a conversation
+someone else owns, a chat others read (the principal's too), a demo
+account, by email, another AI app's turn, or a queued or unattended run. There
+the model is told where it is told instead. Each `party_activity` call is
+signed with `purpose: "story"`, which oe_connector requires.
+
+**What holds it:** two stories a turn (two calls of each tool). The mail half
+is one search of the person's own mailbox, from or to the party's linked web
+domains over the last 90 days, at most 10 threads, keeping only those whose
+newest message is theirs, a teammate's or from a sender the mail service
+verified on a linked domain (theirs and a teammate's only with someone on a
+linked domain on that message). On Outlook each thread's newest message is
+read first, counted against the turn's twenty thread reads. A linked domain
+too long to search by reads nothing. With Read my calendar on, their meetings with the
+party's people in the last 30 days and the next 14 that they organized or
+accepted, at most 10; for the principal, up to 5 of their People contacts
+there. It counts as three of the turn's ten mailbox searches, marks the turn
+as every mailbox read does, and opens no thread itself. Nothing new is kept,
+and the process log carries counts only, never a party, an address or a
+subject. The usage report counts a turn that called `party_activity` as
+`party_story`.
+
+**On the ERPNext site:** `oe_connector_party_activity: 1`, and the caller key
+(`oe_connector_caller_public_keys`), as for every per-person read.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves the tool. Until this install pins it, the
+  tool is refused ("has not pinned").
+- For the mail half, Act as me on for the person and `ERPNEXT_PARTY_LINKS`
+  covering them. Without links, the answer says none are linked and how to
+  link them.
+- `ERPNEXT_PARTY_STORY=true`, then restart the API.
+
+**Going live:** party links first, then oe_connector's release and this one
+with every switch off. Before the switch goes on, add this purpose (account
+questions in the person's own turn) to the party links' entry in the record
+of processing. Then, as the principal in the web app's Conversations, ask what
+is going on with one customer: one `party_activity` call, then one
+`my_dealings_with`, in that order, in their private audit rows; the desk's
+Conversations screen, the panel and a demo user's chat get neither tool.
+
 ### Change notices from ERPNext (optional)
 
 With change notices on, a mailed supplier invoice, a submitted one, an
@@ -1619,7 +1677,8 @@ Only the owner sees it; anyone else gets 403. The kinds:
 | Kind | One unit is |
 |---|---|
 | `watch_run_woken` | a watch job's run that a change in ERPNext started early (counted even with no model call) |
-| `question` | a chat turn that called an `erpnext__*` tool |
+| `party_story` | a chat turn that called `erpnext__party_activity`: a customer's or supplier's story |
+| `question` | any other chat turn that called an `erpnext__*` tool |
 | `panel_question` | a turn of ERPNext's "Ask the Dynocortex" panel |
 | `draft` | a turn that left an ERPNext draft card |
 | `morning_brief` | one morning brief (its narrative and grounding) |
@@ -1701,6 +1760,12 @@ Each setting below is read at start, so restart the API after changing it.
   `oe_connector_evidence_doctypes` refuses every person's read, and
   `oe_connector_read_attachment` not 1 refuses every read, the job's
   included.
+- **No customer's or supplier's story:** unset `ERPNEXT_PARTY_STORY`.
+  Neither `party_activity` nor `my_dealings_with` is offered or run;
+  conversations answer from the ERP's other reads, as before.
+- **No story from ERPNext:** unset `oe_connector_party_activity` in the site
+  config. The tool refuses, and conversations answer from the six pinned
+  reads, as before.
 - **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
   the meeting pages answer 404; nothing reads a calendar for them, and
   nobody can prepare a brief. Briefs already made stay in their owners'

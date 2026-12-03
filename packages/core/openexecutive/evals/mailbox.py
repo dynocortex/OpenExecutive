@@ -47,6 +47,7 @@ class ScenarioMailbox:
                 subject=last.subject if last else "",
                 sender=(f"{last.from_name} <{last.from_addr}>" if last else ""),
                 date=last.date if last else "",
+                participants=[*last.to, *last.cc] if last else [],
             ))
         return out
 

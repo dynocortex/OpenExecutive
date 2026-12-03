@@ -1084,6 +1084,13 @@ class Settings(BaseSettings):
     # by default; needs ERPNEXT_CALLER_PRIVATE_KEY and oe_connector's
     # party_domains (the site's oe_connector_party_domains, and the pin).
     erpnext_party_links: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_PARTY_LINKS")
+    # A customer's or supplier's story (orchestrator/party_story.py): the
+    # ERP's party_activity, read as the person and signed with purpose
+    # "story", and my_dealings_with, their own mail and meetings with that
+    # party, both only in a person's own private conversation in the web
+    # app's Conversations. Off by default: off, neither tool is offered or
+    # run. Needs ERPNEXT_CALLER_PRIVATE_KEY, and party links for the mail half.
+    erpnext_party_story: bool = Field(False, alias="ERPNEXT_PARTY_STORY")
     # Promises a customer made to pay or a supplier made to deliver, each
     # kept to one ERPNext document and checked against it as the person who
     # recorded it (integrations/erpnext_promises.py). Unset or "off": no

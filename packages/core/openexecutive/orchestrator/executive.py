@@ -52,6 +52,7 @@ from openexecutive.orchestrator import (
     extensions,
     levels,
     outside_content,
+    party_story,
     record_doc_tools,
     take_the_lead,
     tool_groups,
@@ -349,7 +350,7 @@ def _log_value(tool_name: str, value: Any) -> str:
     """A tool's input or result for the process log, which is not private to
     anyone: withheld for the tools that read the speaker's own mailbox or
     notes, for a record's attachment (``erpnext_attachments``: none of its text
-    is kept), and for every tool once the turn has read their mail (the
+    is kept), for a party's story (``party_story``: it names the party), and for every tool once the turn has read their mail (the
     private audit row keeps it)."""
     from openexecutive.delegation.settings import turn_touched_delegate_mail
     from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
@@ -358,6 +359,7 @@ def _log_value(tool_name: str, value: Any) -> str:
         tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
         or tool_name in _RECORD_DOC_TOOL_NAMES
         or is_evidence_tool(tool_name)
+        or party_story.story_call("call_tool", {"name": tool_name}) is not None
         or turn_touched_delegate_mail()
     ):
         return "<private>"
@@ -2865,6 +2867,11 @@ class Executive:
             and pinned_delegation is not None and pinned_delegation.offered
         )
         delegation_tools = DELEGATION_TOOLS if ghostwrite_offered else []
+        # A customer's or supplier's story (orchestrator.party_story):
+        # my_dealings_with is offered only while ERPNEXT_PARTY_STORY is on, a
+        # process-wide switch, so each prefix stays the same all turn.
+        if delegation_tools and not party_story.story_on():
+            delegation_tools = [t for t in delegation_tools if t["name"] != party_story.MY_DEALINGS_WITH]
         turn_handlers = (
             {**_ALL_SKILL_HANDLERS, **DELEGATION_TOOL_HANDLERS}
             if ghostwrite_offered
@@ -3393,6 +3400,17 @@ class Executive:
                     replayed = reading_budget.replay(tu)
                     if replayed is not None:
                         group_results[tu["id"]] = replayed
+            # A customer's or supplier's story (orchestrator.party_story):
+            # either of its tools on a turn that may not tell one (the panel,
+            # a host page, a chat app, a shared or demo turn, a run nobody
+            # watches) gets its refusal before any guard notices it, so it is
+            # never put on an Approve card. The gateway and the handler check
+            # again.
+            for tu in tool_uses:
+                if tu["id"] not in group_results:
+                    story_refused = party_story.loop_refusal(tu)
+                    if story_refused is not None:
+                        group_results[tu["id"]] = story_refused
             # ERPNext's panel: anything but its specialists and ERPNext's read
             # tools gets an error result before any guard or handler sees it.
             if panel_turn:

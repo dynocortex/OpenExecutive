@@ -1077,6 +1077,70 @@ def _check_evidence_read(
     return None, caller
 
 
+def _person_reads_story(normalized: str) -> bool:
+    """Whether this withheld tool is a person's own read of a customer's or
+    supplier's story (``erpnext_caller.STORY_TOOL``) on their own turn
+    (``erpnext_caller.story_turn``), outside any watch read."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return (
+        normalized == erpnext_caller.STORY_TOOL
+        and erpnext_caller.watch_call() is None
+        and erpnext_caller.story_turn(current_session.get())
+    )
+
+
+def _story_not_here() -> tuple[str, str]:
+    """The reason code and the words for a turn that may not read a story:
+    its surface's (``party_story.surface_refusal``), or, on a person's own
+    turn this install can't sign for, the own-conversation words."""
+    from openexecutive.orchestrator import party_story
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    why = party_story.surface_refusal(current_session.get())
+    return why if why is not None else ("story-not-own-turn", party_story.words("story-not-own-turn"))
+
+
+def _story_awaiting_pin() -> bool:
+    """Whether ``party_activity`` still waits for its pin pair: no digest for
+    it in ``TOOL_DIGESTS``. Until it lands the tool is refused, its own turn
+    included (``ERPNEXT_WITHHELD_AWAITING_PIN``)."""
+    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+
+    return erpnext_caller.STORY_TOOL[len(_ERPNEXT_PREFIX):] not in TOOL_DIGESTS
+
+
+def _check_story_read(
+    tool_name: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a person's read of a customer's or supplier's story runs as: the
+    turn's own ``user`` caller, signed with ``purpose: "story"`` (by
+    ``_erpnext_downstream``), only on their own turn
+    (``erpnext_caller.story_turn``, checked again here), with the contract's
+    arguments (``party_story.arguments_refusal``) and one of the turn's
+    ``party_story.CALLS_PER_TURN`` calls left (taken here, before the call's
+    first await)."""
+    from openexecutive.orchestrator import party_story
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    if not erpnext_caller.story_turn(current_session.get()):
+        reason, words = _story_not_here()
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    why = party_story.arguments_refusal(plain)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, "story-arguments", why), None
+    blocked, caller = _check_erpnext_caller(tool_name)
+    if blocked is not None:
+        return blocked, None
+    if caller is None or caller.kind != "user":
+        reason, words = _story_not_here()
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    if not party_story.take_story_slot():
+        return _refuse_erpnext_call(tool_name, "story-cap", party_story.CAP_REFUSAL), None
+    return None, caller
+
+
 def _only_proposal_marker() -> bool:
     """Whether a job's proposal marker is set and no other marker is (no
     watch read, brief, oversight, answer check, supplier or draft)."""
@@ -4215,13 +4279,22 @@ def _evidence_listed(normalized: str) -> bool:
     return _person_reads_evidence(normalized) and not _evidence_awaiting_pin()
 
 
+def _story_listed(normalized: str) -> bool:
+    """Whether tool search shows a customer's or supplier's story here: on a
+    person's own turn (``_person_reads_story``), once its pin pair has
+    landed. Everywhere it is refused (the panel, a host page, a chat app, a
+    shared or demo turn, a run nobody watches, the switch off) it stays
+    dropped, as every withheld tool is."""
+    return _person_reads_story(normalized) and not _story_awaiting_pin()
+
+
 def _drop_blocked_tools(text: object) -> Any:
     """``search_tools`` output without the tools `call_tool` always refuses
     here (the Microsoft 365 account tools; ERPNext's show tool off its panel;
     ERPNext's oversight tool, which runs only for the export; its supplier
     tools, which run only for a supplier's agent; its answer check's tools,
     which only that check's code calls; its withheld tools, but a record's
-    attachment on a person's own turn; any ERPNext tool whose definition
+    attachment or a party's story on a person's own turn; any ERPNext tool whose definition
     doesn't match its pin), so the model is never offered them.
     Output naming none of them comes back unchanged."""
     from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
@@ -4244,8 +4317,12 @@ def _drop_blocked_tools(text: object) -> Any:
             or normalized == ERPNEXT_AUDIT_TOOL
             or normalized in ERPNEXT_SUPPLIER_TOOLS
             or normalized in ERPNEXT_CODE_ONLY_TOOLS
-            # A record's attachment is shown on a person's own turn alone.
-            or (normalized in ERPNEXT_WITHHELD_TOOLS and not _evidence_listed(normalized))
+            # A record's attachment, and a party's story, are shown on a
+            # person's own turn alone.
+            or (
+                normalized in ERPNEXT_WITHHELD_TOOLS
+                and not (_evidence_listed(normalized) or _story_listed(normalized))
+            )
             # A write no card here uses yet (a job's block or bank match, outside
             # its job card; a job's proposal; any new one until its card exists):
             # the call is refused anyway, so the model needn't read it.
@@ -4846,6 +4923,19 @@ class MCPGateway:
             and isinstance(raw_args, dict)
             and _marked_write(called, {k: v for k, v in raw_args.items() if k != erpnext_caller.ASSERTION_ARG})
         )
+        # A customer's or supplier's story (orchestrator.party_story) is told
+        # only on a person's own private turn in the web app's Conversations:
+        # anywhere else (the panel, a host page, a chat app, a shared or demo
+        # turn, a run nobody watches) it is refused here, in its own words,
+        # before any other gate.
+        if called == erpnext_caller.STORY_TOOL:
+            from openexecutive.orchestrator import party_story
+
+            story_refused = party_story.surface_refusal(turn_session)
+            if story_refused is not None:
+                return _refuse_erpnext_call(
+                    str(tool_input.get("name") or called)[:200], story_refused[0], story_refused[1]
+                )
         # A demo person's turn reads and answers only: any other gateway call
         # is refused outright, at every level and never as an Approve card
         # (people.demo).
@@ -4970,8 +5060,11 @@ class MCPGateway:
             # attachment, a person's own turn (_person_reads_evidence).
             if normalized in ERPNEXT_WITHHELD_TOOLS and not (
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
-                or _person_reads_evidence(normalized)
+                or _person_reads_evidence(normalized) or _person_reads_story(normalized)
             ):
+                if normalized == erpnext_caller.STORY_TOOL:
+                    reason, words = _story_not_here()
+                    return _refuse_erpnext_call(tool_name, reason, words)
                 if normalized == erpnext_caller.EVIDENCE_TOOL and erpnext_caller.attachment_reads_on():
                     from openexecutive.orchestrator.erpnext_attachments import not_here
 
@@ -5029,6 +5122,11 @@ class MCPGateway:
                 # last branch, as before.
                 blocked, erp_caller = _check_evidence_read(tool_name, arguments)
                 erp_purpose = erpnext_caller.PURPOSE_EVIDENCE
+            elif normalized == erpnext_caller.STORY_TOOL:
+                # A customer's or supplier's story: a branch and purpose of
+                # its own, on a person's own turn alone.
+                blocked, erp_caller = _check_story_read(tool_name, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_STORY
             elif erpnext_caller.is_erpnext_write(normalized):
                 blocked, erp_caller = _check_erpnext_draft(tool_name, normalized, arguments)
                 erp_purpose = erpnext_caller.PURPOSE_DRAFT

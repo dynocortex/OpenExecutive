@@ -158,6 +158,7 @@ _READ_KINDS: dict[str, str] = {
     "read_my_email": "email",
     "my_email_read_before": "email",
     "my_calendar": "calendar",
+    "my_dealings_with": "email",
     "lookup_person": "person",
     "ask_about_person": "person",
     "run_executive_research": "web search",
