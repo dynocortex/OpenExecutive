@@ -13149,9 +13149,10 @@ watch:
     notices it took, never how many promises, which would tell the
     principal a teammate holds one); flagged ones are read least recently
     checked first, so company-wide flags reach every promise in turn;
-    notice_pairs() is empty while ERPNEXT_PROMISES is off. The owner's
-    Promises page and Check now check flagged promises; Home checks only a
-    promise it shows past its date. Breaker: a check closes at most BREAKER_CLOSES =
+    notice_pairs() is empty while ERPNEXT_PROMISES is off. Opening the
+    Promises page checks flagged promises first, then those past their date;
+    the web app's Home sends the same check when it shows a promise past its
+    date (the ERP's Home doesn't); Check now checks one. Breaker: a check closes at most BREAKER_CLOSES =
     100 promises an hour across the install (closed_by code in the last
     BREAKER_WINDOW); past it _apply answers "breaker", changes nothing,
     and the promise stays flagged for a later look; 3 reads a request, each promise once a minute (read_at). Applied
