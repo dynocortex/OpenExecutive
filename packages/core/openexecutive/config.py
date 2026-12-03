@@ -265,7 +265,7 @@ class Settings(BaseSettings):
     # servers bill by length, which a file can misstate; bytes it can't.
     transcription_max_mb_per_day: int = Field(200, alias="TRANSCRIPTION_MAX_MB_PER_DAY")
 
-    @field_validator("erpnext_promises", "erpnext_promises_mail", mode="before")
+    @field_validator("erpnext_promises", "erpnext_promises_mail", "erpnext_files", mode="before")
     @classmethod
     def _parse_promises(cls, v: Any) -> Any:
         """Unset, blank or a comment is off; any case is accepted."""
@@ -1110,6 +1110,14 @@ class Settings(BaseSettings):
     # again or the principal removes their tags. Needs
     # ERPNEXT_CALLER_PRIVATE_KEY.
     erpnext_record_tags: bool = Field(False, alias="ERPNEXT_RECORD_TAGS")
+    # A person's own file of ERP rows (orchestrator/erp_files.py): erp_file
+    # exports what they may export in the ERP, read once as them, into a CSV
+    # kept 7 days on their own Documents page. Unset or "off": erp_file is
+    # offered nowhere; files already made can still be downloaded and
+    # deleted by their owner until they expire. "principal": the principal
+    # only. "all": verified teammates too, each for themselves. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY and the ERP's oe_connector_export_rows.
+    erpnext_files: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_FILES")
     # Promises proposed from a person's own mail (integrations/
     # erpnext_promise_mail.py), on a card they tap, never recorded on their own.
     # Unset or "off": nothing is proposed from mail. "turn": in their own chat,

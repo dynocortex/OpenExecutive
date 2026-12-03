@@ -763,10 +763,10 @@ def test_every_erpnext_tool_the_model_calls_has_a_discovery_query() -> None:
 
     # And the answer check's own tool, which its code discovers on first use,
     # a record's attachment and a party's story, which a person's own turn
-    # may call by name.
+    # may call by name, and a person's export, which erp_file's code calls.
     assert set(ERPNEXT_DISCOVERY_QUERIES) == (
         PINNED_ERPNEXT_TOOLS | {ERPNEXT_SHOW_TOOL} | ERPNEXT_CODE_ONLY_TOOLS
-        | {"erpnext__read_attachment", "erpnext__party_activity"}
+        | {"erpnext__read_attachment", "erpnext__party_activity", "erpnext__export_rows"}
     )
     for name in ERPNEXT_DISCOVERY_QUERIES:
         # A tool still waiting for its pin pair has no digest yet.

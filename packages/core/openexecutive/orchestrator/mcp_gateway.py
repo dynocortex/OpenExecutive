@@ -1319,6 +1319,88 @@ def _check_record_check(
     return None, marker.caller
 
 
+def _person_exports(normalized: str) -> bool:
+    """Whether this withheld tool is a person's own export of ERP rows
+    (``erpnext_caller.EXPORT_TOOL``) under the marker ``erp_file``'s code
+    set (``erpnext_caller.export_run``), with no other marker and no watch
+    read. Its arguments, its turn and its person are checked by
+    ``_check_export_call``."""
+    return (
+        normalized == erpnext_caller.EXPORT_TOOL
+        and erpnext_caller.export_call() is not None
+        and erpnext_caller.watch_call() is None
+        and not erpnext_caller.bound_besides_export()
+    )
+
+
+_EXPORT_OUTSIDE_FILE = (
+    "it exports a person's ERP rows into a file, and only the erp_file tool's own code asks it. Do not retry."
+)
+
+
+def _check_export_call(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a person's export call runs as, signed with ``purpose: "export"``
+    (by ``_erpnext_downstream``): only inside its own marker
+    (``erpnext_caller.export_run``) with no other marker, on the attended
+    turn it was set on, as the turn's own caller, the person the marker
+    names, read again from People. The start only with exactly the marked
+    arguments (twice at most), and then each chunk of the export its code
+    bound, once. Never before the pin pair, with the switch off or without
+    per-person access. Every other path (a model's call, the panel, a
+    script, a job) is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.export_call()
+    if marker is None or not _person_exports(normalized):
+        return _refuse_erpnext_call(tool_name, "export-outside-file", _EXPORT_OUTSIDE_FILE), None
+    if not (erpnext_caller.export_start_fits(plain) or erpnext_caller.export_chunk_fits(plain)):
+        return _refuse_erpnext_call(tool_name, "export-arguments", _EXPORT_OUTSIDE_FILE), None
+    session = current_session.get()
+    if session is None or getattr(session, "unattended", False) is not False:
+        return _refuse_erpnext_call(tool_name, "export-no-turn", _EXPORT_OUTSIDE_FILE), None
+    if erpnext_caller.route_turn_kind() or erpnext_caller.in_script_call() or erpnext_caller.in_workflow_call():
+        return _refuse_erpnext_call(tool_name, "export-route", _EXPORT_OUTSIDE_FILE), None
+    if erpnext_caller.export_awaiting_pin():
+        return _refuse_erpnext_call(
+            tool_name, "awaiting-pin",
+            "this install has not pinned ERPNext's definition of it yet, so it is not used. Do not retry.",
+        ), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "export-needs-keys", "Files of ERP rows need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    why = erpnext_caller.export_call_refusal(marker)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, why, _EXPORT_OUTSIDE_FILE), None
+    if not erpnext_caller.export_turn(session):
+        return _refuse_erpnext_call(tool_name, "export-not-own-turn", _EXPORT_OUTSIDE_FILE), None
+    # The turn's own caller, worked out again from the session: the person
+    # the marker names, and nobody else.
+    blocked, caller = _check_erpnext_caller(tool_name)
+    if blocked is not None:
+        return blocked, None
+    if caller != marker.caller:
+        return _refuse_erpnext_call(tool_name, "export-not-the-asker", _EXPORT_OUTSIDE_FILE), None
+    # Last, before the call's first await: this start or this chunk, once.
+    taken = erpnext_caller.export_take(marker, plain)
+    if taken is not None:
+        return _refuse_erpnext_call(tool_name, taken, _EXPORT_OUTSIDE_FILE), None
+    return None, marker.caller
+
+
 def _job_proposes(normalized: str) -> bool:
     """Whether this withheld tool is the proposal its own watch job is
     leaving: inside ``erpnext_caller.proposal_for_job`` with exactly this tool
@@ -5017,6 +5099,12 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-promise-read",
                 "a promise's check makes only the one read its code set up. Do not retry.",
             )
+        # And a person's export: export_rows and nothing else.
+        if erpnext_caller.export_call() is not None and normalized != erpnext_caller.EXPORT_TOOL:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-export",
+                "a file's export makes only the calls its code set up. Do not retry.",
+            )
         # Files saved from someone's own mail are theirs alone, and their
         # folder is no model's to name (see `_saved_files_hidden`). The save's
         # own code-built calls are the one exception.
@@ -5061,6 +5149,7 @@ class MCPGateway:
             if normalized in ERPNEXT_WITHHELD_TOOLS and not (
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
                 or _person_reads_evidence(normalized) or _person_reads_story(normalized)
+                or _person_exports(normalized)
             ):
                 if normalized == erpnext_caller.STORY_TOOL:
                     reason, words = _story_not_here()
@@ -5108,7 +5197,12 @@ class MCPGateway:
                     "it opens a place in ERPNext beside ERPNext's own panel, and "
                     "only a turn from that panel has one. Do not retry.",
                 )
-            if erpnext_caller.record_check() is not None:
+            if normalized == erpnext_caller.EXPORT_TOOL:
+                # A person's own export: a branch and purpose of its own,
+                # under its own marker alone.
+                blocked, erp_caller = _check_export_call(tool_name, normalized, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_EXPORT
+            elif erpnext_caller.record_check() is not None:
                 blocked, erp_caller = _check_record_check(tool_name, normalized, arguments)
             elif erpnext_caller.promise_read() is not None:
                 blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
@@ -5393,6 +5487,13 @@ class MCPGateway:
                     "recipients": _audit_recipients(tool_name, arguments),
                 },
             )
+        if erpnext_call and erp_purpose == erpnext_caller.PURPOSE_EXPORT:
+            # A file's manifest or chunk goes back to erp_file's code as it
+            # came: no model reads it, so neither the panel's nor the answer
+            # check's notes take it, nor the asker's-words rewrite, which
+            # would change a chunk's bytes. The turn still counts as having
+            # read ERPNext (above).
+            return result_text
         if erpnext_call:
             if erp_purpose == erpnext_caller.PURPOSE_EVIDENCE:
                 # Held to the contract's caps, with none of its never-keys,

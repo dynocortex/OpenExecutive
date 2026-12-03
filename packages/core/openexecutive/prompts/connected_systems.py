@@ -133,6 +133,10 @@ ERPNEXT_DISCOVERY_QUERIES: dict[str, str] = {
     "erpnext__confirm_figure": "A headline figure's total from its standard ERPNext report, for the answer check",
     "erpnext__describe_doctype": "Fields, child tables and status meaning of an ERPNext DocType",
     "erpnext__describe_report": "The filters an ERPNext report takes",
+    # A person's own export of ERP rows into a file, called only by the
+    # erp_file tool's code under its marker (erpnext_caller.export_run):
+    # withheld everywhere else, and tool search hides it everywhere.
+    "erpnext__export_rows": "A person's own export of ERP rows into a file, read once as them and fetched in chunks",
     "erpnext__get_record": "One ERPNext document with its child tables",
     "erpnext__list_records": "Filtered rows of one DocType, or totals with group_by and aggregates",
     # A customer's or supplier's story, discovered only on a person's own turn
@@ -207,12 +211,16 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # (orchestrator.erpnext_attachments); and with ERPNEXT_PARTY_STORY on, a
 # person reads a customer's or supplier's story (party_activity) on their own
 # private turn in the web app's Conversations (erpnext_caller.story_turn,
-# orchestrator.party_story).
+# orchestrator.party_story). A person's own export of ERP rows into a file
+# (export_rows) is called only by the erp_file tool's code, as that person,
+# under its own marker (erpnext_caller.export_run, orchestrator.erp_files);
+# no model is ever offered it.
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
     "erpnext__customer_payment_record",
+    "erpnext__export_rows",
     "erpnext__find_parties",
     "erpnext__mail_invoices_to_fill",
     "erpnext__party_activity",
@@ -229,6 +237,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # refuses it as unpinned too, even under its own marker, so nothing reaches
 # it either way.
 ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
+    "erpnext__export_rows",
     "erpnext__find_parties",
     "erpnext__party_activity",
     "erpnext__party_brief",

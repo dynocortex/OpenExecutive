@@ -168,6 +168,22 @@ under any code marker. The gateway signs that call with ``purpose:
 "story"``, and ``mint`` signs that purpose only for a ``user`` and that one
 tool, after the same independent checks as the evidence purpose: the route
 marks (``route_turn``), the switch, and its own reads of the stores.
+
+**A person's own file of ERP rows** (``orchestrator.erp_files``).
+oe_connector's ``export_rows`` (``EXPORT_TOOL``) needs a ``user`` assertion
+with ``purpose: "export"``, and the gateway signs one only inside
+``export_run``, a marker the ``erp_file`` tool's code sets on the person's
+own turn (``export_turn``: the principal, or under ``ERPNEXT_FILES=all`` a
+verified teammate, in a conversation private to them; never the panel, a
+host page, another AI app, an email, a demo person, a queued or unattended
+run, a script, a workflow or beside another marker). It covers the start
+with exactly its marked arguments (once more if the staged export expired)
+and then one call per chunk of the export its code bound. ``mint`` signs the
+export purpose only for those calls, under its own checks: the marker for
+exactly that call and caller, the person read again from People, the
+switch, the pin, the route marks, and the turn and the stores read again;
+and it refuses ``export_rows`` under any other purpose. Nothing of it
+reaches the ERP before the pin pair lands (``export_awaiting_pin``).
 """
 from __future__ import annotations
 
@@ -205,6 +221,22 @@ EVIDENCE_TOOL = "erpnext__read_attachment"
 # supplier's story (its caller.py); signed only for STORY_TOOL (``mint``).
 PURPOSE_STORY = "story"
 STORY_TOOL = "erpnext__party_activity"
+# The claim oe_connector requires on a person's own export of ERP rows into a
+# file (its caller.py; the shared vector,
+# tests/fixtures/erpnext/export_rows_vector.json). Signed only inside
+# ``export_run``, for the calls its marker names (``mint``).
+PURPOSE_EXPORT = "export"
+EXPORT_TOOL = "erpnext__export_rows"
+# The vector's bounds on export_rows' arguments.
+EXPORT_TEXT_MAX = 140
+EXPORT_FIELDS_MAX = 30
+EXPORT_ID = re.compile(r"[A-Za-z0-9_-]{22,64}")
+_EXPORT_DOCTYPE_KEYS = frozenset({"doctype", "fields", "filters", "order_by"})
+_EXPORT_REPORT_KEYS = frozenset({"report_name", "filters", "columns"})
+_EXPORT_CHUNK_KEYS = frozenset({"export_id", "chunk"})
+# One export's starts under one marker: the first, and once more when the
+# staged export expired before every chunk was fetched.
+EXPORT_STARTS = 2
 # Every oe_connector draft tool starts with this (normalized gateway names).
 # Matched as a prefix, so a draft tool oe_connector adds later is gated here
 # with no list to keep in step. Whether a tool writes is ``is_erpnext_write``.
@@ -713,7 +745,8 @@ class WatchRefused(Exception):
 def other_marker_bound() -> bool:
     """Whether any marker but a watch read's is set: the brief's, the
     oversight export's, the answer check's, a supplier's, a draft's, a
-    job's proposal, Home's read, a promise check's or a record check's."""
+    job's proposal, Home's read, a promise check's, a record check's or a
+    person's export (``export_run``)."""
     return bool(
         _brief_run.get()
         or _oversight_run.get()
@@ -724,6 +757,7 @@ def other_marker_bound() -> bool:
         or _home_read.get() is not None
         or _promise_read.get() is not None
         or _record_check.get() is not None
+        or _export_run.get() is not None
     )
 
 
@@ -740,6 +774,7 @@ def bound_besides_promise_read() -> bool:
         or _home_read.get() is not None
         or _watch_call.get() is not None
         or _record_check.get() is not None
+        or _export_run.get() is not None
     )
 
 
@@ -756,6 +791,24 @@ def bound_besides_record_check() -> bool:
         or _home_read.get() is not None
         or _watch_call.get() is not None
         or _promise_read.get() is not None
+        or _export_run.get() is not None
+    )
+
+
+def bound_besides_export() -> bool:
+    """Whether any marker but a person's export (``export_run``) is set (a
+    watch read's, a promise check's and a record check's included)."""
+    return bool(
+        _brief_run.get()
+        or _oversight_run.get()
+        or _answer_check_run.get()
+        or _supplier_run.get()
+        or _draft_call.get() is not None
+        or _proposal_call.get() is not None
+        or _home_read.get() is not None
+        or _watch_call.get() is not None
+        or _promise_read.get() is not None
+        or _record_check.get() is not None
     )
 
 
@@ -1478,6 +1531,418 @@ def record_check_refusal(call: RecordCheck) -> str | None:
     return refused
 
 
+# A person's own export of ERP rows into a file (orchestrator.erp_files): the
+# chat tool erp_file asks oe_connector's export_rows as the turn's own
+# speaker, once to start (the manifest) and once per chunk, under the
+# export_run marker its code sets. Never the model's call.
+FILES_MODES = ("off", "principal", "all")
+# The vector's sizes: a file is at most max_bytes, fetched in chunk_bytes.
+EXPORT_MAX_BYTES = 20 * 2**20
+EXPORT_CHUNK_BYTES = 2**20
+EXPORT_MAX_CHUNKS = EXPORT_MAX_BYTES // EXPORT_CHUNK_BYTES + 1
+
+
+def files_mode() -> str:
+    """``ERPNEXT_FILES``: "off", "principal" or "all" (verified teammates
+    too, each for themselves). Fails closed to "off"."""
+    try:
+        from openexecutive.config import get_settings
+
+        mode = get_settings().erpnext_files
+    except Exception:
+        return "off"
+    return mode if mode in FILES_MODES else "off"
+
+
+def export_awaiting_pin() -> bool:
+    """Whether ``export_rows`` still waits for its pin pair: no digest for it
+    in the pin. Until the pair lands nothing of a file reaches the ERP, and
+    ``erp_file`` is offered nowhere. Fails closed."""
+    try:
+        from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+
+        return EXPORT_TOOL.removeprefix("erpnext__") not in TOOL_DIGESTS
+    except Exception:
+        return True
+
+
+def _export_text(value: Any) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= EXPORT_TEXT_MAX
+
+
+def _export_texts(value: Any, low: int) -> bool:
+    return (
+        isinstance(value, list) and low <= len(value) <= EXPORT_FIELDS_MAX
+        and all(_export_text(item) for item in value)
+    )
+
+
+def export_start_fits(arguments: Any) -> bool:
+    """Whether ``arguments`` start an export in one of the vector's two
+    shapes: a DocType with 1 to 30 fields, filters and an order, or a report
+    with its filters and at most 30 columns. Nothing else."""
+    if not isinstance(arguments, dict):
+        return False
+    keys = set(arguments)
+    if "doctype" in keys:
+        return (
+            keys <= _EXPORT_DOCTYPE_KEYS and {"doctype", "fields"} <= keys
+            and _export_text(arguments["doctype"]) and _export_texts(arguments["fields"], 1)
+            and ("filters" not in keys or isinstance(arguments["filters"], dict | list))
+            and ("order_by" not in keys or (
+                isinstance(arguments["order_by"], str) and len(arguments["order_by"]) <= EXPORT_TEXT_MAX
+            ))
+        )
+    if "report_name" in keys:
+        return (
+            keys <= _EXPORT_REPORT_KEYS and {"report_name", "filters"} <= keys
+            and _export_text(arguments["report_name"]) and isinstance(arguments["filters"], dict)
+            and ("columns" not in keys or _export_texts(arguments["columns"], 0))
+        )
+    return False
+
+
+def export_chunk_fits(arguments: Any) -> bool:
+    """Whether ``arguments`` fetch one chunk of a staged export: exactly an
+    ``export_id`` of the vector's pattern and a whole ``chunk`` from 0."""
+    if not isinstance(arguments, dict) or set(arguments) != _EXPORT_CHUNK_KEYS:
+        return False
+    export_id, chunk = arguments["export_id"], arguments["chunk"]
+    return (
+        isinstance(export_id, str) and EXPORT_ID.fullmatch(export_id) is not None
+        and type(chunk) is int and 0 <= chunk < EXPORT_MAX_CHUNKS
+    )
+
+
+class _ExportSlots:
+    """What one export marker has let through: its starts (at most
+    ``EXPORT_STARTS``), the export its code bound after the last start, and
+    each chunk of it, once."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.starts = 0
+        self.export_id = ""
+        self.chunks = 0
+        self.taken: set[int] = set()
+
+    def take_start(self) -> bool:
+        with self._lock:
+            if self.starts >= EXPORT_STARTS:
+                return False
+            self.starts += 1
+            self.export_id, self.chunks, self.taken = "", 0, set()
+            return True
+
+    def bind(self, export_id: str, chunks: int) -> bool:
+        """Bind the export the last start returned; once per start."""
+        with self._lock:
+            if (
+                self.starts == 0 or self.export_id
+                or not isinstance(export_id, str) or EXPORT_ID.fullmatch(export_id) is None
+                or type(chunks) is not int or not 1 <= chunks <= EXPORT_MAX_CHUNKS
+            ):
+                return False
+            self.export_id, self.chunks = export_id, chunks
+            return True
+
+    def take_chunk(self, export_id: str, chunk: int) -> bool:
+        with self._lock:
+            if not self.export_id or export_id != self.export_id or not 0 <= chunk < self.chunks:
+                return False
+            if chunk in self.taken:
+                return False
+            self.taken.add(chunk)
+            return True
+
+    def holds(self, export_id: str, chunk: int) -> bool:
+        """Whether this chunk of the bound export was let through."""
+        with self._lock:
+            return bool(self.export_id) and export_id == self.export_id and chunk in self.taken
+
+
+@dataclass(frozen=True)
+class ExportRun:
+    """One person's export, as ``erp_file``'s code makes it on their own
+    turn: the digest of the start's exact arguments, who it runs as and their
+    People id, and what it has let through so far (``slots``)."""
+
+    start_digest: str
+    caller: ErpnextCaller
+    person_id: int
+    slots: _ExportSlots = field(default_factory=_ExportSlots, compare=False)
+
+
+_export_run: ContextVar[ExportRun | None] = ContextVar("erpnext_export_run", default=None)
+
+
+class ExportRefused(Exception):
+    """An export marker that may not be set; ``reason`` is a short code for
+    the log and the audit row, never the ERP's text."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def turn_speaker(session: Any) -> Any:
+    """The People row of the person a turn signs as, when ``caller_for``
+    signs it as a ``user`` and the session names that same person; else
+    None. Raises what ``caller_for`` raises."""
+    from openexecutive.people.store import find_person_by_email
+
+    caller = caller_for(session)
+    if caller.kind != "user" or not caller.email:
+        return None
+    person = find_person_by_email(caller.email)
+    if person is None or _email_of(person) != caller.email:
+        return None
+    pid = getattr(session, "caller_person_id", None)
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid != getattr(person, "id", None):
+        return None
+    return person
+
+
+def export_turn(session: Any) -> bool:
+    """Whether ``session``'s turn is a person's own, on which they may make
+    a file of ERP rows (``erp_file``). Plain code, true only when all of
+    these hold:
+
+    - ``ERPNEXT_FILES`` is on (for the principal alone under "principal"),
+      per-person access is (``ERPNEXT_CALLER_PRIVATE_KEY``), and
+      ``export_rows``' pin pair has landed;
+    - no route turn and no code marker but its own (``export_run``) is
+      bound, and the call isn't a script's or a workflow's;
+    - the session is attended, and is none of: ERPNext's panel, a host
+      origin's page, another AI app's turn, a run a teammate queued, a demo
+      person's turn, an email turn, a turn private to the principal or a
+      replay;
+    - the conversation is private to the speaker, the principal's included;
+    - ``caller_for`` signs the turn as a ``user``: an active, non-demo team
+      member with an email, the turn's own speaker.
+
+    Never raises; fails closed."""
+    try:
+        if session is None:
+            return False
+        mode = files_mode()
+        if mode == "off" or not signing_setting() or export_awaiting_pin():
+            return False
+        # Its own marker aside: the gateway asks again under it.
+        if route_turn_kind() or bound_besides_export() or in_script_call() or in_workflow_call():
+            return False
+        if getattr(session, "unattended", False) is not False:
+            return False
+        if any(
+            getattr(session, flag, False) is not False
+            for flag in ("from_host", "from_mcp_client", "demo_caller", "replay", "sender_off_team",
+                         "private_to_principal")
+        ):
+            return False
+        if getattr(session, "erpnext_panel_email", "") or getattr(session, "email_from", ""):
+            return False
+        if str(getattr(session, "origin_channel", "") or "").strip().lower() in ("email", "erpnext"):
+            return False
+        if getattr(session, "run_for_person_id", None) is not None:
+            return False
+        from openexecutive.memory.history_chat import private_chat
+
+        if not private_chat(session):
+            return False
+        person = turn_speaker(session)
+        if person is None or _person_refusal(person) is not None:
+            return False
+        return mode == "all" or getattr(person, "is_principal", False) is True
+    except Exception:
+        return False
+
+
+@contextmanager
+def export_run(arguments: dict[str, Any], person: Any) -> Iterator[ExportRun]:
+    """Mark one export of ERP rows, started with exactly ``arguments``, that
+    ``erp_file``'s code makes on ``person``'s own turn as the turn's own
+    caller: the start, once more if the staged export expired, and each
+    chunk of the export its code binds (``ExportRun.slots.bind``). Code
+    only: no tool sets it.
+
+    Raises ``ExportRefused`` with no attended turn bound, inside a route
+    turn (the panel's, a host page's, an AI app's), a script or a workflow,
+    beside any other marker, with ``ERPNEXT_FILES`` off (or "principal" and
+    a teammate), before the pin pair, for arguments other than the vector's,
+    for anyone but an active, non-demo team member with an email, without
+    per-person access, and unless the turn is theirs (``export_turn``) and
+    signs as them. The gateway checks it all again at each call, and
+    ``mint`` again before it signs."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    session = current_session.get()
+    if session is None or getattr(session, "unattended", False) is not False:
+        raise ExportRefused("export-no-turn")
+    if route_turn_kind() or in_script_call() or in_workflow_call():
+        raise ExportRefused("export-route")
+    if any_marker_bound():
+        raise ExportRefused("export-with-other-marker")
+    mode = files_mode()
+    if mode == "off":
+        raise ExportRefused("export-off")
+    if export_awaiting_pin():
+        raise ExportRefused("export-awaiting-pin")
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if plain != arguments or not export_start_fits(plain):
+        raise ExportRefused("export-arguments")
+    refused = _person_refusal(person)
+    if refused is not None:
+        raise ExportRefused(refused)
+    if mode == "principal" and getattr(person, "is_principal", False) is not True:
+        raise ExportRefused("export-principal-only")
+    setting = signing_setting()
+    if not setting:
+        raise ExportRefused("export-needs-keys")
+    try:
+        load_private_key(setting)
+    except ValueError:
+        raise ExportRefused("key-malformed") from None
+    if not export_turn(session):
+        raise ExportRefused("export-not-own-turn")
+    email = _email_of(person)
+    try:
+        speaker = turn_speaker(session)
+    except Exception:
+        speaker = None
+    if speaker is None or getattr(speaker, "id", None) != getattr(person, "id", None):
+        raise ExportRefused("export-not-the-speaker")
+    run = ExportRun(arguments_digest(plain), ErpnextCaller("user", email), int(person.id))
+    token = _export_run.set(run)
+    try:
+        yield run
+    finally:
+        _export_run.reset(token)
+
+
+def export_call() -> ExportRun | None:
+    """The export being made (``export_run``), or None."""
+    return _export_run.get()
+
+
+def export_take(call: ExportRun, arguments: dict[str, Any]) -> str | None:
+    """Let one call of ``call``'s export through, or say why not (a short
+    code): its start, with exactly the marked arguments (twice at most), or
+    one chunk of the export its code bound, each chunk once."""
+    if export_start_fits(arguments):
+        if arguments_digest(arguments) != call.start_digest:
+            return "export-not-its-start"
+        return None if call.slots.take_start() else "export-spent"
+    if export_chunk_fits(arguments):
+        return None if call.slots.take_chunk(arguments["export_id"], arguments["chunk"]) else "export-not-its-chunk"
+    return "export-arguments"
+
+
+def export_call_refusal(call: ExportRun) -> str | None:
+    """At call time, why an export's call may not be signed, or None: the
+    switch and the pin read again, a turn still bound and attended, and the
+    person read again from People (archived, suspended, made a demo person,
+    a new email, or a teammate once the switch is "principal")."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.people.store import get_person
+
+    if call.caller.kind != "user":
+        return "export-tool"
+    mode = files_mode()
+    if mode == "off":
+        return "export-off"
+    if export_awaiting_pin():
+        return "export-awaiting-pin"
+    session = current_session.get()
+    if session is None or getattr(session, "unattended", False) is not False:
+        return "export-no-turn"
+    try:
+        person = get_person(call.person_id)
+    except Exception:
+        logger.warning("erpnext_caller: re-reading an export's person failed — refusing", exc_info=True)
+        return "person-read-not-a-person"
+    refused = _person_refusal(person)
+    if refused is None and _email_of(person) != call.caller.email:
+        refused = "person-read-not-a-person"
+    if refused is None and mode == "principal" and getattr(person, "is_principal", False) is not True:
+        refused = "export-principal-only"
+    return refused
+
+
+def _export_turn_refusal(email: str) -> str | None:
+    """``mint``'s own read of the bound turn before it signs the export
+    purpose: an attended turn none of the panel, a host page, another AI
+    app, an email, a demo person, a queued run, a replay or an off-team
+    sender sent, not private to the principal, in a conversation private to
+    its speaker, whose own ERP caller (``caller_for``, from the session
+    alone) is ``email``. Why not, or None. Fails closed."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    try:
+        session = current_session.get()
+        if session is None or getattr(session, "unattended", False) is not False:
+            return "no export purpose outside a person's attended turn"
+        if (
+            any(
+                getattr(session, flag, False) is not False
+                for flag in (
+                    "from_host", "from_mcp_client", "demo_caller", "replay", "sender_off_team",
+                    "private_to_principal",
+                )
+            )
+            or str(getattr(session, "erpnext_panel_email", None) or "")
+            or str(getattr(session, "email_from", None) or "")
+            or str(getattr(session, "origin_channel", "") or "").strip().lower() in ("email", "erpnext")
+            or getattr(session, "run_for_person_id", None) is not None
+        ):
+            return "no export purpose on the panel's, a host page's, an AI app's, an email's or a demo person's turn"
+        from openexecutive.memory.history_chat import private_chat
+
+        if not private_chat(session):
+            return "no export purpose in a conversation others read"
+        if caller_for(session) != ErpnextCaller("user", email):
+            return "no export purpose for anyone but the turn's own speaker"
+    except Exception:
+        logger.warning("erpnext_caller: export purpose turn checks unreadable — refusing", exc_info=True)
+        return "no export purpose while its checks can't be read"
+    return None
+
+
+def _export_purpose_refusal(caller: ErpnextCaller, tool: str, arguments: dict[str, Any]) -> str | None:
+    """``mint``'s own check before it signs ``purpose: "export"``, whatever
+    the gateway decided: a ``user``, ``export_rows`` in one of the vector's
+    shapes, never on a route turn, in a script or a workflow, or beside
+    another marker, with the switch on and the pin pair landed, inside the
+    export marker for this caller and for exactly this call (its start's
+    arguments, or a chunk of its bound export the gateway let through), with
+    the person read again from People, the turn read again from the session
+    and the stores."""
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if caller.kind != "user" or f"erpnext__{tool}" != EXPORT_TOOL:
+        return "only a person's own export carries the export purpose"
+    start, chunk = export_start_fits(plain), export_chunk_fits(plain)
+    if not (start or chunk):
+        return "only the export shapes carry the export purpose"
+    if route_turn_kind():
+        return "no export purpose on the panel's, a host page's or an AI app's turn"
+    if in_script_call() or in_workflow_call() or bound_besides_export():
+        return "no export purpose inside a script, a workflow or another code marker"
+    if files_mode() == "off":
+        return "ERP files are off on this install"
+    if export_awaiting_pin():
+        return "ERP files wait for their pin pair"
+    marked = _export_run.get()
+    if marked is None or marked.caller != caller:
+        return "no export purpose outside its own marker"
+    if start and arguments_digest(plain) != marked.start_digest:
+        return "no export purpose outside its own marker"
+    if chunk and not marked.slots.holds(plain["export_id"], plain["chunk"]):
+        return "no export purpose outside its own marker"
+    why = export_call_refusal(marked)
+    if why is not None:
+        return f"no export purpose: {why}"
+    return _export_turn_refusal(caller.email) or _evidence_store_refusal(caller.email, PURPOSE_EXPORT)
+
+
 class CallerRefused(Exception):
     """This turn may not ask ERPNext; ``message`` is for the model."""
 
@@ -1884,7 +2349,8 @@ def mint(
     read of a record's attachment only, never on a route turn, and only
     after ``_evidence_store_refusal``'s own reads; ``PURPOSE_STORY``, a
     person's read of one party's story only, under the same checks and
-    ``_story_session_refusal``'s). Raises
+    ``_story_session_refusal``'s; ``PURPOSE_EXPORT``, a person's own export
+    of ERP rows only, ``_export_purpose_refusal``'s). Raises
     ``ValueError`` on a malformed key; the message never includes it."""
     if caller.kind == "watch":
         if caller.email or caller.supplier or not WATCH_JOB_ID.fullmatch(caller.job):
@@ -1937,8 +2403,17 @@ def mint(
         why = _story_session_refusal(caller.email) or _evidence_store_refusal(caller.email, PURPOSE_STORY)
         if why is not None:
             raise ValueError(why)
+    elif purpose == PURPOSE_EXPORT:
+        # Its own check, from its own sources: a person's own export, for
+        # exactly the calls its marker let through.
+        why = _export_purpose_refusal(caller, tool, arguments)
+        if why is not None:
+            raise ValueError(why)
     elif purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):
         raise ValueError("only a person's draft carries a purpose")
+    if f"erpnext__{tool}" == EXPORT_TOOL and purpose != PURPOSE_EXPORT:
+        # export_rows is only ever a person's own export, under its purpose.
+        raise ValueError("an export of ERP rows carries the export purpose")
     kid, key = load_private_key(setting)
     iat = int(time.time()) if now is None else now
     claims: dict[str, Any] = {

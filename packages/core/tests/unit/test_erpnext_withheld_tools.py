@@ -29,7 +29,8 @@ def test_withheld_tools_are_pinned_and_on_no_list_that_uses_them() -> None:
     for used in (
         set(cs.PINNED_ERPNEXT_TOOLS), set(cs.ERPNEXT_CODE_ONLY_TOOLS), set(cs.ERPNEXT_SUPPLIER_TOOLS),
         set(cs.ERPNEXT_DRAFT_TOOLS),
-        set(cs.ERPNEXT_DISCOVERY_QUERIES) - {erpnext_caller.EVIDENCE_TOOL, erpnext_caller.STORY_TOOL},
+        set(cs.ERPNEXT_DISCOVERY_QUERIES)
+        - {erpnext_caller.EVIDENCE_TOOL, erpnext_caller.STORY_TOOL, erpnext_caller.EXPORT_TOOL},
     ):
         assert not cs.ERPNEXT_WITHHELD_TOOLS & used
     # A record's attachment is discovered by name on a person's own turn only
