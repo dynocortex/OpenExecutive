@@ -99,6 +99,44 @@ def test_a_host_line_holds_every_later_turn_in_that_chat(temp_db: Path, seen: li
     assert not session_store.host_wrote(fresh, db_path=temp_db)
 
 
+def test_the_route_marks_a_host_turn_for_the_whole_stream(temp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """mint reads this mark, not the session, before it signs a person's
+    evidence purpose (orchestrator.erpnext_caller.route_turn)."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    from openexecutive.knowledge import retriever
+    from openexecutive.onboarding import profile_builder
+    from openexecutive.orchestrator import erpnext_caller
+    from openexecutive.orchestrator import executive as exec_mod
+    from openexecutive.utils import session_title
+
+    monkeypatch.setattr(profile_builder, "load_or_create_profile", lambda: CompanyProfile())
+    monkeypatch.setattr(retriever, "retrieve", lambda **_k: "")
+
+    async def _no_title(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(session_title, "generate_session_title", _no_title)
+    kinds: list[str] = []
+
+    class _Executive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, *, session: Any, **_kwargs: Any) -> AsyncIterator[str]:
+            kinds.append(erpnext_caller.route_turn_kind())
+            yield "ok"
+            # Still marked on the stream's later steps.
+            kinds.append(erpnext_caller.route_turn_kind())
+
+    monkeypatch.setattr(exec_mod, "Executive", _Executive)
+    client = _client()
+    client.post("/chat", json={"message": "What is on today?"}, headers=HOST)
+    client.post("/chat", json={"message": "mine"})
+    assert kinds == ["host", "host", "", ""]
+
+
 def test_a_host_page_cant_write_in_the_persons_own_chat(temp_db: Path, seen: list[bool]) -> None:
     """One host line would hold the person's own conversation read-only for
     good, so a host page writes only where it started or already wrote."""

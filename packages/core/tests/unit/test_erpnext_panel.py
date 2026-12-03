@@ -389,6 +389,23 @@ def _post(panel: SimpleNamespace, payload: dict[str, Any], *, sub: str = ASKER, 
     return panel.client.post(PATH, content=body, headers=headers)
 
 
+def test_the_route_marks_its_turn_as_the_panels(panel: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """mint reads this mark, not the session, before it signs a person's
+    evidence purpose (orchestrator.erpnext_caller.route_turn)."""
+    from openexecutive.orchestrator import erpnext_caller
+
+    kinds: list[str] = []
+
+    async def answer(*_a: Any) -> str:
+        kinds.append(erpnext_caller.route_turn_kind())
+        return "ok"
+
+    monkeypatch.setattr(erpnext_panel, "_answer", answer)
+    assert _post(panel, {"message": "What do we have?", "conversation": "c1"}).status_code == 200
+    assert kinds == [erpnext_caller.ROUTE_PANEL]
+    assert erpnext_caller.route_turn_kind() == ""
+
+
 def test_answers_a_rostered_asker(panel: SimpleNamespace) -> None:
     reply = _post(panel, {"message": " How are receivables? ", "conversation": "c1", "page": {"report": "X"}})
     assert reply.status_code == 200
@@ -742,8 +759,11 @@ def test_every_erpnext_tool_the_model_calls_has_a_discovery_query() -> None:
         PINNED_ERPNEXT_TOOLS,
     )
 
-    # And the answer check's own tool, which its code discovers on first use.
-    assert set(ERPNEXT_DISCOVERY_QUERIES) == PINNED_ERPNEXT_TOOLS | {ERPNEXT_SHOW_TOOL} | ERPNEXT_CODE_ONLY_TOOLS
+    # And the answer check's own tool, which its code discovers on first use,
+    # and a record's attachment, which a person's own turn may call by name.
+    assert set(ERPNEXT_DISCOVERY_QUERIES) == (
+        PINNED_ERPNEXT_TOOLS | {ERPNEXT_SHOW_TOOL} | ERPNEXT_CODE_ONLY_TOOLS | {"erpnext__read_attachment"}
+    )
     for name in ERPNEXT_DISCOVERY_QUERIES:
         assert name.removeprefix(erpnext_tool_pin.ERPNEXT_PREFIX) in erpnext_tool_pin.TOOL_DIGESTS
 

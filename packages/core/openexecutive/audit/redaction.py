@@ -87,6 +87,11 @@ _SENSITIVE_SUBSTRINGS = (
     "recall_history",
     # search_past_chats returns the speaker's own earlier chats.
     "search_past_chats",
+    # A document attached to an ERPNext record (erpnext__read_attachment), an
+    # outsider's text read in the reader's own conversation: none of it is
+    # kept. The read writes its own row, without the text
+    # (orchestrator.erpnext_attachments.audit_read).
+    "read_attachment",
 )
 
 # Keys inside a tool_input dict whose values are stripped before being

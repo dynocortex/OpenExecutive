@@ -53,6 +53,13 @@ runs one: the session is marked as the panel's (``erpnext_panel_email``,
 are offered (and ERPNext drafts, when the install offers them), and the
 panel's channel block (``erpnext_panel.context_block``) goes in.
 
+A chat or mcp scenario may give an ``erpnext_attachments`` block: the records
+whose attachments its turn may read, as oe_connector would return them
+(``evals.attachment_stub``). The turn's gateway is wrapped so
+``erpnext__read_attachment`` answers from those documents only, through the
+product's own turn rule, caps and shaping, and reaches no ERPNext; whether
+the turn must read a file (``expect_read``) is checked (``reads_check``).
+
 An ``inbox`` scenario (``type: inbox``) runs the inbox watcher's two model
 calls on one email (``delegation.inbox.reply_for``): whether it drafts at all
 must match ``expect``, and a draft is judged by ``judge_inbox``. Nothing
@@ -82,6 +89,7 @@ from collections.abc import AsyncGenerator, Callable, Coroutine
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from openexecutive.evals.attachment_stub import StubGateway, reads_check, scenario_attachments
 from openexecutive.evals.judges import (
     judge_chat,
     judge_inbox,
@@ -114,6 +122,7 @@ from openexecutive.evals.scenarios import (
     view_kinds_check,
     with_prior_replies,
 )
+from openexecutive.orchestrator.erpnext_attachments import eval_attachments
 from openexecutive.workflows.gate import ensure_workflow_event
 
 logger = logging.getLogger(__name__)
@@ -655,6 +664,9 @@ class ChatTurn:
     # characters (``response_length``), as a run's result records the
     # question's. Fixed turns aren't in it.
     live_turns: list[dict[str, Any]] = field(default_factory=list)
+    # The ``erpnext_attachments`` stand-in's record of the turn's reads
+    # (``attachment_stub.reads_check``); None without the block.
+    attachment_reads: dict[str, Any] | None = None
 
     def judged_scenario(self, scenario: dict[str, Any]) -> dict[str, Any]:
         """``scenario`` with its prior turns' replies as they ran, for the
@@ -751,6 +763,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     from openexecutive.knowledge import retriever
     from openexecutive.knowledge.fixed_store import FixedStore
     from openexecutive.memory.company_profile import CompanyProfile
+    from openexecutive.orchestrator import outside_content
     from openexecutive.orchestrator.debug_events import DebugCollector
     from openexecutive.orchestrator.session import Session
     from openexecutive.prompts.advice_policy import advice_policy_override
@@ -778,6 +791,14 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     # Parsed here for the same reason: a malformed block raises before any
     # override below is set.
     decided = scenario_decided_cards(scenario)
+    # A record's attachments, answered by the stand-in (evals.attachment_stub).
+    attachments = scenario_attachments(scenario)
+    if attachments is not None:
+        from openexecutive.orchestrator.executive import Executive
+
+        # A stand-in with the gateway's calls (evals.attachment_stub), as tests pass one.
+        stand_in: Any = StubGateway(getattr(executive, "_mcp_gateway", None), attachments)
+        executive = Executive(mcp_gateway=stand_in)
     # The scenario's own product name (OE_PRODUCT_NAME) and advice policy
     # (ADVICE_POLICY), for this turn only (scenarios run side by side), set
     # before anything below builds a prompt part from them.
@@ -785,6 +806,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     policy_token = advice_policy_override.set(scenario.get("advice_policy"))
     cards_token = decided_cards_override.set(decided)
     store_token = retriever.store_override.set(fixed)
+    attachments_token = eval_attachments.set(attachments)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
@@ -873,6 +895,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
+        eval_attachments.reset(attachments_token)
         retriever.store_override.reset(store_token)
         decided_cards_override.reset(cards_token)
         advice_policy_override.reset(policy_token)
@@ -887,6 +910,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         drafts=[asdict(d) for d in delegation.gmail.drafts] if delegation is not None else None,
         prior_replies=prior_replies,
         live_turns=live_turns,
+        attachment_reads=reads_check(attachments, outside_content.pending_flags(session)),
     )
 
 
@@ -923,6 +947,9 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     if opened is not None:
         scores["views"] = opened
         ok = ok and opened["ok"]
+    if turn.attachment_reads is not None:
+        scores["attachment_reads"] = turn.attachment_reads
+        ok = ok and turn.attachment_reads["ok"]
     return ok
 
 

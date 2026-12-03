@@ -1739,7 +1739,7 @@ async def _chat_turn(
     turn_views = TurnViews() if session.host_page else None
     # What this turn's figures may come from, for the answer check
     # (orchestrator.answer_check); bound for the stream like the views.
-    from openexecutive.orchestrator import answer_check
+    from openexecutive.orchestrator import answer_check, erpnext_caller
 
     check_turn = answer_check.AnswerCheckTurn()
 
@@ -1780,6 +1780,10 @@ async def _chat_turn(
             bind_turn_files(turn_files),
             collect_views(turn_views) if turn_views is not None else contextlib.nullcontext(),
             answer_check.collect(check_turn),
+            # A host origin's turn, marked by this route itself for the whole
+            # stream (erpnext_caller.route_turn): mint refuses a person's
+            # evidence purpose under it, whatever the turn rule said.
+            erpnext_caller.route_turn(erpnext_caller.ROUTE_HOST) if session.from_host else contextlib.nullcontext(),
         ):
             async with contextlib.aclosing(_sse_body()) as body:
                 async for evt in body:
