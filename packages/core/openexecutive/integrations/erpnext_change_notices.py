@@ -7,12 +7,21 @@ changed: its DocType, name and company, which events happened, a status
 from a fixed list, when, and the outbox row's sequence number. Never a
 party, an amount, text or a person.
 
-**Notify, then read.** A notice is never data to act on. Its one use so far
-is to wake a watch job early (``SUBSCRIBERS``): the job then runs its own
-listed reads as on its slot, under its own caps
-(``watch.runner.start_on_notice``), so a notice can't choose a read, a
-document, an argument or an action. A handler reads the document again, so
-an old or reordered notice does no harm.
+**Notify, then read.** A notice is never data to act on. Its subscribers
+(``SUBSCRIBERS``), each run apart so one that fails never stops another:
+
+- ``watch_jobs`` wakes a watch job early: the job then runs its own listed
+  reads as on its slot, under its own caps
+  (``watch.runner.start_on_notice``), so a notice can't choose a read, a
+  document, an argument or an action.
+- ``promises`` flags the open promises a notice may have moved
+  (``erpnext_promises.flag_notices``), with no read, model or message; the
+  owner's next look reads the document again as them. It is a subscriber
+  of its own for now: one that keeps cards up to date from the same
+  notices can take its pairs beside its own, or absorb it, later.
+
+A handler reads the document again, so an old or reordered notice does no
+harm.
 
 **Who is speaking.** The site itself, with the panel's key
 (``ERPNEXT_PANEL_PUBLIC_KEYS``), as for alerts, but for ``AUDIENCE``: an
@@ -378,7 +387,29 @@ async def _wake_jobs(notices: Sequence[Notice], now: datetime) -> Mapping[str, i
     return outcomes
 
 
-SUBSCRIBERS: tuple[Subscriber, ...] = (Subscriber("watch_jobs", _job_wakes, _wake_jobs),)
+def _promise_pairs() -> frozenset[tuple[str, str]]:
+    from openexecutive.integrations import erpnext_promises
+
+    return erpnext_promises.notice_pairs()
+
+
+async def _flag_promises(notices: Sequence[Notice], _now: datetime) -> Mapping[str, int]:
+    """Raise ``flag_seq`` on the open promises the batch names (by document,
+    or by company for a payment, journal, receipt or credit note), off the
+    event loop. Flags only: no ERPNext read, model call or message. Answers
+    how many notices it took, never how many promises it flagged: the
+    batch's audit row is the principal's to read, and a count of promises
+    on one invoice would tell them a teammate holds one."""
+    from openexecutive.integrations import erpnext_promises
+
+    await asyncio.to_thread(erpnext_promises.flag_notices, notices)
+    return {"taken": len(notices)}
+
+
+SUBSCRIBERS: tuple[Subscriber, ...] = (
+    Subscriber("watch_jobs", _job_wakes, _wake_jobs),
+    Subscriber("promises", _promise_pairs, _flag_promises),
+)
 
 
 async def dispatch(notices: Sequence[Notice], now: datetime) -> dict[str, dict[str, int]]:

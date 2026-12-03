@@ -35,6 +35,21 @@ and no check that read later has applied; it sets ``checked_seq`` to the
 ``flag_seq`` it read when it started, so a flag raised during the read
 leaves the promise flagged.
 
+**Flags from the ERP's change notices** (``flag_notices``, the change
+notices receiver's ``promises`` subscriber): a notice raises ``flag_seq``
+on the promises it may have moved, by ``NOTICE_FLAGS``: those on the
+document it names, or every one in its company when it names a payment,
+a journal, a receipt or a credit note, none of which says which invoice
+or order it settles. That is all it does: no ERPNext read, no model, no
+message, no audit row of its own (the receiver's batch row counts it).
+The owner's next look checks what is flagged. Without notices, a promise
+is checked on Check now and, once past its date, on a look.
+
+**A breaker.** A check closes at most ``BREAKER_CLOSES`` promises an hour
+across the install; past that it leaves them open and flagged, for a
+later look, and logs it. A runaway (a bug, or a flood of documents) can't
+close everyone's promises at once.
+
 **The owner's own close holds.** A close by hand holds the promise
 (``held``): no check changes it. A reopen by hand is open and held, and a
 check then only adds a note. This code reopens only what it closed: a kept
@@ -63,7 +78,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -112,6 +127,8 @@ READS_PER_CHECK = 3
 READ_EVERY = timedelta(minutes=1)
 RECHECK_AFTER = timedelta(hours=6)
 REOPEN_WITHIN = timedelta(days=30)
+BREAKER_CLOSES = 100
+BREAKER_WINDOW = timedelta(hours=1)
 EXPIRE_AFTER = 30
 QUOTE_KEEP = timedelta(days=30)
 CLOSED_KEEP = timedelta(days=365)
@@ -153,6 +170,11 @@ def grace_days() -> int:
     from openexecutive.config import get_settings
 
     return int(get_settings().erpnext_promise_grace_days)
+
+
+def flags_on() -> bool:
+    """Whether change notices flag promises: the switch is on for anyone."""
+    return mode() != "off"
 
 
 def covers(person: Any) -> bool:
@@ -427,6 +449,59 @@ def flag(seq: int, *, doctype: str, name: str | None = None, company: str | None
             (seq, doctype, name if name is not None else company, seq, since),
         )
         return cursor.rowcount
+
+
+# What a change notice flags, by its DocType and event: the promises on the
+# document it names ("document"), or every one in its company ("company").
+# A credit note (a Sales Invoice's submit) names itself, not the invoice it
+# credits; a payment or a journal doesn't say which invoices it settles; a
+# receipt, or a purchase invoice that receives stock, doesn't say which
+# order it fills. Each pair is one the ERP sends (the change notices'
+# EVENTS_BY_DOCTYPE, a test keeps them in step).
+NOTICE_FLAGS: dict[tuple[str, str], tuple[str, Literal["document", "company"]]] = {
+    ("Sales Invoice", "cancel"): (INVOICE, "document"),
+    ("Sales Invoice", "status"): (INVOICE, "document"),
+    ("Sales Invoice", "submit"): (INVOICE, "company"),
+    ("Payment Entry", "submit"): (INVOICE, "company"),
+    ("Payment Entry", "cancel"): (INVOICE, "company"),
+    ("Journal Entry", "submit"): (INVOICE, "company"),
+    ("Journal Entry", "cancel"): (INVOICE, "company"),
+    ("Purchase Order", "cancel"): (ORDER, "document"),
+    ("Purchase Order", "update_after_submit"): (ORDER, "document"),
+    ("Purchase Order", "status"): (ORDER, "document"),
+    ("Purchase Receipt", "submit"): (ORDER, "company"),
+    ("Purchase Receipt", "cancel"): (ORDER, "company"),
+    ("Purchase Invoice", "submit"): (ORDER, "company"),
+}
+
+
+def notice_pairs() -> frozenset[tuple[str, str]]:
+    """The ``(DocType, event)`` pairs the subscriber takes: none while the
+    switch is off, so nothing is flagged."""
+    return frozenset(NOTICE_FLAGS) if flags_on() else frozenset()
+
+
+def flag_notices(notices: Sequence[Any], *, db_path: Path | None = None) -> dict[str, int]:
+    """Flag the promises a batch of change notices may have moved, each at
+    the largest ``seq`` that names it (``flag``). Takes only what a notice
+    says (its DocType, events, name, company and ``seq``), and never reads
+    ERPNext, calls a model or sends anything. Counts only."""
+    targets: dict[tuple[str, str, str], int] = {}
+    for notice in notices:
+        for event in notice.events:
+            rule = NOTICE_FLAGS.get((notice.doctype, event))
+            if rule is None:
+                continue
+            doctype, by = rule
+            key = (doctype, by, notice.name if by == "document" else notice.company)
+            targets[key] = max(targets.get(key, 0), int(notice.seq))
+    flagged = 0
+    for (doctype, kind, value), seq in sorted(targets.items()):
+        if kind == "document":
+            flagged += flag(seq, doctype=doctype, name=value, db_path=db_path)
+        else:
+            flagged += flag(seq, doctype=doctype, company=value, db_path=db_path)
+    return {"flagged": flagged}
 
 
 # ---------------------------------------------------------------------------
@@ -1281,7 +1356,9 @@ async def _record(person: Any, owner: int, caller: Any, terms: Terms) -> Promise
 
 
 def _candidates(owner: int, email: str, promise_id: int | None, now: datetime, today: date) -> list[Promise]:
-    """What one check request may read, in order: flagged first, then past
+    """What one check request may read, in order: flagged first (the one
+    checked longest ago first, so a stream of company-wide flags still
+    reaches every promise in turn), then past
     their date and not checked in ``RECHECK_AFTER``. Each read at most once
     every ``READ_EVERY``. With ``promise_id``, that one alone (open, or this
     code's own kept close within ``REOPEN_WITHIN``)."""
@@ -1298,7 +1375,9 @@ def _candidates(owner: int, email: str, promise_id: int | None, now: datetime, t
     if promise_id is not None:
         return [p for p in fresh if p.id == promise_id]
     stale = _iso(now - RECHECK_AFTER)
-    flagged = sorted((p for p in fresh if p.flag_seq > p.checked_seq), key=lambda p: (p.by, p.id))
+    flagged = sorted(
+        (p for p in fresh if p.flag_seq > p.checked_seq), key=lambda p: (p.checked_at or "", p.by, p.id)
+    )
     due = sorted(
         (p for p in fresh if p.live and p.flag_seq <= p.checked_seq and p.by < today.isoformat()
          and (p.checked_at is None or p.checked_at < stale)),
@@ -1321,12 +1400,24 @@ def _claim(promise_id: int, now: datetime) -> bool:
 _REOPENED_NOTE = "{doc} was canceled, so the promise is open again."
 
 
+def _breaker_open(conn: sqlite3.Connection, moment: datetime) -> bool:
+    """Whether checks have closed ``BREAKER_CLOSES`` promises in the last
+    ``BREAKER_WINDOW``, across the install."""
+    (closed,) = conn.execute(
+        f"SELECT COUNT(*) FROM {PROMISES_TABLE} WHERE closed_by = 'code' AND closed_at >= ?",
+        (_iso(moment - BREAKER_WINDOW),),
+    ).fetchone()
+    return int(closed) >= BREAKER_CLOSES
+
+
 def _apply(promise_id: int, outcome: Outcome, read_at: str, flag_seq: int) -> str:
     """Apply what a check that read at ``read_at`` found, in one write
     transaction, only while the promise still takes it. What happened:
     "stale" (a later read applied first), "skipped", "noted" (held: a note
-    only), "unchanged", "closed", "missed" or "reopened"."""
-    now = _iso(_utcnow())
+    only), "unchanged", "closed", "missed", "reopened" or "breaker" (the
+    hour's closes are used up: left as it was, still flagged)."""
+    moment = _utcnow()
+    now = _iso(moment)
     with _conn(immediate=True) as conn:
         row = conn.execute(f"SELECT * FROM {PROMISES_TABLE} WHERE id = ?", (promise_id,)).fetchone()
         if row is None:
@@ -1349,6 +1440,9 @@ def _apply(promise_id: int, outcome: Outcome, read_at: str, flag_seq: int) -> st
             update("note = ?", [f"ERP: {outcome.note}" if outcome.note else promise.note])
             result = "noted"
         elif promise.live:
+            if closed_outcome and _breaker_open(conn, moment):
+                logger.warning("erpnext_promises: %d closes in the last hour; leaving the rest open", BREAKER_CLOSES)
+                return "breaker"
             if closed_outcome:
                 update(
                     "state = ?, reason = ?, outcome_day = ?, outcome_doc = ?, outcome_doc_type = ?, note = ?,"

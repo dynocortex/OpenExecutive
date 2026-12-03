@@ -1144,6 +1144,17 @@ ERPNext as that person (at most three reads each time). `GET /today` and
 `GET /badges` read only the app's own rows; the check is a separate call Home
 makes when it shows a promise past its date (at most three reads).
 
+With [change notices](#change-notices-from-erpnext-optional) on as well, a
+payment, credit note, receipt or a change to the invoice or order flags the
+promises it may have moved, and the owner's next look at Home or the
+Promises page checks the flagged ones first, so a paid invoice closes as
+kept on that look rather than once its date has passed. A flag is all a
+notice does: nothing reads ERPNext, calls a model or sends a message until
+the owner looks, and the check still reads as them. Without notices, a
+promise is checked on **Check now**, and on a look once its date has passed.
+At most 100 promises close by a check in an hour across the install; past
+that the rest stay open and flagged for a later look.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
@@ -1298,6 +1309,15 @@ under its own caps: at most 12 woken runs a job a day, 10 minutes apart.
 - **On the ERPNext site:** `oe_connector_change_notices` lists the DocTypes to
   notify (oe_connector's own documentation). Turn them on one at a time:
   Purchase Invoice first, then Bank Transaction, then Purchase Order.
+- **For promises** (`ERPNEXT_PROMISES` on): the site must also send Sales
+  Invoice (submit, cancel, status), Payment Entry and Journal Entry (submit,
+  cancel), Purchase Order (cancel, update_after_submit, status), Purchase
+  Receipt (submit, cancel) and Purchase Invoice (submit). A notice only flags
+  the promises it may have moved: those on the invoice or order it names, or,
+  for a payment, journal, credit note or receipt, which doesn't say what it
+  settles, every open promise in its company. The owner's next look checks
+  them as that person. Without a DocType, its promises are checked only on
+  Check now and once past their date.
 - **Checking it:** a woken run shows in Settings → Watch jobs as "after a
   change in ERPNext". The audit has one `integration_inbound` row (kind
   `erpnext_changes`) a batch, with counts only, and one
@@ -1502,7 +1522,8 @@ Each setting below is read at start, so restart the API after changing it.
   stay on their readers' Home until they dismiss them or they expire.
 - **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
   The route answers 503, the site keeps its notices, and every watch job
-  keeps its schedule.
+  keeps its schedule. Promises are no longer flagged, so each is checked on
+  Check now and once past its date.
 - **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
   the meeting pages answer 404; nothing reads a calendar for them, and
   nobody can prepare a brief. Briefs already made stay in their owners'
