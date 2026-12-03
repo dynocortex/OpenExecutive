@@ -165,6 +165,22 @@ async def summary(
         return None
     if held is None:
         return None
+    # The model's own words, shaped by names from outside the company, become
+    # the Executive's first message, which later turns don't check again: they
+    # pass the same content check as the ERP's answer, and only a clean
+    # verdict keeps them. The one-pager stands either way.
+    from openexecutive.orchestrator import content_scan
+
+    try:
+        verdict = await content_scan.scan(held)
+    except Exception:
+        verdict = content_scan.UNCHECKED
+    if verdict.flagged or verdict.unchecked:
+        logger.info(
+            "meeting_summary: no summary (%s); the one-pager stands alone",
+            "flagged" if verdict.flagged else "unchecked",
+        )
+        return None
     return party_brief.summary_text(held) or None
 
 

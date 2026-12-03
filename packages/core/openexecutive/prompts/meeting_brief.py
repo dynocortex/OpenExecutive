@@ -33,7 +33,8 @@ advice or verdict of your own, softened ones included ("you may want to", "worth
 - Never guess why something happened: say only what the records show.
 - If you speak of what falls due, call it an outlook from today's records; never say forecast, prediction or \
 projection.
-- When the facts have a credit section, say once, in your own words, who decides on credit, by the name the \
-user turn gives (for example: "Decisions on their credit are for Rachel Dunmore, who holds customer credit.").
+- When the facts have a credit section, say once, in your own words, who decides on credit, exactly as the \
+user turn gives it (for example: "Decisions on their credit are for <the name given>, who holds <the role given>."). \
+When the user turn names no person, say it is for their credit controller, and never name anyone yourself.
 - When nothing is open with them, say so in one sentence.
 - Call the system "the ERP", never by a product name."""
