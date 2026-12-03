@@ -15,7 +15,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from openexecutive.api.caller import HOST_SURFACE, Caller
 from openexecutive.orchestrator import erp_files
 from openexecutive.people import store as people_store
 
@@ -171,3 +174,101 @@ def test_a_slot_switch_or_the_operator_deletes_every_file(roster: SimpleNamespac
     _keep(roster.teammate)
     assert erp_files.delete_all("erp-file-slot-switch") == 2
     assert erp_files.count() == 0 and not store.exists()
+
+
+# --------------------------------------------------------------------------- #
+# The routes
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def client(store: Path) -> TestClient:
+    from openexecutive.api.routes import erp_files as route
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def signed(request: Any, call_next: Any) -> Any:
+        raw = request.headers.get("x-test-caller")
+        if raw:
+            kind, email, surface = (raw.split("|") + ["", ""])[:3]
+            request.state.caller = Caller(kind, email, surface)  # type: ignore[arg-type]
+        return await call_next(request)
+
+    app.include_router(route.router)
+    return TestClient(app)
+
+
+def _as(kind: str, email: str = "", surface: str = "") -> dict[str, str]:
+    return {"x-test-caller": f"{kind}|{email}|{surface}"}
+
+
+def test_the_owner_lists_downloads_and_deletes_their_own(
+    client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+    audit_rows: list[tuple[str, dict[str, Any]]],
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    row = _keep(roster.principal, name="sales.csv")
+    listed = client.get("/erp-files", headers=_as("user", OWNER)).json()
+    assert listed["available"] is True and [f["handle"] for f in listed["files"]] == [row.handle]
+    assert not [e for e, _ in audit_rows if e == "erp_file_downloaded"]
+    got = client.get(f"/erp-files/{row.id}/download", headers=_as("user", OWNER))
+    assert got.status_code == 200 and got.content == _csv()
+    assert "attachment" in got.headers["content-disposition"] and "sales.csv" in got.headers["content-disposition"]
+    assert got.headers["x-content-type-options"] == "nosniff"
+    assert got.headers["content-security-policy"] == "sandbox" and got.headers["cache-control"] == "no-store"
+    assert [d["handle"] for e, d in audit_rows if e == "erp_file_downloaded"] == [row.handle]
+    assert client.delete(f"/erp-files/{row.id}", headers=_as("user", OWNER)).status_code == 204
+    assert client.get(f"/erp-files/{row.id}/download", headers=_as("user", OWNER)).status_code == 404
+
+
+def test_another_owners_file_answers_as_a_missing_one(
+    client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    theirs = _keep(roster.teammate)
+    missing = client.get(f"/erp-files/{'c' * 32}/download", headers=_as("user", OWNER))
+    for got in (
+        client.get(f"/erp-files/{theirs.id}/download", headers=_as("user", OWNER)),
+        client.get(f"/erp-files/{theirs.id}/download", headers=_as("open")),
+        client.delete(f"/erp-files/{theirs.id}", headers=_as("user", OWNER)),
+    ):
+        assert (got.status_code, got.json()) == (missing.status_code, missing.json())
+    assert client.get("/erp-files", headers=_as("user", OWNER)).json()["files"] == []
+    assert erp_files.get_file(roster.teammate, theirs.id) == theirs
+    # The teammate, by their own signed sign-in, gets it.
+    assert client.get(f"/erp-files/{theirs.id}/download", headers=_as("user", TEAM)).status_code == 200
+
+
+def test_a_teammate_on_local_login_as_the_operator_or_from_a_host_page_is_refused(
+    client: TestClient, roster: SimpleNamespace,
+) -> None:
+    theirs = _keep(roster.teammate)
+    mine = _keep(roster.principal)
+    # Signing off: a teammate's email is the request's word only.
+    for headers in ({"x-caller-email": TEAM}, _as("operator", TEAM), _as("open", TEAM)):
+        assert client.get("/erp-files", headers=headers).json() == {"available": False, "files": []}
+        assert client.get(f"/erp-files/{theirs.id}/download", headers=headers).status_code == 404
+    # A host origin's page never: the principal's own file included.
+    host = _as("open", OWNER, HOST_SURFACE)
+    assert client.get("/erp-files", headers=host).json() == {"available": False, "files": []}
+    assert client.get(f"/erp-files/{mine.id}/download", headers=host).status_code == 404
+    assert client.delete(f"/erp-files/{mine.id}", headers=host).status_code == 404
+    assert erp_files.count() == 2
+
+
+def test_an_expired_file_is_refused_before_the_sweep(
+    client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = _keep(roster.principal, as_of=_now_iso(days=-6))
+    real = erp_files.datetime
+
+    class Later(real):  # type: ignore[valid-type, misc]
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return real.now(tz) + timedelta(days=1, minutes=1)
+
+    monkeypatch.setattr(erp_files, "datetime", Later)
+    assert client.get(f"/erp-files/{row.id}/download", headers=_as("open")).status_code == 404
+    assert client.get("/erp-files", headers=_as("open")).json()["files"] == []
+    assert erp_files.data_path(row).exists()
