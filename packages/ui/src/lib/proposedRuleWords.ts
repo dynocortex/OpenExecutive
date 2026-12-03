@@ -17,7 +17,7 @@ export function approvalRuleLine(
   rule: Partial<Pick<ProposedRule, "transaction" | "at_or_above" | "currency" | "approving_role" | "asked_by_you">>,
 ): string {
   const amount = (rule.at_or_above ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const line = `${rule.transaction}s from ${rule.currency} ${amount} can be submitted only by someone with ${rule.approving_role}.`;
+  const line = `${rule.transaction}s from ${rule.currency} ${amount} can be submitted only by someone with the ${rule.approving_role} role.`;
   return rule.asked_by_you ? `${line} Asked by you; another System Manager decides.` : line;
 }
 

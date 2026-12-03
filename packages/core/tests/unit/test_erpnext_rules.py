@@ -224,10 +224,10 @@ def test_the_card_is_built_in_fixed_words_from_the_check() -> None:
     view = erpnext_rules.card_view(checked, "why line")
     assert view["rule"] == (
         f"Purchase Orders of {COMPANY} from USD 5,000.00 (grand total, taxes included) can be submitted only by "
-        "someone with Accounts Manager, or by Administrator."
+        "someone with the Accounts Manager role, or by Administrator."
     )
     assert view["bands"]["after"][-1] == (
-        "From USD 5,000.00 up: submitted only by someone with Accounts Manager, or by Administrator."
+        "From USD 5,000.00 up: submitted only by someone with the Accounts Manager role, or by Administrator."
     )
     assert "would have needed" in view["preview"] and "12 of the 140 purchase orders" in view["preview"]
     assert any("Administrator can always submit" in e for e in view["exceptions"])
@@ -337,7 +337,7 @@ def test_refused_on_the_erps_panel(rules: FakeErpnext, roster: SimpleNamespace) 
     assert erpnext_panel_withholds(erpnext_rules.PROPOSE, {})
 
 
-@pytest.mark.parametrize("session_id", ["slack:channel:C0123", "slack:thread:C0123:1700000000.1", "discord:channel:42"])
+@pytest.mark.parametrize("session_id", ["slack:channel:C0123", "slack:thread:C0123:1700000000.1", "discord:channel:42", "telegram:-1001234567890"])
 def test_refused_in_a_chat_apps_shared_space(rules: FakeErpnext, roster: SimpleNamespace, session_id: str) -> None:
     shared = Session(session_id=session_id, origin_channel=session_id.split(":")[0], caller_person_id=roster.principal)
     assert _code(shared) == "rule-shared"

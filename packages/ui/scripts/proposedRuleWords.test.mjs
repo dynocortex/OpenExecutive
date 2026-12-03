@@ -22,7 +22,7 @@ test("an approval limit says which documents need which role, and who decides", 
   };
   assert.equal(
     proposedRuleLine(limit),
-    "Purchase Orders from USD 5,000.00 can be submitted only by someone with Accounts Manager.",
+    "Purchase Orders from USD 5,000.00 can be submitted only by someone with the Accounts Manager role.",
   );
   assert.match(proposedRuleLine({ ...limit, asked_by_you: true }), /Asked by you; another System Manager decides\.$/);
 });
