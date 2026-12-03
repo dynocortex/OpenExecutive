@@ -39,6 +39,7 @@ import io
 import json
 import logging
 import re
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -47,6 +48,12 @@ from openexecutive.orchestrator import erp_files, erpnext_caller
 logger = logging.getLogger(__name__)
 
 ERP_FILE = "erp_file"
+
+# Set only by the eval runner (evals.erp_file_stub) around one scenario's
+# turn: a stand-in for the export, answering from that scenario. It stands in
+# for the switch, the key and the pin in ``erpnext_caller.export_turn``,
+# reaches no ERPNext and keeps nothing; nothing in the product sets it.
+eval_files: ContextVar[Any] = ContextVar("erp_eval_files", default=None)
 
 # The sources a file may hold: the shared vector's lists, in its order.
 EXPORT_DOCTYPES: tuple[str, ...] = (
@@ -513,6 +520,16 @@ async def handle_erp_file(tool_input: dict[str, Any]) -> str:
         erp_files.audit_refused(owner, full)
         logger.info("erp_file: refused (%s)", full)
         return _error(_WORDS[full])
+    stand_in = eval_files.get()
+    if stand_in is not None:
+        # An eval's turn: the scenario's export, kept nowhere.
+        found = stand_in.export(args)
+        if isinstance(found, str):
+            return _error(found)
+        manifest, data = found
+        label = label_of(manifest, args)
+        name = erp_files.safe_name(tool_input.get("name"), _default_name(label))
+        return render(erp_files.unkept(owner, name, label, data, manifest["sha256"], manifest["as_of"]))
     gateway = get_active_gateway()
     if gateway is None:
         return _error(_FAILED)

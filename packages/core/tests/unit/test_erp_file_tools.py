@@ -743,3 +743,44 @@ def test_logs_and_audit_rows_carry_codes_never_cells(
     for event, details in audit_rows:
         if event.startswith("erp_file_"):
             assert details["_to"] == roster.principal
+
+
+# --------------------------------------------------------------------------- #
+# The eval's stand-in
+# --------------------------------------------------------------------------- #
+
+
+def test_an_evals_stand_in_offers_it_keeps_nothing_and_signs_nothing(
+    erp: FakeErpnext, roster: SimpleNamespace, store: Path,
+) -> None:
+    from openexecutive.evals.erp_file_stub import files_check, scenario_files
+
+    case = scenario_files({"erp_files": {"expect_file": True, "exports": [
+        {"doctype": "Sales Invoice", "rows": 12, "company": "Example Company", "columns": FIELDS},
+    ]}})
+    assert case is not None
+    session = _owner_turn(roster)
+    # The switch is off and the pin pair hasn't landed: only the binding offers it.
+    assert not erp_file_tools.offered(session)
+    token = erp_file_tools.eval_files.set(case)
+    try:
+        assert erp_file_tools.offered(session)
+        out = _make(session)
+        assert "Made erp:" in out and "12 rows" in out
+        # It never opens the marker, so nothing could be signed under it.
+        with pytest.raises(erpnext_caller.ExportRefused, match="export-off"), set_session(session), \
+                erpnext_caller.export_run(ARGS, _person(roster.principal)):
+            pass
+    finally:
+        erp_file_tools.eval_files.reset(token)
+    assert files_check(case) == {"files_made": 1, "ok": True}
+    assert erp_files.count() == 0 and not store.exists()
+    assert erp.calls == []
+    # Panel and demo turns stay refused under the binding too.
+    token = erp_file_tools.eval_files.set(case)
+    try:
+        assert not erp_file_tools.offered(Session(origin_channel="erpnext", erpnext_panel_email=OWNER))
+        assert not erp_file_tools.offered(Session(from_web_chat=True, caller_person_id=roster.principal,
+                                                  demo_caller=True))
+    finally:
+        erp_file_tools.eval_files.reset(token)

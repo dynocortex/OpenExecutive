@@ -1127,6 +1127,15 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             raise ValueError(f"`erpnext_attachments`: {e}") from e
         if scenario_kind(s) not in ("chat", "mcp"):
             raise ValueError("`erpnext_attachments`: only a chat or mcp scenario reads attachments")
+    if s.get("erp_files") is not None:
+        from openexecutive.evals.erp_file_stub import scenario_files
+
+        try:
+            scenario_files(s)
+        except ValueError as e:
+            raise ValueError(f"`erp_files`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`erp_files`: only a chat or mcp scenario makes a file")
     if s.get("party_story") is not None:
         from openexecutive.evals.party_story_stub import scenario_story
 

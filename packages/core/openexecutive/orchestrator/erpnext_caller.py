@@ -1726,7 +1726,9 @@ def export_turn(session: Any) -> bool:
         if session is None:
             return False
         mode = files_mode()
-        if mode == "off" or not signing_setting() or export_awaiting_pin():
+        if _evaluating_files():
+            mode = "all"
+        elif mode == "off" or not signing_setting() or export_awaiting_pin():
             return False
         # Its own marker aside: the gateway asks again under it.
         if route_turn_kind() or bound_besides_export() or in_script_call() or in_workflow_call():
@@ -2212,6 +2214,16 @@ def _evaluating(session: Any) -> bool:
     from openexecutive.orchestrator.erpnext_attachments import eval_attachments
 
     return eval_attachments.get() is not None and session is not None
+
+
+def _evaluating_files() -> bool:
+    """Whether an eval's stand-in for the export is bound
+    (``erp_file_tools.eval_files``): it stands in for the switch, the key and
+    the pin in ``export_turn`` on that scenario's turn only, and reaches no
+    ERPNext. ``export_run`` and ``mint`` never read it."""
+    from openexecutive.orchestrator.erp_file_tools import eval_files
+
+    return eval_files.get() is not None
 
 
 def _evaluating_story() -> bool:

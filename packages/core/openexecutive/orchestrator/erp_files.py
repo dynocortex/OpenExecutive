@@ -356,6 +356,20 @@ def keep(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: 
     return row
 
 
+def unkept(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: str, as_of: str,
+           *, now: datetime | None = None) -> ErpFile:
+    """The row ``keep`` would make, kept nowhere and audited nowhere: for an
+    eval's stand-in (``erp_file_tools.eval_files``) alone."""
+    moment = now or datetime.now(UTC)
+    ends = expires_for(as_of, moment) or moment
+    file_id = secrets.token_hex(16)
+    return ErpFile(
+        id=file_id, owner_person_id=person_id, name=name,
+        label={**label, "handle": HANDLE_PREFIX + file_id, "name": name, "expires": _iso(ends)},
+        bytes=len(data), sha256=sha256, as_of=as_of, expires_at=_iso(ends), created_at=_iso(moment),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Reading
 # --------------------------------------------------------------------------- #
