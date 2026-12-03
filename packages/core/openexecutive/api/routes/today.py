@@ -24,6 +24,13 @@ tiles, the quiet day and the handled rows grouped, so no client holds a copy.
 GET /alerts/{id}/card is one of those proposal cards on its own, for its own
 person (the principal, or whoever it is routed to).
 
+GET /today also lists the caller's own meetings to prepare
+(``meetings_to_prepare``, ``briefing.meeting_brief``): their meetings with
+someone outside the company, today's and tomorrow's, served from what a
+background read after an earlier load found, and never built in
+``_build_today``. GET /today/meetings/{ref} is one of them for its own page,
+read again from their calendar, with who is outside.
+
 GET /today/top-three and GET /today/weekly-review feed two solo-only
 Briefing cards — today's top three (as the morning brief picks them) and the
 latest completed weekly review — for the principal alone; null in team mode
@@ -801,6 +808,49 @@ class CalendarNextItem(BaseModel):
     all_day: bool = False
 
 
+class MeetingItem(BaseModel):
+    """One of the caller's meetings to prepare (``briefing.meeting_brief``):
+    a meeting today (still ahead) or tomorrow with someone outside the
+    company. ``ref`` is opaque (``[A-Za-z0-9_-]``, 8 to 32 characters), never
+    the calendar's own id; ``day`` is the company's local date; ``start`` and
+    ``end`` are ISO 8601 with the company's offset; ``title`` is one line of
+    at most 80 characters; ``outside`` is how many people outside the
+    company; ``href`` is the meeting's own page."""
+
+    ref: str
+    day: str
+    start: str
+    end: str
+    title: str
+    outside: int
+    prepared: bool
+    href: str
+
+
+class MeetingAttendee(BaseModel):
+    """Someone outside the company at a meeting, as the person's own
+    calendar names them. ``name`` is "" when it gives none."""
+
+    name: str
+    email: str
+
+
+class MeetingParty(BaseModel):
+    """An ERPNext party a meeting's attendee is linked to."""
+
+    party_type: str
+    party: str
+    title: str
+
+
+class MeetingDetail(BaseModel):
+    """GET /today/meetings/{ref}: the meeting, and who is outside."""
+
+    meeting: MeetingItem
+    attendees: list[MeetingAttendee]
+    parties: list[MeetingParty]
+
+
 class DoneRow(BaseModel):
     """One thing in Home's Done for you. ``key`` names it (``approval:<card
     id>`` for a card the viewer approved, else the activity row), and its
@@ -907,6 +957,11 @@ class TodayResponse(BaseModel):
     # still ahead today. Additive; None / empty for anyone else.
     morning_brief: MorningBriefItem | None = None
     calendar_next: list[CalendarNextItem] = Field(default_factory=list)
+    # The caller's own meetings to prepare (``briefing.meeting_brief``):
+    # always present, empty unless MEETING_BRIEF covers them and they have
+    # Act as me and Read my calendar on, verified as themselves. Set last in
+    # ``_today_for``, never in ``_build_today``.
+    meetings_to_prepare: list[MeetingItem] = Field(default_factory=list)
     # In-flight work the Executive will do soon (pending follow-ups / nudges)
     # and people we're awaiting a reply from. Both additive, default empty.
     in_flight: list[InFlightItem] = []
@@ -2903,7 +2958,39 @@ async def get_today(
     # disk (Nov 3, 2026: WSL on /mnt/c). On the event loop that stalled every
     # other request, so an ERPNext panel question signed for 60 s was read
     # after its assertion had expired. A worker thread keeps the loop free.
-    return await asyncio.to_thread(_today_for, caller, background_tasks, tz, request)
+    return await asyncio.to_thread(_today_for, caller, _queue_for(request, background_tasks), tz, request)
+
+
+class _NoQueue(BackgroundTasks):
+    """Background tasks that are dropped: what a cross-site GET of /today
+    gets, so a page elsewhere carrying the person's cookie can't make it
+    read their calendar or rewrite a header."""
+
+    def add_task(self, func: Any, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _own_page_fetch_sites() -> frozenset[str]:
+    """The ``sec-fetch-site`` values a page of this app sends
+    (``api.main._OWN_PAGE_FETCH_SITES``)."""
+    from openexecutive.api.main import _OWN_PAGE_FETCH_SITES
+
+    return _OWN_PAGE_FETCH_SITES
+
+
+def _queue_for(request: Request, background_tasks: BackgroundTasks) -> BackgroundTasks:
+    """Where GET /today's work after the response goes: ``background_tasks``
+    for this app's own pages (no ``sec-fetch-site``, or one in
+    ``_own_page_fetch_sites``) and for the desk's verified host origin,
+    whose Home reads /today; anything else (a cross-site no-cors GET with
+    the person's cookie) is still answered, but queues nothing: no calendar
+    read for the meetings list, no narrative rewrite, no insight notes."""
+    from openexecutive.api import caller as api_caller
+
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if not site or site in _own_page_fetch_sites() or api_caller.from_host(request):
+        return background_tasks
+    return _NoQueue()
 
 
 def _today_for(
@@ -2944,6 +3031,8 @@ def _today_for(
     _attach_home_rules(
         response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz, extra_waiting=waiting_promises,
     )
+    # Last, after the narrative's inputs are taken, so they never see it.
+    response.meetings_to_prepare = _meetings_to_prepare(caller, request, background_tasks)
     return response
 
 
@@ -3202,6 +3291,79 @@ def home_for_person(caller: int | None, *, principal: bool) -> TodayResponse:
         return response
     _attach_home_rules(response, caller=caller, principal=principal, now=datetime.now(UTC))
     return response
+
+
+def _meeting_item(row: Any) -> MeetingItem:
+    return MeetingItem(
+        ref=row.ref, day=row.day, start=row.start, end=row.end, title=row.title,
+        outside=row.outside, prepared=row.prepared, href=f"/briefing/prepare/{row.ref}",
+    )
+
+
+def _meetings_to_prepare(
+    caller: int | None, request: Request, background_tasks: BackgroundTasks
+) -> list[MeetingItem]:
+    """The caller's meetings to prepare from what this process holds, and a
+    background read queued at most every 15 minutes. Empty, and nothing
+    queued, unless every check passes (``meeting_brief.home_person``)."""
+    from openexecutive.briefing import meeting_brief
+
+    try:
+        person = meeting_brief.home_person(caller, request)
+        if person is None or person.id is None:
+            return []
+        if meeting_brief.due(person.id):
+            background_tasks.add_task(meeting_brief.refresh, person.id)
+        return [_meeting_item(row) for row in meeting_brief.rows_for(person)]
+    except Exception as exc:
+        logger.warning("today: meetings to prepare failed (%s)", type(exc).__name__)
+        return []
+
+
+_MEETING_GONE = {"code": "gone", "message": "That meeting isn't on your calendar any more."}
+
+
+@router.get("/today/meetings/{ref}", response_model=MeetingDetail, tags=["today"])
+async def get_meeting_to_prepare(ref: str, request: Request) -> MeetingDetail:
+    """One of the caller's meetings to prepare, read again from their own
+    calendar: its time and title, and who is outside the company. Theirs
+    alone: anyone else, or a meeting no longer listed, is a 404. Reads no
+    ERPNext and writes nothing, but for the install's ref key: the first ref
+    an install makes writes its one ``meeting_brief_key`` row, and if that
+    write fails the answer is the same 404. Never from a host's page."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.briefing import meeting_brief
+
+    gone = HTTPException(status_code=404, detail=_MEETING_GONE)
+    if api_caller.from_host(request) or not meeting_brief.REF_RE.fullmatch(ref):
+        raise gone
+    caller = _resolve_caller_person_id(request)
+    person = await asyncio.to_thread(meeting_brief.home_person, caller, request)
+    if person is None:
+        raise gone
+    try:
+        found = await meeting_brief.meeting(person, ref)
+    except meeting_brief.CalendarUnavailable as exc:
+        logger.info("today: a meeting's calendar read failed (%s)", exc)
+        if str(exc) == meeting_brief.NOT_CONNECTED:
+            # Their mailbox doesn't open as theirs: no list for them at all.
+            raise gone from None
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "calendar_unavailable", "message": "Your calendar couldn't be read just now."},
+        ) from None
+    except Exception as exc:
+        # The install's ref key couldn't be made or read: the type alone.
+        logger.warning("today: a meeting's page failed (%s)", type(exc).__name__)
+        raise gone from None
+    if found is None:
+        raise gone
+    return MeetingDetail(
+        meeting=_meeting_item(found.meeting),
+        attendees=[MeetingAttendee(name=a.name, email=a.email) for a in found.attendees],
+        parties=[],
+    )
 
 
 def _workspace_solo() -> bool:

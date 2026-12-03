@@ -829,6 +829,26 @@ listed:
 OPENEXECUTIVE_EXTENSIONS=openexecutive.integrations.erpnext_extension   # the API's environment
 ```
 
+**Meetings to prepare.** Home can list a person's own meetings with someone
+outside the company, the rest of today's and tomorrow's, each opening a page
+with who is outside. It reads their own calendar through Act as me, so it
+needs per-person access (above), and each person needs Act as me and Read my
+calendar on, signed in as themselves (a teammate by signed sign-in only, never
+local login). Demo people never see it. It is off until set:
+
+```bash
+MEETING_BRIEF=principal   # the API's environment: `principal` alone, or `all` for teammates with Act as me too
+```
+
+The list is read in the background after Home loads, at most every 15
+minutes per person, and held in memory without attendees; neither it nor the
+meeting's page calls ERPNext, and the scheduler never reads it. Its links are
+keyed with a random key the API makes once and keeps in its own database, so
+they stay the same across restarts and mean nothing on another install. Once a day per
+person a `meeting_brief_offered` audit row records how many were listed, and
+nothing else. Unset it and restart the API to stop it: the block leaves Home
+and the meeting pages answer 404.
+
 **ERPNext alerts (phase 3).** oe_connector can raise alerts on the
 principal's board: a receivable overdue past a threshold, stock below its
 reorder level on a best-selling item (both checked daily, as the service
@@ -1441,6 +1461,8 @@ Each setting below is read at start, so restart the API after changing it.
 - **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
   The route answers 503, the site keeps its notices, and every watch job
   keeps its schedule.
+- **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
+  the meeting pages answer 404; nothing reads a calendar for them.
 - **No unattended ERP calls:** leave `ERPNEXT_BRIEF_COMPANY` unset. The
   brief drops its ERP block and scheduled metrics send nothing, so neither
   calls ERPNext. Conversations still can.

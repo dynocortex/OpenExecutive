@@ -161,6 +161,8 @@ EVENT_TYPES: tuple[str, ...] = (
     "promise_closed",     # it closed: state, reason, day and the type of the document that moved it
     "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
     "promise_forgotten",  # its owner forgot their promises: counts
+    # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
+    "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
 )
 
 

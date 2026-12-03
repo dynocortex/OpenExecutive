@@ -311,6 +311,11 @@ def set_enabled(
     from openexecutive.briefing import waiting_on
 
     waiting_on.reset_cache()
+    if not enabled:
+        # Home's meetings to prepare go with it.
+        from openexecutive.briefing import meeting_brief
+
+        meeting_brief.forget(person_id)
 
 
 def _principal() -> Person | None:

@@ -6170,6 +6170,48 @@ export interface CalendarNextItem {
   all_day?: boolean;
 }
 
+// One of the viewer's own meetings to prepare (GET /today
+// `meetings_to_prepare`): today's still ahead or tomorrow's, with someone
+// outside the company. Times are ISO 8601 with the company's offset; `ref`
+// is opaque and `href` is the meeting's own page.
+export interface MeetingItem {
+  ref: string;
+  day: string;
+  start: string;
+  end: string;
+  title: string;
+  outside: number;
+  prepared: boolean;
+  href: string;
+}
+
+export interface MeetingAttendee {
+  name: string;
+  email: string;
+}
+
+export interface MeetingParty {
+  party_type: string;
+  party: string;
+  title: string;
+}
+
+// GET /today/meetings/{ref}: the meeting and who is outside, for its page.
+export interface MeetingDetail {
+  meeting: MeetingItem;
+  attendees: MeetingAttendee[];
+  parties: MeetingParty[];
+}
+
+/** One meeting to prepare, or null when it isn't the caller's or is gone. */
+export async function getMeetingToPrepare(ref: string, signal?: AbortSignal): Promise<MeetingDetail | null> {
+  const res = await fetch(`${API_BASE}/today/meetings/${encodeURIComponent(ref)}`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (res.status === 503) throw new Error("Your calendar couldn't be read just now. Try again in a minute.");
+  if (!res.ok) throw new Error(`Failed to load the meeting: ${res.statusText}`);
+  return res.json();
+}
+
 export interface Today {
   departments: DepartmentBriefItem[];
   people: PersonBriefItem[];
@@ -6205,6 +6247,8 @@ export interface Today {
   // ahead today.
   morning_brief?: MorningBriefItem | null;
   calendar_next?: CalendarNextItem[];
+  // The viewer's own meetings to prepare. Optional for older API builds.
+  meetings_to_prepare?: MeetingItem[];
   // The install's first week (the principal's Home only): the first-week
   // card shows instead of a quiet day. Optional for older API builds.
   first_week?: boolean;

@@ -1004,6 +1004,13 @@ class Settings(BaseSettings):
     # principal's morning brief shows (cash, receivables, payables, yesterday's
     # sales). Unset, the brief has no ERP NUMBERS block.
     erpnext_brief_company: str | None = Field(None, alias="ERPNEXT_BRIEF_COMPANY")
+    # Home's "Meetings to prepare" (briefing/meeting_brief.py): a person's
+    # meetings with someone outside the company, today's and tomorrow's, read
+    # from their own calendar under Act as me. `principal` lists them for the
+    # principal alone, `all` for every teammate who has Act as me and Read my
+    # calendar on. Unset (or anything else) is off. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    meeting_brief: str = Field("", alias="MEETING_BRIEF")
     # The answer check (orchestrator/answer_check.py, oe_connector's
     # docs/answer-check-plan.md): every figure in a reply that read ERPNext is
     # held to that turn's results and corrected before the person keeps it.

@@ -206,6 +206,7 @@ const REDIRECTED_ROUTES = new Set([
   "/audit/session/[id]",
   "/audit/usage",
   "/briefing/[panel]",
+  "/briefing/prepare/[ref]",
   "/chats",
   "/chats/[id]",
   "/chats/new",
