@@ -22,6 +22,8 @@ What it does:
 - **Closes the watch jobs' waiting cards** for this company (``close_job_cards``):
   a kept reviewer's cards name ERPNext records the reset remade, so they could
   only fail. Closed, not deleted; a card being carried out is left and counted.
+- **Closes every open promise** in this company (``erpnext_promises.close_for_company``),
+  closed as gone rather than deleted: the documents they were kept to were remade.
 - **Keeps the last research run** when the install already holds this same
   company and one of that run's alerts is still live: its alerts, its watch
   rows (re-baselined) and its run row (``monitoring/research/carry.py``), so
@@ -798,6 +800,14 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
                     logger.exception("demo_reset: could not close the watch jobs' cards")
                     job_cards = {"closed": 0, "executing_kept": 0}
                     job_cards_error = type(failure).__name__
+                # Promises are kept to the same remade records.
+                promises_closed = 0
+                try:
+                    from openexecutive.integrations.erpnext_promises import close_for_company
+
+                    promises_closed = close_for_company(settings.demo_reset_company, DB_PATH)
+                except Exception:
+                    logger.exception("demo_reset: could not close the demo company's promises")
             except Exception as error:
                 log_event(
                     "demo_reset_failed",
@@ -819,6 +829,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "job_cards_closed": job_cards["closed"],
             "job_cards_executing_kept": job_cards["executing_kept"],
             "job_cards_error": job_cards_error,
+            "promises_closed": promises_closed,
             "seconds": seconds,
         }
     )
@@ -835,6 +846,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "job_cards_closed": job_cards["closed"],
             "job_cards_executing_kept": job_cards["executing_kept"],
             "job_cards_error": job_cards_error,
+            "promises_closed": promises_closed,
             "seconds": seconds,
         },
     )

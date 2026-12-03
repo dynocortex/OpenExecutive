@@ -25,6 +25,9 @@ calendar the Executive reads (``briefing.top_three.read_todays_calendar``). And 
 meet offers their next free slots (``delegation.answers.free_slots``): only
 the busy times are used, in code, and no event's title reaches a model.
 And an invite card's clashes (``delegation.invites.clashes``), the same way.
+And Home's meetings to prepare (``briefing.meeting_brief``), in the
+background after their own Home loads, holding no attendee; turning this
+switch or Act as me off drops what it holds for them.
 Nothing is kept: each read asks the calendar again.
 """
 from __future__ import annotations
@@ -96,6 +99,11 @@ def set_enabled(person_id: int, on: bool, *, updated_by: str, db_path: Path | No
         conn.commit()
     finally:
         conn.close()
+    if not on:
+        # Home's meetings to prepare go with it.
+        from openexecutive.briefing import meeting_brief
+
+        meeting_brief.forget(person_id)
 
 
 def day_window(day: date, days: int, tz: ZoneInfo) -> tuple[datetime, datetime]:

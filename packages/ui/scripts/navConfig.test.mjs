@@ -278,3 +278,22 @@ test("a Settings group with no page left is dropped", () => {
     ["you", "more"],
   );
 });
+
+test("Work's Promises tab shows only for a viewer the page answers", () => {
+  const work = (opts) => links(buildHubs(opts)[0].tabs);
+  assert.ok(!work().includes("Promises → /promises"));
+  assert.deepEqual(work({ promisesOn: true }), [
+    "Workflows → /jobs",
+    "Documents → /artifacts",
+    "Watch list → /watchlist",
+    "Promises → /promises",
+  ]);
+  // Solo too, and the main menu lights Work on it.
+  assert.ok(work({ mode: "solo", promisesOn: true }).includes("Promises → /promises"));
+  const workEntry = buildDestinations({ promisesOn: true }).find((d) => d.key === "work");
+  assert.ok(isDestinationActive(workEntry, "/promises"));
+  // The page itself keeps its tab, and no other page shows it.
+  assert.equal(hubForPath("/promises")?.key, "work");
+  assert.ok(hubForPath("/promises")?.tabs.some((t) => t.href === "/promises"));
+  assert.ok(!hubForPath("/jobs")?.tabs.some((t) => t.href === "/promises"));
+});
