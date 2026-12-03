@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +35,10 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 
 OWNER = "olivia@co.example"
 TEAM = "ben@co.example"
-WHEN = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+# Two days ago, not a fixed date: notes are kept 90 days by default, so a
+# fixed date would expire and its notes drop out of every read.
+WHEN = (datetime.now(UTC) - timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+DUE = (WHEN + timedelta(days=2)).date().isoformat()
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +85,7 @@ def _web(person_id: int, session_id: str = "s-1", **kw: Any) -> Session:
 def _notes_on(person_id: int, summary: str = "Told Dana Lee the price list comes Friday.") -> None:
     h.set_person_settings(person_id, by="test", reply_notes=True)
     h.add_notes(
-        person_id, [h.NewNote("promised", summary, "I'll send the price list on Friday", "2026-10-03")],
+        person_id, [h.NewNote("promised", summary, "I'll send the price list on Friday", DUE)],
         source=h.SOURCE_APPROVED_REPLY, channel=h.CHANNEL_EMAIL, conversation_ref="t1",
         counterpart="Dana Lee <dana@acme.example>", subject="Price list", trust="high", occurred_at=WHEN,
     )
@@ -179,9 +182,9 @@ def test_it_returns_only_the_speakers_own_notes(roster: SimpleNamespace) -> None
     out = _recall(_web(roster.principal))
     assert out["notes"] == 1
     assert "price list comes Friday" in out["result"] and "venue" not in out["result"]
-    assert '[2026-10-01] email, with Dana Lee (dana@acme.example)' in out["result"]
+    assert f'[{WHEN.date().isoformat()}] email, with Dana Lee (dana@acme.example)' in out["result"]
     assert 'your words: "I\'ll send the price list on Friday" (noted as: Told Dana Lee' in out["result"]
-    assert "due 2026-10-03" in out["result"]
+    assert f"due {DUE}" in out["result"]
     assert _recall(_web(roster.principal), "venue")["result"] == "No notes match."
 
 
