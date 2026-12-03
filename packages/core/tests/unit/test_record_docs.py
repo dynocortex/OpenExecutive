@@ -849,3 +849,29 @@ def test_only_the_principal_links_a_standing_rule(
     assert client.post("/documents/rule.md/record", headers=MATE, json=tag).status_code == 403
     assert on.erp.calls == []
     assert client.get("/documents/rule.md.", headers=MATE).status_code in (400, 404)
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_the_documents_read_row_is_never_left_open(monkeypatch: pytest.MonkeyPatch, found: bool) -> None:
+    """The row names tagged files: the reader's own when they're found, and
+    private all the same when they can't be."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import record_doc_tools
+
+    rows: list[dict] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: rows.append(k))
+
+    def lookup(_email: str) -> object:
+        if not found:
+            raise RuntimeError("people store unreadable")
+        return SimpleNamespace(id=7)
+
+    monkeypatch.setattr("openexecutive.people.store.find_person_by_email", lookup)
+    record_doc_tools._audit("pat@co.example", "Customer", ["terms.md"])
+    assert len(rows) == 1
+    if found:
+        assert rows[0]["private_to_person"] == 7 and rows[0]["private"] is False
+    else:
+        assert rows[0]["private_to_person"] is None and rows[0]["private"] is True
+

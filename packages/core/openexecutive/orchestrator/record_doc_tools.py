@@ -57,7 +57,7 @@ DOCUMENTS_ABOUT_TOOL: dict[str, Any] = {
     "name": DOCUMENTS_ABOUT,
     "description": (
         "Read the company documents tagged to one ERP record: a customer, supplier, sales or "
-        "purchase order, delivery note, invoice, journal entry, asset, project or contract. "
+        "purchase order, delivery note, purchase receipt, invoice, journal entry, asset, project or contract. "
         "Tagged documents are never in the general knowledge search, so use this for, say, "
         "the support documents behind a journal, an asset or an invoice at year end, or a "
         "contract tagged to its customer or supplier. Pass the record's DocType and its exact "
@@ -103,12 +103,16 @@ def _audit(viewer_email: str, doctype: str, files: list[str]) -> None:
         person = find_person_by_email(viewer_email)
     except Exception:
         person = None
+    owner = getattr(person, "id", None)
+    # The row names tagged files, so it is the reader's own; if they can't be
+    # found it is still kept private, never left readable by everyone.
     log_event(
         "record_documents_read",
         "Read the documents tagged to an ERP record",
         actor="executive",
         details={"tool": DOCUMENTS_ABOUT, "doctype": doctype, "count": len(files), "files": files},
-        private_to_person=getattr(person, "id", None),
+        private=owner is None,
+        private_to_person=owner,
     )
 
 
