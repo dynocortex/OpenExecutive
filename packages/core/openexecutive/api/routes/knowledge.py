@@ -779,11 +779,16 @@ async def search_knowledge(
         # debug retrieval would report zero company hits for a specialist that
         # does retrieve them in chat — showing the very #114 symptom the
         # catch-all fixes.
+        from openexecutive.knowledge.record_docs import without_tagged
+
+        # Never a document tagged to an ERP record (knowledge/record_docs.py).
         company_hits = _hits_from_chroma(
-            _query_collection(
-                ChromaDBStore.COMPANY_COLLECTION,
-                n_company,
-                domains=_with_general(effective_domains),
+            without_tagged(
+                _query_collection(
+                    ChromaDBStore.COMPANY_COLLECTION,
+                    n_company,
+                    domains=_with_general(effective_domains),
+                )
             )
         )
 

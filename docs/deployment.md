@@ -1210,6 +1210,47 @@ docker compose exec api sqlite3 /data/episodic_memory.db "UPDATE erpnext_promise
 
 Checks from the Promises page and **Check now** work either way.
 
+**Documents linked to ERP records.** A company document uploaded on the
+Knowledge page can be linked (tagged) to one ERP record: a customer,
+supplier, sales or purchase order, delivery note, invoice, journal entry,
+asset, project or contract. A linked document leaves the company's general
+search: no chat or panel turn, specialist, Knowledge page search or
+scheduled run finds it. It is listed, opened, deleted and uploaded over only
+for people who may read that record in ERPNext, checked as them
+(`list_records` as their own ERPNext user, so their read permission and user
+permissions decide; cached 10 minutes), and found in their own private
+conversation by `documents_about`, never on the panel, a desk page's
+conversation, a demo person's or an email turn. Only the person who uploaded
+a document, or the principal, links it or removes its link, verified as
+themselves: the principal as for Home, a teammate only by their own signed
+sign-in. Off by default:
+
+```bash
+ERPNEXT_RECORD_TAGS=true
+```
+
+It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`); teammates need
+signed sign-ins. The links live in the `document_records` table of the app's
+database, so a client slot carries them, and the nightly demo reset clears
+the links of the documents it loads. Nothing is written to ERPNext. Each
+link and unlink writes one audit row, the person's own, with the file's name
+and the record's kind, never the record's name; a check ERPNext's gateway
+refuses writes only its `integration_outbound_blocked` row.
+
+*Going live:* deploy with it unset, add the use of linked documents to the
+record of processing, then set it and restart the API, ideally at a quiet
+hour. Check: as the principal, link a document on the Knowledge page; it
+leaves the Knowledge page's **Query test** results and the chat's answers,
+it is listed for someone who can see the record in the desk and not for
+someone who can't, and it is back in everyone's search once its link is
+removed.
+
+*Turning it off:* unset it and restart. Nothing is linked or looked up any
+more, and linked documents stay hidden from every search and list (off fails
+closed) until it is on again, or until the principal removes their links
+with **Remove their links** on the Knowledge page (`POST
+/documents/records/release`), which works while it is off.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
@@ -1644,6 +1685,11 @@ Each setting below is read at start, so restart the API after changing it.
   The route answers 503, the site keeps its notices, and every watch job
   keeps its schedule. Promises are no longer flagged, so each is checked on
   Check now and once past its date.
+- **No documents linked to ERP records:** unset `ERPNEXT_RECORD_TAGS`.
+  Nothing is linked, checked or looked up, and documents already linked
+  stay hidden from every search and list until it is on again or the
+  principal removes their links (Knowledge page, **Remove their links**),
+  which works while it is off.
 - **No attachments read in conversations:** `ERPNEXT_ATTACHMENT_READS=false`.
   The tool is withheld from every turn again, as before; the invoice-capture
   job's own reads go on. On the site, unsetting

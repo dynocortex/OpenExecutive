@@ -139,6 +139,14 @@ async def handle_read_document(tool_input: dict[str, Any]) -> str:
     resolved = resolve_readable_file(raw_path, extra_dirs=[docs_dir])
     if isinstance(resolved, str):
         return _err(resolved)
+    # A company document tagged to an ERP record is read only by an asker
+    # who may read that record, on their own turn (knowledge/record_check.py);
+    # anyone else gets the same answer as for no such file.
+    if resolved.parent == docs_dir:
+        from openexecutive.knowledge import record_check
+
+        if not await record_check.turn_may_read_document(resolved.name):
+            return _err("file not found")
 
     return await _read_path(resolved, tool_input)
 

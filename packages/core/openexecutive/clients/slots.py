@@ -54,6 +54,7 @@ from openexecutive.cli.fixture_loader import (
 )
 from openexecutive.delegation.schema import TABLES as DELEGATION_TABLES
 from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
+from openexecutive.knowledge.record_docs import TABLES as RECORD_DOC_TABLES
 from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
 from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
@@ -157,6 +158,9 @@ _BLANK_WIPE_TABLES = (
     # Promises from this company's customers and suppliers, and what was
     # proposed (integrations/erpnext_promises.py).
     *PROMISE_TABLES,
+    # Who uploaded each company document and the ERP record it is tagged to
+    # (knowledge/record_docs.py): this company's records.
+    *RECORD_DOC_TABLES,
     # Legacy talent / staff-onboarding tables. Both features are gone and
     # nothing writes these any more, but the rows may still exist on upgraded
     # installs and they carry candidate PII (names, employers, screening
@@ -751,7 +755,7 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
     Returns the number of company-doc chunks indexed. Isolated here so tests
     can stub the vector layer without touching the file/DB round-trip logic.
     """
-    from openexecutive.knowledge.loader import ingest_file
+    from openexecutive.knowledge import record_docs
     from openexecutive.knowledge.skills_index import (
         SKILLS_COLLECTION,
         index_skill,
@@ -762,6 +766,9 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
 
     store = ChromaDBStore(persist_directory=settings.vector_store_path)
     store.delete_company_docs()
+    # Documents tagged to an ERP record are per-company too: indexed again
+    # below from the restored company's own tags (record_docs.index_document).
+    store.delete_record_docs()
     # Per-company research artifacts never carry across companies.
     store.delete_documents(
         collection=ChromaDBStore.RESEARCH_COLLECTION,
@@ -806,11 +813,17 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
         # own. A doc that fails to index is a degraded search index; losing the
         # sentinel is data attribution loss. Mirrors the skills loop below.
         try:
-            docs_indexed += await ingest_file(
-                path=doc, store=store, collection=ChromaDBStore.COMPANY_COLLECTION
-            )
+            # Where its tag puts it: a tagged document into its own
+            # collection, never the company's (knowledge/record_docs.py).
+            docs_indexed += await record_docs.index_document(doc, store)
         except Exception:
             logger.exception("client-slots: reindex company doc failed: %s", doc.name)
+    # The restored company's tagged documents of every type, into their own
+    # collection.
+    try:
+        await record_docs.reconcile(store, company_docs_dir)
+    except Exception:
+        logger.exception("client-slots: reindex of tagged documents failed")
 
     # Company-authored skills: drop the old client's rows, index the restored set.
     store.delete_documents(collection=SKILLS_COLLECTION, where={"source": "company"})

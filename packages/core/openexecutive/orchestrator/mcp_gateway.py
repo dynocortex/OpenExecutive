@@ -916,7 +916,7 @@ def _check_erpnext_draft(
             return _refuse_erpnext_call(tool_name, "job-check-in-turn", refusal), None
         if erpnext_caller.watch_call() is not None or erpnext_caller.in_brief_run() or (
             erpnext_caller.in_oversight_run() or erpnext_caller.in_answer_check_run()
-            or erpnext_caller.in_supplier_run()
+            or erpnext_caller.in_supplier_run() or erpnext_caller.record_check() is not None
         ):
             return _refuse_erpnext_call(tool_name, "job-check-with-other-marker", refusal), None
         if normalized != erpnext_caller.DRAFT_CHECK_TOOL:
@@ -1089,6 +1089,8 @@ def _only_proposal_marker() -> bool:
         and not erpnext_caller.in_supplier_run()
         and not erpnext_caller.draft_marker_set()
         and erpnext_caller.home_read() is None
+        and erpnext_caller.promise_read() is None
+        and erpnext_caller.record_check() is None
     )
 
 
@@ -1097,7 +1099,8 @@ def _home_reads(normalized: str) -> bool:
     (``erpnext_caller.proposed_rules_as`` or ``party_domains_as``) or a
     person's own read for a meeting's brief (``party_brief_as``): exactly
     this tool bound, with no turn and no other marker (a promise check's
-    included). Its arguments are checked by ``_check_home_read``."""
+    and a record check's included). Its arguments are checked by
+    ``_check_home_read``."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     reading = erpnext_caller.home_read()
@@ -1106,6 +1109,7 @@ def _home_reads(normalized: str) -> bool:
         and reading.tool == normalized
         and current_session.get() is None
         and erpnext_caller.promise_read() is None
+        and erpnext_caller.record_check() is None
         and erpnext_caller.proposal_call() is None
         and erpnext_caller.watch_call() is None
         and not erpnext_caller.in_brief_run()
@@ -1201,6 +1205,53 @@ def _check_promise_read(
     # One call per marker: a second one under it is refused.
     if not marker.take():
         return _refuse_erpnext_call(tool_name, "promise-read-spent", refusal), None
+    return None, marker.caller
+
+
+def _check_record_check(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a record check's read runs as: only inside its marker
+    (``erpnext_caller.record_check_as``) for exactly this tool and these
+    arguments, which must still be a check's or a search's as
+    ``record_check`` builds them, once, with no turn and no other marker,
+    as the person it names, read again from People, with the request's
+    caller verified again and the switch on. Every other path is
+    refused."""
+    from openexecutive.knowledge.record_check import arguments_fit
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.record_check_for(normalized, plain)
+    refusal = "it checks a person's own access to one record for the Knowledge page, and only that code asks it. Do not retry."
+    if (
+        marker is None
+        or normalized != erpnext_caller.RECORD_CHECK_TOOL
+        or not arguments_fit(plain)
+        or current_session.get() is not None
+        or erpnext_caller.bound_besides_record_check()
+    ):
+        return _refuse_erpnext_call(tool_name, "record-check-outside-check", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "record-check-needs-keys",
+            "Records are checked only with per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.record_check_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    if not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "record-check-spent", refusal), None
     return None, marker.caller
 
 
@@ -4860,6 +4911,13 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-home-read",
                 "Home's read makes only the one call its code set up. Do not retry.",
             )
+        # And a record check: its one ERPNext read and nothing else.
+        checking = erpnext_caller.record_check()
+        if checking is not None and normalized != checking.tool:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-record-check",
+                "a record check makes only the one read its code set up. Do not retry.",
+            )
         # And a promise's read: its one ERPNext read and nothing else.
         promise = erpnext_caller.promise_read()
         if promise is not None and (
@@ -4957,7 +5015,9 @@ class MCPGateway:
                     "it opens a place in ERPNext beside ERPNext's own panel, and "
                     "only a turn from that panel has one. Do not retry.",
                 )
-            if erpnext_caller.promise_read() is not None:
+            if erpnext_caller.record_check() is not None:
+                blocked, erp_caller = _check_record_check(tool_name, normalized, arguments)
+            elif erpnext_caller.promise_read() is not None:
                 blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
             elif normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
