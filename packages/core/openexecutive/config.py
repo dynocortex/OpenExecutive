@@ -1025,6 +1025,12 @@ class Settings(BaseSettings):
     # approval card they tap; created only then, unsubmitted, as their own
     # ERPNext user. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_drafts_enabled: bool = Field(False, alias="ERPNEXT_DRAFTS_ENABLED")
+    # A person reads a document attached to an ERPNext record (oe_connector's
+    # read_attachment, signed with purpose "evidence") in their own private
+    # conversation only (orchestrator/erpnext_attachments.py). Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY and the matching oe_connector release; off by
+    # default, and off the tool stays withheld from every turn.
+    erpnext_attachment_reads: bool = Field(False, alias="ERPNEXT_ATTACHMENT_READS")
     # Which DocTypes those drafts may be (comma-separated), as oe_connector's
     # oe_connector_draft_doctypes lists them on its side. Phase 4b's
     # Quotation and Purchase Order face customers or commit money once

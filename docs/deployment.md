@@ -1309,6 +1309,70 @@ The fill card for a supplier's mailed invoice. It needs everything bank matching
   - its reviewer.
 - **What gets a card:** only mail whose own From was checked (`sender_checked` "dmarc-enforced", `sender_from` set) from a domain asking `reject`, or `quarantine` when the authserv-id check passed. Every other mail gets a "can't be filled from here" notice.
 
+### Attachments read as evidence (optional)
+
+A person can ask about a document attached to a record in the ERP (a proof
+of delivery on a Delivery Note, say), and the Executive lists the record's
+attachments and reads one's text, as that person's own ERPNext user. It is
+off by default: `ERPNEXT_ATTACHMENT_READS=false` keeps
+`erpnext__read_attachment` withheld from every turn, as before. The
+invoice-capture job's own read of the same tool is unchanged either way.
+
+**Where it reads:** only in a conversation private to the person asking, the
+principal's included: the web chat (a teammate only under signed sign-ins),
+or a Slack, Discord or Telegram DM. Never on ERPNext's panel, a host page's
+turn, a shared chat, an email turn, another AI app's turn, a demo person's,
+a queued or unattended run, or from a script; there the model is told to
+point the person to their own conversation. Each call is signed with
+`purpose: "evidence"`, which oe_connector requires.
+
+**What holds it:** at most 5 files a turn (listings aren't counted), 15,000
+characters each. The text reaches the model labelled as an outsider's,
+after the content check, and only in the shape the contract sets: an answer
+from the ERP in any other shape reaches it only as "The ERP's answer for
+this attachment couldn't be read." At Careful and Balanced the rest of that turn
+sends, writes, messages and invites nothing, and leaves no draft card or
+script; the person's next message does. Hands-off on the principal's own
+turn holds nothing, as for every read. Nothing of the text is kept: the
+audit log keeps one row per read, the reader's own (the DocType, the record,
+the file's id, each only when it has the ERP's own shape, pages and
+characters, and whether the check flagged it), and the process log shows
+`<private>`.
+
+**On the ERPNext site:**
+
+- **`oe_connector_read_attachment: 1`.**
+- **`oe_connector_evidence_doctypes`:** the DocTypes people may read
+  attachments from, of Delivery Note, Purchase Receipt, Sales Order and
+  Purchase Order. Unset, nobody reads one. Purchase Invoice is never a
+  person's; it stays the job's.
+- **The caller key** (`oe_connector_caller_public_keys`), as for every
+  per-person read.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves the tool for people. Until this install
+  pins that definition, a person's read is refused ("has not pinned") and
+  the job's goes on.
+- `ERPNEXT_ATTACHMENT_READS=true`, then restart the API.
+
+**Going live:** OpenExecutive's release first, with the switch off, then
+oe_connector's in the same window, since they change the pin together.
+Invoice capture skips its reads while the two pins differ and catches up at
+its next slot. Before the switch goes on, add attachment reads to the record
+of processing (what is read, why, who sees it, what is kept). Turn on
+`oe_connector_evidence_doctypes` and `ERPNEXT_ATTACHMENT_READS` together.
+Then check:
+
+- attach a one-page text PDF to a Delivery Note (with Delivery Note in
+  `oe_connector_evidence_doctypes`), then, as the principal in a private
+  conversation, ask what is attached to that Delivery Note and what the
+  document says: the reply names the file and quotes it;
+- the same question on the panel reads no attachment, and a demo user gets
+  none;
+- neither the audit log nor the process log holds any of the document's text.
+
 ### Change notices from ERPNext (optional)
 
 With change notices on, a mailed supplier invoice, a submitted one, an
@@ -1540,6 +1604,12 @@ Each setting below is read at start, so restart the API after changing it.
   The route answers 503, the site keeps its notices, and every watch job
   keeps its schedule. Promises are no longer flagged, so each is checked on
   Check now and once past its date.
+- **No attachments read in conversations:** `ERPNEXT_ATTACHMENT_READS=false`.
+  The tool is withheld from every turn again, as before; the invoice-capture
+  job's own reads go on. On the site, unsetting
+  `oe_connector_evidence_doctypes` refuses every person's read, and
+  `oe_connector_read_attachment` not 1 refuses every read, the job's
+  included.
 - **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
   the meeting pages answer 404; nothing reads a calendar for them, and
   nobody can prepare a brief. Briefs already made stay in their owners'

@@ -1419,14 +1419,17 @@ async def _chat_turn(
     # whichever page asks now: the host's lines stay in what the model reads.
     # A conversation whose lines can't be read is held the same way.
     host_call = api_caller.from_host(request)
-    if host_call:
-        session.from_host = True
-    else:
+    host_lines = False
+    if not host_call:
         try:
-            session.from_host = await asyncio.to_thread(_host_wrote, session.session_id)
+            host_lines = await asyncio.to_thread(_host_wrote, session.session_id)
         except Exception:
             logger.exception("chat.host_lines_unreadable session_id=%s", session.session_id)
-            session.from_host = True
+            host_lines = True
+    # The route's own host mark (erpnext_caller.route_turn), from this
+    # request and the store, kept apart from the session's flag.
+    host_route = host_call or host_lines
+    session.from_host = host_route
     line_surface = "host" if host_call else None
     is_first_turn = len(session.conversation_history) == 0
 
@@ -1739,7 +1742,7 @@ async def _chat_turn(
     turn_views = TurnViews() if session.host_page else None
     # What this turn's figures may come from, for the answer check
     # (orchestrator.answer_check); bound for the stream like the views.
-    from openexecutive.orchestrator import answer_check
+    from openexecutive.orchestrator import answer_check, erpnext_caller
 
     check_turn = answer_check.AnswerCheckTurn()
 
@@ -1780,6 +1783,12 @@ async def _chat_turn(
             bind_turn_files(turn_files),
             collect_views(turn_views) if turn_views is not None else contextlib.nullcontext(),
             answer_check.collect(check_turn),
+            # A host origin's turn, marked by this route itself for the whole
+            # stream (erpnext_caller.route_turn) from the request's own host
+            # surface (api.caller.from_host) or the store's host lines, never
+            # from Session.from_host: mint refuses a person's evidence purpose
+            # under it, whatever the turn rule or the session's flag said.
+            erpnext_caller.route_turn(erpnext_caller.ROUTE_HOST) if host_route else contextlib.nullcontext(),
         ):
             async with contextlib.aclosing(_sse_body()) as body:
                 async for evt in body:
