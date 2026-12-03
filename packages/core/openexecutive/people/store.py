@@ -1195,6 +1195,11 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             party_links.forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the party links failed", exc_info=True)
+        # Their files of ERP rows (orchestrator.erp_files): deleted at once,
+        # as anyone who leaves keeps none. Never raises; the sweep retries.
+        from openexecutive.orchestrator.erp_files import delete_for_person
+
+        delete_for_person(person_id, "erp-file-owner-archived")
 
 
 
@@ -1332,7 +1337,15 @@ def suspend_person(
             " AND is_principal = 0",
             (by, now, now, person_id),
         )
-        return cursor.rowcount > 0
+        suspended = cursor.rowcount > 0
+    if suspended and db_path is None:
+        # Their files of ERP rows go at once (orchestrator.erp_files): a
+        # restore gives back their access, never a copy of the ERP's rows.
+        # Never raises; the sweep retries.
+        from openexecutive.orchestrator.erp_files import delete_for_person
+
+        delete_for_person(person_id, "erp-file-owner-suspended")
+    return suspended
 
 
 def restore_person(

@@ -317,6 +317,15 @@ def _maybe_sweep_alerts(now: datetime) -> int:
             logger.info("scheduler: promise sweep %s", swept)
     except Exception:
         logger.exception("scheduler: promise sweep failed")
+    # Files of ERP rows: delete those past their 7 days, whose owner left,
+    # or left behind on disk (orchestrator/erp_files.py, its own hourly
+    # throttle). Reads no ERP; logs counts only.
+    try:
+        from openexecutive.orchestrator.erp_files import maybe_sweep as sweep_erp_files
+
+        sweep_erp_files(now)
+    except Exception:
+        logger.exception("scheduler: ERP file sweep failed")
     # Always in the loop: delete notes past their expiry (reads already skip
     # them).
     try:

@@ -56,6 +56,7 @@ from openexecutive.delegation.schema import TABLES as DELEGATION_TABLES
 from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
 from openexecutive.knowledge.record_docs import TABLES as RECORD_DOC_TABLES
 from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
+from openexecutive.orchestrator.erp_files import TABLES as ERP_FILE_TABLES
 from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,9 @@ _BLANK_WIPE_TABLES = (
     # Who uploaded each company document and the ERP record it is tagged to
     # (knowledge/record_docs.py): this company's records.
     *RECORD_DOC_TABLES,
+    # Each person's files of ERP rows (orchestrator/erp_files.py): deleted
+    # at every switch anyway, with their bytes (_restore_slot_state).
+    *ERP_FILE_TABLES,
     # Legacy talent / staff-onboarding tables. Both features are gone and
     # nothing writes these any more, but the rows may still exist on upgraded
     # installs and they carry candidate PII (names, employers, screening
@@ -449,6 +453,12 @@ async def _restore_slot_state(
         _restore_db_from_file(slot / "state.db")
     _ensure_schemas()
     _restore_global_tables(preserved)
+    # Files of ERP rows never cross a switch, either way: the outgoing
+    # client's are deleted with their bytes, and rows a saved slot carried
+    # in name files that are gone (orchestrator/erp_files.py).
+    from openexecutive.orchestrator.erp_files import delete_all as delete_erp_files
+
+    delete_erp_files("erp-file-slot-switch")
     seeded: dict[str, Any] = {}
     if is_blank:
         # Generated (seed) slots carry people.yaml / departments.yaml /

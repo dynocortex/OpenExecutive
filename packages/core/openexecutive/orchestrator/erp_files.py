@@ -1,0 +1,546 @@
+"""A person's own files of ERP rows: the store behind ``erp:`` handles.
+
+A file is made by ``erp_file`` (``orchestrator.erp_file_tools``) from one
+export of ERP rows, read once as its person in the ERP
+(``erpnext_caller.export_run``), and kept here for them alone.
+
+- **Where:** one metadata table, ``erp_files``, in the shared database, and
+  the bytes on disk under ``<company folder>/erp_files/<32 hex>/``, one
+  folder per file, made readable by this process's user alone. The folder
+  name ``erp_files`` is used for nothing else: backups leave it out by that
+  name, so a file is never in one.
+- **Whose:** the person who made it, by People id. Nobody else sees it, the
+  principal included. Every read checks the owner, and anyone else's file
+  answers as one that doesn't exist.
+- **The handle:** ``erp:<32 hex>``, random. It can't be guessed, and the
+  owner is checked anyway.
+- **How long:** ``KEEP_DAYS`` from the export's ``as_of`` (never later than
+  when it was made), never extended by use. Every open and download checks
+  the date first, so an expired file is refused before the sweep deletes it.
+  The sweep (``maybe_sweep``, from the scheduler) deletes by the date each
+  folder holds on disk too, so a file whose row sits in a parked client slot
+  goes as well, and a folder with no row here goes once it is past
+  ``ORPHAN_GRACE``.
+- **Deleted at once:** when its owner deletes it, when they are archived or
+  suspended (``delete_for_person``), when a client slot is switched or the
+  operator stops files altogether (``delete_all``).
+- **Caps:** ``MAX_FILES_PER_PERSON`` and ``MAX_BYTES_PER_PERSON`` a person,
+  ``MAX_BYTES_TOTAL`` for the install. Past either a new file is refused.
+- **The audit** keeps metadata, never rows: each row is private to the
+  file's owner. ``erp_file_made`` carries the handle, the source, the column
+  names, the grain, counts, the digest and the dates; the others carry the
+  handle and a code only, since the sweep writes them with nobody watching.
+  The process log carries codes and counts only.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# The folder's name under the company folder. Backups exclude it by name, so
+# it must stay exactly this and name nothing else.
+ERP_FILES_DIR = "erp_files"
+TABLE = "erp_files"
+TABLES: tuple[str, ...] = (TABLE,)
+HANDLE_PREFIX = "erp:"
+FILE_ID = re.compile(r"[0-9a-f]{32}")
+HANDLE = re.compile(r"erp:([0-9a-f]{32})")
+KEEP_DAYS = 7
+MAX_FILES_PER_PERSON = 10
+MAX_BYTES_PER_PERSON = 100 * 2**20
+MAX_BYTES_TOTAL = 500 * 2**20
+SWEEP_EVERY = timedelta(hours=1)
+NAME_MAX = 80
+_DATA = "data.csv"
+_META = "meta.json"
+_lock = threading.Lock()
+_last_sweep: datetime | None = None
+
+
+class FileRefused(Exception):
+    """A file that may not be kept; ``code`` is a short code for the log and
+    the audit row."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class ErpFile:
+    id: str
+    owner_person_id: int
+    name: str
+    label: dict[str, Any]
+    bytes: int
+    sha256: str
+    as_of: str
+    expires_at: str
+    created_at: str
+
+    @property
+    def handle(self) -> str:
+        return HANDLE_PREFIX + self.id
+
+
+# --------------------------------------------------------------------------- #
+# Where
+# --------------------------------------------------------------------------- #
+
+
+def root() -> Path:
+    from openexecutive.config import get_settings
+
+    return get_settings().company_profile_path.parent / ERP_FILES_DIR
+
+
+def _folder(file_id: str) -> Path:
+    if FILE_ID.fullmatch(file_id) is None:
+        raise ValueError("not a file id")
+    return root() / file_id
+
+
+def file_id_of(handle: object) -> str | None:
+    """The id an ``erp:`` handle names, or None for anything else."""
+    if not isinstance(handle, str):
+        return None
+    match = HANDLE.fullmatch(handle.strip())
+    return match.group(1) if match else None
+
+
+# --------------------------------------------------------------------------- #
+# Dates
+# --------------------------------------------------------------------------- #
+
+
+def _utc(text: str) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        return None
+    return when.astimezone(UTC)
+
+
+def _iso(when: datetime) -> str:
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def expires_for(as_of: str, now: datetime) -> datetime | None:
+    """When a file read at ``as_of`` (ISO 8601 with its offset) expires:
+    ``KEEP_DAYS`` after it, or after ``now`` if it claims a later time. None
+    when ``as_of`` names no instant."""
+    read = _utc(as_of)
+    if read is None:
+        return None
+    return min(read, now.astimezone(UTC)) + timedelta(days=KEEP_DAYS)
+
+
+def _expired(row: ErpFile, now: datetime) -> bool:
+    ends = _utc(row.expires_at)
+    return ends is None or ends <= now.astimezone(UTC)
+
+
+# --------------------------------------------------------------------------- #
+# The table
+# --------------------------------------------------------------------------- #
+
+
+def _db() -> Path:
+    from openexecutive.memory import episodic
+
+    return Path(episodic.DB_PATH)
+
+
+def _create(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {TABLE} ("
+        "id TEXT PRIMARY KEY, owner_person_id INTEGER NOT NULL, name TEXT NOT NULL, label TEXT NOT NULL, "
+        "bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, as_of TEXT NOT NULL, expires_at TEXT NOT NULL, "
+        "created_at TEXT NOT NULL)"
+    )
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_owner ON {TABLE} (owner_person_id)")
+
+
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
+    path = _db()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10)
+    try:
+        _create(conn)
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _row(values: tuple[Any, ...]) -> ErpFile | None:
+    try:
+        label = json.loads(values[3])
+    except (TypeError, ValueError):
+        label = {}
+    if not isinstance(label, dict):
+        label = {}
+    return ErpFile(
+        id=str(values[0]), owner_person_id=int(values[1]), name=str(values[2]), label=label,
+        bytes=int(values[4]), sha256=str(values[5]), as_of=str(values[6]), expires_at=str(values[7]),
+        created_at=str(values[8]),
+    )
+
+
+_COLUMNS = "id, owner_person_id, name, label, bytes, sha256, as_of, expires_at, created_at"
+
+
+def _all_rows() -> list[ErpFile]:
+    if not _db().exists():
+        return []
+    with _connect() as conn:
+        found = [_row(r) for r in conn.execute(f"SELECT {_COLUMNS} FROM {TABLE}").fetchall()]
+    return [r for r in found if r is not None]
+
+
+def _owned_rows(person_id: int) -> list[ErpFile]:
+    if not _db().exists():
+        return []
+    with _connect() as conn:
+        found = [
+            _row(r) for r in conn.execute(
+                f"SELECT {_COLUMNS} FROM {TABLE} WHERE owner_person_id = ? ORDER BY created_at DESC, id",
+                (person_id,),
+            ).fetchall()
+        ]
+    return [r for r in found if r is not None]
+
+
+# --------------------------------------------------------------------------- #
+# The audit
+# --------------------------------------------------------------------------- #
+
+
+def _audit(event: str, summary: str, owner: int | None, details: dict[str, Any]) -> None:
+    """One audit row, private to the file's owner (or, with none known, kept
+    private altogether). Never raises."""
+    try:
+        from openexecutive.audit import log_event
+
+        log_event(
+            event, summary, actor="erp_files", details=details,
+            private=owner is None, private_to_person=owner,
+        )
+    except Exception:
+        logger.warning("erp_files: couldn't write the audit row (%s)", event)
+
+
+def audit_refused(owner: int | None, code: str, handle: str = "") -> None:
+    """``erp_file_refused``: a handle (when there was one) and a code."""
+    details: dict[str, Any] = {"code": code}
+    if handle:
+        details["handle"] = handle
+    _audit("erp_file_refused", "Refused an ERP file", owner, details)
+
+
+# --------------------------------------------------------------------------- #
+# Keeping a file
+# --------------------------------------------------------------------------- #
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
+
+
+def _room_refusal(person_id: int, new_bytes: int, rows: list[ErpFile]) -> str | None:
+    mine = [r for r in rows if r.owner_person_id == person_id]
+    if len(mine) >= MAX_FILES_PER_PERSON:
+        return "erp-file-cap-count"
+    if sum(r.bytes for r in mine) + new_bytes > MAX_BYTES_PER_PERSON:
+        return "erp-file-cap-bytes"
+    if sum(r.bytes for r in rows) + new_bytes > MAX_BYTES_TOTAL:
+        return "erp-file-cap-total"
+    return None
+
+
+def room_refusal(person_id: int, new_bytes: int = 0, *, now: datetime | None = None) -> str | None:
+    """Why ``person_id`` may not keep another file of ``new_bytes`` now (a
+    short code), or None. Expired files are let go first."""
+    moment = now or datetime.now(UTC)
+    with _lock:
+        rows = [r for r in _all_rows() if not _expired(r, moment)]
+        return _room_refusal(person_id, new_bytes, rows)
+
+
+def safe_name(name: object, fallback: str) -> str:
+    """A file name for the download: letters, digits, dot, dash, underscore
+    and space, at most ``NAME_MAX``, ending ``.csv``."""
+    raw = name if isinstance(name, str) and name.strip() else fallback
+    cleaned = re.sub(r"[^A-Za-z0-9._ -]+", "-", raw).strip(" .-") or "erp-file"
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    if cleaned.lower().endswith(".csv"):
+        cleaned = cleaned[:-4].rstrip(" .-") or "erp-file"
+    return cleaned[: NAME_MAX - 4] + ".csv"
+
+
+def keep(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256: str, as_of: str,
+         *, now: datetime | None = None) -> ErpFile:
+    """Keep one file for ``person_id``: its bytes on disk, its label in the
+    table, and an ``erp_file_made`` row. Raises ``FileRefused`` past a cap or
+    for an ``as_of`` that names no instant, and on a write that fails (with
+    nothing left behind)."""
+    moment = now or datetime.now(UTC)
+    ends = expires_for(as_of, moment)
+    if ends is None or ends <= moment.astimezone(UTC):
+        raise FileRefused("erp-file-as-of")
+    with _lock:
+        rows = [r for r in _all_rows() if not _expired(r, moment)]
+        refused = _room_refusal(person_id, len(data), rows)
+        if refused is not None:
+            raise FileRefused(refused)
+        file_id = secrets.token_hex(16)
+        folder = _folder(file_id)
+        row = ErpFile(
+            id=file_id, owner_person_id=person_id, name=name,
+            label={**label, "handle": HANDLE_PREFIX + file_id, "name": name, "expires": _iso(ends)},
+            bytes=len(data), sha256=sha256, as_of=as_of, expires_at=_iso(ends), created_at=_iso(moment),
+        )
+        try:
+            root().mkdir(mode=0o700, parents=True, exist_ok=True)
+            folder.mkdir(mode=0o700)
+            _write_private(folder / _DATA, data)
+            _write_private(folder / _META, json.dumps(
+                {"expires_at": row.expires_at, "owner_person_id": person_id},
+            ).encode("utf-8"))
+            with _connect() as conn:
+                conn.execute(
+                    f"INSERT INTO {TABLE} ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (row.id, row.owner_person_id, row.name, json.dumps(row.label, ensure_ascii=False),
+                     row.bytes, row.sha256, row.as_of, row.expires_at, row.created_at),
+                )
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            logger.warning("erp_files: couldn't keep a file (erp-file-write)")
+            raise FileRefused("erp-file-write") from None
+    found_source, found_columns = label.get("source"), label.get("columns")
+    source: dict[str, Any] = found_source if isinstance(found_source, dict) else {}
+    columns: list[Any] = found_columns if isinstance(found_columns, list) else []
+    _audit("erp_file_made", "Made an ERP file", person_id, {
+        "handle": row.handle,
+        "source": {"kind": source.get("kind"), "name": source.get("name")},
+        "columns": [c.get("field") for c in columns if isinstance(c, dict)],
+        "grain": label.get("grain"),
+        "grain_doctype": label.get("grain_doctype"),
+        "rows": label.get("rows"),
+        "bytes": row.bytes,
+        "sha256": row.sha256,
+        "truncated": label.get("truncated"),
+        "as_of": row.as_of,
+        "expires": row.expires_at,
+    })
+    logger.info("erp_files: made one (bytes=%d)", row.bytes)
+    return row
+
+
+# --------------------------------------------------------------------------- #
+# Reading
+# --------------------------------------------------------------------------- #
+
+
+def list_files(person_id: int, *, now: datetime | None = None) -> list[ErpFile]:
+    """``person_id``'s own unexpired files, newest first. Writes nothing."""
+    moment = now or datetime.now(UTC)
+    return [r for r in _owned_rows(person_id) if not _expired(r, moment)]
+
+
+def get_file(person_id: int, file_id: str, *, now: datetime | None = None) -> ErpFile | None:
+    """``person_id``'s own file ``file_id``, unexpired and still on disk; None
+    for anyone else's, an expired or a missing one alike."""
+    if not isinstance(file_id, str) or FILE_ID.fullmatch(file_id) is None:
+        return None
+    moment = now or datetime.now(UTC)
+    for row in _owned_rows(person_id):
+        if row.id == file_id:
+            if _expired(row, moment) or not (_folder(row.id) / _DATA).is_file():
+                return None
+            return row
+    return None
+
+
+def data_path(row: ErpFile) -> Path:
+    return _folder(row.id) / _DATA
+
+
+def note_downloaded(row: ErpFile) -> None:
+    """``erp_file_downloaded``: the handle only."""
+    _audit("erp_file_downloaded", "Downloaded an ERP file", row.owner_person_id, {"handle": row.handle})
+
+
+# --------------------------------------------------------------------------- #
+# Deleting
+# --------------------------------------------------------------------------- #
+
+
+def _remove(row: ErpFile, code: str) -> None:
+    shutil.rmtree(_folder(row.id), ignore_errors=True)
+    with _connect() as conn:
+        conn.execute(f"DELETE FROM {TABLE} WHERE id = ?", (row.id,))
+    _audit("erp_file_deleted", "Deleted an ERP file", row.owner_person_id, {"handle": row.handle, "code": code})
+
+
+def delete_file(person_id: int, file_id: str) -> bool:
+    """Delete ``person_id``'s own file ``file_id`` (expired or not); False for
+    anyone else's or a missing one."""
+    if not isinstance(file_id, str) or FILE_ID.fullmatch(file_id) is None:
+        return False
+    with _lock:
+        for row in _owned_rows(person_id):
+            if row.id == file_id:
+                _remove(row, "erp-file-deleted-by-owner")
+                return True
+    return False
+
+
+def delete_for_person(person_id: int, code: str) -> int:
+    """Delete every file of ``person_id`` (archived, suspended); how many.
+    Never raises: the sweep deletes what this leaves."""
+    try:
+        with _lock:
+            rows = _owned_rows(person_id)
+            for row in rows:
+                _remove(row, code)
+    except Exception:
+        logger.warning("erp_files: deleting a person's files failed (%s); the sweep retries", code)
+        return 0
+    if rows:
+        logger.info("erp_files: deleted %d (%s)", len(rows), code)
+    return len(rows)
+
+
+def count() -> int:
+    """How many files are kept (rows), expired or not."""
+    return len(_all_rows())
+
+
+def wipe_disk() -> None:
+    """Remove the whole folder: every file's bytes, whatever row names them."""
+    shutil.rmtree(root(), ignore_errors=True)
+
+
+def delete_all(code: str) -> int:
+    """Delete every file of every person, their rows and the folder itself,
+    with one audit row of counts (a client slot switched, or the operator
+    stopping files); how many rows there were."""
+    with _lock:
+        rows = _all_rows()
+        wipe_disk()
+        if _db().exists():
+            with _connect() as conn:
+                conn.execute(f"DELETE FROM {TABLE}")
+    if rows:
+        _audit("erp_file_deleted", "Deleted every ERP file", None, {"code": code, "count": len(rows)})
+        logger.info("erp_files: deleted all (%s, count=%d)", code, len(rows))
+    return len(rows)
+
+
+def _owner_refusal(person_id: int) -> bool:
+    """Whether ``person_id`` may no longer hold files: not an active,
+    non-demo team member (archived, suspended, made a contact). False when
+    the roster can't be read: the next sweep decides."""
+    try:
+        from openexecutive.people.store import get_person
+
+        person = get_person(person_id)
+    except Exception:
+        return False
+    return (
+        person is None or getattr(person, "active", False) is not True
+        or getattr(person, "kind", "") != "team" or getattr(person, "demo", False) is not False
+    )
+
+
+# A folder with no row is one being written (its row follows within the
+# write), or one left from a parked client slot or a failed write.
+ORPHAN_GRACE = timedelta(minutes=10)
+
+
+def _orphan_due(path: Path, now: datetime) -> bool:
+    """Whether ``path``, under the store with no row here, goes now: past
+    the date its own ``meta.json`` holds, or older than ``ORPHAN_GRACE``
+    (anything that isn't a file's folder included)."""
+    if FILE_ID.fullmatch(path.name) is not None and path.is_dir():
+        try:
+            meta = json.loads((path / _META).read_text(encoding="utf-8"))
+            ends = _utc(str(meta.get("expires_at"))) if isinstance(meta, dict) else None
+        except (OSError, ValueError):
+            ends = None
+        if ends is not None and ends <= now.astimezone(UTC):
+            return True
+    try:
+        made = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    except OSError:
+        return False
+    return now.astimezone(UTC) - made > ORPHAN_GRACE
+
+
+def sweep(now: datetime | None = None) -> dict[str, int]:
+    """Delete what may no longer be kept: rows past their date, rows whose
+    owner left, rows whose bytes are gone, and folders past the date they
+    hold on disk, or with no row here past ``ORPHAN_GRACE`` (one from a
+    parked client slot). Reads no ERP. Counts only."""
+    moment = now or datetime.now(UTC)
+    counts = {"expired": 0, "owner_gone": 0, "missing": 0, "orphan": 0}
+    with _lock:
+        rows = _all_rows()
+        for row in rows:
+            if _expired(row, moment):
+                _remove(row, "erp-file-expired")
+                counts["expired"] += 1
+            elif _owner_refusal(row.owner_person_id):
+                _remove(row, "erp-file-owner-gone")
+                counts["owner_gone"] += 1
+            elif not (_folder(row.id) / _DATA).is_file():
+                _remove(row, "erp-file-missing")
+                counts["missing"] += 1
+        known = {r.id for r in rows}
+        base = root()
+        if base.is_dir():
+            for folder in base.iterdir():
+                if folder.name in known and folder.is_dir():
+                    continue
+                if _orphan_due(folder, moment):
+                    if folder.is_dir():
+                        shutil.rmtree(folder, ignore_errors=True)
+                    else:
+                        folder.unlink(missing_ok=True)
+                    counts["orphan"] += 1
+    if any(counts.values()):
+        logger.info("erp_files: sweep %s", counts)
+    return counts
+
+
+def maybe_sweep(now: datetime) -> dict[str, int]:
+    """``sweep`` at most every ``SWEEP_EVERY``. Never raises."""
+    global _last_sweep
+    if _last_sweep is not None and now - _last_sweep < SWEEP_EVERY:
+        return {}
+    _last_sweep = now
+    try:
+        return sweep(now)
+    except Exception:
+        logger.warning("erp_files: sweep failed", exc_info=True)
+        return {}
