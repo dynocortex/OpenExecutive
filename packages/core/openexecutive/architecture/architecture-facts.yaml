@@ -13034,7 +13034,12 @@ watch:
     card_cap_day a day across slots (settings.take_day_cards before the
     check, given back when no card is left), erpnext_drafts.JOB_OPEN_MAX
     (10) open per job and OPEN_CARDS_MAX - JOB_HEADROOM (5) open for the
-    reviewer. The check (CHECK_TRIES 2 for one that doesn't answer; a
+    reviewer (erpnext_drafts.job_room). That room is per reviewer, not per
+    job: when other jobs' cards fill it, a job with none of its own waiting
+    for that reviewer still leaves one (so one job's cards never starve
+    another's), and a job that already has one there is capped
+    (share_full). The reviewer's own asks filling it (reviewer_full) and
+    OPEN_CARDS_MAX (10) waiting in all hold every job back. The check (CHECK_TRIES 2 for one that doesn't answer; a
     change or block sends the document's name) must read back the card: a
     create its doctype, operation and DraftSpec.expect; an update
     erpnext_changes.summary_refusal's reading and whose "yours" or
