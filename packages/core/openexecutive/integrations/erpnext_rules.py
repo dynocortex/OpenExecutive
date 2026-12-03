@@ -563,7 +563,7 @@ def _band_line(band: dict[str, Any], currency: str) -> str:
     span = f"From {start} up" if band["to"] is None else f"From {start} to below {money(currency, band['to'])}"
     roles: list[str] = band["approvers"]
     people = band["particular_people"]
-    who = [f"someone with {' or '.join(roles)}"] if roles else []
+    who = [f"someone with the {' or '.join(roles)} role"] if roles else []
     if people:
         who.append("a particular person" if people == 1 else f"one of {people} particular people")
     if not who:
@@ -595,7 +595,7 @@ def card_view(checked: Checked, why: str) -> dict[str, Any]:
     amount = money(checked.currency, checked.value)
     rule = (
         f"{checked.transaction}s of {checked.company} from {amount} (grand total, taxes included) can be "
-        f"submitted only by someone with {checked.role}, or by Administrator."
+        f"submitted only by someone with the {checked.role} role, or by Administrator."
     )
     if checked.shown:
         bands: dict[str, Any] = {
@@ -621,11 +621,11 @@ def card_view(checked: Checked, why: str) -> dict[str, Any]:
         preview = (
             f"{window}, {checked.matching} of the {checked.submitted} {plural} submitted for {checked.company} "
             f"were {amount} or more, {money(checked.currency, checked.total)} in all. Each would have needed "
-            f"someone with {checked.role} to submit it. Counted from the {plural} you can read in the ERP."
+            f"someone with the {checked.role} role to submit it. Counted from the {plural} you can read in the ERP."
         )
     exceptions = [
         "Administrator can always submit, whatever the rule.",
-        f"Someone with {checked.role} can submit their own {plural}: the ERP asks for the role, not a second person.",
+        f"Someone with the {checked.role} role can submit their own {plural}: the ERP asks for the role, not a second person.",
         "Each document is checked on its own, so one split into smaller ones isn't stopped.",
         "An earlier approval, of a request or of a card here, doesn't count: each document is checked when it is "
         "submitted.",
@@ -640,8 +640,8 @@ def card_view(checked: Checked, why: str) -> dict[str, Any]:
             "A System Manager can make it in the ERP's Authorization Rule screen instead."
         )
     notes.append(
-        "The People page here keeps approval scopes of its own. Until role reads are on, \"who decides\" answers "
-        "from People, not from this rule."
+        "The People page here keeps approval scopes of its own. Until this app reads the ERP's roles, \"who decides\" "
+        "here answers from People, not from this rule."
     )
     return {
         "rule": rule,
