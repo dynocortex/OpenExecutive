@@ -265,7 +265,7 @@ class Settings(BaseSettings):
     # servers bill by length, which a file can misstate; bytes it can't.
     transcription_max_mb_per_day: int = Field(200, alias="TRANSCRIPTION_MAX_MB_PER_DAY")
 
-    @field_validator("erpnext_promises", mode="before")
+    @field_validator("erpnext_promises", "erpnext_promises_mail", mode="before")
     @classmethod
     def _parse_promises(cls, v: Any) -> Any:
         """Unset, blank or a comment is off; any case is accepted."""
@@ -1103,6 +1103,13 @@ class Settings(BaseSettings):
     # again or the principal removes their tags. Needs
     # ERPNEXT_CALLER_PRIVATE_KEY.
     erpnext_record_tags: bool = Field(False, alias="ERPNEXT_RECORD_TAGS")
+    # Promises proposed from a person's own mail (integrations/
+    # erpnext_promise_mail.py), on a card they tap, never recorded on their own.
+    # Unset or "off": nothing is proposed from mail. "turn": in their own chat,
+    # from an email that turn read. "scan": that, and the inbox watcher's pass
+    # over mail it records while their "Draft replies to my inbox" is on. Needs
+    # ERPNEXT_PROMISES, Act as me and party links.
+    erpnext_promises_mail: Literal["off", "turn", "scan"] = Field("off", alias="ERPNEXT_PROMISES_MAIL")
     # Watch jobs (watch/): the operator's master switch for the unattended
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.

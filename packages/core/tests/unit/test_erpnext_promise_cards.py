@@ -152,7 +152,8 @@ def test_the_quote_must_be_in_what_the_speaker_typed(on: SimpleNamespace) -> Non
     ({"by": "2027-06-01"}, "next 60"),
     ({"amount": -5}, "above zero"),
     ({"lines": ["BOLT-M8"]}, "not lines"),
-    ({"source": "mail"}, "speaker's own words"),
+    ({"source": "mail"}, "turned off"),
+    ({"source": "chat"}, "an email read this turn"),
 ])
 def test_terms_that_dont_fit_leave_no_card(on: SimpleNamespace, change: dict[str, Any], says: str) -> None:
     assert says in _propose(on, {**PROPOSAL, **change})["error"]

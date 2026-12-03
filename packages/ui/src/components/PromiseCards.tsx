@@ -144,7 +144,11 @@ export function ChatPromiseCard({ id }: { id: number }) {
           ))}
         </dl>
         {view.quote && (
-          <p className="mt-2 text-sm text-fg-muted break-words">&ldquo;{view.quote}&rdquo;</p>
+          <p className="mt-2 text-sm text-fg-muted break-words">
+            {/* The sender's own words from their email: shown as text, never markup. */}
+            {view.source === "mail" && <span className="font-medium">As the email says: </span>}
+            &ldquo;{view.quote}&rdquo;
+          </p>
         )}
         <p className="mt-2 text-xs text-fg-muted">It is checked against the ERP as you when you record it.</p>
       </div>

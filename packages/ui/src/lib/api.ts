@@ -3258,6 +3258,9 @@ export interface PromiseRow {
 export interface PromisesPage {
   enabled: boolean;
   promises: PromiseRow[];
+  // Your promise cards still waiting for your tap, newest first (decision
+  // ids): one the inbox watcher left from an email sits under no chat reply.
+  waiting_cards?: number[];
 }
 
 export type PromiseCloseOutcome = "kept" | "not_needed" | "error" | "new_date";

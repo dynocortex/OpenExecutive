@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
+import { ChatPromiseCard } from "@/components/PromiseCards";
 import Button from "@/components/ui/Button";
 import {
   checkPromises,
@@ -378,11 +379,15 @@ function PromisesInner() {
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Promise cards waiting for your tap (one from an email has no chat reply).
+  const [waiting, setWaiting] = useState<number[]>([]);
   const checkedOnOpen = useRef<number | null | undefined>(undefined);
 
   const reload = useCallback(async () => {
     try {
-      setPage(await getPromisesPage());
+      const next = await getPromisesPage();
+      setPage(next);
+      setWaiting(next?.waiting_cards ?? []);
       setError(null);
     } catch (err) {
       setError(errorText(err, "Promises couldn't be loaded."));
@@ -465,6 +470,18 @@ function PromisesInner() {
             <p className="mb-3 text-sm text-fg-muted" role="status">
               {notice}
             </p>
+          )}
+
+          {waiting.length > 0 && (
+            <section aria-labelledby="sec-waiting" className="mb-8">
+              <h2 id="sec-waiting" className="mb-1 text-lg font-semibold text-fg">
+                Waiting for you <span className="font-normal text-fg-muted">({waiting.length})</span>
+              </h2>
+              <p className="text-sm text-fg-muted">Nothing is recorded until you tap Record.</p>
+              {waiting.map((id) => (
+                <ChatPromiseCard key={id} id={id} />
+              ))}
+            </section>
           )}
 
           <section aria-labelledby="sec-open" className="mb-8">

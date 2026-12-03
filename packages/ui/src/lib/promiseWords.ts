@@ -60,7 +60,9 @@ export function promiseCardRows(view: {
     rows.push({ label: "Lines", value: lines.length ? lines.join(", ") : "Every line still to receive" });
   }
   if (view.by) rows.push({ label: "By", value: shortDay(view.by) });
-  rows.push({ label: "From", value: view.source === "speaker" ? "What you said" : "The Record a promise form" });
+  const from =
+    view.source === "speaker" ? "What you said" : view.source === "mail" ? "Their email to you" : "The Record a promise form";
+  rows.push({ label: "From", value: from });
   return rows;
 }
 
