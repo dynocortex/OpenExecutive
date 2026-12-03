@@ -1470,14 +1470,14 @@ own mail and meetings with the party's people through their party links. It
 is off by default: with `ERPNEXT_PARTY_STORY` unset, neither tool is offered
 or run, and `erpnext__party_activity` stays withheld from every turn.
 
-**Where it is told:** only in a conversation private to the person asking, in
+**Where it's answered:** only in a conversation private to the person asking, in
 the web app's own Conversations (in the desk, "Open in full view"), the
 principal's included. Never on the ERP's panel, the desk's own Conversations
 screen (its turns are a host page's), a Slack, Discord, Telegram or Google
 Chat conversation (also when one is continued in the web app), a conversation
 someone else owns, a chat others read (the principal's too), a demo
-account, by email, another AI app's turn, or a queued or unattended run. There
-the model is told where it is told instead. Each `party_activity` call is
+account, by email, another AI app's turn, or a queued or unattended run.
+Elsewhere, the model says where to ask instead. Each `party_activity` call is
 signed with `purpose: "story"`, which oe_connector requires.
 
 **What holds it:** two stories a turn (two calls of each tool). The mail half
@@ -1487,8 +1487,8 @@ newest message is theirs, a teammate's or from a sender the mail service
 verified on a linked domain (theirs and a teammate's only with someone on a
 linked domain on that message). On Outlook each thread's newest message is
 read first, counted against the turn's twenty thread reads. A linked domain
-too long to search by reads nothing. With Read my calendar on, their meetings with the
-party's people in the last 30 days and the next 14 that they organized or
+too long to search reads nothing. With Read my calendar on, their meetings
+with the party's people in the last 30 days and the next 14 that they organized or
 accepted, at most 10; for the principal, up to 5 of their People contacts
 there. It counts as three of the turn's ten mailbox searches, marks the turn
 as every mailbox read does, and opens no thread itself. Nothing new is kept,
