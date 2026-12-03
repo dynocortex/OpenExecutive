@@ -1365,7 +1365,10 @@ of processing (what is read, why, who sees it, what is kept). Turn on
 `oe_connector_evidence_doctypes` and `ERPNEXT_ATTACHMENT_READS` together.
 Then check:
 
-- as the principal in Conversations, the demo's proof of delivery is named;
+- attach a one-page text PDF to a Delivery Note (with Delivery Note in
+  `oe_connector_evidence_doctypes`), then, as the principal in a private
+  conversation, ask what is attached to that Delivery Note and what the
+  document says: the reply names the file and quotes it;
 - the same question on the panel reads no attachment, and a demo user gets
   none;
 - neither the audit log nor the process log holds any of the document's text.
