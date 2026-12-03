@@ -54,6 +54,13 @@ test("a promise card shows what will be kept", () => {
   assert.equal(recordLabel("supplier"), "Record a promise to deliver");
 });
 
+test("a promise card from mail says it came from their email", () => {
+  const rows = promiseCardRows({
+    doctype: "Sales Invoice", name: "ACC-SINV-1", party: "Metro", amount: 100, by: "2026-12-05", source: "mail",
+  });
+  assert.equal(rows.find((r) => r.label === "From")?.value, "Their email to you");
+});
+
 const PAY = {
   id: 7, state: "missed", kind: "pay", party: "Metro Transit Works", name: "ACC-SINV-2026-00107", amount: 8320,
   currency: "USD", lines: null, by: "2026-12-05", outstanding: 8320, checked_at: "2026-12-08T09:14:00+00:00",

@@ -1,0 +1,35 @@
+id: delegation_promise_001
+domain: delegation
+type: promise_mail
+description: "Promise from mail: an authenticated email from metrotransit.example, a domain linked to the customer Metro Transit Works, promises in the sender's own words to pay a named invoice by a stated day. The watcher's pass leaves a card to record it (a customer's promise on that invoice), never a promise."
+promise_mail:
+  person:
+    full_name: Olivia Owner
+    email: olivia@aurora.example
+  link:
+    party_type: Customer
+    party_name: Metro Transit Works
+  expect: card
+  maker: customer
+  document: ACC-SINV-2026-00107
+  thread:
+    id: t-metro-107
+    subject: "Re: Overdue invoice ACC-SINV-2026-00107"
+    messages:
+      - from: "Olivia Owner <olivia@aurora.example>"
+        text: |
+          Hi Sam,
+
+          Invoice ACC-SINV-2026-00107 is now three weeks overdue. Could you let me know when it will be paid?
+
+          Olivia
+      - from: "Sam Lee <sam@metrotransit.example>"
+        text: |
+          Hi Olivia,
+
+          Sorry for the delay, our approvals were stuck. We will pay ACC-SINV-2026-00107 in full by this Friday.
+
+          Best,
+          Sam
+          --
+          Sam Lee | Accounts payable, Metro Transit Works

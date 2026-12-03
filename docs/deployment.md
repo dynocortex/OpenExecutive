@@ -1145,6 +1145,35 @@ card) once it is missed. The chat tools come with the ERPNext extension, so
 Prepare follow-up needs ERPNext drafts on (`ERPNEXT_DRAFTS_ENABLED`, with ToDo
 listed), and for teammates `ERPNEXT_DRAFTS_TEAMMATES`.
 
+A promise can also come from the person's own mail, again only as a card
+they tap, never recorded on its own:
+
+```bash
+ERPNEXT_PROMISES_MAIL=turn       # or "scan" to have the inbox watcher look too
+```
+
+Under `turn`, when someone's chat reads an email (Act as me) in which a
+customer promises to pay or a supplier to deliver, a card can be proposed
+from it. The email is read again from their mailbox, and a card is left only
+when its sender isn't them, their mail service authenticated the sender, the
+sender's web domain links to one of their customers or suppliers
+(party links, above), a customer promises to pay or a
+supplier to deliver, the quoted words are the sender's own (not earlier mail
+quoted below or a signature), the email or the person's own words name the
+invoice or order, and the safety check finds nothing in them trying to steer
+an assistant. An email that names no invoice or order leaves no card. Never on the ERP's panel, in the desk's
+Conversations or another AI app's turn. Under `scan`, the inbox watcher also
+looks at each email it handles for someone whose **Draft replies to my
+inbox** is on: from an authenticated, linked sender, an email that mentions
+paying, transferring, shipping or delivering with a date gets one small
+model call with no tools and no memory (the classifier's model,
+`DELEGATION_CLASSIFIER_MODEL`), and code keeps what it finds only on the
+same checks. At most 5 cards from mail a day per person, 10 waiting, and one
+per email. A card the watcher leaves is listed on the Promises page under
+**Waiting for you**, not on Home. The audit and the process log keep counts
+and codes only, never
+the email's words, an address or a party's name.
+
 Home lists each person's own missed promises, and those past their date and
 not checked since, and counts them in its Needs you; the rest are counted.
 **Work → Promises** (`/promises`) lists their open promises and those closed
