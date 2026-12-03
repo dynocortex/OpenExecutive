@@ -275,6 +275,65 @@ def test_the_marker_refuses_a_turn_another_marker_bad_arguments_and_people_it_do
         pass
 
 
+def test_the_marker_and_a_promise_check_or_a_meeting_brief_never_bind_together(
+    erp: FakeErpnext, links: SimpleNamespace,
+) -> None:
+    """party_domains_as refuses beside a promise check's or a person's own
+    meeting-brief marker, each of those refuses beside it, and if both were
+    bound anyway the gateway signs neither."""
+    from openexecutive.api.caller import Caller
+    from openexecutive.people.store import get_person
+
+    principal = get_person(links.principal)
+    good = {"party_type": "Customer", "start": 0}
+    who = erpnext_caller.ErpnextCaller("user", OWNER)
+    brief_args = {"party_type": "Customer", "party": "Metro Transit Works"}
+    promise_args = {"doctype": "Sales Invoice", "name": "SINV-0001", "child_rows": False}
+    beside = (
+        erpnext_caller._promise_read.set(erpnext_caller.PromiseRead(
+            "erpnext__get_record", erpnext_caller.arguments_digest(promise_args), who, principal.id,
+        )),
+        erpnext_caller._home_read.set(erpnext_caller.HomeRead(
+            erpnext_caller.PARTY_BRIEF_TOOL, erpnext_caller.arguments_digest(brief_args), who,
+            person_id=principal.id, once=erpnext_caller._Once(),
+        )),
+    )
+    for token in beside:
+        try:
+            with pytest.raises(erpnext_caller.WatchRefused, match="other-marker"), \
+                    erpnext_caller.party_domains_as(good, principal):
+                pass
+        finally:
+            token.var.reset(token)  # type: ignore[attr-defined]
+    with erpnext_caller.party_domains_as(good, principal):
+        with pytest.raises(erpnext_caller.PromiseReadRefused, match="promise-read-with-other-marker"), \
+                erpnext_caller.promise_check_as(promise_args, principal, tool="erpnext__get_record",
+                                                caller=Caller("open", OWNER)):
+            pass
+        with pytest.raises(erpnext_caller.WatchRefused, match="person-read-with-other-marker"), \
+                erpnext_caller.party_brief_as(brief_args, principal, tool=erpnext_caller.PARTY_BRIEF_TOOL,
+                                              caller=Caller("open", OWNER)):
+            pass
+        assert erpnext_caller.home_read() is not None
+        assert erpnext_caller.home_read().tool == erpnext_caller.PARTY_DOMAINS_TOOL  # type: ignore[union-attr]
+
+    gateway = mcp_gateway.get_active_gateway()
+    assert gateway is not None
+
+    async def both() -> str:
+        with erpnext_caller.party_domains_as(good, principal):
+            token = erpnext_caller._promise_read.set(erpnext_caller.PromiseRead(
+                erpnext_caller.PARTY_DOMAINS_TOOL, erpnext_caller.arguments_digest(good), who, principal.id,
+            ))
+            try:
+                return await gateway.call_tool({"name": erpnext_caller.PARTY_DOMAINS_TOOL, "arguments": dict(good)})
+            finally:
+                erpnext_caller._promise_read.reset(token)
+
+    assert "error" in json.loads(asyncio.run(both()))
+    assert erp.calls == []
+
+
 def test_outside_its_marker_the_tool_is_refused_and_inside_only_its_one_call_goes(
     erp: FakeErpnext, links: SimpleNamespace,
 ) -> None:
