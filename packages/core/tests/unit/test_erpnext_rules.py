@@ -1032,6 +1032,34 @@ def test_a_card_tried_before_closes_as_seal_unknown_even_when_its_attempts_were_
     assert first.value.code == erpnext_rules.CLOSED_CHANGED
 
 
+def test_dismissing_a_card_needs_its_verified_person_on_this_apps_page(
+    rules: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, signed: dict[str, Any],
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    for var in ("OE_LOCAL_LOGIN", "OE_PUBLIC_DEPLOYMENT"):
+        monkeypatch.delenv(var, raising=False)
+    app = FastAPI()
+    app.include_router(decisions_route.router)
+    client = TestClient(app)
+    owners = _card(rules, roster)
+    # A host origin's page: refused, the card still waits.
+    host = {"x-caller-email": OWNER, "x-caller-surface": "host"}
+    assert client.post(f"/decisions/{owners.id}/reject", json={"reason": ""}, headers=host).status_code == 404
+    # A teammate's card, without signed sign-ins: refused too.
+    teammates = _card(rules, roster, _teammate_turn(roster, monkeypatch))
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    ben = {"x-caller-email": TEAM}
+    assert client.post(f"/decisions/{teammates.id}/reject", json={"reason": ""}, headers=ben).status_code == 404
+    for card in (owners, teammates):
+        after = get_decision_instance(card.id)
+        assert after is not None and after.status == STATUS_PROPOSED
+    # Its own person, verified, on this app's page: dismissed.
+    resp = client.post(f"/decisions/{owners.id}/reject", json={"reason": ""}, headers={"x-caller-email": OWNER})
+    assert resp.status_code == 200 and resp.json()["status"] == "rejected"
+
+
 def test_mint_never_signs_a_persons_rule_call_without_the_rule_purpose(rules: FakeErpnext) -> None:
     card_args = {"kind": "Authorization Rule", "company": COMPANY,
                  "rule": {"transaction": "Purchase Order", "at_or_above": 5000.0, "approving_role": "Accounts Manager"},

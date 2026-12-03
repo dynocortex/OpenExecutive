@@ -1185,6 +1185,15 @@ async def _propose_erpnext_rule(
     return _refresh(instance.id)
 
 
+def _rule_card_owner(instance: DecisionInstance, request: Request) -> bool:
+    """Whether the request is verified as the approval-limit card's person on
+    this app's own page (``erpnext_rules.card_owner_verified``), asked before
+    a Dismiss as before an approval."""
+    from openexecutive.integrations.erpnext_rules import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
 async def _erpnext_rule_dismissed(instance: DecisionInstance) -> None:
     from openexecutive.integrations.erpnext_rules import dismissed
 
@@ -1202,6 +1211,7 @@ _ERPNEXT_RULE = DecisionClassSpec(
     alert_source=None,
     approve=_propose_erpnext_rule,
     after_reject=_erpnext_rule_dismissed,
+    pre_reject=_rule_card_owner,
 )
 
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
