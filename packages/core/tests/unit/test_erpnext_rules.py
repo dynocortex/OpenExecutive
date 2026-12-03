@@ -1008,6 +1008,30 @@ def test_any_refusal_after_an_unanswered_try_closes_as_seal_unknown(
     assert refused.value.code == erpnext_rules.CLOSED_SEAL_UNKNOWN
 
 
+def test_a_card_tried_before_closes_as_seal_unknown_even_when_its_attempts_were_never_written(
+    rules: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    from openexecutive.memory.decision_ledger import update_open_payload
+
+    card = _card(rules, roster)
+    # An earlier approval marked it tried, then its attempts count was lost.
+    payload = json.loads(card.proposed_payload_json)
+    assert update_open_payload(card.id, {**payload, "tried": True})
+    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    with pytest.raises(erpnext_rules.ApproveRefused) as refused:
+        _approve(get_decision_instance(card.id))
+    assert refused.value.code == erpnext_rules.CLOSED_SEAL_UNKNOWN
+    assert refused.value.message.startswith("This rule may be proposed in the ERP")
+    assert "Check the ERP's proposed rules" in refused.value.message
+    # A first approval refused the same way closes as changed, not unknown.
+    fresh = _card(rules, roster, _owner_turn(roster, "again"))
+    assert fresh.id != card.id
+    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    with pytest.raises(erpnext_rules.ApproveRefused) as first:
+        _approve(fresh)
+    assert first.value.code == erpnext_rules.CLOSED_CHANGED
+
+
 def test_mint_never_signs_a_persons_rule_call_without_the_rule_purpose(rules: FakeErpnext) -> None:
     card_args = {"kind": "Authorization Rule", "company": COMPANY,
                  "rule": {"transaction": "Purchase Order", "at_or_above": 5000.0, "approving_role": "Accounts Manager"},

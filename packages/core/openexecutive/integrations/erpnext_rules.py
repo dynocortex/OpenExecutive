@@ -1054,8 +1054,8 @@ CLOSED_NO_ANSWER = "no_answer"
 # Tried, and its answer never came back: it may be proposed, with no seal here.
 CLOSED_SEAL_UNKNOWN = "seal_unknown"
 _CLOSED_SAYS: dict[str, str] = {
-    CLOSED_SEAL_UNKNOWN: "This rule is proposed in the ERP, but its answer never came back here, so the card is "
-    "closed. Check the ERP's proposed rules.",
+    CLOSED_SEAL_UNKNOWN: "This rule may be proposed in the ERP: an earlier approval's answer never came back "
+    "here, so the card is closed. Check the ERP's proposed rules.",
     "changed": "Nothing was proposed: another rule, the role or the setting changed in the ERP since the card was "
     "left, so it is closed. Ask again for a new card.",
     "same_proposal": "This rule is already proposed in the ERP, so nothing more was made and the card is closed.",
@@ -1165,7 +1165,11 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
     _APPROVING.add(instance.id)
     try:
         stored = instance.proposed_payload_json
-        if payload.get("tried") is not True:
+        # Whether an earlier approval already sent the call: read before this
+        # one marks the card, never from the attempts count, whose write may
+        # have failed after a try with no answer.
+        tried_before = payload.get("tried") is True
+        if not tried_before:
             marked = {**payload, "tried": True}
             try:
                 ok = update_open_payload(instance.id, marked, expected_json=stored, while_executing=True)
@@ -1175,16 +1179,18 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
                 release_claim(instance.id)
                 raise ApproveRefused(409, "busy", "This card changed a moment ago. Approve it again.")
             payload, stored = marked, json.dumps(marked)
-        return await _carry_out(instance, payload, person, args, caller, stored)
+        return await _carry_out(instance, payload, person, args, caller, stored, tried_before=tried_before)
     finally:
         _APPROVING.discard(instance.id)
 
 
 async def _carry_out(
     instance: Any, payload: dict[str, Any], person: Any, args: dict[str, Any], caller: Any, stored: str,
+    *, tried_before: bool = False,
 ) -> dict[str, Any]:
     """``approve`` once it holds the claim: the one ERP call, then the card
-    finished, closed with our code, or back to waiting."""
+    finished, closed with our code, or back to waiting. ``tried_before``: an
+    earlier approval already sent the call."""
     from openexecutive.memory.decision_ledger import (
         STATUS_APPROVED_UNCHANGED,
         STATUS_FAILED,
@@ -1231,7 +1237,7 @@ async def _carry_out(
         })
         return proposed
     code = refusal_code(_said(raw))
-    if code is not None and int(payload.get("attempts") or 0) > 0:
+    if code is not None and tried_before:
         # An earlier try had no answer: whatever the ERP refuses now (the same
         # proposal, a moved fingerprint, a full day), that try may have
         # proposed it, and its seal never came back here.
