@@ -1364,7 +1364,8 @@ def record_check_as(arguments: dict[str, Any], person: Any, *, caller: Any) -> I
     company document is tagged to, or their search for a record to tag one
     to (``knowledge.record_check``). Code only: no tool sets it.
 
-    Raises ``RecordCheckRefused`` under a turn or beside any other marker,
+    Raises ``RecordCheckRefused`` under a turn (a route's or a script's
+    included) or beside any other marker,
     for arguments other than a check's or a search's as
     ``record_check.arguments_fit`` builds them, while ``ERPNEXT_RECORD_TAGS``
     is off, unless ``person`` is an active, non-demo team member with an
@@ -1375,7 +1376,10 @@ def record_check_as(arguments: dict[str, Any], person: Any, *, caller: Any) -> I
     from openexecutive.knowledge.record_check import arguments_fit
     from openexecutive.orchestrator.schedule_tools import current_session
 
-    if current_session.get() is not None:
+    if current_session.get() is not None or route_turn_kind() or in_script_call():
+        # No turn of any kind: a person's own, a route's (the panel's, a
+        # host page's, an AI app's) or a script's, where an evidence read
+        # (evidence_turn) could be in progress.
         raise RecordCheckRefused("record-check-in-turn")
     if any_marker_bound():
         raise RecordCheckRefused("record-check-with-other-marker")

@@ -366,7 +366,8 @@ def lookup_turn(session: Any) -> bool:
 
     - ``ERPNEXT_RECORD_TAGS`` is on, and per-person access is
       (``ERPNEXT_CALLER_PRIVATE_KEY``);
-    - no code marker is bound (``erpnext_caller.any_marker_bound``);
+    - no code marker and no route turn is bound
+      (``erpnext_caller.any_marker_bound``, ``route_turn``);
     - the session is attended, and is none of: ERPNext's panel, a host
       origin's page, another AI app's turn, a run a teammate queued, a demo
       person's turn, an email turn or a replay;
@@ -379,7 +380,7 @@ def lookup_turn(session: Any) -> bool:
 
         if session is None or not record_docs.switch_on() or not erpnext_caller.signing_setting():
             return False
-        if erpnext_caller.any_marker_bound():
+        if erpnext_caller.any_marker_bound() or erpnext_caller.route_turn_kind():
             return False
         if getattr(session, "unattended", False) is not False:
             return False
