@@ -1215,7 +1215,8 @@ Checks from the Promises page and **Check now** work either way.
 
 **Documents linked to ERP records.** A company document uploaded on the
 Knowledge page can be linked (tagged) to one ERP record: a customer,
-supplier, sales or purchase order, delivery note, invoice, journal entry,
+supplier, sales or purchase order, delivery note, purchase receipt,
+invoice, journal entry,
 asset, project or contract. A linked document leaves the company's general
 search: no chat or panel turn, specialist, Knowledge page search or
 scheduled run finds it. It is listed, opened, deleted and uploaded over only
