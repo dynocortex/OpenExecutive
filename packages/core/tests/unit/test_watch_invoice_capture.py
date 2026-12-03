@@ -886,15 +886,19 @@ def test_the_reviewers_own_asks_and_the_ceiling_still_hold_every_job_back(team: 
     _waiting(team.dan, room - 1, job=None)
     _waiting(team.dan, 1)
     assert drafts.job_room(JOB.id, team.dan) is None
-    # OPEN_CARDS_MAX waiting is a ceiling for every job, whoever's they are.
-    _waiting(team.dan, drafts.OPEN_CARDS_MAX - room, job="quote-follow-up")
-    assert len(drafts.open_cards(team.dan)) == drafts.OPEN_CARDS_MAX
+    # Jobs stop JOB_RESERVE short of OPEN_CARDS_MAX in all, whoever's the
+    # cards are, and the reviewer's own next ask still fits.
+    for job in ("collections", "late-deliveries", "month-end", "orders-at-risk"):
+        if drafts.job_room(job, team.dan) is None:
+            _waiting(team.dan, 1, job=job)
+    assert len(drafts.open_cards(team.dan)) == drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE
     assert drafts.job_room(JOB.id, team.dan) == "reviewer_full"
+    assert drafts._cards_full(team.dan, "ToDo", {"description": "Call the bank"}) is None
 
 
 def test_jobs_together_leave_the_reviewer_room_for_their_own_asks(team: SimpleNamespace) -> None:
     # One job's five, then one each from others: jobs stop at
-    # OPEN_CARDS_MAX - JOB_RESERVE, under the ceiling.
+    # OPEN_CARDS_MAX - JOB_RESERVE waiting, under the ceiling.
     _waiting(team.cara, drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)
     others = ["collections", "late-deliveries", "month-end", "orders-at-risk", "payment-checks"]
     for job in others[: drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE - (drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)]:

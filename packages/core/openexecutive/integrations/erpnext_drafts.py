@@ -1350,8 +1350,9 @@ JOB_OPEN_MAX = 10
 # Headroom jobs' cards leave in a reviewer's OPEN_CARDS_MAX for their own.
 # When other jobs' cards fill the rest, a job with none of its own waiting
 # for that reviewer may still leave one, so one job's cards can't take the
-# room another job needs (job_room); jobs together never hold more than
-# OPEN_CARDS_MAX - JOB_RESERVE, so the reviewer's own asks always fit.
+# room another job needs (job_room); no job leaves a card once
+# OPEN_CARDS_MAX - JOB_RESERVE wait in all, so JOB_RESERVE places always
+# stay free for the reviewer's own asks.
 JOB_HEADROOM = 5
 JOB_RESERVE = 2
 SOD_JOB_TEXT = "You set up this job, so someone else approves its cards. Nothing was made."
@@ -1445,10 +1446,9 @@ def job_room(job_id: str, reviewer_id: int) -> str | None:
     carrying out count as waiting: a failed approval puts them back.
 
     - ``job_full``: ``JOB_OPEN_MAX`` of the job's own cards wait.
-    - ``reviewer_full``: the reviewer has ``OPEN_CARDS_MAX`` cards waiting
-      (a hard ceiling), jobs' cards hold ``OPEN_CARDS_MAX - JOB_RESERVE``
-      of them, or ``OPEN_CARDS_MAX - JOB_HEADROOM`` that aren't jobs'
-      cards wait: either way their own asks still fit.
+    - ``reviewer_full``: ``OPEN_CARDS_MAX - JOB_RESERVE`` cards wait in
+      all, so at least ``JOB_RESERVE`` stay free for the reviewer's own
+      asks; or ``OPEN_CARDS_MAX - JOB_HEADROOM`` of their own asks wait.
     - ``share_full``: ``OPEN_CARDS_MAX - JOB_HEADROOM`` wait and this job
       already has one of them. A job with none waiting for the reviewer
       still gets one, so another job's cards never starve it."""
@@ -1461,11 +1461,7 @@ def job_room(job_id: str, reviewer_id: int) -> str | None:
     )
     room = OPEN_CARDS_MAX - JOB_HEADROOM
     jobs = [_payload(c).get("job") for c in waiting if _payload(c).get("source") == JOB_SOURCE]
-    if (
-        len(waiting) >= OPEN_CARDS_MAX
-        or len(jobs) >= OPEN_CARDS_MAX - JOB_RESERVE
-        or len(waiting) - len(jobs) >= room
-    ):
+    if len(waiting) >= OPEN_CARDS_MAX - JOB_RESERVE or len(waiting) - len(jobs) >= room:
         return "reviewer_full"
     if len(waiting) >= room and job_id in jobs:
         return "share_full"

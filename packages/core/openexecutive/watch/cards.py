@@ -27,8 +27,10 @@ the job's order: none while the same finding's card waits or once one was
 left that day (for a ``once`` job, ever); at most ``card_cap_day`` a day across the job's slots
 (``settings.take_day_cards``), ``erpnext_drafts.JOB_OPEN_MAX`` waiting for
 the job, and never the reviewer past ``OPEN_CARDS_MAX`` less the headroom,
-except one card for a job with none waiting for that reviewer, so another
-job's cards never starve it (``erpnext_drafts.job_room``).
+except one card for a job with none waiting for that reviewer while fewer
+than ``OPEN_CARDS_MAX - JOB_RESERVE`` (8) wait in all, so another job's
+cards never starve it, and the last ``JOB_RESERVE`` of the reviewer's
+``OPEN_CARDS_MAX`` (10) stay for their own asks (``erpnext_drafts.job_room``).
 The fields are the job's ``check_fields`` output; ERPNext checks them as the
 reviewer (``erpnext_caller.draft_check_for_job``, audited ``watch_job_check``
 with a reason code, never ERPNext's text); the check must read back the card
