@@ -856,7 +856,21 @@ of its name searches ERPNext as them) and presses **Prepare**: one
 `party_brief` call to oe_connector as their own ERPNext user makes a
 one-page brief, saved as a new conversation of theirs, private to them and
 counted as having read ERPNext. It never sends ERPNext the meeting's title or
-who is coming, only the party, its type and, when chosen, the company. Before
+who is coming, only the party, its type and, when chosen, the company.
+Above the brief, one model call (`DEFAULT_MODEL`, no tools, at most 300
+tokens out) writes three or four sentences on what is open and what changed.
+It is given the ERP's answer, the meeting's day and time, whether the
+party is a customer or a supplier and, when the answer has a credit section,
+who decides on credit (the names and roles People holds for it, or "your
+credit controller"), never the meeting's title, place or who is coming. What
+it writes passes the same content check as the ERP's answer before it is
+kept. It runs under the cost caps and counts in `GET /audit/usage?erpnext=1`
+under the `meeting_brief` kind: about $0.01 a brief at Sonnet 5.5's prices
+(about 4,000 tokens in, at most 300 out). The answer check's code holds its
+figures to the ERP's answer and takes out any it can't place. If the call
+fails, runs out of time or hits a cost cap, or the check can't hold it
+(`ERPNEXT_ANSWER_CHECK=off` included), the brief is saved without it: the
+one-pager stands alone. Before
 a brief is saved, the ERP's answer goes through the same content check as
 every other ERP read; if it is flagged or can't be checked, no brief is made.
 Each brief writes a `meeting_brief_prepared` audit row (the tool and the party

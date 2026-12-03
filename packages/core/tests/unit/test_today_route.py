@@ -2417,6 +2417,17 @@ def test_response_says_how_old_the_header_is_and_whether_it_is_refreshing(
     assert second["narrative_generated_at"]
 
 
+def _minutes_ago_today(minutes: int) -> datetime:
+    """``minutes`` ago, but never before the start of today in the workspace's
+    zone. The route only serves a header written on today's local date, and
+    a few minutes ago is yesterday just after midnight."""
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    now = datetime.now(get_user_timezone())
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(now - timedelta(minutes=minutes), day_start).astimezone(UTC)
+
+
 def test_a_header_being_rewritten_says_what_it_is_doing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2424,7 +2435,8 @@ def test_a_header_being_rewritten_says_what_it_is_doing(
     _setup_isolated_db(db, monkeypatch)
     _principal()
     _seed_live_action_alert(db)
-    written = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    # Clamped to today: written yesterday, the route reports no progress.
+    written = _minutes_ago_today(5).isoformat()
     narrative_cache.put(narrative_cache.BriefingNarrative(
         scope=narrative_cache.DEFAULT_SCOPE, input_hash="old",
         narrative_text="- an older read", generated_at=written,
@@ -3137,7 +3149,8 @@ def test_a_recent_stale_header_is_served_while_it_is_rewritten(
     db = tmp_path / "recent.db"
     _setup_isolated_db(db, monkeypatch)
     _principal()
-    _put_stale_header(db, datetime.now(UTC) - timedelta(minutes=5))
+    # Clamped to today: a header from yesterday is never served.
+    _put_stale_header(db, _minutes_ago_today(5))
 
     data = _make_client().get("/today").json()
     assert data["narrative"] == "**Your 14:30 call is next.**"

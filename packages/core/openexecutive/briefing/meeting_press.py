@@ -6,7 +6,8 @@ Both run only on the person's own request, verified as them
 host's page, the scheduler or a turn: each ERP call is one call under
 ``erpnext_caller.party_brief_as``, as their own ERPNext user, which takes
 the request's caller and checks it once more. Nothing here is offered to a
-model, and no model is called.
+model as a tool: the one model call is the brief's summary, which has no
+tools.
 
 **The search** (``search``): ``find_parties`` with the letters they typed
 (3 to 60) and, optionally, a party type, from the page of a meeting they
@@ -22,7 +23,12 @@ exactly (``party_brief.brief``) is a failed read. Every string in it
 (``party_brief.erp_text``) then goes through the content check every other
 ERP read goes through (``orchestrator.content_scan.scan``): flagged
 (``erp_flagged``) or not checked (``erp_unchecked``), nothing is made and
-the person is told so in fixed words. Then, in this order:
+the person is told so in fixed words. Once the read's marker has closed,
+one model call writes three or four sentences above the one-pager, held to
+the answer's figures by the answer check's code (``briefing.meeting_summary``;
+the answer check was bound to the read, so its one result is the gateway's
+own). Any failure there leaves the summary out, and the one-pager stands
+alone. Then, in this order:
 
 1. a new conversation owned by them (``session_store.create_session``),
    titled in code ("Brief: <party> · <weekday> <date>, <time>");
@@ -35,8 +41,8 @@ the person is told so in fixed words. Then, in this order:
    ``meeting-brief:<id>`` that the usage report's ``meeting_brief`` kind
    counts. It comes before the message so the conversation never holds the
    ERP's figures unmarked;
-4. the one-pager (``party_brief.one_pager``) as the Executive's first
-   message;
+4. the summary, if any, and the one-pager (``party_brief.one_pager``) as
+   the Executive's first message;
 5. a ``meeting_briefs`` row: the person, the meeting's ref, the
    conversation, the party type and when. Rows older than ``KEEP_DAYS`` are
    deleted on each write. It gives Home's row ``prepared`` and its "Open".
@@ -429,10 +435,12 @@ def _who_decides() -> str:
 
 def _land(
     person: Person, *, ref: str, title: str, text: str, details: dict[str, Any], actor: str, now: datetime,
+    session_id: str, turn_id: str,
 ) -> str:
-    """The conversation, its two marks, its first message and the press's
-    row, in that order; on any failure the conversation and the audit row
-    are deleted and the error raised."""
+    """The conversation ``session_id``, its two marks (the audit row under
+    ``turn_id``), its first message and the press's row, in that order; on
+    any failure the conversation and the audit row are deleted and the error
+    raised."""
     from openexecutive.audit.logger import get_audit_logger
     from openexecutive.memory.session_store import (
         create_session,
@@ -445,8 +453,6 @@ def _land(
     if person.id is None:
         raise RuntimeError("no person")
     path = _db()
-    session_id = str(uuid.uuid4())
-    turn_id = f"{TURN_PREFIX}{uuid.uuid4().hex[:12]}"
     create_session(session_id, title, now.isoformat(), caller_person_id=person.id, db_path=path)
     row: int | None = None
     try:
@@ -494,7 +500,8 @@ async def prepare(
     """The brief for ``meeting`` (found again in their calendar by the
     caller) on the party they chose, as a new conversation of theirs.
     Raises ``PressRefused``; the caller holds ``one_at_a_time``."""
-    from openexecutive.orchestrator import content_scan
+    from openexecutive.briefing import meeting_summary
+    from openexecutive.orchestrator import answer_check, content_scan
     from openexecutive.orchestrator.erpnext_caller import PARTY_BRIEF_TOOL
 
     if person.id is None:
@@ -507,9 +514,14 @@ async def prepare(
     # Once the call goes to the ERP, the press counts toward the day's cap,
     # whatever comes of it.
     pid, day = person.id, _local_day(now or _now())
-    answer = await _ask(
-        PARTY_BRIEF_TOOL, arguments, person, caller, calling=lambda: _count_press(pid, day),
-    )
+    # The answer check holds the summary to this read's result, noted by the
+    # gateway as for any checked read (the morning brief's way: its context
+    # call is the service caller's).
+    check = answer_check.AnswerCheckTurn(brief=True)
+    with answer_check.collect(check):
+        answer = await _ask(
+            PARTY_BRIEF_TOOL, arguments, person, caller, calling=lambda: _count_press(pid, day),
+        )
     result = party_brief.brief(answer, party_type=party_type, party=party, company=company)
     if result is None:
         logger.info("meeting_press: the brief's answer wasn't the agreed shape")
@@ -527,12 +539,23 @@ async def prepare(
     decides = await asyncio.to_thread(_who_decides) if "credit" in result else ""
     text = party_brief.one_pager(result, start=meeting.start, end=meeting.end, found=found, decides_people=decides)
     title = party_brief.conversation_title(result, meeting.start)
+    session_id = str(uuid.uuid4())
+    turn_id = f"{TURN_PREFIX}{uuid.uuid4().hex[:12]}"
+    # After the marker has closed: the gateway refuses Home's reads inside an
+    # answer-check run, and the check's own call runs here. Never the
+    # meeting's title, place or attendees.
+    lead = await meeting_summary.summary(
+        result, check, start=meeting.start, end=meeting.end, decides_people=decides, person_id=person.id,
+        session_id=session_id, turn_id=turn_id,
+    )
+    if lead:
+        text = party_brief.with_summary(lead, text)
     # Kinds only: the party and the company stay in the conversation.
     details = {"tool": PARTY_BRIEF_TOOL, "party_type": party_type}
     try:
         session_id = await asyncio.to_thread(
             _land, person, ref=meeting.ref, title=title, text=text, details=details, actor=actor,
-            now=now or _now(),
+            now=now or _now(), session_id=session_id, turn_id=turn_id,
         )
     except Exception as exc:
         logger.warning("meeting_press: saving the brief failed (%s)", type(exc).__name__)

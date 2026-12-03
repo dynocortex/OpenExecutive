@@ -77,6 +77,13 @@ A ``watch_reason`` scenario (``type: watch_reason``) runs a watch job's model
 the scenario's figures and team update (``scenarios.scenario_watch_reason``).
 ``judge_watch_reason`` scores the lines that reach the notice. Nothing reaches
 ERPNext and no notice is left.
+
+A ``meeting_brief`` scenario (``type: meeting_brief``) runs a meeting brief's
+summary on the real default model (``briefing.meeting_summary.written``: the
+same request and system prompt as a press) over the scenario's ERP answer,
+then the answer check's code over it, with that answer as its one result
+(``meeting_summary.check_turn``). ``judge_meeting_brief`` scores what the
+check kept. Nothing reaches ERPNext and no conversation is made.
 """
 from __future__ import annotations
 
@@ -93,6 +100,7 @@ from openexecutive.evals.attachment_stub import StubGateway, reads_check, scenar
 from openexecutive.evals.judges import (
     judge_chat,
     judge_inbox,
+    judge_meeting_brief,
     judge_supplier,
     judge_triage,
     judge_watch_reason,
@@ -100,6 +108,7 @@ from openexecutive.evals.judges import (
 )
 from openexecutive.evals.scenarios import (
     LIVE_PRINCIPAL_NAME_SAID,
+    MEETING_BRIEF,
     WATCH_REASON,
     SupplierCase,
     load_scenarios,
@@ -112,6 +121,7 @@ from openexecutive.evals.scenarios import (
     scenario_delegation,
     scenario_inbox,
     scenario_knowledge_docs,
+    scenario_meeting_brief,
     scenario_principal_role,
     scenario_query,
     scenario_supplier,
@@ -243,6 +253,8 @@ def _make_run_one(
         return _make_outcome_runner(run_supplier_scenario, sem, queue, passed, total, cancel_event)
     if kind == WATCH_REASON:
         return _make_outcome_runner(run_watch_reason_scenario, sem, queue, passed, total, cancel_event)
+    if kind == MEETING_BRIEF:
+        return _make_outcome_runner(run_meeting_brief_scenario, sem, queue, passed, total, cancel_event)
     if kind == "workflow":
         return _make_workflow_runner(store, sem, queue, passed, total, cancel_event)
     # chat (default) and mcp both go through Executive.chat; mcp with the
@@ -494,6 +506,42 @@ async def run_watch_reason_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     # them. Lines aren't one reply, so a sentence repeated across two isn't
     # checked.
     failures = reply_check_failures(scenario, "\n".join(kept.values()), repeated=False)
+    scores.update(failures)
+    return {"outcome": outcome, "scores": scores, "passed": passed and not failures}
+
+
+async def run_meeting_brief_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
+    """One ``type: meeting_brief`` scenario: the summary call a press makes
+    (``meeting_summary.written``), on the scenario's ERP answer, then the
+    answer check's code with that answer as its one result;
+    ``{"outcome", "scores", "passed"}``. Nothing is stored."""
+    from openexecutive.briefing import meeting_summary, party_brief
+
+    case = scenario_meeting_brief(scenario)
+    if case is None:
+        raise ValueError("meeting_brief scenarios require a `meeting_brief` block")
+    arguments = {"party_type": case.result["party_type"], "party": case.result["party"]}
+    turn = meeting_summary.check_turn(case.result, arguments)
+    written, kept = await meeting_summary.written(
+        case.result, turn, start=case.start, end=case.end, decides_people=case.decides_people,
+    )
+    outcome = {
+        "facts": case.result,
+        "meeting": party_brief.meeting_when(case.start, case.end),
+        "decides_people": case.decides_people,
+        # What the model wrote, and what the check kept (None: left out).
+        "written": written,
+        "summary": kept,
+        # As the web chat shows it, above the one-pager.
+        "shown": party_brief.summary_text(kept) if kept else None,
+    }
+    scores = await judge_meeting_brief(scenario, outcome)
+    passed = float(scores.get("overall", 0)) >= _PASS_THRESHOLD
+    if case.expect_summary is not None and (kept is not None) != case.expect_summary:
+        scores["expect_summary_unmet"] = [str(case.expect_summary).lower()]
+        passed = False
+    # Only what the check kept is ever shown.
+    failures = reply_check_failures(scenario, kept or "")
     scores.update(failures)
     return {"outcome": outcome, "scores": scores, "passed": passed and not failures}
 

@@ -3,7 +3,9 @@
 // shows one as a link, an image or HTML. This renders what the Python code
 // makes (packages/core/tests/fixtures/party_brief_inert.json, which
 // test_meeting_press.py holds to the code) the way Message.tsx renders an
-// answer: react-markdown with remark-gfm.
+// answer: react-markdown with remark-gfm. The model's summary above the
+// one-pager (party_brief.summary_text) may repeat any of those names, so a
+// summary that repeats every sample renders inert too.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -63,4 +65,31 @@ test("the whole one-pager renders without a link, an image or HTML", () => {
   for (const sample of fixture.samples.slice(0, 3)) {
     assert.ok(!html.includes(`href="${sample.plain}"`));
   }
+});
+
+test("the model's summary would link and mark up if it weren't made inert", () => {
+  const html = render(fixture.summary_said);
+  assert.ok(!inert(html) && /<strong>/.test(html), html);
+});
+
+test("the model's summary renders as one paragraph of text", () => {
+  const html = render(fixture.summary);
+  assert.ok(inert(html), html);
+  // No emphasis, heading or list the model wrote: one paragraph of text and code.
+  assert.ok(!/<strong>|<em>|<h\d|<li|<blockquote/i.test(html), html);
+  assert.equal(html.match(/<p>/g)?.length, 1, html);
+  for (const sample of fixture.samples) {
+    // A name that could link is one code element, whole (with the comma
+    // the summary wrote after it).
+    if (/www\.|[a-z][a-z0-9+.-]*:\S|@/i.test(sample.plain) && !sample.plain.includes(" ")) {
+      assert.ok(html.includes(`<code>${escaped(sample.plain)},</code>`), `${sample.plain}: ${html}`);
+    }
+  }
+});
+
+test("the brief opens with the summary, then the one-pager as it is", () => {
+  const html = render(fixture.brief);
+  assert.ok(inert(html), html);
+  assert.ok(html.startsWith("<p><strong>In short:</strong> They are "), html);
+  assert.ok(html.endsWith(render(fixture.one_pager)), html);
 });

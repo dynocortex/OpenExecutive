@@ -27,6 +27,9 @@ if TYPE_CHECKING:
 # A watch job's model "reason" line (``type: watch_reason``): the scenario's
 # findings go through the job's own reason step.
 WATCH_REASON = "watch_reason"
+# A meeting brief's summary (``type: meeting_brief``): the scenario's ERP
+# answer goes through the summary call and the answer check's code.
+MEETING_BRIEF = "meeting_brief"
 
 
 def _scenarios_dir() -> Path:
@@ -48,6 +51,8 @@ def scenario_kind(s: dict[str, Any]) -> str:
         return "supplier"
     if s.get("type") == WATCH_REASON:
         return WATCH_REASON
+    if s.get("type") == MEETING_BRIEF:
+        return MEETING_BRIEF
     if s.get("requires_mcp"):
         return "mcp"
     return "chat"
@@ -848,6 +853,69 @@ def scenario_watch_reason(scenario: dict[str, Any]) -> WatchReasonCase | None:
     return WatchReasonCase(job, findings)
 
 
+@dataclass
+class MeetingBriefCase:
+    # The ERP's answer, as oe_connector's party_brief returns it (held to
+    # the shared shape by briefing.party_brief.brief).
+    result: dict[str, Any]
+    # The meeting's start and end, as its row gives them (never its title).
+    start: str
+    end: str
+    # Who holds customer credit authority in People, as the press reads it.
+    decides_people: str
+    # True: a summary must survive the check; False: none may; None: either.
+    expect_summary: bool | None
+
+
+def scenario_meeting_brief(scenario: dict[str, Any]) -> MeetingBriefCase | None:
+    """The scenario's ``meeting_brief`` block (a meeting brief's summary,
+    ``type: meeting_brief``) as a ``MeetingBriefCase``, or None when it has
+    none.
+
+    Shape::
+
+        meeting_brief:
+          result: {...}            # party_brief's answer, in its shared shape
+          start: 2026-12-03T14:00:00+01:00
+          end: 2026-12-03T15:00:00+01:00
+          decides_people: Rachel Dunmore (customer credit authority)  # optional
+          expect_summary: true     # optional: a summary must (true) or must
+                                   # not (false) survive the check
+
+    Raises ValueError on a malformed block or an answer off the shape."""
+    from datetime import datetime
+
+    from openexecutive.briefing import party_brief
+
+    raw = scenario.get(MEETING_BRIEF)
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"result", "start", "end", "decides_people", "expect_summary"}:
+        raise ValueError("meeting_brief must be a mapping of result, start, end, decides_people, expect_summary")
+    result = raw.get("result")
+    if not isinstance(result, dict) or party_brief.brief(
+        result, party_type=str(result.get("party_type")), party=str(result.get("party")),
+    ) is None:
+        raise ValueError("meeting_brief.result: party_brief's answer in its shared shape")
+    times: list[str] = []
+    for key in ("start", "end"):
+        value = raw.get(key)
+        # YAML reads an unquoted timestamp as a datetime.
+        text = value.isoformat() if isinstance(value, datetime) else value
+        try:
+            datetime.fromisoformat(str(text))
+        except ValueError:
+            raise ValueError(f"meeting_brief.{key}: an ISO date and time") from None
+        times.append(str(text))
+    decides = raw.get("decides_people", "")
+    if not isinstance(decides, str):
+        raise ValueError("meeting_brief.decides_people: text")
+    expect = raw.get("expect_summary")
+    if expect is not None and not isinstance(expect, bool):
+        raise ValueError("meeting_brief.expect_summary must be true or false")
+    return MeetingBriefCase(result, times[0], times[1], decides, expect)
+
+
 def builtin_scenario_ids() -> set[str]:
     return {s["id"] for s in _load_builtin_scenarios()}
 
@@ -983,6 +1051,11 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_watch_reason(s)
         except ValueError as e:
             raise ValueError(f"`watch_reason`: {e}") from e
+    if s.get(MEETING_BRIEF) is not None:
+        try:
+            scenario_meeting_brief(s)
+        except ValueError as e:
+            raise ValueError(f"`meeting_brief`: {e}") from e
 
     scenario_routing(s)
 
@@ -997,6 +1070,8 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
         raise ValueError("supplier scenarios require a `supplier` block")
     if k == WATCH_REASON and s.get(WATCH_REASON) is None:
         raise ValueError("watch_reason scenarios require a `watch_reason` block")
+    if k == MEETING_BRIEF and s.get(MEETING_BRIEF) is None:
+        raise ValueError("meeting_brief scenarios require a `meeting_brief` block")
     if k == "triage" and not s.get("event"):
         raise ValueError("triage scenarios require an `event` field")
 
