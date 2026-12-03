@@ -570,10 +570,16 @@ async def _ask_executive(message: str) -> str:
     )
 
     executive = Executive(mcp_gateway=get_active_gateway())
+    from openexecutive.orchestrator import erpnext_caller
+
     if not acting:
-        return await executive.chat(
-            user_message=message, session=session, person_id=person_id
-        )
+        # Another AI app's turn, marked by this route itself
+        # (erpnext_caller.route_turn): mint refuses a person's evidence purpose
+        # under it, whatever the turn rule said.
+        with erpnext_caller.route_turn(erpnext_caller.ROUTE_AI_APP):
+            return await executive.chat(
+                user_message=message, session=session, person_id=person_id
+            )
     from openexecutive.audit import via_app
     from openexecutive.briefing.context import render_and_trust
 
@@ -583,7 +589,7 @@ async def _ask_executive(message: str) -> str:
         await asyncio.to_thread(render_and_trust, session) if person_id is not None else ""
     )
     # Every row this turn writes names the app that asked.
-    with via_app(client_name()):
+    with via_app(client_name()), erpnext_caller.route_turn(erpnext_caller.ROUTE_AI_APP):
         return await executive.chat(
             user_message=message, session=session, person_id=person_id,
             briefing_context=briefing_context,

@@ -52,3 +52,14 @@ def test_nested_sensitive_keys_scrubbed() -> None:
     )
     assert "Bearer secret" not in out
     assert "ok" in out
+
+
+def test_tool_names_are_spelled_as_the_gateway_spells_them() -> None:
+    """Redaction normalises a tool name itself, without importing the
+    gateway, and must spell it exactly as the gateway does."""
+    from openexecutive.audit import redaction
+    from openexecutive.orchestrator.mcp_gateway import _normalize_tool_name
+
+    for name in ("erpnext__read_attachment", "ERPNEXT__Read-Attachment", "  erpnext__read-attachment ", "a-b_c"):
+        assert redaction._normalized(name) == _normalize_tool_name(name)
+    assert redaction._is_sensitive_tool("erpnext__read-attachment")

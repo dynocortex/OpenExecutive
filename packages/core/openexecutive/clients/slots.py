@@ -191,6 +191,11 @@ _BLANK_WIPE_TABLES = (
     # Business profiles from the directory (people.profile): personal data
     # of this company's people.
     "person_profiles",
+    # Party links (people.party_links): each person's own list of this
+    # company's ERPNext parties' web domains, and their links.
+    "party_domain_lists",
+    "party_list_reads",
+    "party_links",
     "person_authority_scope",
     "person_availability",
     "people",

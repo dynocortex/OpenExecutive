@@ -47,6 +47,8 @@ from openexecutive.orchestrator import (
     app_control_catalog,  # noqa: F401  (fills the app tools' catalog)
     claim_check,
     department_gate,
+    erpnext_attachments,
+    erpnext_caller,
     extensions,
     levels,
     outside_content,
@@ -121,6 +123,8 @@ from openexecutive.orchestrator.document_tools import (
     DOCUMENT_TOOL_HANDLERS,
     DOCUMENT_TOOLS,
 )
+from openexecutive.orchestrator.erpnext_attachments import WRAP_SOURCE as EVIDENCE_WRAP_SOURCE
+from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
 from openexecutive.orchestrator.fact_tools import (
     FACT_TOOL_HANDLERS,
     FACT_TOOLS,
@@ -326,6 +330,12 @@ def _is_erpnext_tool(name: object) -> bool:
     return isinstance(name, str) and name.strip().lower().replace("-", "_").startswith("erpnext__")
 
 
+def _speaker_id(session: Any) -> int | None:
+    """The turn's speaker (``Session.caller_person_id``), or None."""
+    pid = getattr(session, "caller_person_id", None)
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+
+
 def _loggable_tool(label: str) -> str:
     """``label`` for the process log. A call_tool's inner name is the model's
     own text: on a turn private to the principal, or one that read their
@@ -338,13 +348,17 @@ def _loggable_tool(label: str) -> str:
 def _log_value(tool_name: str, value: Any) -> str:
     """A tool's input or result for the process log, which is not private to
     anyone: withheld for the tools that read the speaker's own mailbox or
-    notes, and for every tool once the turn has read their mail (the private
-    audit row keeps it)."""
+    notes, for a record's attachment (``erpnext_attachments``: none of its text
+    is kept), and for every tool once the turn has read their mail (the
+    private audit row keeps it)."""
     from openexecutive.delegation.settings import turn_touched_delegate_mail
+    from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
 
     if (
         tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
-        or tool_name in _RECORD_DOC_TOOL_NAMES or turn_touched_delegate_mail()
+        or tool_name in _RECORD_DOC_TOOL_NAMES
+        or is_evidence_tool(tool_name)
+        or turn_touched_delegate_mail()
     ):
         return "<private>"
     return _trunc(value)
@@ -3643,6 +3657,9 @@ class Executive:
             yield self._THINKING
 
             results_by_id: dict[str, str] = dict(group_results)
+            # This round's reads of a record's attachment, as the gateway
+            # returned them, for the reader's own audit row.
+            attachment_results: dict[str, str] = {}
             # A cost cap a tool's own model call hit this round: the round
             # ends on it once its calls are done, and so does the turn.
             round_cap: cost_caps.CostCapReached | None = None
@@ -3953,7 +3970,7 @@ class Executive:
                         logger.info(
                             "→ %s  args=%s",
                             tu["input"].get("name", "call_tool"),
-                            _log_value(tu["name"], tu["input"].get("arguments", "")),
+                            _log_value(str(tu["input"].get("name", tu["name"])), tu["input"].get("arguments", "")),
                         )
                     else:
                         logger.info("→ %s  input=%s", tu["name"], _log_value(tu["name"], tu["input"]))
@@ -4016,7 +4033,13 @@ class Executive:
                         results_by_id[tu["id"]] = _tool_error_result(tool_label, raw)
                         continue
                     result = raw
-                    if tu["name"] == "call_tool" and _is_erpnext_tool(tool_label):
+                    file_read = tu["name"] == "call_tool" and is_evidence_tool(tool_label)
+                    if file_read:
+                        # A document attached to a record: an outsider's
+                        # text, labelled as such (orchestrator.erpnext_attachments).
+                        result = wrap_untrusted(result, source=EVIDENCE_WRAP_SOURCE, author=tool_label)
+                        attachment_results[tu["id"]] = raw
+                    elif tu["name"] == "call_tool" and _is_erpnext_tool(tool_label):
                         # ERPNext free text (remarks, descriptions, names) is
                         # written by customers and suppliers too. Labelled here,
                         # on the way to the model only: a run_script program
@@ -4052,6 +4075,10 @@ class Executive:
                             "result": audit_tool_result_full(tool_label, result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
+                        # A record's attachment: the reader's alone, as its own
+                        # row (erpnext_attachments.audit_read) is.
+                        private=file_read,
+                        private_to_person=_speaker_id(current_session.get()) if file_read else None,
                     )
 
             if script_tool_uses and self._mcp_gateway is not None:
@@ -4159,7 +4186,10 @@ class Executive:
                         if own:
                             text = str(await _handlers[tool](arguments))
                         else:
-                            text = str(await _call({"name": tool, "arguments": arguments}))
+                            # Marked as a script's, so the gateway never reads a
+                            # record's attachment for it (erpnext_attachments).
+                            with erpnext_caller.script_calls():
+                                text = str(await _call({"name": tool, "arguments": arguments}))
                     except asyncio.CancelledError:
                         # Stopped mid-call (the script's clock, or the turn):
                         # it may have run, and the drain below won't see it.
@@ -4430,6 +4460,14 @@ class Executive:
                     )
                     if notice:
                         results_by_id[tu["id"]] = _with_notice(results_by_id.get(tu["id"], ""), notice)
+                    if tu["id"] in attachment_results and erpnext_caller.evidence_turn(current_session.get()):
+                        # The reader's own row: what was read, never its text.
+                        erpnext_attachments.audit_read(
+                            current_session.get(),
+                            tu["input"].get("arguments") if isinstance(tu["input"], dict) else None,
+                            attachment_results[tu["id"]],
+                            flagged=bool(notice) and notice.startswith(outside_content.FLAG_NOTICE[:40]),
+                        )
             # The owner's own mail this round read is checked the same way,
             # and decides how much of the Act as me lockdown holds from the
             # next round on (delegation.lockdown.mail_lock_holds).

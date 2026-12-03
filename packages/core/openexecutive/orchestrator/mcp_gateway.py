@@ -994,6 +994,89 @@ def _job_reads_withheld(normalized: str) -> bool:
     )
 
 
+def _person_reads_evidence(normalized: str) -> bool:
+    """Whether this withheld tool is a person's own read of a record's
+    attachment (``erpnext_caller.EVIDENCE_TOOL``): on their own turn
+    (``erpnext_caller.evidence_turn``), outside any watch read. The
+    invoice-capture job's read of the same tool is ``_job_reads_withheld``'s,
+    unchanged."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return (
+        normalized == erpnext_caller.EVIDENCE_TOOL
+        and erpnext_caller.watch_call() is None
+        and erpnext_caller.evidence_turn(current_session.get())
+    )
+
+
+def parse_call_arguments(arguments: Any) -> Any:
+    """A ``call_tool`` input's ``arguments`` as the gateway reads them: a
+    JSON string is parsed, and one that isn't valid JSON is an empty dict.
+    Anything else comes back as it is."""
+    if isinstance(arguments, str):
+        try:
+            return json.loads(arguments)
+        except (json.JSONDecodeError, RecursionError):
+            logger.warning("call_tool: arguments was a string but not valid JSON — using empty dict")
+            return {}
+    return arguments
+
+
+def _evidence_awaiting_pin() -> bool:
+    """Whether the pin of ``read_attachment`` is still the one for the job's
+    path alone (``connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN``): until
+    oe_connector's description for a person's read lands with its pin pair,
+    a person's path is refused. A pin with no digest for it at all keeps the
+    gate shut too: a missing key is no pin pair."""
+    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+    from openexecutive.prompts.connected_systems import ERPNEXT_EVIDENCE_AWAITING_PIN
+
+    pinned = TOOL_DIGESTS.get(erpnext_caller.EVIDENCE_TOOL[len(_ERPNEXT_PREFIX):])
+    if pinned is None:
+        return True
+    waiting = ERPNEXT_EVIDENCE_AWAITING_PIN.get(erpnext_caller.EVIDENCE_TOOL)
+    return waiting is not None and pinned == waiting
+
+
+def _check_evidence_read(
+    tool_name: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a person's read of a record's attachment runs as: the turn's own
+    ``user`` caller, signed with ``purpose: "evidence"`` (by
+    ``_erpnext_downstream``), only on their own turn
+    (``erpnext_caller.evidence_turn``, checked again here), never inside a
+    script, once the pin pair has landed, with the contract's arguments
+    (``erpnext_attachments.arguments_refusal``) and one of the turn's file reads
+    left (``erpnext_attachments.take_read_slot``, taken here, before the call's
+    first await)."""
+    from openexecutive.orchestrator import erpnext_attachments
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    session = current_session.get()
+    if not erpnext_caller.evidence_turn(session):
+        reason, words = erpnext_attachments.not_here(session)
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    if _evidence_awaiting_pin():
+        return _refuse_erpnext_call(
+            tool_name, "awaiting-pin",
+            "this install has not pinned ERPNext's definition of it for a person's own reads yet, "
+            "so it is not used. Do not retry.",
+        ), None
+    why = erpnext_attachments.arguments_refusal(plain)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, "evidence-arguments", why), None
+    blocked, caller = _check_erpnext_caller(tool_name)
+    if blocked is not None:
+        return blocked, None
+    if caller is None or caller.kind != "user":
+        reason, words = erpnext_attachments.not_here(session)
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    if not erpnext_attachments.take_read_slot(plain):
+        return _refuse_erpnext_call(tool_name, "evidence-cap", erpnext_attachments.CAP_REFUSAL), None
+    return None, caller
+
+
 def _only_proposal_marker() -> bool:
     """Whether a job's proposal marker is set and no other marker is (no
     watch read, brief, oversight, answer check, supplier or draft)."""
@@ -1013,10 +1096,11 @@ def _only_proposal_marker() -> bool:
 
 def _home_reads(normalized: str) -> bool:
     """Whether this withheld tool is Home's own read of it
-    (``erpnext_caller.proposed_rules_as``) or a person's own read for a
-    meeting's brief (``party_brief_as``): exactly this tool bound, with no
-    turn and no other marker (a promise check's and a record check's
-    included). Its arguments are checked by ``_check_home_read``."""
+    (``erpnext_caller.proposed_rules_as`` or ``party_domains_as``) or a
+    person's own read for a meeting's brief (``party_brief_as``): exactly
+    this tool bound, with no turn and no other marker (a promise check's
+    and a record check's included). Its arguments are checked by
+    ``_check_home_read``."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     reading = erpnext_caller.home_read()
@@ -1046,11 +1130,15 @@ def _check_home_read(
     signed under the marker, never a second."""
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
     marker = erpnext_caller.home_read_for(normalized, plain)
-    refusal = (
-        "it reads for a person's own meeting brief, and only that code asks it. Do not retry."
-        if normalized in erpnext_caller.PERSON_READ_TOOLS
-        else "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
-    )
+    if normalized == erpnext_caller.PARTY_DOMAINS_TOOL:
+        refusal = (
+            "it lists the web domains of the customers and suppliers a person may read, and only code reads it "
+            "for them. Do not retry."
+        )
+    elif normalized in erpnext_caller.PERSON_READ_TOOLS:
+        refusal = "it reads for a person's own meeting brief, and only that code asks it. Do not retry."
+    else:
+        refusal = "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
     if marker is None or not _home_reads(normalized):
         return _refuse_erpnext_call(tool_name, "home-read-outside-home", refusal), None
     setting = erpnext_caller.signing_setting()
@@ -4120,12 +4208,20 @@ def _erpnext_mismatches(text: object) -> dict[str, str]:
     return found
 
 
+def _evidence_listed(normalized: str) -> bool:
+    """Whether tool search shows a record's attachment tool here: on a
+    person's own turn (``_person_reads_evidence``), once its pin pair has
+    landed. Everywhere else it stays dropped, as every withheld tool is."""
+    return _person_reads_evidence(normalized) and not _evidence_awaiting_pin()
+
+
 def _drop_blocked_tools(text: object) -> Any:
     """``search_tools`` output without the tools `call_tool` always refuses
     here (the Microsoft 365 account tools; ERPNext's show tool off its panel;
     ERPNext's oversight tool, which runs only for the export; its supplier
     tools, which run only for a supplier's agent; its answer check's tools,
-    which only that check's code calls; any ERPNext tool whose definition
+    which only that check's code calls; its withheld tools, but a record's
+    attachment on a person's own turn; any ERPNext tool whose definition
     doesn't match its pin), so the model is never offered them.
     Output naming none of them comes back unchanged."""
     from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
@@ -4148,7 +4244,8 @@ def _drop_blocked_tools(text: object) -> Any:
             or normalized == ERPNEXT_AUDIT_TOOL
             or normalized in ERPNEXT_SUPPLIER_TOOLS
             or normalized in ERPNEXT_CODE_ONLY_TOOLS
-            or normalized in ERPNEXT_WITHHELD_TOOLS
+            # A record's attachment is shown on a person's own turn alone.
+            or (normalized in ERPNEXT_WITHHELD_TOOLS and not _evidence_listed(normalized))
             # A write no card here uses yet (a job's block or bank match, outside
             # its job card; a job's proposal; any new one until its card exists):
             # the call is refused anyway, so the model needn't read it.
@@ -4773,13 +4870,7 @@ class MCPGateway:
                 acting=mcp_client_acting(turn_session),
             )
         session = self._require_session()
-        arguments = tool_input.get("arguments", {})
-        if isinstance(arguments, str):
-            try:
-                arguments = json.loads(arguments)
-            except (json.JSONDecodeError, RecursionError):
-                logger.warning("call_tool: arguments was a string but not valid JSON — using empty dict")
-                arguments = {}
+        arguments = parse_call_arguments(tool_input.get("arguments", {}))
         tool_name = tool_input.get("name", "")
         normalized = _normalize_tool_name(tool_name)
         # A supplier's agent (integrations.erpnext_a2a) reaches its own
@@ -4875,10 +4966,17 @@ class MCPGateway:
 
             # Pinned but withheld (connected_systems.ERPNEXT_WITHHELD_TOOLS):
             # refused on every path but its own job's read
-            # (_job_reads_withheld) or Home's (_home_reads).
+            # (_job_reads_withheld), Home's (_home_reads) or, for a record's
+            # attachment, a person's own turn (_person_reads_evidence).
             if normalized in ERPNEXT_WITHHELD_TOOLS and not (
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
+                or _person_reads_evidence(normalized)
             ):
+                if normalized == erpnext_caller.EVIDENCE_TOOL and erpnext_caller.attachment_reads_on():
+                    from openexecutive.orchestrator.erpnext_attachments import not_here
+
+                    reason, words = not_here(current_session.get())
+                    return _refuse_erpnext_call(tool_name, reason, words)
                 return _refuse_erpnext_call(
                     tool_name, "withheld",
                     "OpenExecutive doesn't use this ERPNext tool yet. Do not retry.",
@@ -4925,6 +5023,12 @@ class MCPGateway:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
             elif normalized in erpnext_caller.HOME_READ_TOOLS:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)
+            elif normalized == erpnext_caller.EVIDENCE_TOOL and erpnext_caller.watch_call() is None:
+                # A person's own read of a record's attachment: a branch and
+                # purpose of its own. The job's read (a watch call) takes the
+                # last branch, as before.
+                blocked, erp_caller = _check_evidence_read(tool_name, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_EVIDENCE
             elif erpnext_caller.is_erpnext_write(normalized):
                 blocked, erp_caller = _check_erpnext_draft(tool_name, normalized, arguments)
                 erp_purpose = erpnext_caller.PURPOSE_DRAFT
@@ -5192,6 +5296,12 @@ class MCPGateway:
                 },
             )
         if erpnext_call:
+            if erp_purpose == erpnext_caller.PURPOSE_EVIDENCE:
+                # Held to the contract's caps, with none of its never-keys,
+                # before anything below (or the model) reads it.
+                from openexecutive.orchestrator.erpnext_attachments import shape_result
+
+                result_text = shape_result(result_text)
             # A refusal of what the person asking can't see, in words about
             # them, not about "this ERPNext user" (erpnext_caller.in_askers_words).
             result_text = erpnext_caller.in_askers_words(result_text, erp_caller)

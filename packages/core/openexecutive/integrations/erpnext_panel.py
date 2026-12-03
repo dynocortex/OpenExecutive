@@ -908,8 +908,12 @@ async def erpnext_panel_chat(request: Request) -> JSONResponse:
     from openexecutive.orchestrator import answer_check
 
     checked = answer_check.AnswerCheckTurn()
+    from openexecutive.orchestrator import erpnext_caller
+
     try:
-        with answer_check.collect(checked):
+        # The panel's own mark for this turn (erpnext_caller.route_turn): mint
+        # refuses a person's evidence purpose under it, whatever the turn rule said.
+        with erpnext_caller.route_turn(erpnext_caller.ROUTE_PANEL), answer_check.collect(checked):
             reply = await _answer(person, email, conversation_id, message.strip(), data.get("page"))
     except TimeoutError:
         return _error(504, "timeout", "That took too long to answer; try a narrower question.")
