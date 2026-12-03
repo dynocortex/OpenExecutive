@@ -1060,7 +1060,7 @@ _OWN_MESSAGE_BY_STATUS: dict[str, str] = {
     "not_asked": "error",
     "unavailable": "error",
     # Read my calendar off, or a sign-in without the calendar, or one that no
-    # longer works: only the tool's words ("They can turn it on in Delegate → Act as me").
+    # longer works: only the tool's words ("They can turn it on in Settings").
     "calendar_off": "error",
     "calendar_not_granted": "error",
     "needs_reconnect": "error",
