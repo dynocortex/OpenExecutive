@@ -1,8 +1,8 @@
 """The answer check: a reply's figures held to what ERPNext returned that turn,
 and corrected before the person keeps it.
 
-oe_connector's ``docs/answer-check-plan.md`` (PR (a): numbers). Decided by the
-owner on Nov 4, 2026: a figure that doesn't match ERPNext is corrected, the
+oe_connector's ``docs/answer-check-plan.md`` (PR (a): numbers). By design, a
+figure that doesn't match ERPNext is corrected, the
 reply never says so, and it streams as today and is replaced when it ends
 ("stream it and correct in place").
 
@@ -89,7 +89,11 @@ CONFIRM_TIMEOUT_S = 15.0
 # All of check 3's report runs in a turn, so checks 2 and the correction keep their time.
 CONFIRM_BUDGET_S = 20.0
 # The ERPNext reads whose results figures come from (gateway names).
-_FIGURE_TOOLS = frozenset({"erpnext__list_records", "erpnext__get_record", "erpnext__run_report"})
+# A meeting's brief (``erpnext__party_brief``) is read by code alone, never in
+# a turn; its result is what the brief's summary is held to (``hold_to_results``).
+_FIGURE_TOOLS = frozenset({
+    "erpnext__list_records", "erpnext__get_record", "erpnext__run_report", "erpnext__party_brief",
+})
 # An ERPNext result as the model read it. A result cut to the reading budget
 # loses its closing tag, so the block may run to the end of its text.
 # A question asking what will or would happen: its reply works figures out
@@ -308,7 +312,7 @@ def enabled() -> bool:
 def _keep_whole() -> bool:
     """``ERPNEXT_ANSWER_CHECK=correct_keep``: figures are put right in place,
     and a reply the check would replace whole is kept with its known values
-    written in, never replaced (decided Nov 5, 2026)."""
+    written in, never replaced."""
     from openexecutive.config import get_settings
 
     return get_settings().erpnext_answer_check == "correct_keep"
@@ -757,8 +761,8 @@ def _why(c: answer_correct.Correction) -> str:
     return f"{why}; {'written as ' + answer_correct.written(c) if c.right is not None else 'left out'}"
 
 
-# How long the record of what the check changed keeps its sentences (the
-# owner, Nov 8, 2026): the row and its counts stay, the text goes.
+# How long the record of what the check changed keeps its sentences:
+# the row and its counts stay, the text goes.
 CHANGES_KEPT_DAYS = 30
 # At most this many changed sentences per reply, each cut to this length.
 _CHANGES_MAX = 12
@@ -996,17 +1000,72 @@ async def check_reply(
     return fixed
 
 
-async def _cut_planted(text: str, turn: AnswerCheckTurn, counts: _Counts) -> str:
+class CutNotRun(Exception):
+    """The planted cut couldn't run over a text that must not go out uncut."""
+
+
+async def hold_to_results(text: str, turn: AnswerCheckTurn) -> str | None:
+    """``text``, written by a model from one read code made (a meeting
+    brief's summary, ``briefing.meeting_summary``), held to that read's
+    results by the check's code alone: the planted cut, then check 1 with
+    no model call (no review, report or correction call), so a figure the
+    code can't place is removed (``answer_correct.fallback``), and the
+    weekday check. ``None`` when it can't be held: no result to hold it to,
+    the check off, the cut unable to run, a reply the check would replace
+    whole, a figure that still fails (``correct_keep`` keeps those in a
+    reply; never here), nothing left, or any error or timeout. Never raises.
+
+    Bind the turn as the morning brief does (``AnswerCheckTurn(brief=True)``:
+    the context call is the ``service`` caller's) and call it after the
+    read's marker has closed: the gateway refuses Home's reads inside an
+    answer-check run. When the context call is refused or fails, the plain
+    number format is read (``_context``). One ``answer_check`` audit row
+    holds its counts; nothing records the text."""
+    if not text.strip() or not turn.results or not enabled():
+        return None
+    counts = _Counts(code_only=True)
+    try:
+        cut = await _cut_planted(text, turn, counts, strict=True)
+        fixed = await asyncio.wait_for(
+            _check(cut, turn, question="", model="", models=False, counts=counts), CODE_ONLY_BUDGET_S,
+        )
+        if fixed == answer_correct.WHOLE_REPLY or not fixed.strip():
+            fixed = ""
+        else:
+            fmt, sources, _names = await _sources(turn)
+            if any(f.flagged for f in figure_check.check_figures(fixed, sources, fmt)):
+                fixed = ""
+        if fixed:
+            from openexecutive.orchestrator import weekday_check
+
+            fixed, counts.weekdays = await asyncio.wait_for(
+                asyncio.to_thread(weekday_check.fix, fixed, date.today()), 2.0
+            )
+    except Exception as exc:
+        # The type only: a message could quote the text.
+        logger.warning("answer_check: holding a summary failed (%s); it is left out", type(exc).__name__)
+        return None
+    try:
+        _audit(counts, changed=fixed != text)
+    except Exception:
+        logger.warning("answer_check: audit row failed", exc_info=True)
+    return fixed.strip() or None
+
+
+async def _cut_planted(text: str, turn: AnswerCheckTurn, counts: _Counts, *, strict: bool = False) -> str:
     """``text`` with the sentences that repeat a planted instruction's
     specifics cut (``orchestrator.planted``): off the event loop, bounded by
     PLANTED_BUDGET_S. Unchanged on a turn with no span, with more material
     than it keeps, or on any error or timeout. Counts only; never logs the
-    text."""
+    text. ``strict`` raises ``CutNotRun`` instead of leaving the text as it
+    was (``hold_to_results``)."""
     if not turn.planted:
         return text
     spans = list(turn.planted)
     counts.planted_spans = len(spans)
     if turn._material_full:
+        if strict:
+            raise CutNotRun("material")
         logger.warning("answer_check: the turn read more than the planted cut keeps; the reply is left as it was")
         return text
     try:
@@ -1014,6 +1073,8 @@ async def _cut_planted(text: str, turn: AnswerCheckTurn, counts: _Counts) -> str
             asyncio.to_thread(planted.cut, text, spans, list(turn.material)), PLANTED_BUDGET_S,
         )
     except Exception as exc:
+        if strict:
+            raise CutNotRun(type(exc).__name__) from None
         # The exception's type only: its message could quote the text.
         logger.warning("answer_check: the planted cut failed (%s); the reply is left as it was", type(exc).__name__)
         return text

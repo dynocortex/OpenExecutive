@@ -1589,10 +1589,11 @@ def status_memo() -> Iterator[None]:
         _STATUS_MEMO.reset(token)
 
 
-async def gmail_status(person_email: str | None, *, gmail: Any = None) -> GmailStatus:
+async def gmail_status(person_email: str | None, *, gmail: Any = None, notify: bool = True) -> GmailStatus:
     """Whether ``person_email``'s own mailbox can be used right now. Asks
     the mail service which mailbox the credential opens (once per
-    ``status_memo`` block). Never raises."""
+    ``status_memo`` block). ``notify=False`` records no sign-in notice, for
+    a read on a GET that must write nothing. Never raises."""
     address = normalize_email(person_email)
     memo = _STATUS_MEMO.get() if gmail is None else None
     if memo is not None and address in memo:
@@ -1600,7 +1601,7 @@ async def gmail_status(person_email: str | None, *, gmail: Any = None) -> GmailS
     status = await _gmail_status(address, gmail=gmail)
     if memo is not None:
         memo[address] = status
-    if gmail is None or _real_client(gmail):
+    if notify and (gmail is None or _real_client(gmail)):
         # A break of the saved sign-in is told to the person once
         # (``delegation.sign_in_notice``); a test's own client tells nothing.
         from openexecutive.delegation import sign_in_notice

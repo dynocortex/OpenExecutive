@@ -214,7 +214,7 @@ def _row(notice: int) -> tuple[str, str | None]:
 
 
 def test_her_dismiss_snooze_and_reopen_are_her_own(board: dict[str, Any]) -> None:
-    """The owner's L6 Q5 a: a named reader's ack, snooze and reopen change
+    """By design, a named reader's ack, snooze and reopen change
     their own copy only. The principal's Home and the stored row (what the
     principal and the job's runner read) stay exactly as they were."""
     client = board["client"]

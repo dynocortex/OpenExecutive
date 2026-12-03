@@ -184,18 +184,32 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # exactly that tool bound, or, for propose_rule, its proposal marker
 # (erpnext_caller.proposal_for_job). The proposed rules waiting for a System
 # Manager (proposed_rules) belong to Home's "Needs you", read by code as the
-# principal's own caller, never by a turn. Tool search never shows them, and
-# the model is never offered one.
+# principal's own caller, never by a turn, and a meeting's one-pager
+# (party_brief) and the search for its party (find_parties) to a person's
+# own press on the meeting's page, read by code as that person's own caller
+# (erpnext_caller.party_brief_as). Tool search never shows them, and the
+# model is never offered one.
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
     "erpnext__customer_payment_record",
+    "erpnext__find_parties",
     "erpnext__mail_invoices_to_fill",
+    "erpnext__party_brief",
     "erpnext__propose_rule",
     "erpnext__proposed_rules",
     "erpnext__read_attachment",
     "erpnext__supplier_bank_changed",
+})
+
+# Withheld tools not pinned yet: each waits for its own pin pair, which
+# removes it from here (a test holds the two apart). Until then the gateway
+# refuses it as unpinned too, even under its own marker, so nothing reaches
+# it either way.
+ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
+    "erpnext__find_parties",
+    "erpnext__party_brief",
 })
 
 # The one job each withheld tool opens to (watch.registry refuses a job that

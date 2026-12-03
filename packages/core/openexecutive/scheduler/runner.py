@@ -295,6 +295,16 @@ def _maybe_sweep_alerts(now: datetime) -> int:
             logger.info("scheduler: watchlist sweep %s", counts)
     except Exception:
         logger.exception("scheduler: watchlist sweep failed")
+    # Promises: end those 30 days past their date and drop what is past its
+    # keep (integrations/erpnext_promises.py). Reads no ERPNext.
+    try:
+        from openexecutive.integrations.erpnext_promises import sweep as sweep_promises
+
+        swept = sweep_promises(now)
+        if any(swept.values()):
+            logger.info("scheduler: promise sweep %s", swept)
+    except Exception:
+        logger.exception("scheduler: promise sweep failed")
     # Always in the loop: delete notes past their expiry (reads already skip
     # them).
     try:

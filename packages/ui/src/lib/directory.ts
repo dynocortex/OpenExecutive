@@ -5,8 +5,8 @@
 // Person's `directory_subject`: the provider's id for them. Such a person
 // signs in only through that provider, and only as that identity:
 //
-// - a Google sign-in with their email is refused (decided Oct 23, 2026 in
-//   oe_connector's docs/directory-sync-plan.md, step 7): removing someone in
+// - a Google sign-in with their email is refused (oe_connector's
+//   docs/directory-sync-plan.md, step 7): removing someone in
 //   the provider must not leave Google as a way back in;
 // - an SSO sign-in whose `sub` isn't theirs is refused: an email the provider
 //   reassigned to someone else before the next sync never signs in as the

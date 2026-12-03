@@ -226,8 +226,8 @@ again.
 - **A host's page signs someone out → so does Open Executive, on the way.**
   This app's session can outlive the provider session it came from: when the
   next person signs in to the host, this app takes no part in their provider
-  session, so no back-channel logout reaches the old one (54.a, Nov 5, 2026,
-  found on the pilot). So the host's sign-out passes through
+  session, so no back-channel logout reaches the old one (found on
+  the pilot). So the host's sign-out passes through
   `/signout/sso?to=<its page>` (`app/signout/sso`; `pieces.signOut` in
   `embed-manifest.json`) before the provider's end-session. It clears this
   app's cookie, records the session's `sid` as ended with its person and the
@@ -677,7 +677,7 @@ acknowledging, snoozing, reopening and reviewing alerts; chatting (send, stop, a
 or cancelling a card, preparing a draft, Act as me's Send, edits or answers, and
 everything else under delegation, settings or People.
 A chat turn from a host origin may still *propose* an ERPNext draft card, as the person
-signed in here and only them (decided Nov 6, 2026); approving it stays
+signed in here and only them; approving it stays
 in this app, never on the host's page.
 `tests/unit/test_host_list.py` checks every entry against the API's routes and against
 that rule. The proxy enforces it:
@@ -712,7 +712,7 @@ anyway is refused, telling the person to start a new chat in the product itself 
 under signed callers and only in a chat nobody else reads, so ERPNext answers it with
 what that person may see. A script on the host's page already runs as that ERPNext user,
 so the reads expose nothing new; what it may still steer into a reply is this app's own
-context (specialists, knowledge, a teammate's standing facts), which the owner accepted
+context (specialists, knowledge, a teammate's standing facts), a trade accepted by design
 for the desk's Chats. Its
 words are never taken as the person's own: no memory extraction, open loop, working
 style, History note, conversation review or peer memory learns from it, and it is never
@@ -748,7 +748,7 @@ parent window, and every `init` field is validated. In a frame:
     app's Home.
   - Signed in already as `hint` (or with no `hint`), the tab goes straight back. Signed
     in as anyone else, that session ends here first (its cookie cleared) and the sign-in
-    below runs (`pieces.signIn.replacesOtherUser`; 54.a). Otherwise the SSO sign-in starts
+    below runs (`pieces.signIn.replacesOtherUser`). Otherwise the SSO sign-in starts
     at once, with `hint` (or `login_hint`) as the provider's `login_hint` when it is a
     plain email. With the provider's session still open there is nothing to type.
   - If the provider still answers as the other person, the tab comes back to `to` signed

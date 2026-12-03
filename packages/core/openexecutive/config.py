@@ -265,6 +265,14 @@ class Settings(BaseSettings):
     # servers bill by length, which a file can misstate; bytes it can't.
     transcription_max_mb_per_day: int = Field(200, alias="TRANSCRIPTION_MAX_MB_PER_DAY")
 
+    @field_validator("erpnext_promises", mode="before")
+    @classmethod
+    def _parse_promises(cls, v: Any) -> Any:
+        """Unset, blank or a comment is off; any case is accepted."""
+        if _blank_or_comment(v):
+            return "off"
+        return v.strip().lower() if isinstance(v, str) else v
+
     @field_validator("erpnext_watch_quiet_hours", mode="before")
     @classmethod
     def _parse_watch_quiet_hours(cls, v: Any) -> Any:
@@ -996,6 +1004,13 @@ class Settings(BaseSettings):
     # principal's morning brief shows (cash, receivables, payables, yesterday's
     # sales). Unset, the brief has no ERP NUMBERS block.
     erpnext_brief_company: str | None = Field(None, alias="ERPNEXT_BRIEF_COMPANY")
+    # Home's "Meetings to prepare" (briefing/meeting_brief.py): a person's
+    # meetings with someone outside the company, today's and tomorrow's, read
+    # from their own calendar under Act as me. `principal` lists them for the
+    # principal alone, `all` for every teammate who has Act as me and Read my
+    # calendar on. Unset (or anything else) is off. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    meeting_brief: str = Field("", alias="MEETING_BRIEF")
     # The answer check (orchestrator/answer_check.py, oe_connector's
     # docs/answer-check-plan.md): every figure in a reply that read ERPNext is
     # held to that turn's results and corrected before the person keeps it.
@@ -1028,6 +1043,15 @@ class Settings(BaseSettings):
     erpnext_draft_comment_doctypes: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="ERPNEXT_DRAFT_COMMENT_DOCTYPES"
     )
+    # oe_connector's alert readers: the ERPNext alert kinds whose
+    # events may name readers (comma-separated). A kind names readers only
+    # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
+    # neither app alone widens who sees ERPNext's alerts.
+    # ``none`` names no one: every kind's alert is the principal's alone (an
+    # empty value is ignored, so the default stands).
+    erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["credit_hold"], alias="ERPNEXT_NAMED_KINDS"
+    )
     # Phase 4b: a verified teammate may have drafts prepared too, for
     # themselves, in a conversation nobody else reads, as their own ERPNext
     # user (who may read ERPNext as themselves; erpnext_caller.caller_for).
@@ -1047,10 +1071,27 @@ class Settings(BaseSettings):
     # there, and this on with the site off only sends more cards to the
     # principal.
     erpnext_draft_sod: Literal["off", "agent"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
+    # Promises a customer made to pay or a supplier made to deliver, each
+    # kept to one ERPNext document and checked against it as the person who
+    # recorded it (integrations/erpnext_promises.py). Unset or "off": no
+    # promise is recorded, checked, closed or reopened; a person may still
+    # list theirs and forget them. "principal": the principal only. "all":
+    # verified teammates too, each for themselves. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    erpnext_promises: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_PROMISES")
+    # Working days (Monday to Friday) after a promise's date before it counts
+    # as missed, so a payment entered the next morning is still on time.
+    erpnext_promise_grace_days: int = Field(1, ge=0, le=10, alias="ERPNEXT_PROMISE_GRACE_DAYS")
     # Watch jobs (watch/): the operator's master switch for the unattended
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_watch_jobs_enabled: bool = Field(False, alias="ERPNEXT_WATCH_JOBS_ENABLED")
+    # Change notices from ERPNext (integrations/erpnext_change_notices.py,
+    # POST /webhook/erpnext/changes): a listed document changed, which wakes
+    # the watch jobs that declare it early, under their own caps. Off, the
+    # route answers 503 and every job keeps its schedule. Needs
+    # ERPNEXT_PANEL_PUBLIC_KEYS; off by default.
+    erpnext_change_notices: bool = Field(False, alias="ERPNEXT_CHANGE_NOTICES")
     # Hours no scheduled watch job starts, "HH:MM-HH:MM" in the company's
     # time zone (the one the jobs' schedules use), end not included, within
     # one day and at most 4 hours (refused at boot otherwise). A slot that
@@ -1161,7 +1202,8 @@ class Settings(BaseSettings):
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
         "research_specialists", "workflow_file_dirs", "erpnext_draft_doctypes",
-        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", mode="before",
+        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_named_kinds",
+        mode="before",
     )
     @classmethod
     def _parse_domain_list(cls, v: Any) -> list[str]:

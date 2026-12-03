@@ -711,7 +711,7 @@ def _apply(state: TurnOutside, source: str, verdict: Any, *, warned: bool, conte
         _note_planted(content, verdict)
     if (
         # An ERPNext read holds the turn at every level below Hands-off,
-        # whatever the check says (the owner, Nov 8, 2026): its free text is
+        # whatever the check says: its free text is
         # customers' and suppliers' too. A draft and a script stay open after
         # it (``_AFTER_ERPNEXT_READ``).
         (source == ERPNEXT and state.mode != outside_mode.TRUST)
@@ -1273,7 +1273,7 @@ def added_ref(ref: Any) -> bool:
 def added_this_turn(person_id: Any) -> bool:
     """Whether ``person_id`` was added (or given a new address or chat
     account) in the turn in progress. Never raises. Under Hands-off
-    (``levels.relaxed``) nobody counts: the owner chose to let it act."""
+    (``levels.relaxed``) nobody counts: that level lets it act."""
     state = current()
     if state is None or not state.added_people:
         return False

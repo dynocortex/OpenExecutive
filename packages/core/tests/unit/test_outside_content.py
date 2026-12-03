@@ -431,7 +431,7 @@ def test_a_web_search_in_the_same_response_holds_its_writes() -> None:
 
 
 def test_balanced_lets_a_write_beside_a_web_search_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The owner's call: a web search can't be checked (its results arrive
+    # By design: a web search can't be checked (its results arrive
     # encrypted), so under Balanced it holds nothing; mail still goes only to
     # People at the gateway.
     from openexecutive.orchestrator import outside_mode
@@ -567,7 +567,7 @@ def test_a_scripts_writes_after_its_reads_are_refused() -> None:
 def test_an_erpnext_read_holds_every_level_below_hands_off(
     monkeypatch: pytest.MonkeyPatch, mode: str, holds: bool,
 ) -> None:
-    """The owner, Nov 8, 2026 (option b): after any ERPNext read, sends and
+    """After any ERPNext read, sends and
     writes wait on an Approve card at Careful and Balanced, even when the
     content check finds nothing; Hands-off runs them. A draft card and a
     script stay open."""

@@ -11,6 +11,13 @@ List this module in ``OPENEXECUTIVE_EXTENSIONS`` to offer them:
   the asker's own ERPNext view, as every ERPNext read does.
 - ``schedule_erp_metric`` and ``cancel_erp_metric`` (``briefing.erp_metrics``):
   the principal's scheduled ERP metrics, on their own chat turns.
+- ``propose_promise`` and ``list_promises``
+  (``integrations.erpnext_promise_cards``): a card to record what a customer
+  or supplier promised, and the speaker's own promises. Offered where
+  ERPNext answers the speaker as themselves in a conversation nobody else
+  reads, the desk's Conversations included; both still run after a mail
+  read (``delegation.lockdown.MAIL_TOUCHED_ALLOWED_TOOLS``). Their dispatch
+  rows are private.
 
 What each is offered on is its own ``offered``. As extension tools they are
 never offered on an unattended run, a turn private to the principal, a turn
@@ -20,7 +27,7 @@ the turn has read the owner's mail.
 from __future__ import annotations
 
 from openexecutive.briefing import erp_metrics
-from openexecutive.integrations import erpnext_drafts
+from openexecutive.integrations import erpnext_drafts, erpnext_promise_cards
 from openexecutive.orchestrator.extensions import ExtraTool, register_tool
 
 
@@ -35,6 +42,23 @@ def register() -> None:
             known_caller=False,
             private_row=True,
             activity_label="Checking the draft with the ERP…",
+        )
+    )
+    register_tool(
+        ExtraTool(
+            definition=erpnext_promise_cards.LIST_TOOL,
+            handler=erpnext_promise_cards.handle_list,
+            offered=erpnext_promise_cards.offered,
+            private_row=True,
+        )
+    )
+    register_tool(
+        ExtraTool(
+            definition=erpnext_promise_cards.PROPOSE_TOOL,
+            handler=erpnext_promise_cards.handle_propose,
+            offered=erpnext_promise_cards.offered,
+            chip=erpnext_promise_cards.chip,
+            private_row=True,
         )
     )
     for definition in erp_metrics.METRIC_TOOLS:
