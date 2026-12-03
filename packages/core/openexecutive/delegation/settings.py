@@ -141,6 +141,8 @@ class TurnDelegation:
     erpnext_drafts: int = 0
     # Promise cards left this turn (integrations.erpnext_promise_cards).
     promise_cards: int = 0
+    # Approval-limit cards asked for this turn (integrations.erpnext_rules).
+    rule_cards: int = 0
     # The speaker's own words this turn (``executive._speaker_text``): a new
     # contact may take an address they typed, and a draft's address they
     # didn't type is named back to them. Pinned here because the turn's

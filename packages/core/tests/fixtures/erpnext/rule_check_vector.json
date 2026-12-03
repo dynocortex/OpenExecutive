@@ -1,0 +1,323 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for rule_check and propose_rule's Authorization Rule kind: a person's proposed approval limit, checked as them before a card is left, and proposed when they approve the card. Both repos' tests read this file; a change here changes both. rule_check writes nothing. Amounts are in the company's currency, rounded to 2 decimals as ERPNext stores them. Dates are the site's own local date. The preview counts submitted documents the person may read; it names no party, document or person. The bands name roles only; an approving user is counted as a particular person, never named. A finding is a code with fixed words ({...} filled as plain text); refusals block the card, notes don't. The fingerprint covers the cleaned rule and the evidence, never the preview. A refusal arrives as a tool error with exactly its words; words marked with_pin_pair come from the caller layer once the tool is served. rule_check's refusals come two ways: finding_codes as findings of kind refusal, with ok false and the rest of the result present; error_codes as a tool error with no result. ok is false exactly when a finding of kind refusal is present. {date} and {again} are the site's local date as YYYY-MM-DD. bands' to null means no upper bound; particular_people counts the distinct users a rule names as its approving user instead of a role. preview.share is matching over submitted, a 0-1 fraction rounded to 3 decimals (null when nothing was submitted). asker.other_system_managers counts the company's deciders other than the asker: enabled System Users holding System Manager who may read the company, never Administrator, the service user or a job's user. propose_rule checks everything again before writing: any rule_check refusal, finding or error, comes back as a tool error with the same words, and changed when the fingerprint moved.",
+	"tools": [
+		"rule_check",
+		"propose_rule"
+	],
+	"caller": {
+		"kind": "user",
+		"purpose": "rule",
+		"_note": "a person's own signed caller from OpenExecutive's code, never a model turn; refused for phase 1, service, supplier and watch callers. propose_rule's Bank Transaction Rule kind stays the bank-rules job's alone."
+	},
+	"transactions": [
+		"Sales Order",
+		"Purchase Order",
+		"Quotation",
+		"Delivery Note",
+		"Sales Invoice",
+		"Purchase Invoice",
+		"Purchase Receipt"
+	],
+	"rule_check": {
+		"arguments": {
+			"type": "object",
+			"properties": {
+				"company": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
+				},
+				"transaction": {
+					"enum": [
+						"Sales Order",
+						"Purchase Order",
+						"Quotation",
+						"Delivery Note",
+						"Sales Invoice",
+						"Purchase Invoice",
+						"Purchase Receipt"
+					]
+				},
+				"at_or_above": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1000000000
+				},
+				"currency": {
+					"type": "string",
+					"pattern": "^[A-Z]{3}$"
+				},
+				"approving_role": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
+				}
+			},
+			"required": [
+				"company",
+				"transaction",
+				"at_or_above",
+				"approving_role"
+			],
+			"additionalProperties": false
+		},
+		"result": {
+			"company": "Example Company",
+			"currency": "USD",
+			"as_of": "2026-12-02",
+			"period": {
+				"from": "2026-09-04",
+				"to": "2026-12-02",
+				"days": 90
+			},
+			"truncated": false,
+			"rule": {
+				"transaction": "Purchase Order",
+				"based_on": "Grand Total",
+				"value": 5000.0,
+				"approving_role": "Accounts Manager"
+			},
+			"asker": {
+				"system_manager": true,
+				"other_system_managers": 1
+			},
+			"ok": true,
+			"findings": [
+				{
+					"code": "adds_approver",
+					"kind": "note",
+					"words": "Accounts Manager gains approval of purchase orders from USD 5,000.00."
+				}
+			],
+			"bands": {
+				"shown": true,
+				"before": [
+					{
+						"from": 0.0,
+						"to": null,
+						"approvers": [],
+						"particular_people": 0
+					}
+				],
+				"after": [
+					{
+						"from": 0.0,
+						"to": 5000.0,
+						"approvers": [],
+						"particular_people": 0
+					},
+					{
+						"from": 5000.0,
+						"to": null,
+						"approvers": [
+							"Accounts Manager"
+						],
+						"particular_people": 0
+					}
+				],
+				"flags": [
+					"adds_approver"
+				],
+				"other_rules": null
+			},
+			"preview": {
+				"matching": 12,
+				"submitted": 140,
+				"total": 96400.0,
+				"share": 0.086,
+				"largest": 22000.0
+			},
+			"fingerprint": "0000000000000000000000000000000000000000000000000000000000000000"
+		},
+		"hidden_bands_example": {
+			"shown": false,
+			"before": null,
+			"after": null,
+			"flags": null,
+			"other_rules": 3,
+			"_note": "for an asker who can't read Authorization Rule: only how many other approval rules exist for the transaction"
+		},
+		"flags": [
+			"adds_approver",
+			"takes_over",
+			"own_rules",
+			"workflow",
+			"discount_rules"
+		],
+		"refusals": [
+			{
+				"code": "off",
+				"words": "Approval rules aren't proposed for {company} (oe_connector_rule_proposals).",
+				"as": "tool_error"
+			},
+			{
+				"code": "not_a_person",
+				"words": "Only a named person who may read {company} and {transaction} proposes an approval rule.",
+				"as": "tool_error"
+			},
+			{
+				"code": "amount",
+				"words": "The amount is above 0, at most 1,000,000,000, with at most two decimals.",
+				"as": "tool_error"
+			},
+			{
+				"code": "currency",
+				"words": "{company}'s rules are in {currency}; give the amount in {currency}.",
+				"as": "tool_error"
+			},
+			{
+				"code": "no_role",
+				"words": "No enabled role with desk access is called {role}.",
+				"as": "finding"
+			},
+			{
+				"code": "role_everyone",
+				"words": "Every desk user holds {role}, so the rule would stop no one.",
+				"as": "finding"
+			},
+			{
+				"code": "role_ours",
+				"words": "{role} is a role this app makes for its own users; choose a role people hold.",
+				"as": "finding"
+			},
+			{
+				"code": "same_rule",
+				"words": "ERPNext already has this rule ({name}).",
+				"as": "finding"
+			},
+			{
+				"code": "same_proposal",
+				"words": "This rule is already proposed ({name}).",
+				"as": "finding"
+			},
+			{
+				"code": "recently_decided",
+				"words": "This rule was turned down on {date}; it can be asked for again from {again}.",
+				"as": "finding"
+			},
+			{
+				"code": "caps",
+				"words": "{company} has no room for another proposed rule today.",
+				"as": "tool_error"
+			}
+		],
+		"no_role_suggestions_max": 3,
+		"finding_codes": [
+			"same_rule",
+			"same_proposal",
+			"recently_decided",
+			"role_everyone",
+			"role_ours",
+			"no_role"
+		],
+		"error_codes": [
+			"off",
+			"not_a_person",
+			"amount",
+			"currency",
+			"caps"
+		],
+		"no_role_finding_example": {
+			"code": "no_role",
+			"kind": "refusal",
+			"words": "No enabled role with desk access is called Accounts Mgr.",
+			"suggestions": [
+				"Accounts Manager",
+				"Accounts User"
+			]
+		}
+	},
+	"propose_rule": {
+		"arguments": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"enum": [
+						"Authorization Rule"
+					]
+				},
+				"company": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
+				},
+				"rule": {
+					"type": "object",
+					"properties": {
+						"transaction": {
+							"enum": [
+								"Sales Order",
+								"Purchase Order",
+								"Quotation",
+								"Delivery Note",
+								"Sales Invoice",
+								"Purchase Invoice",
+								"Purchase Receipt"
+							]
+						},
+						"at_or_above": {
+							"type": "number",
+							"exclusiveMinimum": 0,
+							"maximum": 1000000000
+						},
+						"approving_role": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 140
+						}
+					},
+					"required": [
+						"transaction",
+						"at_or_above",
+						"approving_role"
+					],
+					"additionalProperties": false
+				},
+				"expected_fingerprint": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{64}$"
+				}
+			},
+			"required": [
+				"kind",
+				"company",
+				"rule",
+				"expected_fingerprint"
+			],
+			"additionalProperties": false
+		},
+		"result": {
+			"ok": true,
+			"name": "OE-RULE-0001",
+			"fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+			"row_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+			"chain_index": 42
+		},
+		"refusals": [
+			{
+				"code": "changed",
+				"words": "Nothing was proposed: another rule, the role or the setting changed since the card was left. Ask again for a new card."
+			},
+			{
+				"code": "bad_fingerprint",
+				"words": "expected_fingerprint is the fingerprint rule_check gave, 64 hex characters."
+			}
+		],
+		"_note": "Besides these, every rule_check refusal (finding_codes and error_codes, caps included) comes back as a tool error with the same words, checked again before anything is written."
+	},
+	"proposed_rules_summary": {
+		"kind": "Authorization Rule",
+		"transaction": "Purchase Order",
+		"at_or_above": 5000.0,
+		"currency": "USD",
+		"approving_role": "Accounts Manager",
+		"asked_by_you": true
+	},
+	"caller_refusals": [
+		{
+			"code": "not_a_rule_turn",
+			"words": "rule_check and a person's propose_rule run only from an approval-limit card in OpenExecutive (purpose rule).",
+			"with_pin_pair": true
+		}
+	]
+}
