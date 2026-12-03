@@ -1142,11 +1142,53 @@ _ERPNEXT_PROMISE = DecisionClassSpec(
     pre_reject=_promise_card_owner,
 )
 
+async def _propose_erpnext_rule(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Propose an approval-limit card's rule in the ERP, exactly as stored,
+    on its person's tap in this app's own page or frame
+    (``integrations.erpnext_rules.approve``, which checks the caller and
+    claims the card first). Nothing on the card is edited here."""
+    from openexecutive.integrations.erpnext_rules import ApproveRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "An approval-limit card is approved as it is; ask again to change it."},
+        )
+    try:
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except ApproveRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+async def _erpnext_rule_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.integrations.erpnext_rules import dismissed
+
+    await dismissed(instance)
+
+
+# An approval limit the Executive checked in the ERP for someone
+# (integrations.erpnext_rules): theirs alone, never an alert, never a chat
+# app's card. Approving it proposes the rule in the ERP; another System
+# Manager turns it on there.
+_ERPNEXT_RULE = DecisionClassSpec(
+    name="erpnext_rule",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_propose_erpnext_rule,
+    after_reject=_erpnext_rule_dismissed,
+)
+
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
     spec.name: spec
     for spec in (
         _MEETING_BOOKING, _DELEGATED_REPLY, _TAKE_THE_LEAD, _DELEGATED_ACTIONS, _DEPARTMENT_ACTION,
-        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE,
+        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE, _ERPNEXT_RULE,
     )
 }
 

@@ -21,12 +21,19 @@ Routes:
                         ``integrations.erpnext_credit``). ``decision_id`` is
                         null when no card was left and ``message`` says why.
   GET /erpnext/proposed-rules — the proposed rules waiting for a System
-                        Manager in ERPNext (the bank-rules job's,
+                        Manager in ERPNext (the bank-rules job's, and the
+                        approval limits people's cards proposed,
                         ``integrations.erpnext_rule_proposals``), for the
                         principal alone, read as their own ERPNext user (so
                         only a System Manager gets any); [] for anyone else.
                         Each links to its proposal in ERPNext's desk, where
                         it is enabled or dismissed.
+  GET /erpnext/rule-cards — the caller's own approval-limit cards still
+                        waiting (``integrations.erpnext_rules``), from the
+                        database, each with the fixed words it shows; never
+                        an ERPNext call. A teammate's only under signed
+                        sign-ins. Approve and Dismiss are
+                        ``POST /decisions/{id}/approve`` and ``/reject``.
   GET /erpnext/drafts/oversight — one oversight record per ERPNext draft card
                         (``integrations.erpnext_oversight``), for the principal
                         alone: ``since`` / ``until`` (ISO dates or times),
@@ -81,6 +88,20 @@ def _waiting_rules(person: Any) -> int:
 
 
 register_waiting_cards("erpnext_rules", _waiting_rules)
+
+
+def _waiting_rule_cards(person: Any) -> int:
+    """Approval-limit cards waiting for ``person``, for Home's Needs you
+    count: what GET /erpnext/rule-cards lists them."""
+    from openexecutive.api.caller import signing_on
+    from openexecutive.integrations.erpnext_rules import open_cards
+
+    if person.id is None or not person.active or (not person.is_principal and not signing_on()):
+        return 0
+    return len(open_cards(person.id))
+
+
+register_waiting_cards("erpnext_rule_cards", _waiting_rule_cards)
 
 
 class DraftFieldOut(BaseModel):
@@ -239,15 +260,84 @@ class ProposedRuleOut(BaseModel):
     name: str
     kind: str
     company: str
-    account: str
-    transaction_type: str
+    # A bank rule's ("Bank Transaction Rule"); "" for an approval limit.
+    account: str = ""
+    transaction_type: str = ""
     # The word the rule would match in a bank line's description: bank-line
     # text, shown as text only.
-    word: str
-    lines: int
-    misses: int
+    word: str = ""
+    lines: int = 0
+    misses: int = 0
     url: str
     proposed: str = ""
+    # An approval limit's ("Authorization Rule"): the document, from what
+    # amount, in which currency, which role approves, and whether the
+    # principal asked for it themselves (another System Manager decides).
+    transaction: str = ""
+    at_or_above: float | None = None
+    currency: str = ""
+    approving_role: str = ""
+    asked_by_you: bool = False
+
+
+class RuleCardViewOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    rule: str
+    company: str
+    transaction: str
+    amount: str
+    role: str
+    why: str = ""
+    bands: dict[str, Any]
+    preview: str
+    exceptions: list[str]
+    notes: list[str]
+
+
+class RuleCardOut(BaseModel):
+    decision_id: int
+    created_at: str
+    expires_at: str
+    view: RuleCardViewOut
+    # Approvals tried that the ERP didn't answer; approving again is safe.
+    attempts: int = 0
+
+
+class RuleCardsOut(BaseModel):
+    cards: list[RuleCardOut]
+
+
+@router.get("/erpnext/rule-cards", response_model=RuleCardsOut)
+async def get_erpnext_rule_cards(request: Request) -> RuleCardsOut:
+    from openexecutive.api.caller import signing_on
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.integrations.erpnext_rules import cards
+    from openexecutive.people.store import get_person
+
+    person_id = _resolve_caller_person_id(request)
+    person = get_person(person_id) if person_id is not None else None
+    if person is None or person.id is None or not person.active:
+        return RuleCardsOut(cards=[])
+    # A teammate's cards hold the ERP's figures read as them: only under
+    # signed sign-ins, as their drafts.
+    if not person.is_principal and not signing_on():
+        return RuleCardsOut(cards=[])
+    try:
+        found = cards(person)
+    except Exception as exc:
+        logger.warning("erpnext_drafts: reading the approval-limit cards failed")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "unavailable", "message": "Couldn't read the approval limits waiting for you."},
+        ) from exc
+    listed: list[RuleCardOut] = []
+    for card in found:
+        try:
+            listed.append(RuleCardOut(**card))
+        except ValidationError:
+            logger.warning("erpnext_drafts: an approval-limit card couldn't be listed")
+    return RuleCardsOut(cards=listed)
 
 
 class ProposedRulesOut(BaseModel):

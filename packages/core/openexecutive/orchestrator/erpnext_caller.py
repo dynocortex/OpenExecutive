@@ -168,6 +168,29 @@ under any code marker. The gateway signs that call with ``purpose:
 "story"``, and ``mint`` signs that purpose only for a ``user`` and that one
 tool, after the same independent checks as the evidence purpose: the route
 marks (``route_turn``), the switch, and its own reads of the stores.
+
+**Approval limits** (``integrations.erpnext_rules``). A person asks for an
+approval limit in plain words; it becomes one ERP Authorization Rule,
+proposed for another System Manager to turn on. oe_connector's
+``rule_check`` (``RULE_CHECK_TOOL``) and ``propose_rule`` of the
+"Authorization Rule" kind need a ``user`` assertion with ``purpose:
+"rule"``, and the gateway signs one only inside a marker code sets, never
+the model, bound to one tool and the digest of its exact arguments:
+
+- ``rule_check_run``: the tool's own check, on the person's own turn, as the
+  turn's own caller, ``rule_check`` only;
+- ``rule_card_run``: the card's executor, on the person's own verified tap in
+  this app (never a host origin's page), with no turn, ``propose_rule`` of
+  that kind only.
+
+Both are refused beside any other marker, inside a route turn, a script or a
+workflow, with ``ERPNEXT_APPROVAL_RULES`` off, without per-person access, and
+while the pin pair hasn't landed (``rule_cards_awaiting_pin``). Each is good
+for one call. ``mint`` signs the rule purpose only for those two calls, under
+its own checks: the marker for exactly that call and caller, the person read
+again from People, the switch, the route marks, and on the turn the turn's
+own caller in a conversation private to them, read from the stores. The bank
+kind of ``propose_rule`` stays the bank-rules job's alone (``proposal_for_job``).
 """
 from __future__ import annotations
 
@@ -216,6 +239,33 @@ DRAFT_CHECK_TOOL = "erpnext__draft_check"
 # own marker (``proposal_for_job``) lets it through.
 PROPOSE_RULE_TOOL = "erpnext__propose_rule"
 ERPNEXT_PROPOSAL_TOOLS = frozenset({PROPOSE_RULE_TOOL})
+# A person's approval limit (integrations.erpnext_rules): oe_connector's
+# rule_check, and propose_rule of the "Authorization Rule" kind, need this
+# claim (its caller.py; the shared vector,
+# tests/fixtures/erpnext/rule_check_vector.json). Signed only inside
+# rule_check_run or rule_card_run, for exactly their call (``mint``).
+PURPOSE_RULE = "rule"
+RULE_CHECK_TOOL = "erpnext__rule_check"
+RULE_KIND = "Authorization Rule"
+RULE_TOOLS = frozenset({RULE_CHECK_TOOL, PROPOSE_RULE_TOOL})
+# The vector's transactions: the seven DocTypes an Authorization Rule covers.
+RULE_TRANSACTIONS = (
+    "Sales Order",
+    "Purchase Order",
+    "Quotation",
+    "Delivery Note",
+    "Sales Invoice",
+    "Purchase Invoice",
+    "Purchase Receipt",
+)
+RULE_TEXT_MAX = 140
+RULE_AMOUNT_MAX = 1_000_000_000
+_RULE_CHECK_KEYS = frozenset({"company", "transaction", "at_or_above", "currency", "approving_role"})
+_RULE_CHECK_REQUIRED = frozenset({"company", "transaction", "at_or_above", "approving_role"})
+_RULE_PROPOSE_KEYS = frozenset({"kind", "company", "rule", "expected_fingerprint"})
+_RULE_KEYS = frozenset({"transaction", "at_or_above", "approving_role"})
+_RULE_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+_RULE_CURRENCY = re.compile(r"[A-Z]{3}")
 
 
 # oe_connector's refusal of a record, a DocType or a report the caller can't
@@ -713,7 +763,8 @@ class WatchRefused(Exception):
 def other_marker_bound() -> bool:
     """Whether any marker but a watch read's is set: the brief's, the
     oversight export's, the answer check's, a supplier's, a draft's, a
-    job's proposal, Home's read, a promise check's or a record check's."""
+    job's proposal, Home's read, a promise check's, a record check's or an
+    approval limit's (``rule_check_run``, ``rule_card_run``)."""
     return bool(
         _brief_run.get()
         or _oversight_run.get()
@@ -724,6 +775,7 @@ def other_marker_bound() -> bool:
         or _home_read.get() is not None
         or _promise_read.get() is not None
         or _record_check.get() is not None
+        or _rule_call.get() is not None
     )
 
 
@@ -740,6 +792,7 @@ def bound_besides_promise_read() -> bool:
         or _home_read.get() is not None
         or _watch_call.get() is not None
         or _record_check.get() is not None
+        or _rule_call.get() is not None
     )
 
 
@@ -756,6 +809,24 @@ def bound_besides_record_check() -> bool:
         or _home_read.get() is not None
         or _watch_call.get() is not None
         or _promise_read.get() is not None
+        or _rule_call.get() is not None
+    )
+
+
+def bound_besides_rule_call() -> bool:
+    """Whether any marker but an approval limit's is set (a watch read's, a
+    promise check's and a record check's included)."""
+    return bool(
+        _brief_run.get()
+        or _oversight_run.get()
+        or _answer_check_run.get()
+        or _supplier_run.get()
+        or _draft_call.get() is not None
+        or _proposal_call.get() is not None
+        or _home_read.get() is not None
+        or _watch_call.get() is not None
+        or _promise_read.get() is not None
+        or _record_check.get() is not None
     )
 
 
@@ -1478,6 +1549,338 @@ def record_check_refusal(call: RecordCheck) -> str | None:
     return refused
 
 
+@dataclass(frozen=True)
+class RuleCall:
+    """The one call an approval limit makes as a person: the gateway tool,
+    the digest of its exact arguments, who it runs as and their People id.
+    ``in_turn``: the tool's check on their own turn (``rule_check_run``);
+    otherwise the card's proposal on their own tap, with no turn
+    (``rule_card_run``), whose request was verified as ``api_caller``. Good
+    for one call (``once``)."""
+
+    tool: str
+    digest: str
+    caller: ErpnextCaller
+    person_id: int
+    in_turn: bool
+    api_caller: Any = field(default=None, compare=False)
+    once: _Once = field(default_factory=_Once, compare=False)
+
+
+_rule_call: ContextVar[RuleCall | None] = ContextVar("erpnext_rule_call", default=None)
+
+
+class RuleCallRefused(Exception):
+    """An approval limit's marker that may not be set; ``reason`` is a short
+    code for the log and the audit row, never the ERP's text."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def rules_on() -> bool:
+    """``ERPNEXT_APPROVAL_RULES``: whether a person may ask for an approval
+    limit at all. Fails closed."""
+    try:
+        from openexecutive.config import get_settings
+
+        return get_settings().erpnext_approval_rules is True
+    except Exception:
+        return False
+
+
+def rule_cards_awaiting_pin() -> bool:
+    """Whether the approval-limit tools still wait for their pin pair: no
+    digest for ``rule_check`` in the pin, or ``propose_rule`` still pinned at
+    its bank-only definition (``connected_systems.ERPNEXT_RULE_CARD_AWAITING_PIN``).
+    Until the pair lands nothing of a person's approval limit reaches the
+    ERP, its own markers included. Fails closed."""
+    try:
+        from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+        from openexecutive.prompts.connected_systems import ERPNEXT_RULE_CARD_AWAITING_PIN
+
+        if RULE_CHECK_TOOL.removeprefix("erpnext__") not in TOOL_DIGESTS:
+            return True
+        for tool, waiting in ERPNEXT_RULE_CARD_AWAITING_PIN.items():
+            pinned = TOOL_DIGESTS.get(tool.removeprefix("erpnext__"))
+            if pinned is None or pinned == waiting:
+                return True
+        return False
+    except Exception:
+        return True
+
+
+def _rule_amount(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return 0 < value <= RULE_AMOUNT_MAX and round(float(value), 2) == float(value)
+
+
+def _rule_text(value: Any) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= RULE_TEXT_MAX and value == value.strip()
+
+
+def rule_arguments_refusal(tool: str, arguments: Any) -> str | None:
+    """Why ``arguments`` aren't the shared vector's shape for ``tool``
+    (``rule_check``, or ``propose_rule`` of the Authorization Rule kind), as
+    a short code, or None."""
+    if not isinstance(arguments, dict):
+        return "rule-arguments"
+    if tool == RULE_CHECK_TOOL:
+        keys = set(arguments)
+        currency = arguments.get("currency")
+        if (
+            keys - _RULE_CHECK_KEYS or not keys >= _RULE_CHECK_REQUIRED
+            or not _rule_text(arguments.get("company"))
+            or arguments.get("transaction") not in RULE_TRANSACTIONS
+            or not _rule_amount(arguments.get("at_or_above"))
+            or not _rule_text(arguments.get("approving_role"))
+            or ("currency" in arguments and not (isinstance(currency, str) and _RULE_CURRENCY.fullmatch(currency)))
+        ):
+            return "rule-arguments"
+        return None
+    if tool == PROPOSE_RULE_TOOL:
+        rule = arguments.get("rule")
+        fingerprint = arguments.get("expected_fingerprint")
+        if (
+            set(arguments) != _RULE_PROPOSE_KEYS or arguments.get("kind") != RULE_KIND
+            or not _rule_text(arguments.get("company"))
+            or not isinstance(rule, dict) or set(rule) != _RULE_KEYS
+            or rule.get("transaction") not in RULE_TRANSACTIONS
+            or not _rule_amount(rule.get("at_or_above"))
+            or not _rule_text(rule.get("approving_role"))
+            or not (isinstance(fingerprint, str) and _RULE_FINGERPRINT.fullmatch(fingerprint))
+        ):
+            return "rule-arguments"
+        return None
+    return "rule-tool"
+
+
+def _rule_marker_refusal(tool: str, arguments: dict[str, Any], person: Any) -> tuple[str, dict[str, Any]]:
+    """The checks both rule markers share, before anything is bound: the
+    switch, the pin, no other marker, the arguments, the person, and
+    per-person access. Raises ``RuleCallRefused``; returns the person's
+    email and the arguments without any assertion."""
+    if any_marker_bound():
+        raise RuleCallRefused("rule-with-other-marker")
+    if not rules_on():
+        raise RuleCallRefused("rule-off")
+    if rule_cards_awaiting_pin():
+        raise RuleCallRefused("rule-awaiting-pin")
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if plain != arguments or rule_arguments_refusal(tool, plain) is not None:
+        raise RuleCallRefused("rule-arguments")
+    refused = _person_refusal(person)
+    if refused is not None:
+        raise RuleCallRefused(refused)
+    setting = signing_setting()
+    if not setting:
+        raise RuleCallRefused("rule-needs-keys")
+    try:
+        load_private_key(setting)
+    except ValueError:
+        raise RuleCallRefused("key-malformed") from None
+    return _email_of(person), plain
+
+
+@contextmanager
+def rule_check_run(arguments: dict[str, Any], person: Any) -> Iterator[None]:
+    """Mark the one ``erpnext__rule_check`` call with exactly ``arguments``
+    that ``propose_erpnext_rule`` makes on ``person``'s own turn, as the
+    turn's own caller. Code only: no tool sets it.
+
+    Raises ``RuleCallRefused`` with no attended turn bound, inside a route
+    turn (the panel's, a host page's, an AI app's), a script or a workflow,
+    beside any other marker, with ``ERPNEXT_APPROVAL_RULES`` off, before the
+    pin pair, for arguments other than the vector's, for anyone but an
+    active, non-demo team member with an email, and without per-person
+    access. The gateway checks the turn's caller again when it signs, and
+    signs one call under it."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    session = current_session.get()
+    if session is None or getattr(session, "unattended", False) is not False:
+        raise RuleCallRefused("rule-check-no-turn")
+    if route_turn_kind() or in_script_call() or in_workflow_call():
+        raise RuleCallRefused("rule-check-route")
+    email, plain = _rule_marker_refusal(RULE_CHECK_TOOL, arguments, person)
+    token = _rule_call.set(RuleCall(
+        RULE_CHECK_TOOL, arguments_digest(plain), ErpnextCaller("user", email), int(person.id), True,
+    ))
+    try:
+        yield
+    finally:
+        _rule_call.reset(token)
+
+
+@contextmanager
+def rule_card_run(arguments: dict[str, Any], person: Any, *, caller: Any) -> Iterator[None]:
+    """Mark the one ``erpnext__propose_rule`` call (the Authorization Rule
+    kind, exactly ``arguments``) that an approval-limit card's executor makes
+    on ``person``'s own tap, as their own ERPNext user, with no turn. Code
+    only: no tool sets it.
+
+    Raises ``RuleCallRefused`` under any turn (a person's own, a route's or
+    a script's) or workflow, beside any other marker, with
+    ``ERPNEXT_APPROVAL_RULES`` off, before the pin pair, for any arguments
+    but the vector's for that kind, for anyone but an active, non-demo team
+    member with an email, unless the request's ``caller`` is verified as
+    them (``verified_as``: a teammate only by their own signed sign-in) and
+    isn't a host origin's page, and without per-person access. The gateway
+    and ``mint`` check the person and the caller again, and one call is
+    signed under it."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if current_session.get() is not None or route_turn_kind() or in_script_call() or in_workflow_call():
+        raise RuleCallRefused("rule-card-in-turn")
+    email, plain = _rule_marker_refusal(PROPOSE_RULE_TOOL, arguments, person)
+    if not _rule_card_caller_ok(person, email, caller):
+        raise RuleCallRefused("rule-card-not-verified")
+    token = _rule_call.set(RuleCall(
+        PROPOSE_RULE_TOOL, arguments_digest(plain), ErpnextCaller("user", email), int(person.id), False,
+        api_caller=caller,
+    ))
+    try:
+        yield
+    finally:
+        _rule_call.reset(token)
+
+
+def _rule_card_caller_ok(person: Any, email: str, caller: Any) -> bool:
+    """Whether the request ``caller`` is ``person`` on this app's own page or
+    frame: never a host origin's page, and verified as them. Fails closed."""
+    try:
+        return getattr(caller, "surface", "") != "host" and _verified_as(person, email, caller)
+    except Exception:
+        logger.warning("erpnext_caller: verifying an approval-limit card's caller failed — refusing", exc_info=True)
+        return False
+
+
+def rule_call() -> RuleCall | None:
+    """The approval limit's call being made (``rule_check_run`` or
+    ``rule_card_run``), or None."""
+    return _rule_call.get()
+
+
+def rule_call_for(tool: str, arguments: dict[str, Any]) -> RuleCall | None:
+    """The approval-limit marker covering exactly this call (normalized
+    ``tool``, the arguments without any assertion), or None."""
+    call = _rule_call.get()
+    if call is None or call.tool != tool or call.digest != arguments_digest(arguments):
+        return None
+    return call
+
+
+def rule_call_refusal(call: RuleCall) -> str | None:
+    """At call time, why an approval limit's call may not be signed, or
+    None: the switch and the pin read again, the call still its marker's
+    own kind (the check on a turn, the proposal on a tap with none), and the
+    person read again from People (archived, made a demo person, a new
+    email); for the card, the request's caller verified again."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.people.store import get_person
+
+    if call.caller.kind != "user" or call.tool not in RULE_TOOLS:
+        return "rule-tool"
+    if (call.tool == RULE_CHECK_TOOL) != call.in_turn:
+        return "rule-tool"
+    if not rules_on():
+        return "rule-off"
+    if rule_cards_awaiting_pin():
+        return "rule-awaiting-pin"
+    if call.in_turn != (current_session.get() is not None):
+        return "rule-card-in-turn" if not call.in_turn else "rule-check-no-turn"
+    try:
+        person = get_person(call.person_id)
+    except Exception:
+        logger.warning("erpnext_caller: re-reading an approval limit's person failed — refusing", exc_info=True)
+        return "person-read-not-a-person"
+    refused = _person_refusal(person)
+    if refused is None and _email_of(person) != call.caller.email:
+        refused = "person-read-not-a-person"
+    if refused is None and not call.in_turn and not _rule_card_caller_ok(person, call.caller.email, call.api_caller):
+        refused = "rule-card-not-verified"
+    return refused
+
+
+def _rule_turn_refusal(email: str) -> str | None:
+    """``mint``'s own read of the bound turn before it signs the rule
+    purpose for the check: an attended turn none of the panel, a host page,
+    another AI app, an email, a demo person, a queued run, a replay or an
+    off-team sender sent, in a conversation private to its speaker, whose
+    own ERP caller (``caller_for``, from the session alone) is ``email``.
+    Why not, or None. Fails closed."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    try:
+        session = current_session.get()
+        if session is None or getattr(session, "unattended", False) is not False:
+            return "no rule purpose outside a person's attended turn"
+        if (
+            any(
+                getattr(session, flag, False) is not False
+                for flag in (
+                    "from_host", "from_mcp_client", "demo_caller", "replay", "sender_off_team",
+                    "private_to_principal",
+                )
+            )
+            or str(getattr(session, "erpnext_panel_email", None) or "")
+            or str(getattr(session, "email_from", None) or "")
+            or str(getattr(session, "origin_channel", "") or "").strip().lower() in ("email", "erpnext")
+            or getattr(session, "run_for_person_id", None) is not None
+        ):
+            return "no rule purpose on the panel's, a host page's, an AI app's, an email's or a demo person's turn"
+        from openexecutive.memory.history_chat import private_chat
+
+        if not private_chat(session):
+            return "no rule purpose in a conversation others read"
+        if caller_for(session) != ErpnextCaller("user", email):
+            return "no rule purpose for anyone but the turn's own speaker"
+    except Exception:
+        logger.warning("erpnext_caller: rule purpose turn checks unreadable — refusing", exc_info=True)
+        return "no rule purpose while its checks can't be read"
+    return None
+
+
+def _rule_purpose_refusal(caller: ErpnextCaller, tool: str, arguments: dict[str, Any]) -> str | None:
+    """``mint``'s own check before it signs ``purpose: "rule"``, whatever the
+    gateway decided: a ``user``, ``rule_check`` or ``propose_rule`` of the
+    Authorization Rule kind with the vector's arguments, never on a route
+    turn, in a script or a workflow, or beside another marker, with the
+    switch on and the pin pair landed, inside the rule marker for exactly
+    this call and this caller, with the person read again from People; on
+    the turn, the turn read again from the session and the stores; on the
+    card, no turn at all."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    named = f"erpnext__{tool}"
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if caller.kind != "user" or named not in RULE_TOOLS:
+        return "only a person's approval-limit check or card carries the rule purpose"
+    if rule_arguments_refusal(named, plain) is not None:
+        return "only the approval-limit shapes carry the rule purpose"
+    if route_turn_kind():
+        return "no rule purpose on the panel's, a host page's or an AI app's turn"
+    if in_script_call() or in_workflow_call() or bound_besides_rule_call():
+        return "no rule purpose inside a script, a workflow or another code marker"
+    if not rules_on():
+        return "approval limits are off on this install"
+    if rule_cards_awaiting_pin():
+        return "approval limits wait for their pin pair"
+    marked = rule_call_for(named, plain)
+    if marked is None or marked.caller != caller:
+        return "no rule purpose outside its own marker"
+    why = rule_call_refusal(marked)
+    if why is not None:
+        return f"no rule purpose: {why}"
+    if marked.in_turn:
+        return _rule_turn_refusal(caller.email) or _evidence_store_refusal(caller.email, PURPOSE_RULE)
+    if current_session.get() is not None:
+        return "no rule purpose for a card's proposal inside a turn"
+    return None
+
+
 class CallerRefused(Exception):
     """This turn may not ask ERPNext; ``message`` is for the model."""
 
@@ -1884,7 +2287,8 @@ def mint(
     read of a record's attachment only, never on a route turn, and only
     after ``_evidence_store_refusal``'s own reads; ``PURPOSE_STORY``, a
     person's read of one party's story only, under the same checks and
-    ``_story_session_refusal``'s). Raises
+    ``_story_session_refusal``'s; ``PURPOSE_RULE``, a person's approval
+    limit only, ``_rule_purpose_refusal``'s). Raises
     ``ValueError`` on a malformed key; the message never includes it."""
     if caller.kind == "watch":
         if caller.email or caller.supplier or not WATCH_JOB_ID.fullmatch(caller.job):
@@ -1935,6 +2339,12 @@ def mint(
         if not party_story_on():
             raise ValueError("a party's story is off on this install")
         why = _story_session_refusal(caller.email) or _evidence_store_refusal(caller.email, PURPOSE_STORY)
+        if why is not None:
+            raise ValueError(why)
+    elif purpose == PURPOSE_RULE:
+        # Its own check, from its own sources: a person's approval-limit
+        # check or card, for exactly the call its marker names.
+        why = _rule_purpose_refusal(caller, tool, arguments)
         if why is not None:
             raise ValueError(why)
     elif purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):

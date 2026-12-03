@@ -1610,6 +1610,26 @@ def _is_marked_erpnext_draft_call(call_input: Any) -> bool:
     return erpnext_caller.draft_call_for(normalized, plain) is not None
 
 
+def _is_marked_rule_check(call_input: Any) -> bool:
+    """The one ``erpnext__rule_check`` call ``propose_erpnext_rule`` marked
+    for itself (``erpnext_caller.rule_check_run``, for exactly these
+    arguments), once that tool has passed this hold: a read, as the person
+    asking. The gateway refuses every other."""
+    from openexecutive.orchestrator import erpnext_caller
+
+    if not isinstance(call_input, dict):
+        return False
+    named, arguments = call_input.get("name"), call_input.get("arguments")
+    if not isinstance(named, str) or not isinstance(arguments, dict):
+        return False
+    normalized = named.strip().lower().replace("-", "_")
+    if normalized != erpnext_caller.RULE_CHECK_TOOL:
+        return False
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marked = erpnext_caller.rule_call_for(normalized, plain)
+    return marked is not None and marked.in_turn
+
+
 def is_own_onedrive_read(call_input: Any) -> bool:
     """A OneDrive file's content (``schedule_tools.is_onedrive_file_read``):
     the company's own, like a Drive item it owns."""
@@ -1628,7 +1648,8 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
     answer from ERPNext takes several), ERPNext's show tool (it writes and
     sends nothing: it names a view of the asker's own desk, which oe_connector
     checks again, and the gateway allows it on ERPNext's panel only), the
-    draft path's own marked check (``_is_marked_erpnext_draft_call``), and on
+    draft path's own marked check (``_is_marked_erpnext_draft_call``), an
+    approval limit's own marked check (``_is_marked_rule_check``), and on
     a person's own turn another of a record's attachments
     (``_another_attachment_read``) and a customer's or supplier's story
     (``_story_read``, never on a demo turn). No write of any kind."""
@@ -1644,6 +1665,7 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
         or _is_erpnext_read(named)
         or _is_erpnext_show(named)
         or _is_marked_erpnext_draft_call(call_input)
+        or _is_marked_rule_check(call_input)
         or _another_attachment_read(named)
         or _story_read(named)
     )
@@ -1651,10 +1673,12 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
 
 # Still open while ERPNext is all the turn read. A draft is looked up in
 # ERPNext first (an item, a customer), and only leaves a card the person
-# approves as it stands; a script works out an answer from several ERPNext
-# reads, and each call it makes is still checked here (``outside_withholds``).
-# Mail read this turn still shuts both (the Act as me lockdown's own check).
-_AFTER_ERPNEXT_READ: frozenset[str] = frozenset({"propose_erpnext_draft", "run_script"})
+# approves as it stands; an approval limit (integrations.erpnext_rules) is
+# checked in ERPNext as the person and only leaves a card they approve; a
+# script works out an answer from several ERPNext reads, and each call it
+# makes is still checked here (``outside_withholds``). Mail read this turn
+# still shuts all three (the Act as me lockdown's own check).
+_AFTER_ERPNEXT_READ: frozenset[str] = frozenset({"propose_erpnext_draft", "propose_erpnext_rule", "run_script"})
 
 
 def _only_erpnext_read(pending: Any = ()) -> bool:
