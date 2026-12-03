@@ -16,6 +16,7 @@ import { initials } from "@/lib/initials";
 import FeatureName from "@/components/FeatureName";
 import { ChatActionCards } from "@/components/ActionCards";
 import { ChatErpnextDraftCards, useDraftOutcomes } from "@/components/ErpnextDraftCards";
+import { ChatPromiseCard } from "@/components/PromiseCards";
 import { chipSummary } from "@/lib/erpnextDraftWords";
 import ChatDraftCard from "@/components/ChatDraftCard";
 import { useExecutiveName } from "@/components/executive/ExecutiveStatusContext";
@@ -296,7 +297,7 @@ export default function Message({
   const cardIds = useMemo(
     () =>
       (actions ?? [])
-        .filter((a) => a.tool !== "propose_erpnext_draft")
+        .filter((a) => a.tool !== "propose_erpnext_draft" && a.tool !== "propose_promise")
         .map((a) => a.decision_id)
         .filter((id): id is number => typeof id === "number"),
     [actions],
@@ -305,6 +306,15 @@ export default function Message({
     () =>
       (actions ?? [])
         .filter((a) => a.tool === "propose_erpnext_draft")
+        .map((a) => a.decision_id)
+        .filter((id): id is number => typeof id === "number"),
+    [actions],
+  );
+  // Promises to record (PromiseCards), by the chip that left each.
+  const promiseIds = useMemo(
+    () =>
+      (actions ?? [])
+        .filter((a) => a.tool === "propose_promise")
         .map((a) => a.decision_id)
         .filter((id): id is number => typeof id === "number"),
     [actions],
@@ -400,6 +410,8 @@ export default function Message({
         {cardIds.length > 0 && <ChatActionCards ids={cardIds} />}
 
         {draftIds.length > 0 && <ChatErpnextDraftCards ids={draftIds} />}
+
+        {promiseIds.map((id) => <ChatPromiseCard key={id} id={id} />)}
 
         {!isStreaming && chatDrafts.map((d) => <ChatDraftCard key={d.row} draft={d} />)}
 

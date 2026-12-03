@@ -43,7 +43,7 @@ export function embedManifest() {
     pieces: {
       approve: { path: "/embed/approve/{alertId}", query: "?embed=1", maxHeight: MAX_APPROVE_HEIGHT },
       // Sign in and come back to the host's page in one pass (app/signin/sso).
-      // A session for anyone but `hint` is ended and the sign-in runs (54.a).
+      // A session for anyone but `hint` is ended and the sign-in runs.
       signIn: { path: "/signin/sso", query: "?to={hostPage}&hint={email}", failed: "oe_signin=failed", replacesOtherUser: true },
       // Sign out here on the way to the host's own sign-out (app/signout/sso);
       // a top-level navigation only.

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import CONNECTION_CLOSED, ErrorData
 
 from openexecutive.orchestrator.mcp_gateway import (
     _FORWARDED_ENV_VARS,
@@ -184,9 +187,10 @@ def test_gateway_forwards_ms365_env(
     assert "MS365_MCP_TENANT_ID" not in env
 
 
-def test_gateway_launches_the_pinned_extensible_mcp(tmp_path: Path) -> None:
-    """start() must use the shared launch args, so the pin and cutoff the Dockerfile
-    pre-warms are what actually runs."""
+def test_gateway_launches_the_pinned_extensible_mcp_from_the_cache(tmp_path: Path) -> None:
+    """A cache hit runs exactly the pre-warmed env: the shared launch args (the pin
+    and cutoff the Dockerfile pre-warms and checks) under --offline, and nothing
+    else is launched."""
     from openexecutive.orchestrator.mcp_gateway import _EXTENSIBLE_MCP_LAUNCH_ARGS
 
     session = _make_mock_session()
@@ -196,10 +200,245 @@ def test_gateway_launches_the_pinned_extensible_mcp(tmp_path: Path) -> None:
     with _FakeMcpModules(session, _make_mock_stdio_cm()):
         asyncio.run(MCPGateway().start(config))
         params_cls = sys.modules["mcp"].StdioServerParameters
-        kwargs = params_cls.call_args.kwargs
+        calls = [c.kwargs for c in params_cls.call_args_list]
 
-    assert kwargs["command"] == "uvx"
-    assert kwargs["args"] == [*_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)]
+    assert [c["command"] for c in calls] == ["uvx"]
+    assert calls[0]["args"] == ["--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)]
+    session.initialize.assert_awaited_once()
+
+
+def test_gateway_falls_back_to_the_networked_launch_on_a_cache_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """uvx --offline exits when the cache lacks the env; the networked launch
+    follows, and the fallback is logged at error level."""
+    from openexecutive.orchestrator import mcp_gateway
+    from openexecutive.orchestrator.mcp_gateway import _EXTENSIBLE_MCP_LAUNCH_ARGS
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=[_closed(), None])
+    stdio_cm = _make_mock_stdio_cm()
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, stdio_cm):
+        gateway = MCPGateway()
+        asyncio.run(gateway.start(config))
+        params_cls = sys.modules["mcp"].StdioServerParameters
+        args = [c.kwargs["args"] for c in params_cls.call_args_list]
+
+    assert args == [
+        ["--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)],
+        [*_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config)],
+    ]
+    assert session.initialize.await_count == 2
+    # The failed offline child was torn down before the second launch.
+    assert stdio_cm.__aexit__.await_count == 1
+    assert gateway._session is session
+    assert log.error.call_count == 1
+    fmt, *values = log.error.call_args.args
+    message = fmt % tuple(values)
+    assert "did not start from uv's cache" in message
+    assert "Connection closed" in message
+
+
+def test_gateway_start_raises_when_the_networked_launch_fails_too(tmp_path: Path) -> None:
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=[_closed(), RuntimeError("no network")])
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, _make_mock_stdio_cm()), pytest.raises(RuntimeError, match="no network"):
+        asyncio.run(MCPGateway().start(config))
+
+
+
+def _closed() -> McpError:
+    """What the MCP client raises when uvx --offline exits on a cache miss."""
+    return McpError(ErrorData(code=CONNECTION_CLOSED, message="Connection closed"))
+
+
+def test_connection_closed_code_matches_the_mcp_client() -> None:
+    from openexecutive.orchestrator import mcp_gateway
+
+    assert mcp_gateway._MCP_CONNECTION_CLOSED == CONNECTION_CLOSED
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        McpError(ErrorData(code=-32603, message="init refused")),
+        RuntimeError("extensible-mcp crashed"),
+    ],
+)
+def test_gateway_does_not_fall_back_when_the_cached_child_fails_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """Only a cache miss falls back. Any other failure of the offline child is
+    torn down, logged and raised, with no networked launch."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=failure)
+    stdio_cm = _make_mock_stdio_cm()
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, stdio_cm):
+        with pytest.raises(type(failure)):  # noqa: SIM117 - the count is read while the fakes are in place
+            asyncio.run(MCPGateway().start(config))
+        assert sys.modules["mcp"].StdioServerParameters.call_count == 1
+    assert stdio_cm.__aexit__.await_count == 1
+    assert log.error.call_count == 1
+    assert "Not a cache miss" in log.error.call_args.args[0]
+
+
+def test_a_miss_inside_an_exception_group_still_falls_back() -> None:
+    from openexecutive.orchestrator.mcp_gateway import _closed_before_handshake
+
+    assert _closed_before_handshake(ExceptionGroup("tg", [_closed()]))
+    assert not _closed_before_handshake(ExceptionGroup("tg", [RuntimeError("x")]))
+
+
+def test_gateway_start_does_not_fall_back_when_cancelled(tmp_path: Path) -> None:
+    """A start timeout cancels the start: it must not launch a second child."""
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=asyncio.CancelledError())
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    with _FakeMcpModules(session, _make_mock_stdio_cm()):
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(MCPGateway().start(config))
+        assert sys.modules["mcp"].StdioServerParameters.call_count == 1
+
+
+
+# A stand-in for uvx: with --offline it plays a cache miss (exits 2, or stays up
+# and answers initialize with an error), otherwise a minimal MCP server over
+# stdio. It writes a file per launch, so a test can tell which children ran and
+# whether each one is gone.
+_FAKE_UVX = """
+import json, os, sys
+offline = "--offline" in sys.argv
+mode = os.environ["FAKE_UVX_MODE"]
+piddir = os.environ["FAKE_UVX_PIDS"]
+open(os.path.join(piddir, f"{os.getpid()}.{'offline' if offline else 'net'}"), "w").close()
+if offline and mode == "exit":
+    sys.stderr.write("fake uvx: cache miss with --offline\\n")
+    sys.exit(2)
+for line in sys.stdin:
+    msg = json.loads(line) if line.strip() else {}
+    if "id" not in msg:
+        continue
+    if offline:
+        out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": "fake init failure"}}
+    elif msg.get("method") == "initialize":
+        out = {"jsonrpc": "2.0", "id": msg["id"], "result": {
+            "protocolVersion": msg["params"]["protocolVersion"], "capabilities": {},
+            "serverInfo": {"name": "fake", "version": "0"}}}
+    else:
+        out = {"jsonrpc": "2.0", "id": msg["id"], "result": {}}
+    sys.stdout.write(json.dumps(out) + "\\n")
+    sys.stdout.flush()
+"""
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process checks")
+@pytest.mark.parametrize("mode", ["exit", "error-alive"])
+def test_gateway_start_with_a_real_stdio_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The real mcp stdio client and anyio, not mocks: before Python 3.12 the
+    teardown of a failed first child once cancelled start() itself, so the
+    fallback never ran (CI runs 3.11). An offline child that exits (a cache
+    miss) falls back; one that is up and refuses the handshake is raised, with
+    no second launch. Either way the failed child is gone."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    child = tmp_path / "fake_uvx.py"
+    child.write_text(_FAKE_UVX, encoding="utf-8")
+    pids = tmp_path / "pids"
+    pids.mkdir()
+    monkeypatch.setenv("FAKE_UVX_MODE", mode)
+    monkeypatch.setenv("FAKE_UVX_PIDS", str(pids))
+    monkeypatch.setattr(mcp_gateway, "_UVX_CMD", sys.executable)
+    monkeypatch.setattr(mcp_gateway, "_EXTENSIBLE_MCP_LAUNCH_ARGS", (str(child),))
+    monkeypatch.setattr(mcp_gateway, "_EXTENSIBLE_MCP_OFFLINE_ARGS", (str(child), "--offline"))
+    monkeypatch.setattr(mcp_gateway, "_FORWARDED_ENV_VARS", ("FAKE_UVX_MODE", "FAKE_UVX_PIDS", "PATH"))
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    async def run() -> tuple[bool, list[tuple[int, str]]]:
+        gateway = MCPGateway()
+        try:
+            # As gateway_boot starts it: one timeout over the whole start.
+            await asyncio.wait_for(gateway.start(config), timeout=60)
+        except McpError:
+            return False, sorted((int(f.stem), f.suffix[1:]) for f in pids.iterdir())
+        try:
+            launched = sorted((int(f.stem), f.suffix[1:]) for f in pids.iterdir())
+            return gateway._session is not None, launched
+        finally:
+            await gateway.close()
+
+    started, launched = asyncio.run(run())
+
+    if mode == "error-alive":
+        assert not started
+        assert [kind for _pid, kind in launched] == ["offline"]
+        assert not _alive(launched[0][0]), "the failed offline child was left running"
+        assert log.error.call_count == 1
+        return
+    assert started
+    assert sorted(kind for _pid, kind in launched) == ["net", "offline"]
+    offline_pid = next(pid for pid, kind in launched if kind == "offline")
+    assert not _alive(offline_pid), "the failed offline child was left running"
+    assert log.error.call_count == 1
+
+
+def test_gateway_start_timeout_bounds_a_hung_teardown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failed child's teardown has no timeout of its own; the caller's
+    start timeout (gateway_boot's, _revive's) bounds it, no second child is
+    launched after it fires, and the cause was logged before the teardown."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_gateway, "logger", log)
+    session = _make_mock_session()
+    session.initialize = AsyncMock(side_effect=_closed())
+
+    async def hang(*_args: Any) -> None:
+        await asyncio.Event().wait()
+
+    session.__aexit__ = AsyncMock(side_effect=hang)
+    config = tmp_path / "mcp_servers.json"
+    config.write_text("{}")
+
+    async def run() -> None:
+        await asyncio.wait_for(MCPGateway().start(config), timeout=0.5)
+
+    with _FakeMcpModules(session, _make_mock_stdio_cm()):
+        with pytest.raises(asyncio.TimeoutError):  # noqa: SIM117 - the count is read while the fakes are in place
+            asyncio.run(run())
+        assert sys.modules["mcp"].StdioServerParameters.call_count == 1
+    assert log.error.call_count == 1
 
 
 def test_gateway_env_none_when_no_cache_config(

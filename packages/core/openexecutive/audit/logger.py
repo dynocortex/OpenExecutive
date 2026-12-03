@@ -151,6 +151,18 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), or "unknown" when unanswered
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
+    "watch_job_run_notice",  # a change notice from ERPNext woke a job, or why not: the job and a code only
+    # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
+    # their owner; never a party's name, a quote or an amount.
+    "promise_proposed",   # a card to record a promise was left: its id, maker, DocType and source
+    "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
+    "promise_refused",    # a record attempt was refused: its reason code only
+    "promise_checked",    # a check read its document: the state and a reason code
+    "promise_closed",     # it closed: state, reason, day and the type of the document that moved it
+    "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
+    "promise_forgotten",  # its owner forgot their promises: counts
+    # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
+    "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
 )
 
 
@@ -357,7 +369,7 @@ def _zero_python_jobs() -> dict[str, float | int]:
 # the triage of ERPNext's alerts run unattended, each under a turn id of its
 # own (`brief-…`, `erpnext-alert:…`).
 ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
-    "draft", "panel_question", "question", "morning_brief", "alert_triage",
+    "watch_run_woken", "draft", "panel_question", "question", "morning_brief", "alert_triage",
 )
 
 # `{scope}` is the window and, for a caller who may not read rows private to
@@ -365,22 +377,28 @@ ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
 # row always is) must not say what a turn was.
 _ERPNEXT_TURNS = """
     SELECT turn_id, 0 AS rank FROM audit_log
-     WHERE event_type = 'erpnext_draft_proposed' AND turn_id IS NOT NULL {scope}
+     WHERE event_type = 'watch_run' AND turn_id LIKE 'watch:%:notice@%' {scope}
     UNION ALL
     SELECT turn_id, 1 FROM audit_log
-     WHERE event_type = 'cache_event' AND session_id LIKE 'erpnext:%' AND turn_id IS NOT NULL {scope}
+     WHERE event_type = 'erpnext_draft_proposed' AND turn_id IS NOT NULL {scope}
     UNION ALL
     SELECT turn_id, 2 FROM audit_log
+     WHERE event_type = 'cache_event' AND session_id LIKE 'erpnext:%' AND turn_id IS NOT NULL {scope}
+    UNION ALL
+    SELECT turn_id, 3 FROM audit_log
      WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
        AND json_extract(details_json,'$.kind') = 'mcp'
        AND json_extract(details_json,'$.tool') LIKE 'erpnext\\_\\_%' ESCAPE '\\' {scope}
     UNION ALL
-    SELECT turn_id, 3 FROM audit_log
+    SELECT turn_id, 4 FROM audit_log
      WHERE event_type = 'cache_event' AND turn_id LIKE 'brief-%' {scope}
     UNION ALL
-    SELECT turn_id, 4 FROM audit_log
+    SELECT turn_id, 5 FROM audit_log
      WHERE event_type = 'cache_event' AND turn_id LIKE 'erpnext-alert:%' {scope}
 """
+# A watch job's run that a change notice woke (watch.runner.start_on_notice):
+# counted apart from scheduled runs, each run once, its model calls or none.
+_WOKEN = ERPNEXT_USAGE_KINDS.index("watch_run_woken")
 
 _TOKEN_FIELDS = (
     "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
@@ -567,7 +585,7 @@ class AuditLogger:
                 details = {**(details or {}), "via": via}
             # ``principal_only``: the principal's alone, whoever's turn wrote
             # it, never a team member's own row (the answer check's record of
-            # what it changed: the owner, Nov 8, 2026).
+            # what it changed).
             # Never over someone's own mailbox work, which is theirs alone,
             # the principal included: the usual rule then (fails closed).
             if principal_only and _mailbox_scope():
@@ -987,7 +1005,7 @@ class AuditLogger:
             bound_params.append(until)
         private = "" if include_private else " AND private_to_principal = 0"
         tagged = _ERPNEXT_TURNS.format(scope=bounds + private)
-        tag_params = bound_params * 5
+        tag_params = bound_params * 6
 
         with _get_conn(self._db_path) as conn:
             tag_rows = conn.execute(tagged, tag_params).fetchall()
@@ -1037,6 +1055,12 @@ class AuditLogger:
         for turn_id, turn in turns.items():
             if turn_id in kind_of:
                 by_kind[ERPNEXT_USAGE_KINDS[kind_of[turn_id]]].append(turn)
+        for turn_id, rank in kind_of.items():
+            if rank == _WOKEN and turn_id not in turns:
+                by_kind["watch_run_woken"].append({
+                    "calls": 0, **dict.fromkeys(_TOKEN_FIELDS, 0), "web_search_requests": 0,
+                    "tokens": 0, "cost_usd": 0.0, "estimated_calls": 0, "unpriced_calls": 0,
+                })
         return {
             "prices_as_of": table.prices_as_of,
             "kinds": [_kind_summary(kind, by_kind[kind]) for kind in ERPNEXT_USAGE_KINDS],

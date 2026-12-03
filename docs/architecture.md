@@ -611,7 +611,7 @@ Each scenario YAML defines:
 - `company_context` — simulated company profile
 - `expected_topics` — topics the response must cover
 - `required_routing` — which specialists must be consulted
-- `quality_criteria` — domain-specific rubric
+- `quality_criteria` — domain-specific rubric; the judge checks each true criterion, and a miss caps overall at 2
 
 Five scoring dimensions (1–5 scale each):
 1. **Persona coherence** — sounds like a seasoned exec, not a generic AI

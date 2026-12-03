@@ -1,6 +1,6 @@
 """What the directory says about a person's business: country, type of
 business, industry and jurisdiction (tier 1 of oe_connector's
-docs/demo/demo-user-settings-plan.md, decided Oct 29, 2026).
+docs/demo/demo-user-settings-plan.md).
 
 Off unless ``DIRECTORY_PROFILES_ENABLED``: the directory sync
 (``integrations.directory_sync``) then reads them from the provider's user

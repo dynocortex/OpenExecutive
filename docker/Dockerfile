@@ -68,7 +68,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git curl libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install uv
+# Pinned, so the pre-warm, the gateway env check and the runtime all use one
+# uv (and one cache layout); bump it deliberately.
+RUN pip install uv==0.13.7
 
 # Pre-warm the extensible-mcp gateway so the API does not have to clone
 # from GitHub on every cold start. We use the EXACT invocation the
@@ -80,9 +82,13 @@ RUN pip install uv
 # runtime launches and the gateway can start with no network. That holds only
 # if this step succeeded: `|| true` keeps the build green if GitHub is briefly
 # unreachable, and such an image fetches the commit — and needs network — on
-# its first gateway start. `uv` itself (installed above) is not pinned.
-RUN uvx --exclude-newer 2026-09-23T00:00:00Z \
-        --from git+https://github.com/ladislav-urban/extensible-mcp@9ddd6d9cf667688e6fa9ae9832dd5b838761bd25 extensible-mcp --help \
+# its first gateway start. `uv` itself is pinned above.
+# A pre-warm that completed leaves /opt/gateway-prewarmed, and
+# docker/check-gateway-env.py (near the end) then requires a gateway env it
+# can check: one it can't find means uv's cache layout changed under it.
+RUN (uvx --exclude-newer 2026-11-10T00:00:00Z \
+        --from git+https://github.com/dynocortex/extensible-mcp@9ddd6d9cf667688e6fa9ae9832dd5b838761bd25 extensible-mcp --help \
+        && touch /opt/gateway-prewarmed) \
     || true
 
 COPY packages/core/pyproject.toml packages/core/uv.lock ./
@@ -105,9 +111,9 @@ COPY packages/core/pyproject.toml packages/core/uv.lock ./
 # the system interpreter's prefix, so the packages land in system
 # site-packages exactly as before: the model bakes below and the runtime CMD
 # rely on that.
-# (The fastembed install further down is a separate resolution into
-# the same env; today it moves nothing because the locked versions already
-# satisfy its constraints.)
+# Nothing later installs third-party packages into this env: the fastembed
+# bake below runs in a throwaway venv, and a check after the project install
+# fails the build if pillow ends below 13.
 RUN UV_PROJECT_ENVIRONMENT=/usr/local \
     uv sync --locked --no-dev --no-install-project --inexact
 
@@ -129,7 +135,10 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 # "sentence-transformers/all-MiniLM-L6-v2" to the ONNX repo
 # Qdrant/all-MiniLM-L6-v2-onnx and downloads it on every cold start unless its
 # cache is already populated. fastembed lives only in the runtime uvx tool env
-# (not the system env), so install it here purely to warm the cache.
+# (not the system env), so install it here purely to warm the cache, in a
+# throwaway venv (no uv cache, removed after): installed into the system env,
+# fastembed 0.8.1's `pillow<13` once took the API's pillow from uv.lock's
+# 13.0.0 down to 12.3.0.
 # fastembed's define_cache_dir() reads FASTEMBED_CACHE_PATH; baking with the same
 # value orchestrator/mcp_gateway.py forwards to the subprocess at runtime lets it
 # load the model from disk (offline, see HF_HUB_OFFLINE below) instead of the
@@ -140,10 +149,14 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 # cache baked by fastembed 0.9.0 can't be loaded offline by 0.8.1, so when
 # 0.9.0 shipped the gateway hung at startup, timed out, and the
 # deployment came up with no MCP tools (Google included). Bump this together
-# with the cutoff.
+# with the cutoff, which the bake also uses, so its huggingface_hub (the cache
+# layout) is the one the gateway resolves too.
 ENV FASTEMBED_CACHE_PATH=/opt/fastembed-cache
-RUN uv pip install --system "fastembed==0.8.1" \
-    && python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')"
+RUN uv venv --no-cache --python /usr/local/bin/python /tmp/fastembed-bake \
+    && uv pip install --no-cache --python /tmp/fastembed-bake/bin/python \
+        --exclude-newer 2026-11-10T00:00:00Z "fastembed==0.9.1" \
+    && /tmp/fastembed-bake/bin/python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')" \
+    && rm -rf /tmp/fastembed-bake
 
 # Bake the ONNX model Chroma embeds company documents and queries with
 # (knowledge/store.py, Chroma's ONNXMiniLM_L6_V2, ~80 MB). Chroma keeps it
@@ -171,8 +184,11 @@ RUN python -c "from pathlib import Path; from chromadb.utils.embedding_functions
 # The pin is deliberate — a new workspace-mcp can rename tools/args that the
 # gateway's egress gates key on (_GATED_GMAIL_TOOLS / _GATED_CALENDAR_TOOLS /
 # Drive share gate in orchestrator/mcp_gateway.py). Bump together with those gates.
+# Its dependencies resolve under the gateway's cutoff, so nothing in this venv
+# is fresher than the gateway's own env.
 RUN uv venv /opt/workspace-mcp \
-    && uv pip install --python /opt/workspace-mcp/bin/python "workspace-mcp==2.1.0" \
+    && uv pip install --python /opt/workspace-mcp/bin/python \
+        --exclude-newer 2026-11-10T00:00:00Z "workspace-mcp==2.1.0" \
     && /opt/workspace-mcp/bin/workspace-mcp --tool-tier complete --help >/dev/null 2>&1
 COPY docker/workspace-mcp-launch.sh /usr/local/bin/workspace-mcp-launch.sh
 RUN chmod +x /usr/local/bin/workspace-mcp-launch.sh
@@ -227,6 +243,21 @@ COPY fixtures/ ./fixtures/
 # Dependencies were already installed in the earlier layer, so --no-deps
 # keeps this fast and cache-friendly.
 RUN uv pip install --system --no-deps .
+
+# uv.lock pins pillow 13, and the documents the knowledge pipeline reads are
+# decoded with it. Fail the build if anything above left the system env on an
+# older one, as the fastembed bake once did (12.3.0).
+RUN python -c "import sys, PIL; v = PIL.__version__; print('system pillow', v); sys.exit(0 if int(v.split('.')[0]) >= 13 else 'system pillow ' + v + ' is below 13')"
+
+# The gateway's env is resolved by uvx under the cutoff, not from uv.lock, so
+# Dependabot never sees it. docker/check-gateway-env.py prints what the
+# pre-warm installed and fails the build when a package is below the release
+# that fixed an advisory against it, when fastembed isn't the baked version, or
+# when one it checks is missing. A pre-warm that fell through to `|| true`
+# leaves no gateway env; the script says so and checks nothing.
+COPY docker/check-gateway-env.py /tmp/check-gateway-env.py
+RUN python /tmp/check-gateway-env.py /root/.cache/uv /opt/gateway-prewarmed /opt/workspace-mcp \
+    && rm /tmp/check-gateway-env.py
 
 # openapi.json, next to the UI's two (the embed-outputs stage above): the same
 # scripts/export-openapi.py `make embed-outputs` runs, from /tmp so nothing it

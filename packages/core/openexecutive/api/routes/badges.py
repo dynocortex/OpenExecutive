@@ -29,11 +29,20 @@ class BadgeCounts(BaseModel):
 
 
 def _home(request: Request) -> int:
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.principal_gate import caller_is_the_principal
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.api.routes.today import _is_principal, needs_you_count
 
     caller = _resolve_caller_person_id(request)
-    return needs_you_count(caller, principal=_is_principal(caller), now=datetime.now(UTC))
+    principal = _is_principal(caller)
+    # A caller who resolves to no one gets an empty Home (today._empty_for_no_one).
+    if caller is None and not principal and not caller_is_the_principal(request):
+        return 0
+    return needs_you_count(
+        caller, principal=principal, now=datetime.now(UTC), all_cards=caller_is_the_principal(request),
+        who=api_caller.caller(request),
+    )
 
 
 def _knowledge() -> int:

@@ -129,6 +129,12 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "watch_for_email",
     # Cards and drafts a person approves before anything happens.
     "propose_actions",
+    # A promise to record: a card only the person's tap acts on, which reads
+    # the document in the ERP as them then (erpnext_promise_cards).
+    "propose_promise",
+    # The speaker's own promises, from this app's rows; quotes come back in
+    # untrusted blocks (erpnext_promise_cards).
+    "list_promises",
     "propose_form_values",
     "draft_workflow",
     # A document kept for the person this turn is for, never published on a

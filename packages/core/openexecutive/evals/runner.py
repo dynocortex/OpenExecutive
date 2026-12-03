@@ -39,6 +39,13 @@ threads) to run with ``ghostwrite_email`` offered against an in-memory
 mailbox (``scenarios.scenario_delegation``); the drafts it saves go to the
 judge alongside the reply.
 
+A chat or mcp scenario may list ``knowledge_docs`` (company documents, or
+files from a synced Google Drive folder) for its turns to retrieve, read from
+``knowledge.fixed_store`` instead of the install's store: the Executive's turn
+gets the block the chat route would retrieve, and each specialist's and
+``search_knowledge``'s retrieval reads the same documents. Without it a turn
+retrieves nothing for the Executive, as before.
+
 A chat or mcp scenario may set ``surface: erpnext_panel`` to run as a turn
 from ERPNext's "Ask the Dynocortex" panel, as ``integrations.erpnext_panel``
 runs one: the session is marked as the panel's (``erpnext_panel_email``,
@@ -96,6 +103,7 @@ from openexecutive.evals.scenarios import (
     scenario_decided_cards,
     scenario_delegation,
     scenario_inbox,
+    scenario_knowledge_docs,
     scenario_principal_role,
     scenario_query,
     scenario_supplier,
@@ -737,8 +745,11 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     The live turns' replies are kept in ``ChatTurn.live_turns``. A live
     turn that errors
     or answers nothing fails the scenario (``LIVE_TURN_FAILED``)."""
+    from openexecutive.config import get_settings
     from openexecutive.integrations.erpnext_drafts import decided_cards_override
     from openexecutive.integrations.erpnext_panel import TurnViews, collect_views
+    from openexecutive.knowledge import retriever
+    from openexecutive.knowledge.fixed_store import FixedStore
     from openexecutive.memory.company_profile import CompanyProfile
     from openexecutive.orchestrator.debug_events import DebugCollector
     from openexecutive.orchestrator.session import Session
@@ -757,14 +768,23 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         profile.financials.burn_rate_monthly = ctx["monthly_burn"]
     if ctx.get("runway_months"):
         profile.financials.runway_months = ctx["runway_months"]
+    # The scenario's documents, for every retrieval in its turns; never the
+    # install's company documents. Parsed before any override is set, so a
+    # bad list leaves none of them set.
+    docs = scenario_knowledge_docs(scenario)
+    fixed = FixedStore(docs) if docs else None
+    # The draft cards its conversation left, as the turn's note is told
+    # them: never written to the ledger, and forgotten once the turn is done.
+    # Parsed here for the same reason: a malformed block raises before any
+    # override below is set.
+    decided = scenario_decided_cards(scenario)
     # The scenario's own product name (OE_PRODUCT_NAME) and advice policy
     # (ADVICE_POLICY), for this turn only (scenarios run side by side), set
     # before anything below builds a prompt part from them.
     name_token = product_name_override.set(scenario.get("product_name"))
     policy_token = advice_policy_override.set(scenario.get("advice_policy"))
-    # The draft cards its conversation left, as the turn's note is told
-    # them: never written to the ledger, and forgotten once the turn is done.
-    cards_token = decided_cards_override.set(scenario_decided_cards(scenario))
+    cards_token = decided_cards_override.set(decided)
+    store_token = retriever.store_override.set(fixed)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
@@ -786,6 +806,16 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
             # panel's route collects them (view_kinds_check).
             shown = TurnViews()
             views_ctx = collect_views(shown) if surface.get("erpnext_panel_email") else contextlib.nullcontext()
+            # The block the chat route retrieves for the Executive's turn.
+            retrieved = ""
+            if fixed is not None:
+                retrieved = await asyncio.to_thread(
+                    retriever.retrieve,
+                    query=retriever.follow_up_query(message, session.conversation_history),
+                    store=fixed,
+                    max_chars=get_settings().knowledge_chat_max_chars,
+                    standing=True,
+                )
             with views_ctx:
                 response = await executive.chat(
                     user_message=message,
@@ -794,6 +824,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
                     # passes as the answer check's typed_question.
                     typed_question=typed,
                     session=session,
+                    retrieved_context=retrieved,
                     channel_context_block=channel_block,
                     # chat() sets the turn's speaker from this, as the chat
                     # route passes the signed-in person: a `speaker`
@@ -842,6 +873,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
+        retriever.store_override.reset(store_token)
         decided_cards_override.reset(cards_token)
         advice_policy_override.reset(policy_token)
         product_name_override.reset(name_token)

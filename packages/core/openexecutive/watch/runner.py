@@ -22,6 +22,13 @@ The principal can also run a job once now (``start_now``, from POST
 (``claim_now``), the same ``run_job``, sharing the day's caps with the
 slots; a slot's claim waits while it is fresh (``_run_now_busy``).
 
+ERPNext can wake a job early too (``start_on_notice``, from a change notice,
+``integrations.erpnext_change_notices``): only a job that declares the
+notice's DocType and event (``WatchJob.wakes``), as a row keyed
+``notice@HH:MM:SS`` (``claim_now`` with its own cap, ``NOTICE_RUNS_CAP_DAY``,
+and ``NOTICE_GAP`` between woken runs), the same ``run_job`` with its usual
+listed reads. The notice chooses nothing the run reads.
+
 A run (``run_job``, its own task):
 
 1. **Reads.** Each read's arguments are built by the job's code from its
@@ -114,6 +121,8 @@ MAX_ATTEMPTS = 2
 MAX_VALUE_CHARS = registry.DEFAULT_FACT_CHARS
 MAX_LABEL_CHARS = 40
 MAX_REASON_CHARS = 200
+# A finding's own subject (CardSpec.subject), cleaned.
+MAX_SUBJECT_CHARS = 120
 MAX_REASON_FINDINGS = 20
 # The reason call's output bound: one call for all a job's findings, or
 # one per finding (ReasonSchema.per_finding), a single short line.
@@ -153,6 +162,9 @@ REASONS: dict[str, str] = {
     "read_refused": "ERPNext refused the read",
     "bank_facts_off": "supplier bank checks are off in ERPNext's settings",
     "read_timeout": "ERPNext didn't answer in time",
+    # A may-fail read only (its run goes on): the read isn't listed on
+    # ERPNext's side for the job (_scope_refusal).
+    "read_not_listed": "the read isn't listed on ERPNext's side; update the watch listing",
     "read_failed": "the read couldn't be made",
     "acting_job_mismatch": "ERPNext answered the read for a different job",
     "rules_failed": "the job's rules couldn't use what ERPNext returned",
@@ -169,12 +181,58 @@ REASONS: dict[str, str] = {
 # Turned off between its claim and its reads: nothing to tell the principal,
 # who turned it off.
 _QUIET = frozenset({"watch-job-off"})
+# oe_connector's refusals of a read it doesn't list for the job (its
+# refusal_record template ids): the listing drifted, a setting to fix. One
+# name the job's user can't read ("arguments", why "unreadable_value") isn't
+# one: it's the value's, not the listing's.
+_SCOPE_TEMPLATES = frozenset({"job_not_listed", "tool_not_listed", "never_for_a_job", "arguments"})
+NOT_LISTED_LINE = (
+    "Some of this job's reads aren't listed on ERPNext's side, so they weren't read: {reads}. Update the watch "
+    "listing (oe_connector_watch_jobs) for this job; until then they are shown as not read, never as clear."
+)
+
+
+def _scope_refusal(refusal: Mapping[str, Any] | None) -> bool:
+    """Whether a refusal's record (``refusal_record``) says the read isn't
+    listed on ERPNext's side for this job."""
+    if not refusal or refusal.get("template") not in _SCOPE_TEMPLATES:
+        return False
+    return not (refusal.get("template") == "arguments" and refusal.get("why") == "unreadable_value")
+
+
+def _not_listed_notice(job: registry.WatchJob, today: date, labels: set[str]) -> registry.CardSpec:
+    """The principal's notice that some of the job's reads aren't listed on
+    ERPNext's side (their labels, code's words), once a week while it lasts."""
+    year, week, _ = today.isocalendar()
+    return registry.CardSpec(
+        key=f"not-listed:{job.id}:{year}-W{week:02d}",
+        summary="Some of this job's reads aren't listed on ERPNext's side",
+        notes=(NOT_LISTED_LINE.format(reads=", ".join(sorted(labels))),),
+        to_principal=True,
+    )
+
+
+# What a single read listed ``may_fail`` may end in without ending the run:
+# a refusal returned as the call's answer, or no answer in time. That covers
+# oe_connector's and ERPNext's refusals and the gateway's own call-time
+# refusals (a changed tool pin, a marker it won't honour), which come back
+# the same way; each is kept with the run's record by its code and
+# refusal_record, and the read is "not read", never clear. The runner's own
+# checks (a shape, the marker it sets, the job's identity) and ERPNext not
+# being connected still end the run.
+_MAY_FAIL_REASONS = frozenset({"read_refused", "read_timeout"})
 # What a failure notice says, whole, for a stop that needs an ERPNext
 # operator rather than a look at the job (code's words, never ERPNext's).
 FAIL_LINES: dict[str, str] = {
     # ladislav-urban/oe_connector#534: supplier_bank_changed refuses until the
     # site sets oe_connector_bank_facts.
     "bank_facts_off": "Supplier bank checks are off in ERPNext's settings.",
+    # Every read refused as not listed: the job's entry in the site's
+    # oe_connector_watch_jobs is missing or out of date.
+    "read_not_listed": (
+        "This job's reads aren't listed on ERPNext's side: an ERPNext operator needs to add or update its entry "
+        "in the site's watch listing (oe_connector_watch_jobs)."
+    ),
 }
 # A refusal's own setting name, read only to pick the reason code above: the
 # text is never stored or shown.
@@ -187,6 +245,17 @@ _tasks: dict[str, asyncio.Task[RunOutcome]] = {}
 RUN_NOW_PREFIX = "now@"
 # At most this many a job a company day, so a stuck button can't loop.
 RUN_NOW_CAP_DAY = 3
+# A run ERPNext woke (``start_on_notice``): "notice@HH:MM:SS", company time.
+NOTICE_PREFIX = "notice@"
+# At most this many woken runs a job a company day, each at least
+# NOTICE_GAP after the job's last woken run: a flood of documents costs at
+# most this, and the job's slots catch up on the rest. A scheduled run
+# doesn't hold a wake back (a mailed invoice just after a slot still gets
+# its card within minutes); it shares the day's card caps all the same.
+NOTICE_RUNS_CAP_DAY = 12
+NOTICE_GAP = timedelta(minutes=10)
+# The rows that aren't a schedule's slot: a fresh one holds every slot.
+_UNSCHEDULED = (RUN_NOW_PREFIX, NOTICE_PREFIX)
 
 # The reason step's system prompt: a constant, cached as is, never formatted.
 REASON_SYSTEM = (
@@ -260,6 +329,10 @@ class RunOutcome:
     reasons_dropped: int = 0
     # Why a read was refused (refusal_record): ids, a hash and a length only.
     refusal: dict[str, Any] = field(default_factory=dict)
+    # Open notices an ``updates_notice`` job rewrote in place this run.
+    updated: int = 0
+    # May-fail reads refused as not listed on ERPNext's side (a count).
+    not_listed: int = 0
 
     def detail(self) -> dict[str, Any]:
         """What ``watch_runs.detail`` keeps: codes and counts only."""
@@ -278,6 +351,10 @@ class RunOutcome:
             out["reasons_dropped"] = self.reasons_dropped
         if self.refusal:
             out["refusal"] = dict(self.refusal)
+        if self.updated:
+            out["updated"] = self.updated
+        if self.not_listed:
+            out["not_listed"] = self.not_listed
         return out
 
 
@@ -441,8 +518,8 @@ def _run_now_busy(conn: Any, job_id: str, now: datetime, stamp: str) -> tuple[bo
     alive = running is not None and not running.done()
     for day, slot, started_at in conn.execute(
         f"SELECT day, slot, started_at FROM {RUNS_TABLE} "  # noqa: S608
-        "WHERE job = ? AND status = 'running' AND substr(slot, 1, 4) = ?",
-        (job_id, RUN_NOW_PREFIX),
+        "WHERE job = ? AND status = 'running' AND (substr(slot, 1, ?) = ? OR substr(slot, 1, ?) = ?)",
+        (job_id, len(_UNSCHEDULED[0]), _UNSCHEDULED[0], len(_UNSCHEDULED[1]), _UNSCHEDULED[1]),
     ).fetchall():
         if _stale(started_at, now) and not alive:
             conn.execute(
@@ -474,20 +551,30 @@ def _stalled_now(job_id: str, stalled: Sequence[tuple[str, str]]) -> None:
 
 class RunNowRefused(Exception):
     """Why a run-now didn't start, as a code: ``job_off``, ``paused``,
-    ``held``, ``already_running`` or ``run_now_cap``."""
+    ``held``, ``already_running`` or ``run_now_cap``; for a woken run
+    (``start_on_notice``) also ``quiet_hours``, ``not_today``,
+    ``notice_cap`` and ``too_soon``."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
 
 
-def claim_now(job_id: str, day: str, slot: str, now: datetime, *, path: Path | None = None) -> None:
+def claim_now(
+    job_id: str, day: str, slot: str, now: datetime, *, path: Path | None = None,
+    prefix: str = RUN_NOW_PREFIX, cap: int = RUN_NOW_CAP_DAY, cap_code: str = "run_now_cap",
+    gap: timedelta | None = None,
+) -> None:
     """Take a run-now row (``slot`` "now@HH:MM:SS" of the company's ``day``)
     for ``job_id``, atomically, or raise ``RunNowRefused``: ``already_running``
     while any run of the job (any day, any slot) is still fresh, or the slot
     is taken this second; ``run_now_cap`` after ``RUN_NOW_CAP_DAY`` run-now
     rows that day. A run-now left running past ``STALE_AFTER`` is failed
-    first, never retried; a stale scheduled row is left to ``claim``."""
+    first, never retried; a stale scheduled row is left to ``claim``.
+
+    A woken run's row (``start_on_notice``) is taken the same way with its
+    own ``prefix``, ``cap`` and ``cap_code``, and ``too_soon`` while its
+    last row of that prefix (any day) started under ``gap`` ago."""
     stamp = now.astimezone(UTC).isoformat()
     conn = connect(path)
     try:
@@ -499,16 +586,24 @@ def claim_now(job_id: str, day: str, slot: str, now: datetime, *, path: Path | N
         ).fetchall():
             busy = busy or not _stale(started_at, now)
         taken = conn.execute(
-            f"SELECT COUNT(*) FROM {RUNS_TABLE} WHERE job = ? AND day = ? AND substr(slot, 1, 4) = ?",  # noqa: S608
-            (job_id, day, RUN_NOW_PREFIX),
+            f"SELECT COUNT(*) FROM {RUNS_TABLE} WHERE job = ? AND day = ? AND substr(slot, 1, ?) = ?",  # noqa: S608
+            (job_id, day, len(prefix), prefix),
         ).fetchone()[0]
         clash = conn.execute(
             f"SELECT 1 FROM {RUNS_TABLE} WHERE job = ? AND day = ? AND slot = ?",  # noqa: S608
             (job_id, day, slot),
         ).fetchone()
+        soon = False
+        if gap is not None:
+            for (started_at,) in conn.execute(
+                f"SELECT started_at FROM {RUNS_TABLE} WHERE job = ? AND substr(slot, 1, ?) = ?",  # noqa: S608
+                (job_id, len(prefix), prefix),
+            ).fetchall():
+                soon = soon or not _started_before(started_at, now - gap)
         refused = (
             "already_running" if busy or clash is not None
-            else "run_now_cap" if int(taken) >= RUN_NOW_CAP_DAY
+            else cap_code if int(taken) >= cap
+            else "too_soon" if soon
             else ""
         )
         if not refused:
@@ -547,6 +642,30 @@ def start_now(job: registry.WatchJob, now: datetime) -> tuple[str, str]:
     and it is kept in ``_tasks``, so neither ``maybe_run`` nor another
     run-now starts the job while it lives."""
     from openexecutive.memory.workspace_settings import get_user_timezone
+
+    _held(job)
+    local = now.astimezone(get_user_timezone())
+    day, slot = local.date().isoformat(), RUN_NOW_PREFIX + local.strftime("%H:%M:%S")
+    claim_now(job.id, day, slot, now)
+    _start(job, day, slot)
+    return day, slot
+
+
+def _started_before(started_at: object, when: datetime) -> bool:
+    """Whether a row's ``started_at`` is before ``when``; an unreadable one
+    counts as long ago."""
+    try:
+        started = datetime.fromisoformat(str(started_at))
+    except ValueError:
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return started <= when
+
+
+def _held(job: registry.WatchJob) -> None:
+    """Raise ``RunNowRefused`` unless an unscheduled run of ``job`` may
+    start: the switches, the scheduler's own holds, and no live task."""
     from openexecutive.scheduler.pause import is_paused
     from openexecutive.scheduler.runner import _company_profile_active, _rotation_pause_active
 
@@ -559,9 +678,12 @@ def start_now(job: registry.WatchJob, now: datetime) -> tuple[str, str]:
     running = _tasks.get(job.id)
     if running is not None and not running.done():
         raise RunNowRefused("already_running")
-    local = now.astimezone(get_user_timezone())
-    day, slot = local.date().isoformat(), RUN_NOW_PREFIX + local.strftime("%H:%M:%S")
-    claim_now(job.id, day, slot, now)
+
+
+def _start(job: registry.WatchJob, day: str, slot: str) -> None:
+    """Start the claimed unscheduled run in its own task, in an empty
+    context (nothing of what asked for it reaches its reads or rows); a
+    task that can't be created fails its row."""
     try:
         task = asyncio.get_running_loop().create_task(
             run_job(job, day, slot=slot), context=contextvars.Context(),
@@ -571,7 +693,71 @@ def start_now(job: registry.WatchJob, now: datetime) -> tuple[str, str]:
         _finish(job.id, day, RunOutcome("failed", error="run_failed"), [], path=None, slot=slot)
         raise
     _tasks[job.id] = task
-    return day, slot
+
+
+async def start_on_notice(job: registry.WatchJob, now: datetime) -> str:
+    """Start one run of ``job`` now because ERPNext said a document of a
+    kind it declares (``WatchJob.wakes``) changed: "started", or why not as
+    a code (``RunNowRefused``'s, or "unavailable"). Never raises; a run
+    started writes one ``watch_job_run_notice`` audit row, codes only (a
+    refusal is counted on the batch's ``integration_inbound`` row). Its
+    claim and its audit row are written on a worker thread, so a busy
+    database never stalls the loop; only the task's start runs on it. Two
+    wakes racing for one job meet in ``claim_now``'s transaction, and the
+    second is ``already_running``.
+
+    As ``start_now`` in all but who asks: unattended, so it is held as a
+    slot is, by the master switch, with ``SCHEDULER_ENABLED`` off, inside
+    ``ERPNEXT_WATCH_QUIET_HOURS`` and on a day the job doesn't run; and its rows' own cap and gap
+    (``NOTICE_RUNS_CAP_DAY``, ``NOTICE_GAP``) are apart from the
+    principal's. A refusal is counted, never queued: the job's next slot
+    catches up. The notice reaches nothing of the run, which reads its own
+    listing as on its slot."""
+    from openexecutive.audit import log_event
+    from openexecutive.config import get_settings
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    day = slot = ""
+    try:
+        if not master_on():
+            raise RunNowRefused("job_off")
+        if not get_settings().scheduler_enabled:
+            # No scheduler, no unattended work: a slot wouldn't run either.
+            raise RunNowRefused("held")
+        _held(job)
+        local = now.astimezone(get_user_timezone())
+        if in_quiet_hours(local.time()):
+            raise RunNowRefused("quiet_hours")
+        if local.weekday() not in job.weekdays or not runs_today(job, local.date()):
+            raise RunNowRefused("not_today")
+        day, slot = local.date().isoformat(), NOTICE_PREFIX + local.strftime("%H:%M:%S")
+        await asyncio.to_thread(
+            claim_now, job.id, day, slot, now, prefix=NOTICE_PREFIX, cap=NOTICE_RUNS_CAP_DAY,
+            cap_code="notice_cap", gap=NOTICE_GAP,
+        )
+        _start(job, day, slot)
+        outcome = "started"
+    except RunNowRefused as refused:
+        outcome = refused.code
+    except Exception:
+        logger.error("watch: couldn't wake job %s on a change notice", job.id)
+        outcome = "unavailable"
+    if outcome != "started":
+        # Counted on the batch's own audit row, not a row each: a flood of
+        # notices can't bury the audit log in refusals.
+        return outcome
+    try:
+        await asyncio.to_thread(
+            log_event,
+            "watch_job_run_notice",
+            f"Watch job {job.id} woken by a change in ERPNext",
+            actor="erpnext_change_notices",
+            details={"job": job.id, "outcome": outcome, "day": day, "slot": slot},
+            private=True,
+        )
+    except Exception:
+        logger.error("watch: couldn't audit job %s's wake", job.id)
+    return outcome
 
 
 def _stale(started_at: object, now: datetime) -> bool:
@@ -623,6 +809,20 @@ def _take_failure_notice(job_id: str, day: str, *, path: Path | None) -> bool:
 _quiet = False
 
 
+def runs_today(job: registry.WatchJob, day: date) -> bool:
+    """Whether ``job``'s scheduled run is due on ``day`` (company time)
+    beyond its weekdays: its ``runs_on`` with its current settings, or True
+    for a job without one. A ``runs_on`` that raises keeps the job from
+    starting that tick (logged, its type only)."""
+    if job.runs_on is None:
+        return True
+    try:
+        return job.runs_on(effective_settings(job, get_row(job.id)), day) is True
+    except Exception as exc:
+        logger.warning("watch: job %s couldn't tell whether it runs today (%s)", job.id, type(exc).__name__)
+        return False
+
+
 def maybe_run(now: datetime) -> int:
     """Start each job that is due today and not yet claimed, each in its own
     task. Returns how many started. Never raises. Inside
@@ -650,7 +850,7 @@ def maybe_run(now: datetime) -> int:
         started = 0
         for job in list(registry.JOBS.values()):
             due = job.due_slots(local.time(), local.weekday())
-            if not due or not job_enabled(job.id):
+            if not due or not job_enabled(job.id) or not runs_today(job, local.date()):
                 continue
             running = _tasks.get(job.id)
             if running is not None and not running.done():
@@ -724,7 +924,9 @@ async def run_job(job: registry.WatchJob, day: str, *, slot: str = "", path: Pat
             outcome = RunOutcome("failed", error="run_failed")
             if _take_failure_notice(job.id, day, path=path):
                 _fail_notice(job, day, "run_failed", "")
-        outcome.as_job_user = [bool(r.get("as_job_user")) for r in reads if not r.get("skipped")]
+        outcome.as_job_user = [
+            bool(r.get("as_job_user")) for r in reads if not r.get("skipped") and r.get("unread") is not True
+        ]
         try:
             _finish(job.id, day, outcome, reads, path=path, slot=slot)
         except Exception:
@@ -939,6 +1141,8 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     users: set[str] = set()
     # Items of a may-fail read ERPNext refused, kept with the run's record.
     unread = 0
+    # The may-fail reads refused as not listed on ERPNext's side (their labels).
+    not_listed: set[str] = set()
     for read in job.reads:
         try:
             built = read.arguments(settings, today, tuple(results))
@@ -965,12 +1169,48 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
                     if not (read.may_fail and stopped.reason == "read_refused"):
                         raise
                     unread += 1
+                    if _scope_refusal(stopped.refusal):
+                        not_listed.add(read.label)
                     each.append({"unread": True})
             results.append({"each": each, "truncated": cut})
             continue
         truncated = isinstance(built, registry.Derived) and built.truncated
         arguments = built.arguments if isinstance(built, registry.Derived) else built
-        results.append(await _one_read(job, read, arguments, today, truncated, reads, users))
+        try:
+            results.append(await _one_read(job, read, arguments, today, truncated, reads, users))
+        except _Stop as stopped:
+            # A read that may fail on its own (month-end's checks): refused
+            # or timed out, it's "not read", never clear. Any other stop (a
+            # shape, another job's answer, no ERPNext) still ends the run.
+            if not (read.may_fail and stopped.reason in _MAY_FAIL_REASONS):
+                raise
+            unread += 1
+            # A refusal because the read isn't listed on ERPNext's side (the
+            # listing drifted, say an account added and never listed) is a
+            # setting to fix, not an outage: said as such, with no data.
+            reason = stopped.reason
+            if reason == "read_refused" and _scope_refusal(stopped.refusal):
+                reason = "read_not_listed"
+                not_listed.add(read.label)
+            # Why, in codes only (refusal_record: ids, a hash and a length),
+            # kept with the run's record and logged, never the text.
+            entry: dict[str, Any] = {"read": read.label, "unread": True, "error": reason}
+            if stopped.refusal:
+                entry["refusal"] = dict(stopped.refusal)
+            reads.append(entry)
+            logger.warning(
+                "watch: job %s read %s not read (%s)%s", job.id, read.label, reason,
+                "".join(f" {k}={v}" for k, v in sorted((stopped.refusal or {}).items())),
+            )
+            results.append({"unread": True})
+    attempted = [entry for entry in reads if not entry.get("skipped")]
+    if attempted and all(entry.get("unread") is True for entry in attempted):
+        # No read returned anything (a revoked key, a removed role): the
+        # job's failure notice, once a day, rather than a run of "not read".
+        # Refused as not listed on ERPNext's side (the job's listing never
+        # added, or gone): that notice points at the listing.
+        reason = "read_not_listed" if not_listed else "read_refused"
+        raise _Stop(reason, str(attempted[0].get("read") or ""))
     if len(users) > 1:
         # Not one job user across the run: none of its reads counts as one.
         for entry in reads:
@@ -1000,12 +1240,16 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     # Bounded whatever the job's rules return: the reason step, the dedupe
     # reads and the audit's counts never see more.
     specs = specs[:MAX_FINDINGS]
+    if not_listed:
+        # The principal hears that the listing needs updating, whatever the
+        # job's own notice says of the read (its rules see only "not read").
+        specs.insert(0, _not_listed_notice(job, today, not_listed))
     notices = [s for s in specs if isinstance(s, registry.CardSpec)]
     drafts = [s for s in specs if isinstance(s, registry.DraftSpec)]
     # Who it goes to, from the database and oe_connector's own word, before
     # anything is checked as the reviewer.
     run_route = cards.route(job, row, reads)
-    outcome = RunOutcome("done", findings=len(specs), unread=unread)
+    outcome = RunOutcome("done", findings=len(specs), unread=unread, not_listed=len(not_listed))
     outcome.routed = "reviewer" if run_route.reviewer is not None else "principal"
     outcome.routed_principal = run_route.reason
     shown = _reasoned(notices)
@@ -1047,10 +1291,18 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     # The principal's notices take their places first, so a morning's
     # findings never use up the day before a check kept from the reviewer.
     ordered = principal_first(notices)
-    told_before = told(job, [spec.key for spec in ordered]) if job.once and ordered else set()
+    # An updates_notice job's notice still open is rewritten, not skipped,
+    # and its told record never holds one back (its cards stay once).
+    updating = {
+        spec.key: found for spec in ordered
+        if (found := _open_notice(dedup_key(job.id, spec.key))) is not None
+    } if job.updates_notice else {}
+    told_before = (
+        told(job, [spec.key for spec in ordered]) if job.once and ordered and not job.updates_notice else set()
+    )
     due = [
         spec for spec in ordered
-        if not (
+        if spec.key in updating or not (
             _still_open(dedup_key(job.id, spec.key)) or _raised_today(dedup_key(job.id, spec.key), day)
             or spec.key in told_before
         )
@@ -1065,6 +1317,18 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         if spec not in due:
             outcome.repeats += 1
             continue
+        if spec.key in updating:
+            # Rewritten in place: no new notice, so no place in the day's cap.
+            changed = _update_notice(
+                job, day, spec, updating[spec.key], reason=reasons.get(spec.key, ""), found=_found(notices),
+                reasons=reasons, notes=tuple(made.lines) if spec is target else (),
+                to=_principal_id() if spec.to_principal else to,
+            )
+            if changed:
+                outcome.updated += 1
+            else:
+                outcome.repeats += 1
+            continue
         if take_day(job.id, day, "notices", 1, job.card_cap_day) == 0:
             outcome.capped = len(ordered) - n
             break
@@ -1075,7 +1339,7 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         ) is not None
         if left:
             outcome.cards += 1
-            if job.once:
+            if job.once and not job.updates_notice:
                 _mark_told(job, day, spec)
             elif spec.key.startswith(UNCARDED_PREFIX):
                 _mark_uncarded_told(job, day, spec)
@@ -1586,7 +1850,7 @@ def has_number_word(line: str) -> bool:
 # Not barred, though they once were: request(ed), approval, invoice, wire and
 # transfer are ordinary project words ("the tenant's request", "design approval
 # is done", "wire runs", "no invoice until handover"), so a line using them is
-# kept (the review of ladislav-urban/OpenExecutive#232, the owner's 5.a).
+# kept (the review of ladislav-urban/OpenExecutive#232).
 BARRED_WORDS: frozenset[str] = frozenset({
     "link", "links", "url", "urls", "http", "https", "www", "click", "email", "e-mail",
     "pay", "paid", "payment", "payments", "approve", "approved",
@@ -1848,6 +2112,73 @@ def _still_open(key: str) -> bool:
     return row is not None
 
 
+@dataclass(frozen=True)
+class _OpenNotice:
+    id: int
+    headline: str
+    body: str
+    status: str
+    routed_to: int | None
+
+
+def _open_notice(key: str) -> _OpenNotice | None:
+    """The newest notice still open (unread or read) for this finding, or None."""
+    from openexecutive.alerts import store
+
+    if not store._resolve_db_path(None).exists():
+        return None
+    with store._get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, headline, body, status, routed_to_person_id FROM alerts WHERE source = ? "
+            "AND dedup_key = ? AND status IN ('unread', 'read') ORDER BY id DESC LIMIT 1",
+            (SOURCE, f"private:{key}"),
+        ).fetchone()
+    if row is None:
+        return None
+    routed = row["routed_to_person_id"]
+    return _OpenNotice(
+        id=int(row["id"]), headline=str(row["headline"] or ""), body=str(row["body"] or ""),
+        status=str(row["status"]), routed_to=routed if isinstance(routed, int) else None,
+    )
+
+
+# The day a notice's code preamble names (its first paragraph: code's own
+# words, never ERPNext's text).
+_PREAMBLE_DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
+
+def _update_notice(
+    job: registry.WatchJob, day: str, spec: registry.CardSpec, open_notice: _OpenNotice, reason: str, *,
+    found: int, reasons: Mapping[str, str] | None = None, notes: Sequence[str] = (), to: int | None = None,
+) -> bool:
+    """Rewrite an open notice of an ``updates_notice`` job with this run's
+    finding, and mark it unread, when what it says changed; True when it
+    did. The day alone never counts as a change: the stored notice is
+    compared with this run's built for the day its preamble names."""
+    from openexecutive.alerts import store
+
+    routed = to if to is not None else _principal_id()
+    named = _PREAMBLE_DAY.search(open_notice.body.split("\n\n", 1)[0])
+    then = named.group(1) if named else ""
+    same = bool(then) and (
+        open_notice.headline == notice_headline(job, then, spec, found)[:200]
+        and open_notice.body == notice_body(job, then, spec, reason, reasons=reasons, notes=notes)
+        and open_notice.routed_to == routed
+    )
+    if same:
+        return False
+    try:
+        # One statement: subject, body, routing and status together, and
+        # only while it's still open (dismissed since, it stays dismissed).
+        return store.rewrite_open_alert(
+            open_notice.id, headline=notice_headline(job, day, spec, found),
+            body=notice_body(job, day, spec, reason, reasons=reasons, notes=notes), routed_to_person_id=routed,
+        )
+    except Exception:
+        logger.error("watch: job %s couldn't update its notice", job.id)
+        return False
+
+
 def _raised_today(key: str, day: str) -> bool:
     """Whether this finding's notice was left already today, in any state:
     a job that runs at several slots raises a finding once a day."""
@@ -1922,6 +2253,16 @@ def notice_subject(job: registry.WatchJob, day: str, found: int) -> str:
     return f"{job.title}: {found} found on {day}"
 
 
+def notice_headline(job: registry.WatchJob, day: str, spec: registry.CardSpec, found: int) -> str:
+    """The subject a notice is stored with: the finding's own ``subject``,
+    cleaned, when it fully matches its job's ``subject_pattern`` (code's
+    words and counts only), else ``notice_subject``."""
+    own = clean(spec.subject, MAX_SUBJECT_CHARS) if spec.subject and job.subject_pattern else ""
+    if own and re.fullmatch(job.subject_pattern, own) is None:
+        own = ""
+    return own or notice_subject(job, day, found)
+
+
 def _leave_notice(
     job: registry.WatchJob, day: str, spec: registry.CardSpec, reason: str, key: str, *, found: int,
     reasons: Mapping[str, str] | None = None, notes: Sequence[str] = (), to: int | None = None,
@@ -1937,7 +2278,7 @@ def _leave_notice(
             source=SOURCE,
             external_id=f"{key}:{day}",
             severity=NOTICE_SEVERITY,
-            headline=notice_subject(job, day, found),
+            headline=notice_headline(job, day, spec, found),
             body=notice_body(job, day, spec, reason, reasons=reasons, notes=notes),
             topic_tags=[PRIVATE_ALERT_TAG],
             dedup_key=f"private:{key}",

@@ -48,6 +48,7 @@ from openexecutive.api.routes import (
     onboarding,
     people,
     personas,
+    promises,
     python_jobs,
     reflection,
     review,
@@ -70,6 +71,9 @@ from openexecutive.api.routes import (
     auth as auth_route,
 )
 from openexecutive.integrations.erpnext_a2a import router as erpnext_a2a_router
+from openexecutive.integrations.erpnext_change_notices import (
+    router as erpnext_change_notices_router,
+)
 from openexecutive.integrations.erpnext_demo_people import router as erpnext_demo_people_router
 from openexecutive.integrations.erpnext_events import router as erpnext_events_router
 from openexecutive.integrations.erpnext_panel import router as erpnext_panel_router
@@ -180,6 +184,7 @@ _UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
         "/webhook/slack",
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
+        "/webhook/erpnext/changes",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
         "/a2a/suppliers",
@@ -449,6 +454,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if _swept:
             logging.getLogger("openexecutive").info(
                 "cancelled %d orphaned talent/onboarding reminder(s) on startup", _swept
+            )
+
+    # One-shot: drop every cached Home header that isn't the principal's own,
+    # so none written before each reader's Home was narrowed is served again.
+    from openexecutive.briefing.narrative_cache import drop_non_principal_headers
+    try:
+        _dropped = drop_non_principal_headers()
+    except Exception:
+        logging.getLogger("openexecutive").exception("home header sweep failed")
+    else:
+        if _dropped:
+            logging.getLogger("openexecutive").info(
+                "dropped %d cached Home header(s) not the principal's on startup", _dropped
             )
 
     # One-shot: cut each chat app's saved stream into conversations by the
@@ -898,12 +916,14 @@ def _webhook_verifies_its_caller(path: str) -> bool:
     if path in (
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
+        "/webhook/erpnext/changes",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
     ):
         # Every request needs oe_connector's Ed25519 signature over its body
         # (integrations/erpnext_panel.py, erpnext_events.py,
-        # erpnext_demo_people.py); without the keys they answer 503.
+        # erpnext_change_notices.py, erpnext_demo_people.py); without the
+        # keys they answer 503.
         return True
     if path in ("/a2a/suppliers", "/.well-known/agent-card.json"):
         # Every A2A request needs a registered supplier's Ed25519 signature
@@ -1082,9 +1102,11 @@ def create_app() -> FastAPI:
     app.include_router(slack_events_router, tags=["slack"])
     app.include_router(erpnext_panel_router, tags=["erpnext"])
     app.include_router(erpnext_events_router, tags=["erpnext"])
+    app.include_router(erpnext_change_notices_router, tags=["erpnext"])
     app.include_router(erpnext_demo_people_router, tags=["erpnext"])
     app.include_router(erpnext_a2a_router, tags=["erpnext"])
     app.include_router(erpnext_drafts.router, tags=["erpnext"])
+    app.include_router(promises.router, tags=["erpnext"])
     app.include_router(watch_jobs.router, tags=["erpnext"])
     app.include_router(architecture.router, tags=["architecture"])
     app.include_router(guide.router, tags=["guide"])

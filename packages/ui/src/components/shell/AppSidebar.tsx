@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import BrandMark from "@/components/BrandMark";
-import { useProductName } from "@/components/embed/EmbedProvider";
+import { useBrandIconUrl, useProductName } from "@/components/embed/EmbedProvider";
+import ProductMark from "@/components/ProductMark";
 import Icon, { IconName } from "@/components/Icon";
 import UserBadge from "@/components/UserBadge";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
@@ -20,7 +20,6 @@ import { getBadges, listMemoryChanges } from "@/lib/api";
 import { reviewBadgeFrom } from "@/lib/badges";
 import { NEW_CHAT_PATH } from "@/lib/chatRoutes";
 import { MEMORY_VISITED_EVENT, readLastVisit, writeLastVisit } from "@/lib/memoryChanges";
-import { DEFAULT_PRODUCT_NAME } from "@/lib/productName";
 
 /**
  * Wiring the chat home passes in. The chat home (`/`, `/chats/new`,
@@ -62,8 +61,9 @@ export default function AppSidebar({
   companyName,
   home,
 }: AppSidebarProps) {
-  const { mode, role, hasDepartments } = useWorkspace();
+  const { mode, role, hasDepartments, promisesOn } = useWorkspace();
   const product = useProductName();
+  const brandIconUrl = useBrandIconUrl();
   const [reviewBadge, setReviewBadge] = useState(0);
 
   // Knowledge base badge: items waiting in its review queue (GET /badges).
@@ -83,6 +83,7 @@ export default function AppSidebar({
     mode,
     roleKind: role.role_kind,
     hasDepartments,
+    promisesOn,
   });
   const newChatActive = home ? home.mode === "chat" && home.activeSessionId === undefined : false;
 
@@ -103,12 +104,8 @@ export default function AppSidebar({
           ariaLabel="Back to home"
           className="flex items-center gap-2.5 min-w-0 text-left text-fg cursor-pointer hover:opacity-80 transition-opacity"
         >
-          {/* This app's own mark only under its own name, as on the sign-in page. */}
-          {product === DEFAULT_PRODUCT_NAME && (
-            <span className="flex-shrink-0">
-              <BrandMark size="sm" />
-            </span>
-          )}
+          {/* The deployment's icon, or this app's own mark under its own name, as on the sign-in page. */}
+          <ProductMark product={product} brandIconUrl={brandIconUrl} />
           <span className="min-w-0">
             <span className="block font-display text-[17px] font-extrabold tracking-tight truncate">{product}</span>
             {companyName && (

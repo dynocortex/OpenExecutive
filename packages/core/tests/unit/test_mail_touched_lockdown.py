@@ -18,6 +18,7 @@ from openexecutive.audit.logger import AuditLogger, log_event
 from openexecutive.delegation import ghostwriter as gw
 from openexecutive.delegation import lockdown
 from openexecutive.delegation.settings import DelegationOverride, TurnDelegation
+from openexecutive.integrations.erpnext_promise_cards import LIST_TOOL, PROPOSE_TOOL
 from openexecutive.memory import episodic
 from openexecutive.orchestrator import executive as ex
 from openexecutive.orchestrator.chat_search_tools import CHAT_SEARCH_TOOLS
@@ -156,6 +157,9 @@ def test_every_tool_is_classified_once() -> None:
         for t in [
             *ex._ALL_SKILL_TOOLS, *SPECIALIST_TOOLS, *MCP_TOOLS, *DELEGATION_TOOLS, *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS,
             step_script.CHAT_TOOL_DEFINITION, step_script.LIST_SAVED_TOOLS_DEFINITION,
+            # Extension tools classified here rather than by after_mail_read:
+            # a card the person taps, and their own promises.
+            PROPOSE_TOOL, LIST_TOOL,
         ]
     }
     allowed, withheld = lockdown.MAIL_TOUCHED_ALLOWED_TOOLS, lockdown.MAIL_TOUCHED_WITHHELD_TOOLS

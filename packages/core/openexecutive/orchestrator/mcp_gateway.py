@@ -49,14 +49,20 @@ _UVX_CMD = "uvx"
 # pads MiniLM batches to a fixed 128 tokens but truncates at 256, so any batch
 # mixing shorter and 129-256-token texts fails to stack, and the Google
 # Workspace tool index is such a batch — the gateway died building it.
-# The owner's fork of SenteLabsAI/extensible-mcp at that repository's
-# 6862ebd2 plus one change only: the client a URL server with a bearer
-# token is reached through gets the MCP SDK's own HTTP timeouts (30 s,
-# 300 s to read) instead of httpx's 5 s default, which cut off any slower
-# ERPNext read. Offered upstream; pin back to SenteLabsAI once it is merged.
+# It must also admit the security fixes the gateway's env needs (the newest
+# is dnspython 2.9.2, Nov 3; docker/check-gateway-env.py lists them all and
+# the image build checks them). It stays a couple of weeks back, so nothing
+# in the env is fresher than that. 2026-11-10 also brings fastembed 0.9.1, the
+# first that allows pillow 13, so the Dockerfile's model bake moved with it.
+# The project's fork of SenteLabsAI/extensible-mcp, dynocortex/extensible-mcp,
+# at that repository's 6862ebd2 plus one change only: the client a URL server
+# with a bearer token is reached through gets the MCP SDK's own HTTP timeouts
+# (30 s, 300 s to read) instead of httpx's 5 s default, which cut off any
+# slower ERPNext read. Offered upstream; pin back to SenteLabsAI once it is
+# merged.
 _EXTENSIBLE_MCP_REV = "9ddd6d9cf667688e6fa9ae9832dd5b838761bd25"
-_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-09-23T00:00:00Z"
-_EXTENSIBLE_MCP_GIT = f"git+https://github.com/ladislav-urban/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
+_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-10T00:00:00Z"
+_EXTENSIBLE_MCP_GIT = f"git+https://github.com/dynocortex/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
 _EXTENSIBLE_MCP_CMD = "extensible-mcp"
 # Everything after `uvx` up to the command, shared with docker/Dockerfile's pre-warm.
 _EXTENSIBLE_MCP_LAUNCH_ARGS = (
@@ -66,6 +72,13 @@ _EXTENSIBLE_MCP_LAUNCH_ARGS = (
     _EXTENSIBLE_MCP_GIT,
     _EXTENSIBLE_MCP_CMD,
 )
+# The same launch from uv's cache alone: the env the image's pre-warm built and
+# its build checked (docker/check-gateway-env.py). Without --offline, uvx
+# revalidates its PyPI index entries once they are ten minutes old, so a start
+# with no network failed, and a networked one could resolve an env the build
+# never saw. start() tries this first and falls back to the networked launch
+# only on a cache miss, saying so in an error-level log line.
+_EXTENSIBLE_MCP_OFFLINE_ARGS = ("--offline", *_EXTENSIBLE_MCP_LAUNCH_ARGS)
 
 # Env vars forwarded into the extensible-mcp subprocess. The MCP stdio client
 # (mcp.client.stdio) does NOT pass our environment through: when
@@ -1044,6 +1057,50 @@ def _check_home_read(
             "ERPNext's caller key is misconfigured on this install. Tell the "
             "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
         ), None
+    return None, marker.caller
+
+
+def _check_promise_read(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a promise's read runs as: only inside its marker
+    (``erpnext_caller.promise_check_as``) for exactly this tool and these
+    arguments, once, with no turn and no other marker, as the owner it
+    names, checked again in People now. Every other path is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.promise_read_for(normalized, plain)
+    refusal = "it reads one promise's document for its owner, and only that check makes it. Do not retry."
+    if (
+        marker is None
+        or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        or plain.get("doctype") not in erpnext_caller.PROMISE_DOCTYPES
+        or current_session.get() is not None
+        or erpnext_caller.bound_besides_promise_read()
+    ):
+        return _refuse_erpnext_call(tool_name, "promise-read-outside-check", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "promise-read-needs-keys",
+            "Promises are checked only with per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.promise_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    # One call per marker: a second one under it is refused.
+    if not marker.take():
+        return _refuse_erpnext_call(tool_name, "promise-read-spent", refusal), None
     return None, marker.caller
 
 
@@ -3406,8 +3463,8 @@ async def _check_google_file_write(
             if domains is None:
                 domains = _company_domains_with(exec_address)
             # Owned by the company and shared with no one outside it: a file
-            # open to named outsiders is not written into (the owner, Nov 8,
-            # 2026, keeping the fork's rule over SenteLabsAI/OpenExecutive#686).
+            # open to named outsiders is not written into (the fork's rule,
+            # kept over SenteLabsAI/OpenExecutive#686).
             if _company_item(item, exec_address, domains):
                 continue
         return _refuse(
@@ -4185,6 +4242,22 @@ def _closed_connection(exc: BaseException) -> bool:
     return isinstance(exc, (anyio.ClosedResourceError, anyio.BrokenResourceError))
 
 
+# mcp.types.CONNECTION_CLOSED: the MCP client's error when the server's end of
+# the stdio pipe closes before it answers (a unit test keeps the two equal).
+# Read off the exception rather than imported, so start() never has to import
+# from mcp outside _start_with.
+_MCP_CONNECTION_CLOSED = -32000
+
+
+def _closed_before_handshake(exc: BaseException) -> bool:
+    """The child's end closed before ``initialize`` was answered: what the MCP
+    client raises when ``uvx --offline`` exits on a cache miss."""
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_closed_before_handshake(e) for e in exc.exceptions)
+    error = getattr(exc, "error", None)
+    return type(exc).__name__ == "McpError" and getattr(error, "code", None) == _MCP_CONNECTION_CLOSED
+
+
 async def _close_parts(session: Any, stdio_cm: Any) -> None:
     """Tear down a dead session and its stdio pipes. Never raises."""
     for part in (session, stdio_cm):
@@ -4296,13 +4369,65 @@ class MCPGateway:
         return True
 
     async def start(self, config_path: Path) -> None:
+        """Start extensible-mcp from uv's cache, or resolve it if the cache can't.
+
+        The cached env is the one the image built and checked. A miss means
+        the image's pre-warm is missing or stale (or this is a dev machine
+        with a cold cache): the networked launch then needs PyPI and may run
+        an env no build checked, so it is logged at error level.
+
+        Only a miss falls back: the offline child closing the connection
+        before the handshake, which is how `uvx --offline` exits when the
+        cache can't serve the launch. A child that is up and fails some other
+        way is torn down and its error raised, as before the offline launch
+        existed. Each case is logged before the teardown, so a start timeout
+        during it still leaves the cause in the log."""
+        try:
+            await self._start_with(config_path, _EXTENSIBLE_MCP_OFFLINE_ARGS)
+            return
+        except Exception as exc:  # noqa: BLE001 - sorted below; cancellation is not caught
+            miss = _closed_before_handshake(exc)
+            if miss:
+                logger.error(
+                    "MCPGateway: extensible-mcp did not start from uv's cache (%s: %s): it "
+                    "exited before the handshake, a cache miss or a crash at startup (its "
+                    "stderr above says which). Falling back to resolving it from PyPI under "
+                    "the cutoff: this start needs the network and runs an env the image "
+                    "build did not check. On a miss, rebuild the image so its pre-warm completes.",
+                    type(exc).__name__, str(exc)[:200],
+                )
+            else:
+                logger.error(
+                    "MCPGateway: extensible-mcp from uv's cache failed to start (%s: %s). "
+                    "Not a cache miss, so it is not retried from PyPI.",
+                    type(exc).__name__, str(exc)[:200],
+                )
+            await self._abandon_start()
+            if not miss:
+                raise
+        await self._start_with(config_path, _EXTENSIBLE_MCP_LAUNCH_ARGS)
+
+    async def _abandon_start(self) -> None:
+        """Tear down a start that failed, from the task that made it.
+
+        Not ``_close_parts``: its ``wait_for`` runs each exit in a new task
+        before Python 3.12, and the stdio client's anyio cancel scope then
+        cancels the task it was entered in — this one, so the fallback never
+        ran. The caller's start timeout still bounds these exits."""
+        for part in (self._session, self._stdio_cm):
+            if part is not None:
+                with contextlib.suppress(Exception):
+                    await part.__aexit__(None, None, None)
+        self._session = self._stdio_cm = None
+
+    async def _start_with(self, config_path: Path, launch_args: tuple[str, ...]) -> None:
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
         forwarded_env = {k: os.environ[k] for k in _FORWARDED_ENV_VARS if k in os.environ}
         params = StdioServerParameters(
             command=_UVX_CMD,
-            args=[*_EXTENSIBLE_MCP_LAUNCH_ARGS, "--config", str(config_path)],
+            args=[*launch_args, "--config", str(config_path)],
             env=forwarded_env or None,
         )
         self._config_path = config_path
@@ -4553,7 +4678,7 @@ class MCPGateway:
         own_check = (
             called in ERPNEXT_CODE_ONLY_TOOLS and erpnext_caller.in_answer_check_run()
         ) or (
-            # The draft card's own draft_check on ERPNext's desk (114.a):
+            # The draft card's own draft_check on ERPNext's desk:
             # code marks exactly this call (erpnext_caller.draft_check_run);
             # no model sets the marker, and _check_erpnext_draft still holds it.
             # Likewise a job's proposal (proposal_for_job, _check_erpnext_proposal).
@@ -4563,7 +4688,7 @@ class MCPGateway:
         )
         # A demo person's turn reads and answers only: any other gateway call
         # is refused outright, at every level and never as an Approve card
-        # (people.demo, the owner, Nov 8, 2026).
+        # (people.demo).
         from openexecutive.orchestrator.outside_content import outside_allows_mcp_call
         from openexecutive.people.demo import demo_refusal, demo_turn
 
@@ -4631,6 +4756,15 @@ class MCPGateway:
             return _refuse_erpnext_call(
                 str(tool_name)[:200], "outside-home-read",
                 "Home's read makes only the one call its code set up. Do not retry.",
+            )
+        # And a promise's read: its one ERPNext read and nothing else.
+        promise = erpnext_caller.promise_read()
+        if promise is not None and (
+            normalized != promise.tool or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        ):
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-promise-read",
+                "a promise's check makes only the one read its code set up. Do not retry.",
             )
         # Files saved from someone's own mail are theirs alone, and their
         # folder is no model's to name (see `_saved_files_hidden`). The save's
@@ -4704,7 +4838,9 @@ class MCPGateway:
                     "it opens a place in ERPNext beside ERPNext's own panel, and "
                     "only a turn from that panel has one. Do not retry.",
                 )
-            if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
+            if erpnext_caller.promise_read() is not None:
+                blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
+            elif normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
             elif normalized == erpnext_caller.PROPOSED_RULES_TOOL:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)

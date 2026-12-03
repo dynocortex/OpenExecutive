@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { ChatActionCards } from "@/components/ActionCards";
 import { ErpnextDraftCardItem, useErpnextDraftCards } from "@/components/ErpnextDraftCards";
+import { ChatPromiseCard } from "@/components/PromiseCards";
 import { ReplyCardItem, useReplyCards } from "@/components/RepliesWaiting";
 import { BackToHost, useCardReturn } from "@/components/shell/CardReturn";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
@@ -45,6 +46,9 @@ export default function CardPage() {
         <p className="text-sm text-fg-muted">This card isn&rsquo;t here: it may be someone else&rsquo;s, or gone.</p>
       ) : instance === undefined ? (
         <p className="text-sm text-fg-muted">Loading the card…</p>
+      ) : instance.decision_class === "erpnext_promise" ? (
+        // A promise to record: theirs alone, recorded only on their tap.
+        <ChatPromiseCard id={instance.id} />
       ) : draft ? (
         // Kept on screen once approved here, with what it made.
         <ErpnextDraftCardItem card={draft} onGone={drafts.gone} emphasized />

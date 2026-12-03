@@ -254,7 +254,7 @@ jobs:
         run: |
           base="$TMPDIR/oe-pytest-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-unit"
           cd packages/core && status=0
-          uv run pytest tests/unit/ -n auto --dist loadfile --tb=short --basetemp="$base" || status=$?
+          uv run pytest tests/unit/ -n auto --dist loadfile --tb=short -rs --basetemp="$base" || status=$?
           rm -rf "$base"
           exit "$status"
 
