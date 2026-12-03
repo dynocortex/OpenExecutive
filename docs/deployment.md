@@ -862,7 +862,11 @@ type only, private to the person) and a `meeting_briefs` row kept two days. A
 person can press Prepare 10 times a day, one at a time (a press the ERP
 answered counts even when it made no brief), and search 30 times an hour,
 from a meeting's page they opened that day. Nothing runs unattended, and
-neither route is on the host list.
+neither route is on the host list. These caps, the one-press-at-a-time
+lock and the record of which meeting pages a person opened are kept in the
+API process: with more than one worker each keeps its own, so the caps
+multiply and a search can miss the page opened on another worker. Run one
+API worker, or move them to shared storage first.
 
 The two tools, `party_brief` and `find_parties`, are oe_connector's
 (`oe_connector_party_brief: 1` in its site config) and come with their own

@@ -496,6 +496,11 @@ _USAGE_SUM_COLS = """
 """
 
 
+# The only rows ``AuditLogger.withdraw`` may remove: a meeting brief's row,
+# written before the brief lands and withdrawn when it doesn't.
+WITHDRAWABLE = frozenset({"meeting_brief_prepared"})
+
+
 class AuditLogger:
     """Synchronous SQLite writer/reader for audit events.
 
@@ -672,7 +677,12 @@ class AuditLogger:
     def withdraw(self, event_id: int, event_type: str) -> bool:
         """Delete the row ``event_id`` if it is of ``event_type``: a row its
         writer put down first, as a mark, for work that then didn't land
-        (``briefing.meeting_press``). Whether a row went; never raises."""
+        (``briefing.meeting_press``). Only the types in ``WITHDRAWABLE`` can
+        go; any other is refused, so no other row is ever removed this way.
+        Whether a row went; never raises."""
+        if event_type not in WITHDRAWABLE:
+            logger.warning("audit.withdraw_refused event_type=%s", event_type)
+            return False
         try:
             with _get_conn(self._db_path) as conn:
                 cur = conn.execute(

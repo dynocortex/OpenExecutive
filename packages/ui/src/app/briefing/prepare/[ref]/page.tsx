@@ -256,7 +256,7 @@ function PartyPicker({
             ))}
           </ul>
         ))}
-      {more && <p className="mt-2 text-sm text-fg-muted">More match. Type more of the name to narrow it.</p>}
+      {more && <p className="mt-2 text-sm text-fg-muted">More names match. Type more of the name to narrow it.</p>}
     </div>
   );
 }

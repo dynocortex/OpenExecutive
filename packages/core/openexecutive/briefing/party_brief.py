@@ -433,7 +433,8 @@ def _orders(s: dict[str, Any], party_type: str, cur: str) -> list[str]:
     done = "fully delivered" if customer else "fully received"
     lines = ["### Open orders", f"- {_n(s['open'], 'open ' + what)}, {money(s['total'], cur)} today."]
     if s["late"]:
-        lines.append(f"- {s['late']} of them past their date and not {done}.")
+        late = "1 of them is past its date" if s["late"] == 1 else f"{s['late']} of them are past their date"
+        lines.append(f"- {late} and not {done}.")
     for row in s["soonest"]:
         when = f", {due_words} {day(row[due_key])}" if row[due_key] else ""
         late = " (past its date)" if row["late"] else ""
@@ -468,7 +469,7 @@ def _deliveries(s: dict[str, Any], party_type: str, cur: str, periods: dict[str,
         "### Deliveries",
         f"- Received{_since(periods, 'record_from')}: {_n(s['lines_late'], 'line')} late, "
         f"{s['lines_short']} short, {s['lines_rejected']} rejected.",
-        f"- {_n(s['open_lines_past_due'], 'open line')} past their date today.",
+        f"- {_n(s['open_lines_past_due'], 'open line')} past {'its' if s['open_lines_past_due'] == 1 else 'their'} date today.",
     ]
     if s["last_receipt"]:
         lines.append(f"- Last receipt {day(s['last_receipt'])}.")

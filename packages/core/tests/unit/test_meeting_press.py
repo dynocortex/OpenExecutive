@@ -976,6 +976,18 @@ def test_withdraw_deletes_only_that_row_of_that_type(db: Path) -> None:  # noqa:
     assert audit.get(mark) is None and audit.get(other) is not None
 
 
+def test_withdraw_refuses_every_other_event_type(db: Path) -> None:  # noqa: F811
+    from openexecutive.audit.logger import WITHDRAWABLE, get_audit_logger
+
+    audit = get_audit_logger()
+    assert frozenset({meeting_press.PREPARED_EVENT}) == WITHDRAWABLE
+    for kind in ("chat_turn", "erpnext_call", "meeting_brief_offered", "promise_recorded"):
+        row = audit.log(kind, "a row")
+        assert row is not None
+        assert audit.withdraw(row, kind) is False
+        assert audit.get(row) is not None
+
+
 # --------------------------------------------------------------------------- #
 # The content check
 # --------------------------------------------------------------------------- #
