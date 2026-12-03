@@ -1013,8 +1013,8 @@ def _home_reads(normalized: str) -> bool:
     """Whether this withheld tool is Home's own read of it
     (``erpnext_caller.proposed_rules_as``) or a person's own read for a
     meeting's brief (``party_brief_as``): exactly this tool bound, with no
-    turn and no other marker. Its arguments are checked by
-    ``_check_home_read``."""
+    turn and no other marker (a promise check's included). Its arguments
+    are checked by ``_check_home_read``."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     reading = erpnext_caller.home_read()
@@ -1022,6 +1022,7 @@ def _home_reads(normalized: str) -> bool:
         reading is not None
         and reading.tool == normalized
         and current_session.get() is None
+        and erpnext_caller.promise_read() is None
         and erpnext_caller.proposal_call() is None
         and erpnext_caller.watch_call() is None
         and not erpnext_caller.in_brief_run()

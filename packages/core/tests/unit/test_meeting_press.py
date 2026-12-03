@@ -224,6 +224,27 @@ def test_the_marker_refuses_under_a_turn_and_beside_another_marker(
             pass
 
 
+def test_a_persons_read_is_not_home_read_beside_a_promise_check(people: dict[str, int]) -> None:
+    """Each marker refuses to be set beside the other; if both were bound
+    anyway, the gateway takes neither as a person's own read."""
+    pat = _person(people["pat"])
+    home = erpnext_caller._home_read.set(erpnext_caller.HomeRead(
+        PARTY_BRIEF_TOOL, erpnext_caller.arguments_digest(dict(GOOD)), erpnext_caller.ErpnextCaller("user", PAT),
+        person_id=pat.id, once=erpnext_caller._Once(),
+    ))
+    try:
+        assert mcp_gateway._home_reads(PARTY_BRIEF_TOOL)
+        promise = erpnext_caller._promise_read.set(erpnext_caller.PromiseRead(
+            "erpnext__get_record", "0" * 64, erpnext_caller.ErpnextCaller("user", PAT), pat.id,
+        ))
+        try:
+            assert not mcp_gateway._home_reads(PARTY_BRIEF_TOOL)
+        finally:
+            erpnext_caller._promise_read.reset(promise)
+    finally:
+        erpnext_caller._home_read.reset(home)
+
+
 @pytest.mark.parametrize(("tool", "arguments"), [
     (PARTY_BRIEF_TOOL, {"party_type": "Lead", "party": "X"}),
     (PARTY_BRIEF_TOOL, {"party_type": "Customer"}),
