@@ -854,11 +854,15 @@ of its name searches ERPNext as them) and presses **Prepare**: one
 `party_brief` call to oe_connector as their own ERPNext user makes a
 one-page brief, saved as a new conversation of theirs, private to them and
 counted as having read ERPNext. It never sends ERPNext the meeting's title or
-who is coming, only the party, its type and, when chosen, the company. Each
-press writes a `meeting_brief_prepared` audit row (the party and company,
-private to the person) and a `meeting_briefs` row kept two days. A person can
-prepare 10 briefs a day, one at a time, and search 30 times an hour. Nothing
-runs unattended, and neither route is on the host list.
+who is coming, only the party, its type and, when chosen, the company. Before
+a brief is saved, the ERP's answer goes through the same content check as
+every other ERP read; if it is flagged or can't be checked, no brief is made.
+Each brief writes a `meeting_brief_prepared` audit row (the tool and the party
+type only, private to the person) and a `meeting_briefs` row kept two days. A
+person can press Prepare 10 times a day, one at a time (a press the ERP
+answered counts even when it made no brief), and search 30 times an hour,
+from a meeting's page they opened that day. Nothing runs unattended, and
+neither route is on the host list.
 
 The two tools, `party_brief` and `find_parties`, are oe_connector's
 (`oe_connector_party_brief: 1` in its site config) and come with their own

@@ -164,8 +164,9 @@ EVENT_TYPES: tuple[str, ...] = (
     # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
     "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
     # A meeting's brief (briefing/meeting_press.py) — private to the person;
-    # it also marks the brief's conversation as having read ERPNext.
-    "meeting_brief_prepared",  # a press made a brief: the tool, party type, party and company; never the meeting
+    # it also marks the brief's conversation as having read ERPNext, and is
+    # deleted again when the brief doesn't land.
+    "meeting_brief_prepared",  # a press made a brief: the tool and the party type only; never a name or the meeting
 )
 
 
@@ -667,6 +668,20 @@ class AuditLogger:
         except Exception:
             logger.warning("audit.log_failed event_type=%s", event_type, exc_info=True)
             return None
+
+    def withdraw(self, event_id: int, event_type: str) -> bool:
+        """Delete the row ``event_id`` if it is of ``event_type``: a row its
+        writer put down first, as a mark, for work that then didn't land
+        (``briefing.meeting_press``). Whether a row went; never raises."""
+        try:
+            with _get_conn(self._db_path) as conn:
+                cur = conn.execute(
+                    "DELETE FROM audit_log WHERE id = ? AND event_type = ?", (event_id, event_type),
+                )
+                return bool(cur.rowcount)
+        except Exception:
+            logger.warning("audit.withdraw_failed event_type=%s", event_type, exc_info=True)
+            return False
 
     def drop_full(self, event_type: str, older_than: datetime) -> int:
         """Clear the ``full`` payload of ``event_type`` rows written before

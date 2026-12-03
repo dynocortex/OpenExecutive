@@ -9,13 +9,20 @@ the request's caller and checks it once more. Nothing here is offered to a
 model, and no model is called.
 
 **The search** (``search``): ``find_parties`` with the letters they typed
-(3 to 60) and, optionally, a party type. ``SEARCHES_PER_HOUR`` per person
-in this process. It writes nothing.
+(3 to 60) and, optionally, a party type, from the page of a meeting they
+opened today: GET /today/meetings/{ref} found it in their own calendar and
+noted it here (``note_opened``, per person and ref, in this process, until
+the company's day ends). Any other ref is the unknown meeting's 404.
+``SEARCHES_PER_HOUR`` per person in this process. It writes nothing.
 
 **The press** (``prepare``), for a meeting the route has just found again
 in their own calendar: ``party_brief`` for the party they chose (and the
 company, when they chose one). An answer that isn't the shared shape
-exactly (``party_brief.brief``) is a failed read. Then, in this order:
+exactly (``party_brief.brief``) is a failed read. Every string in it
+(``party_brief.erp_text``) then goes through the content check every other
+ERP read goes through (``orchestrator.content_scan.scan``): flagged
+(``erp_flagged``) or not checked (``erp_unchecked``), nothing is made and
+the person is told so in fixed words. Then, in this order:
 
 1. a new conversation owned by them (``session_store.create_session``),
    titled in code ("Brief: <party> · <weekday> <date>, <time>");
@@ -23,22 +30,26 @@ exactly (``party_brief.brief``) is a failed read. Then, in this order:
    calendar;
 3. marked as having read the ERP: its ``meeting_brief_prepared`` audit row,
    which ``audit.erpnext_reads.session_read_erpnext`` counts, private to
-   them, naming the tool, the party and the company (never the meeting's
-   title or attendees), under the turn id ``meeting-brief:<id>`` that the
-   usage report's ``meeting_brief`` kind counts;
+   them, naming the tool and the party type only (never the party, the
+   company, or the meeting's title or attendees), under the turn id
+   ``meeting-brief:<id>`` that the usage report's ``meeting_brief`` kind
+   counts. It comes before the message so the conversation never holds the
+   ERP's figures unmarked;
 4. the one-pager (``party_brief.one_pager``) as the Executive's first
    message;
 5. a ``meeting_briefs`` row: the person, the meeting's ref, the
    conversation, the party type and when. Rows older than ``KEEP_DAYS`` are
-   deleted on each write. It gives Home's row ``prepared`` and its "Open",
-   and counts the day's cap.
+   deleted on each write. It gives Home's row ``prepared`` and its "Open".
 
-If any step fails, the conversation is deleted. When the ERP refuses,
-nothing is made, and the person is told why in fixed words
-(``party_brief.refusal``).
+If any step fails, the conversation and its audit row are deleted, so the
+usage report counts only briefs that landed. When the ERP refuses, nothing
+is made, and the person is told why in fixed words (``party_brief.refusal``).
 
-**Caps.** One press at a time per person, and ``BRIEFS_PER_DAY`` a day
-(their ``meeting_briefs`` rows of the company's day).
+**Caps.** One press at a time per person, and ``BRIEFS_PER_DAY`` a day: the
+presses that reached the ERP on the company's day, made or not (counted in
+this process, ``_pressed``), or their ``meeting_briefs`` rows of that day
+when there are more (after a restart). A press refused before the calendar
+or the ERP is read doesn't count.
 
 Nothing here logs a title, an attendee, an address or a party: the process
 log carries codes and error types only.
@@ -53,7 +64,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -130,6 +141,10 @@ _busy: set[int] = set()
 _busy_lock = threading.Lock()
 # person id → monotonic times of their searches in the last hour.
 _searches: dict[int, deque[float]] = {}
+# person id → (the company's day, how many presses reached the ERP on it).
+_pressed: dict[int, tuple[str, int]] = {}
+# (person id, ref) → the company's day they opened that meeting's page.
+_opened: dict[tuple[int, str], str] = {}
 
 
 @contextmanager
@@ -159,11 +174,46 @@ def _take_search(person_id: int, at: float | None = None) -> bool:
         return True
 
 
+def _pressed_on(person_id: int, day: str) -> int:
+    with _busy_lock:
+        held = _pressed.get(person_id)
+    return held[1] if held is not None and held[0] == day else 0
+
+
+def _count_press(person_id: int, day: str) -> None:
+    """One more press of ``person_id``'s that reached the ERP on ``day``."""
+    with _busy_lock:
+        held = _pressed.get(person_id)
+        _pressed[person_id] = (day, (held[1] if held is not None and held[0] == day else 0) + 1)
+
+
+def note_opened(person_id: int, ref: str, now: datetime | None = None) -> None:
+    """``person_id`` opened the page of their meeting ``ref`` (found in
+    their calendar just now): its search may run until the company's day
+    ends. Earlier days' notes are dropped."""
+    day = _local_day(now or _now())
+    with _busy_lock:
+        for key in [k for k, d in _opened.items() if d != day]:
+            del _opened[key]
+        _opened[(person_id, ref)] = day
+
+
+def opened_today(person_id: int, ref: str, now: datetime | None = None) -> bool:
+    """Whether ``person_id`` opened the page of meeting ``ref`` on the
+    company's day (``note_opened``)."""
+    day = _local_day(now or _now())
+    with _busy_lock:
+        return _opened.get((person_id, ref)) == day
+
+
 def reset() -> None:
-    """Forget every press under way and every search counted (tests)."""
+    """Forget every press under way, every search and press counted and
+    every page opened (tests)."""
     with _busy_lock:
         _busy.clear()
         _searches.clear()
+        _pressed.clear()
+        _opened.clear()
 
 
 # --------------------------------------------------------------------------- #
@@ -266,10 +316,13 @@ def prepared_for(person_id: int, now: datetime | None = None, *, db_path: Path |
 # --------------------------------------------------------------------------- #
 
 
-async def _ask(tool: str, arguments: dict[str, Any], person: Person, caller: Any) -> Any:
+async def _ask(
+    tool: str, arguments: dict[str, Any], person: Person, caller: Any, *, calling: Callable[[], None] | None = None,
+) -> Any:
     """One call of ``tool`` as ``person`` under its marker: the parsed
-    answer. Raises ``PressRefused`` when the call can't be made or the ERP
-    refuses."""
+    answer. ``calling`` runs just before the call goes to the ERP, once the
+    marker holds. Raises ``PressRefused`` when the call can't be made or the
+    ERP refuses."""
     from openexecutive.orchestrator import erpnext_caller
     from openexecutive.orchestrator.mcp_gateway import gateway_server_names, get_active_gateway
     from openexecutive.prompts.connected_systems import ERPNEXT_SERVER
@@ -279,6 +332,8 @@ async def _ask(tool: str, arguments: dict[str, Any], person: Person, caller: Any
         raise PressRefused(503, "erp_unavailable", "The ERP isn't connected right now.")
     try:
         with erpnext_caller.party_brief_as(arguments, person, tool=tool, caller=caller):
+            if calling is not None:
+                calling()
             raw = await asyncio.wait_for(
                 gateway.call_tool({"name": tool, "arguments": arguments}), timeout=CALL_TIMEOUT_S,
             )
@@ -315,14 +370,17 @@ def _check_pinned() -> None:
 
 
 async def search(
-    person: Person, caller: Any, text: str, party_type: str | None = None,
+    person: Person, caller: Any, ref: str, text: str, party_type: str | None = None,
 ) -> tuple[list[party_brief.Party], bool]:
-    """The parties ``find_parties`` finds for ``text`` as ``person``, and
+    """The parties ``find_parties`` finds for ``text`` as ``person``, from
+    the page of their meeting ``ref`` (opened today, ``note_opened``), and
     whether there were more. Raises ``PressRefused``."""
     from openexecutive.orchestrator.erpnext_caller import FIND_PARTIES_TOOL
 
     _check_pinned()
-    if person.id is None or not _take_search(person.id):
+    if person.id is None or not opened_today(person.id, ref):
+        raise PressRefused(404, "gone", "That meeting isn't on your calendar any more.")
+    if not _take_search(person.id):
         raise PressRefused(429, "search_limit", "That's a lot of searches. Try again in a while.")
     arguments: dict[str, Any] = {"text": text}
     if party_type is not None:
@@ -341,9 +399,11 @@ async def search(
 
 
 def check_day_cap(person_id: int, now: datetime | None = None) -> None:
-    """Raises ``PressRefused`` once ``person_id`` has made BRIEFS_PER_DAY
-    briefs on the company's day."""
-    if briefs_on(person_id, _local_day(now or _now())) >= BRIEFS_PER_DAY:
+    """Raises ``PressRefused`` once ``person_id`` has pressed BRIEFS_PER_DAY
+    times on the company's day: the presses that reached the ERP, made or
+    not, or the briefs made, whichever is more."""
+    day = _local_day(now or _now())
+    if max(_pressed_on(person_id, day), briefs_on(person_id, day)) >= BRIEFS_PER_DAY:
         raise PressRefused(429, "day_limit", f"You've prepared {BRIEFS_PER_DAY} briefs today. Try again tomorrow.")
 
 
@@ -371,8 +431,8 @@ def _land(
     person: Person, *, ref: str, title: str, text: str, details: dict[str, Any], actor: str, now: datetime,
 ) -> str:
     """The conversation, its two marks, its first message and the press's
-    row, in that order; on any failure the conversation is deleted and the
-    error raised."""
+    row, in that order; on any failure the conversation and the audit row
+    are deleted and the error raised."""
     from openexecutive.audit.logger import get_audit_logger
     from openexecutive.memory.session_store import (
         create_session,
@@ -388,6 +448,7 @@ def _land(
     session_id = str(uuid.uuid4())
     turn_id = f"{TURN_PREFIX}{uuid.uuid4().hex[:12]}"
     create_session(session_id, title, now.isoformat(), caller_person_id=person.id, db_path=path)
+    row: int | None = None
     try:
         if mark_mail_private(session_id, person.id, path, history_len=0) != person.id:
             raise RuntimeError("the conversation isn't theirs")
@@ -409,6 +470,11 @@ def _land(
     except Exception:
         with suppress(Exception):
             delete_session(session_id, db_path=path)
+        if row is not None:
+            # Written first so the conversation is never unmarked; a brief
+            # that didn't land isn't one the usage report counts.
+            with suppress(Exception):
+                get_audit_logger().withdraw(row, PREPARED_EVENT)
         raise
     return session_id
 
@@ -428,6 +494,7 @@ async def prepare(
     """The brief for ``meeting`` (found again in their calendar by the
     caller) on the party they chose, as a new conversation of theirs.
     Raises ``PressRefused``; the caller holds ``one_at_a_time``."""
+    from openexecutive.orchestrator import content_scan
     from openexecutive.orchestrator.erpnext_caller import PARTY_BRIEF_TOOL
 
     if person.id is None:
@@ -437,17 +504,31 @@ async def prepare(
     arguments: dict[str, Any] = {"party_type": party_type, "party": party}
     if company is not None:
         arguments["company"] = company
-    answer = await _ask(PARTY_BRIEF_TOOL, arguments, person, caller)
+    # Once the call goes to the ERP, the press counts toward the day's cap,
+    # whatever comes of it.
+    pid, day = person.id, _local_day(now or _now())
+    answer = await _ask(
+        PARTY_BRIEF_TOOL, arguments, person, caller, calling=lambda: _count_press(pid, day),
+    )
     result = party_brief.brief(answer, party_type=party_type, party=party, company=company)
     if result is None:
         logger.info("meeting_press: the brief's answer wasn't the agreed shape")
         raise PressRefused(502, "bad_answer", "The ERP's answer couldn't be read, so no brief was made.")
+    # What the ERP sent becomes the Executive's first message, which later
+    # turns read as history and never check again: it is checked here, as
+    # every other ERP read is, and only a clean verdict makes a brief.
+    verdict = await content_scan.scan(party_brief.erp_text(result))
+    if verdict.flagged:
+        logger.info("meeting_press: the check flagged the ERP's answer (%s)", ",".join(verdict.categories))
+        raise PressRefused(502, "erp_flagged", party_brief.FLAGGED)
+    if verdict.unchecked:
+        logger.info("meeting_press: the ERP's answer couldn't be checked")
+        raise PressRefused(503, "erp_unchecked", party_brief.UNCHECKED)
     decides = await asyncio.to_thread(_who_decides) if "credit" in result else ""
     text = party_brief.one_pager(result, start=meeting.start, end=meeting.end, found=found, decides_people=decides)
     title = party_brief.conversation_title(result, meeting.start)
-    details = {
-        "tool": PARTY_BRIEF_TOOL, "party_type": party_type, "party": party, "company": result["company"],
-    }
+    # Kinds only: the party and the company stay in the conversation.
+    details = {"tool": PARTY_BRIEF_TOOL, "party_type": party_type}
     try:
         session_id = await asyncio.to_thread(
             _land, person, ref=meeting.ref, title=title, text=text, details=details, actor=actor,
@@ -473,7 +554,9 @@ __all__ = [
     "Prepared",
     "briefs_on",
     "check_day_cap",
+    "note_opened",
     "one_at_a_time",
+    "opened_today",
     "prepare",
     "prepared_for",
     "ready",

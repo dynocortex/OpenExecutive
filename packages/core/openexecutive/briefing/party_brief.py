@@ -29,8 +29,15 @@ credit authority in People, and the ERP's own role beside them.
 company, currency and period, and never advises, rates or labels anyone
 (explain, don't advise). The system is "the ERP". Every name the ERP sends
 (the party's, a document's, a status) is untrusted text: one line, cut to
-its bound, with Markdown's own characters escaped and links broken, so it
-reads as text and nothing else.
+its bound, and set in an inline code span (``text``), which Markdown and
+GFM never turn into a link, an image, HTML or emphasis, so it reads as text
+and nothing else in the web chat (``packages/ui/scripts/partyBriefInert.test.mjs``
+renders ``tests/fixtures/party_brief_inert.json`` the way the chat does).
+
+**The check.** Before a brief is saved, every string the ERP sent
+(``erp_text``) goes through the content check every other ERP read goes
+through (``orchestrator.content_scan``); one it flags, or couldn't check,
+makes no brief (``FLAGGED`` / ``UNCHECKED``).
 """
 from __future__ import annotations
 
@@ -277,7 +284,9 @@ def parties(result: Any, *, party_type: str | None = None) -> tuple[list[Party],
 # Text
 # --------------------------------------------------------------------------- #
 
-_MARKDOWN = re.compile(r"([\\`*_\[\]<>|~!#])")
+_BACKTICKS = re.compile(r"`+")
+# What a name the ERP sent as nothing but control characters reads as.
+NO_NAME = "(no name)"
 
 
 def plain(value: Any, high: int = NAME_MAX) -> str:
@@ -289,12 +298,40 @@ def plain(value: Any, high: int = NAME_MAX) -> str:
 
 
 def text(value: Any, high: int = NAME_MAX) -> str:
-    """Untrusted ERP text for the one-pager: ``plain``, with Markdown's own
-    characters escaped and links broken, so it reads as text and nothing
+    """Untrusted ERP text for the one-pager: ``plain``, as one inline code
+    span. Its fence is one backtick longer than the longest run of backticks
+    in it, so nothing in it can close the span (CommonMark), and it is
+    padded with a space each side when it starts or ends with a backtick
+    (the renderer takes one off each side again). Inside a code span nothing
+    is Markdown: no link, autolink, GFM link literal (``www.``, ``https://``,
+    an address), HTML, image or emphasis, so it reads as text and nothing
     else."""
-    out = _MARKDOWN.sub(r"\\\1", plain(value, high))
-    out = re.sub(r"://", r":\\/\\/", out)
-    return re.sub(r"(?i)\bwww\.", lambda m: m.group(0)[:3] + "\\.", out)
+    out = plain(value, high)
+    if not out:
+        return NO_NAME
+    fence = "`" * (max((len(run) for run in _BACKTICKS.findall(out)), default=0) + 1)
+    pad = " " if out[0] == "`" or out[-1] == "`" else ""
+    return f"{fence}{pad}{out}{pad}{fence}"
+
+
+def erp_text(result: dict[str, Any]) -> str:
+    """Every string the ERP sent in ``result`` (an answer that passed
+    ``brief``), once each, one per line: what the content check reads, apart
+    from the one-pager's own fixed words."""
+    seen: dict[str, None] = {}
+
+    def walk(value: Any) -> None:
+        if isinstance(value, str):
+            seen.setdefault(value, None)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(result)
+    return "\n".join(seen)
 
 
 def money(value: float, currency: str) -> str:
@@ -599,6 +636,10 @@ def one_pager(
 # --------------------------------------------------------------------------- #
 
 NOT_SHARED = "The ERP doesn't share briefs here yet."
+# The content check of what the ERP sent (``erp_text``) flagged it, or
+# couldn't check it: no brief is made.
+FLAGGED = "The ERP's answer for this party had text in it that looked like instructions, so no brief was made."
+UNCHECKED = "The ERP's answer couldn't be checked just now, so no brief was made. Try again in a moment."
 _REFUSALS: tuple[tuple[str, str, str], ...] = (
     # oe_connector's own words (the shared vector's refusals), then the gateway's.
     ("are off on this site", "erp_off", "The ERP doesn't share briefs here."),
@@ -628,14 +669,18 @@ def refusal(said: str, *, party_type: str | None = None) -> tuple[str, str]:
 
 
 __all__ = [
+    "FLAGGED",
     "LIST_MAX",
     "NOT_SHARED",
+    "NO_NAME",
     "PARTY_TYPES",
     "PICKED_BY_YOU",
     "SECTIONS",
+    "UNCHECKED",
     "Party",
     "brief",
     "conversation_title",
+    "erp_text",
     "meeting_when",
     "one_pager",
     "parties",

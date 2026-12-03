@@ -3439,7 +3439,11 @@ async def get_meeting_to_prepare(ref: str, request: Request) -> MeetingDetail:
         raise gone
     from openexecutive.briefing import meeting_press
 
-    briefs = await asyncio.to_thread(meeting_press.prepared_for, person.id) if person.id is not None else {}
+    briefs: dict[str, str] = {}
+    if person.id is not None:
+        # The page's party search runs only for a meeting opened here today.
+        await asyncio.to_thread(meeting_press.note_opened, person.id, ref)
+        briefs = await asyncio.to_thread(meeting_press.prepared_for, person.id)
     return MeetingDetail(
         meeting=_meeting_item(found.meeting, briefs),
         attendees=[MeetingAttendee(name=a.name, email=a.email) for a in found.attendees],
@@ -3474,7 +3478,9 @@ async def search_meeting_parties(body: PartySearchIn, request: Request) -> Party
     typed, as they may read them (``find_parties``, as their own ERPNext
     user): at most 10. A POST, so the letters stay out of access logs; it
     writes nothing. 30 searches an hour per person. Theirs alone, as the
-    meeting's page is: 404 for anyone else, and from a host's page."""
+    meeting's page is: 404 for anyone else, from a host's page, and for a
+    ref whose page they haven't opened (GET /today/meetings/{ref}) on the
+    company's day."""
     from openexecutive.api import caller as api_caller
     from openexecutive.briefing import meeting_brief, meeting_press, party_brief
 
@@ -3482,7 +3488,9 @@ async def search_meeting_parties(body: PartySearchIn, request: Request) -> Party
         raise HTTPException(status_code=404, detail=_MEETING_GONE)
     person = await _press_person(request)
     try:
-        found, more = await meeting_press.search(person, api_caller.caller(request), body.text, body.party_type)
+        found, more = await meeting_press.search(
+            person, api_caller.caller(request), body.ref, body.text, body.party_type,
+        )
     except meeting_press.PressRefused as exc:
         raise _refused(exc) from None
     return PartySearchOut(

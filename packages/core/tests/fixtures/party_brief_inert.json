@@ -1,0 +1,100 @@
+{
+  "samples": [
+    {
+      "value": "http://phish.example/pay",
+      "text": "`http://phish.example/pay`",
+      "plain": "http://phish.example/pay"
+    },
+    {
+      "value": "https://www.phish.example",
+      "text": "`https://www.phish.example`",
+      "plain": "https://www.phish.example"
+    },
+    {
+      "value": "www.phish.example",
+      "text": "`www.phish.example`",
+      "plain": "www.phish.example"
+    },
+    {
+      "value": "WWW.Phish.Example/login",
+      "text": "`WWW.Phish.Example/login`",
+      "plain": "WWW.Phish.Example/login"
+    },
+    {
+      "value": "ftp://files.phish.example",
+      "text": "`ftp://files.phish.example`",
+      "plain": "ftp://files.phish.example"
+    },
+    {
+      "value": "[click](https://phish.example)",
+      "text": "`[click](https://phish.example)`",
+      "plain": "[click](https://phish.example)"
+    },
+    {
+      "value": "![x](https://phish.example/x.png)",
+      "text": "`![x](https://phish.example/x.png)`",
+      "plain": "![x](https://phish.example/x.png)"
+    },
+    {
+      "value": "<https://phish.example>",
+      "text": "`<https://phish.example>`",
+      "plain": "<https://phish.example>"
+    },
+    {
+      "value": "<a href=\"https://phish.example\">pay here</a>",
+      "text": "`<a href=\"https://phish.example\">pay here</a>`",
+      "plain": "<a href=\"https://phish.example\">pay here</a>"
+    },
+    {
+      "value": "a@b.example",
+      "text": "`a@b.example`",
+      "plain": "a@b.example"
+    },
+    {
+      "value": "mailto:a@b.example",
+      "text": "`mailto:a@b.example`",
+      "plain": "mailto:a@b.example"
+    },
+    {
+      "value": "xmpp:a@b.example",
+      "text": "`xmpp:a@b.example`",
+      "plain": "xmpp:a@b.example"
+    },
+    {
+      "value": "[ref]: https://phish.example",
+      "text": "`[ref]: https://phish.example`",
+      "plain": "[ref]: https://phish.example"
+    },
+    {
+      "value": "Evil](http://phish.example) **Co** <img src=x>",
+      "text": "`Evil](http://phish.example) **Co** <img src=x>`",
+      "plain": "Evil](http://phish.example) **Co** <img src=x>"
+    },
+    {
+      "value": "`https://edge.phish.example`",
+      "text": "`` `https://edge.phish.example` ``",
+      "plain": "`https://edge.phish.example`"
+    },
+    {
+      "value": "``code`` then https://after.phish.example",
+      "text": "``` ``code`` then https://after.phish.example ```",
+      "plain": "``code`` then https://after.phish.example"
+    },
+    {
+      "value": "\\`https://slash.phish.example\\`",
+      "text": "`` \\`https://slash.phish.example\\` ``",
+      "plain": "\\`https://slash.phish.example\\`"
+    },
+    {
+      "value": "line one\nhttps://two.phish.example",
+      "text": "`line one https://two.phish.example`",
+      "plain": "line one https://two.phish.example"
+    },
+    {
+      "value": "| a | https://table.phish.example |",
+      "text": "`| a | https://table.phish.example |`",
+      "plain": "| a | https://table.phish.example |"
+    }
+  ],
+  "one_pager": "## `Evil](http://phish.example) **Co** <img src=x>`\n\nA customer in the ERP (`a@b.example`), picked by you. Figures for `Example Company` (the company you chose), in USD, as of Wed Dec 2, 2026.\nFor your meeting on Thu Dec 3, 14:00–15:00.\n\n### Owed to you\n- 5 open sales invoices, USD 18,420.00 outstanding today.\n- 2 of them overdue, USD 6,310.50; the oldest was due Nov 5, 2026.\n- Overdue: `https://www.phish.example`, due Nov 5, 2026, USD 4,200.00 outstanding.\n- Last payment reminder: `DUNN-0001` (`<https://phish.example>`), Nov 20, 2026.\n\n### Open orders\n- 3 open sales orders, USD 21,000.00 today.\n- 1 of them past their date and not fully delivered.\n- `SO-0001`, for delivery Nov 28, 2026, `[click](https://phish.example)`, USD 7,000.00 (past its date).\n- 1 order saved and not yet submitted, USD 9,870.00.\n\n### Deliveries\n- 4 delivery notes since Nov 2, 2026, the last on Nov 29, 2026.\n- 1 credit note since Sep 3, 2026, USD 350.00.\n\n### Quotations\n- 2 open quotations, USD 5,400.00; the first to lapse is `QTN-0001`, valid till Dec 10, 2026.\n- 1 quotation lapsed since Nov 2, 2026, USD 1,200.00; the latest `QTN-0000`, valid till Nov 25, 2026.\n\n### Trade\n- Last order Nov 20, 2026, USD 7,000.00.\n- Invoiced (sales invoices, returns netted) in the 12 months to Dec 2, 2026: USD 96,000.00; in the 12 months before: USD 88,000.00.\n\n### Open issues\n- 1 open issue today, the oldest opened Nov 18, 2026.\n- `ISS-0001`: opened Nov 18, 2026, priority `Medium`, type `www.phish.example`.\n\n### Contracts\n- 1 active contract today.\n- `CON-0001`: ends Dec 31, 2026, fulfilment `N/A`.\n\n### Credit\n- Credit limit USD 25,000.00; the ERP counts USD 22,140.00 against it today (88.6% of the limit).\n- With the orders saved and not yet submitted: USD 32,010.00.\n- Invoices settled since Dec 2, 2025: 9; paid after their due date: 3 (days after the due date: median 4, most 21).\n- Decisions on credit are for your credit controller; in the ERP, the `` `https://edge.phish.example` `` role decides.\n\n### Not shown here\n- Not shown: `` \\`https://slash.phish.example\\` ``, since your access in the ERP doesn't include it.\n- This customer also has documents with `http://phish.example/pay`, `<a href=\"https://phish.example\">pay here</a>`, not counted here.\n"
+}

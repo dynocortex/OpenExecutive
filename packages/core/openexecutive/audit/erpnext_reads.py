@@ -28,7 +28,8 @@ DELIVERING_ERPNEXT: ContextVar[bool] = ContextVar("delivering_erpnext", default=
 CARRIED_EVENT = "erpnext_carried"
 # Audit event for a meeting's brief (briefing.meeting_press): written for
 # its conversation before the one-pager is saved there, so that
-# conversation counts as having read ERPNext from its first message.
+# conversation counts as having read ERPNext from its first message (and
+# deleted with the conversation when the brief doesn't land).
 BRIEF_EVENT = "meeting_brief_prepared"
 
 

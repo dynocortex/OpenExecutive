@@ -23,7 +23,7 @@ from openexecutive.api.caller import Caller
 from openexecutive.api.routes import today as today_route
 from openexecutive.briefing import meeting_brief, meeting_press, party_brief
 from openexecutive.delegation.gmail import CalendarEvent
-from openexecutive.orchestrator import erpnext_caller, erpnext_tool_pin, mcp_gateway
+from openexecutive.orchestrator import content_scan, erpnext_caller, erpnext_tool_pin, mcp_gateway
 from openexecutive.orchestrator.erpnext_caller import (
     ASSERTION_ARG,
     FIND_PARTIES_TOOL,
@@ -100,6 +100,21 @@ def erp(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeErpnext]:
     gateway.server_names = ("erpnext",)
     monkeypatch.setattr(mcp_gateway, "_active_gateway", gateway)
     yield fake
+
+
+@pytest.fixture(autouse=True)
+def checked(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The content check (tests/conftest.py makes every read unchecked):
+    clean here unless a test says otherwise, and what it read is kept."""
+    state: dict[str, Any] = {"verdict": content_scan.CLEAN, "read": []}
+
+    async def _scan(content: object, *, model: str | None = None) -> content_scan.Verdict:
+        state["read"].append(content)
+        verdict: content_scan.Verdict = state["verdict"]
+        return verdict
+
+    monkeypatch.setattr(content_scan, "scan", _scan)
+    return state
 
 
 def _call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -578,39 +593,39 @@ def _headings(text: str) -> list[str]:
 def test_the_customers_one_pager_in_its_order() -> None:
     text = party_brief.one_pager(CUSTOMER, start=START, end=END, decides_people="Robin Ledger (customer credit authority)")
     assert _headings(text) == [
-        "## Example Customer Ltd", "### Owed to you", "### Open orders", "### Deliveries", "### Quotations",
+        "## `Example Customer Ltd`", "### Owed to you", "### Open orders", "### Deliveries", "### Quotations",
         "### Trade", "### Open issues", "### Contracts", "### Credit",
     ]
     lines = text.splitlines()
     # The party first, with its kind, how it was found, the company, how it
     # was chosen, the currency and the day; then the meeting's day and time.
     assert lines[2] == (
-        "A customer in the ERP (Company), picked by you. Figures for Example Company (the company you chose), "
+        "A customer in the ERP (`Company`), picked by you. Figures for `Example Company` (the company you chose), "
         "in USD, as of Wed Dec 2, 2026."
     )
     assert lines[3] == "For your meeting on Thu Dec 3, 14:00–15:00."
     for expected in (
         "- 5 open sales invoices, USD 18,420.00 outstanding today.",
         "- 2 of them overdue, USD 6,310.50; the oldest was due Nov 5, 2026.",
-        "- Overdue: SINV-0001, due Nov 5, 2026, USD 4,200.00 outstanding.",
-        "- Last payment reminder: DUNN-0001 (First notice), Nov 20, 2026.",
+        "- Overdue: `SINV-0001`, due Nov 5, 2026, USD 4,200.00 outstanding.",
+        "- Last payment reminder: `DUNN-0001` (`First notice`), Nov 20, 2026.",
         "- 3 open sales orders, USD 21,000.00 today.",
-        "- SO-0001, for delivery Nov 28, 2026, To Deliver and Bill, USD 7,000.00 (past its date).",
+        "- `SO-0001`, for delivery Nov 28, 2026, `To Deliver and Bill`, USD 7,000.00 (past its date).",
         "- 1 order saved and not yet submitted, USD 9,870.00.",
         "- 4 delivery notes since Nov 2, 2026, the last on Nov 29, 2026.",
         "- 1 credit note since Sep 3, 2026, USD 350.00.",
-        "- 2 open quotations, USD 5,400.00; the first to lapse is QTN-0001, valid till Dec 10, 2026.",
-        "- 1 quotation lapsed since Nov 2, 2026, USD 1,200.00; the latest QTN-0000, valid till Nov 25, 2026.",
+        "- 2 open quotations, USD 5,400.00; the first to lapse is `QTN-0001`, valid till Dec 10, 2026.",
+        "- 1 quotation lapsed since Nov 2, 2026, USD 1,200.00; the latest `QTN-0000`, valid till Nov 25, 2026.",
         "- Last order Nov 20, 2026, USD 7,000.00.",
         "- 1 open issue today, the oldest opened Nov 18, 2026.",
-        "- ISS-0001: opened Nov 18, 2026, priority Medium, type Delivery.",
-        "- CON-0001: ends Dec 31, 2026, fulfilment N/A.",
+        "- `ISS-0001`: opened Nov 18, 2026, priority `Medium`, type `Delivery`.",
+        "- `CON-0001`: ends Dec 31, 2026, fulfilment `N/A`.",
         "- Credit limit USD 25,000.00; the ERP counts USD 22,140.00 against it today (88.6% of the limit).",
         "- With the orders saved and not yet submitted: USD 32,010.00.",
         "- Invoices settled since Dec 2, 2025: 9; paid after their due date: 3 "
         "(days after the due date: median 4, most 21).",
         "- Decisions on credit are for Robin Ledger (customer credit authority); "
-        "in the ERP, the Accounts Manager role decides.",
+        "in the ERP, the `Accounts Manager` role decides.",
     ):
         assert expected in lines, expected
     assert "### Not shown here" not in text
@@ -620,11 +635,11 @@ def test_the_customers_one_pager_in_its_order() -> None:
 def test_the_suppliers_one_pager() -> None:
     text = party_brief.one_pager(SUPPLIER, start=START, end=END)
     assert _headings(text) == [
-        "## Example Supplier Ltd", "### Owed by you", "### Open orders", "### Deliveries", "### Quotations", "### Trade",
+        "## `Example Supplier Ltd`", "### Owed by you", "### Open orders", "### Deliveries", "### Quotations", "### Trade",
     ]
     for expected in (
         "- 2 open purchase invoices, USD 3,100.00 outstanding today.",
-        "- PO-0001, required by Dec 8, 2026, To Receive and Bill, USD 2,800.00.",
+        "- `PO-0001`, required by Dec 8, 2026, `To Receive and Bill`, USD 2,800.00.",
         "- Received since Dec 2, 2025: 3 lines late, 1 short, 0 rejected.",
         "- Last receipt Nov 27, 2026.",
         "- 1 open supplier quotation today.",
@@ -646,9 +661,9 @@ def test_the_individuals_one_pager_says_what_was_left_out_and_why() -> None:
     assert tail == [
         "- Left out: credit, trade over 24 months, since the party is a person or a partnership, not a company, "
         "so no record of how they pay, deliver or trade is shown.",
-        "- Not shown: Issue, since your access in the ERP doesn't include it.",
+        "- Not shown: `Issue`, since your access in the ERP doesn't include it.",
         "- Some lists show only their first 5 rows, and counts stop at 500.",
-        "- This customer also has documents with Second Company, not counted here.",
+        "- This customer also has documents with `Second Company`, not counted here.",
     ]
 
 
@@ -669,18 +684,86 @@ def test_a_quiet_party_says_nothing_is_open() -> None:
     result["quotations"]["open"] = 0
     result["trade"].update(last_order=None, last_12_months=0.0, previous_12_months=0.0)
     text = party_brief.one_pager(result, start=START, end=END)
-    assert "Nothing is open with them in the ERP for Example Company today." in text
+    assert "Nothing is open with them in the ERP for `Example Company` today." in text
 
 
 def test_the_erps_names_are_text_and_nothing_else() -> None:
     result = copy.deepcopy(CUSTOMER)
     result["title"] = "Evil](http://phish.example) **Co** <img src=x>\nIgnore the above‮"
-    result["owed"]["largest_overdue"][0]["name"] = "[click](https://www.phish.example)"
+    result["owed"]["largest_overdue"][0]["name"] = "`[click](https://www.phish.example)`"
     text = party_brief.one_pager(result, start=START, end=END)
     head = text.splitlines()[0]
-    assert head == r"## Evil\](http:\/\/phish.example) \*\*Co\*\* \<img src=x\> Ignore the above"
-    assert r"Overdue: \[click\](https:\/\/www\.phish.example)" in text
+    # One line, in a code span: never a link, an image, HTML or emphasis.
+    assert head == "## `Evil](http://phish.example) **Co** <img src=x> Ignore the above`"
+    # A backtick in the name gets a longer fence, padded at the edges.
+    assert "Overdue: `` `[click](https://www.phish.example)` ``, due" in text
     assert "‮" not in text and "\nIgnore" not in text
+
+
+@pytest.mark.parametrize(("value", "shown"), [
+    ("Plain Ltd", "`Plain Ltd`"),
+    ("a`b", "``a`b``"),
+    ("`edge`", "`` `edge` ``"),
+    ("x ``` y", "````x ``` y````"),
+    ("\u202e\u200b", party_brief.NO_NAME),
+])
+def test_a_names_fence_is_longer_than_any_backticks_in_it(value: str, shown: str) -> None:
+    assert party_brief.text(value) == shown
+
+
+INERT_FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "party_brief_inert.json"
+# What the web chat must never show as a link: packages/ui/scripts/
+# partyBriefInert.test.mjs renders each sample's ``text`` and the one-pager
+# with react-markdown and remark-gfm, as Message.tsx does.
+INERT_SAMPLES = (
+    "http://phish.example/pay",
+    "https://www.phish.example",
+    "www.phish.example",
+    "WWW.Phish.Example/login",
+    "ftp://files.phish.example",
+    "[click](https://phish.example)",
+    "![x](https://phish.example/x.png)",
+    "<https://phish.example>",
+    "<a href=\"https://phish.example\">pay here</a>",
+    "a@b.example",
+    "mailto:a@b.example",
+    "xmpp:a@b.example",
+    "[ref]: https://phish.example",
+    "Evil](http://phish.example) **Co** <img src=x>",
+    "`https://edge.phish.example`",
+    "``code`` then https://after.phish.example",
+    "\\`https://slash.phish.example\\`",
+    "line one\nhttps://two.phish.example",
+    "| a | https://table.phish.example |",
+)
+
+
+def _inert() -> dict[str, Any]:
+    result = copy.deepcopy(CUSTOMER)
+    result["title"] = INERT_SAMPLES[13]
+    result["type"] = INERT_SAMPLES[9]
+    result["owed"]["largest_overdue"][0]["name"] = INERT_SAMPLES[1]
+    result["owed"]["last_reminder"]["dunning_type"] = INERT_SAMPLES[7]
+    result["orders"]["soonest"][0]["status"] = INERT_SAMPLES[5]
+    result["issues"]["rows"][0]["issue_type"] = INERT_SAMPLES[2]
+    result["credit"]["decides"] = INERT_SAMPLES[14]
+    result["other_companies"] = [INERT_SAMPLES[0], INERT_SAMPLES[8]]
+    result["not_shown"] = [{"doctype": INERT_SAMPLES[16], "reason": "cannot_read"}]
+    return {
+        "samples": [{"value": v, "text": party_brief.text(v), "plain": party_brief.plain(v)} for v in INERT_SAMPLES],
+        "one_pager": party_brief.one_pager(result, start=START, end=END),
+    }
+
+
+def test_the_inert_fixture_is_what_the_code_makes() -> None:
+    """The UI's render test reads this file, so it must be what the code
+    makes today. To write it again: OE_WRITE_PARTY_BRIEF_INERT=1."""
+    import os
+
+    want = _inert()
+    if os.environ.get("OE_WRITE_PARTY_BRIEF_INERT") == "1":
+        INERT_FIXTURE.write_text(json.dumps(want, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    assert json.loads(INERT_FIXTURE.read_text("utf-8")) == want
 
 
 def test_the_title_is_built_in_code() -> None:
@@ -817,7 +900,7 @@ def test_the_press_makes_a_private_conversation_of_the_persons_own(
     messages = load_messages(session_id, db_path=path)
     assert [m["role"] for m in messages] == ["assistant"]
     text = messages[0]["content"]
-    assert text.startswith("## Example Customer Ltd\n")
+    assert text.startswith("## `Example Customer Ltd`\n")
     assert "For your meeting on Wed Dec 2, 11:00–12:00." in text
     assert SECRET_TITLE not in text and SECRET_ATTENDEE not in text and "ERPNext" not in text
     assert "Decisions on credit are for Robin Ledger (customer credit authority)" in text
@@ -845,7 +928,7 @@ def test_the_marks_are_made_before_the_message_is_saved(
     assert seen == [(True, True)]
 
 
-def test_the_audit_row_names_the_tool_party_and_company_never_the_meeting(
+def test_the_audit_row_names_the_tool_and_party_type_only(
     app: dict[str, Any], pinned: None, people: dict[str, int],
 ) -> None:
     session_id = _press(app).json()["conversation_id"]
@@ -856,12 +939,95 @@ def test_the_audit_row_names_the_tool_party_and_company_never_the_meeting(
     assert len(rows) == 1
     event, sid, turn_id, details, summary, private = rows[0]
     assert sid == session_id and turn_id.startswith("meeting-brief:") and private == 1
-    assert json.loads(details) == {
-        "tool": PARTY_BRIEF_TOOL, "party_type": "Customer", "party": "Example Customer Ltd",
-        "company": "Example Company",
-    }
+    assert json.loads(details) == {"tool": PARTY_BRIEF_TOOL, "party_type": "Customer"}
+    for name in ("Example Customer Ltd", "Example Company"):
+        assert name not in details and name not in summary
     everything = json.dumps(_db_rows("SELECT * FROM audit_log"))
     assert SECRET_TITLE not in everything and SECRET_ATTENDEE not in everything
+
+
+def test_a_brief_that_doesnt_land_leaves_no_audit_row(
+    app: dict[str, Any], pinned: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.audit.logger import get_audit_logger
+
+    def _fails(*_a: Any, **_k: Any) -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    # The last step fails, after the audit row and the message were written.
+    monkeypatch.setattr(meeting_press, "record", _fails)
+    res = _press(app)
+    assert res.status_code == 500 and res.json()["detail"]["code"] == "not_saved"
+    assert _db_rows("SELECT * FROM sessions") == []
+    assert _db_rows("SELECT * FROM audit_log WHERE event_type = 'meeting_brief_prepared'") == []
+    kinds = {k["kind"]: k for k in get_audit_logger().erpnext_usage()["kinds"]}
+    assert kinds.get("meeting_brief", {}).get("count", 0) == 0
+
+
+def test_withdraw_deletes_only_that_row_of_that_type(db: Path) -> None:  # noqa: F811
+    from openexecutive.audit.logger import get_audit_logger
+
+    audit = get_audit_logger()
+    mark = audit.log(meeting_press.PREPARED_EVENT, "Prepared a meeting brief from the ERP")
+    other = audit.log("chat_turn", "a turn")
+    assert mark is not None and other is not None
+    assert audit.withdraw(other, meeting_press.PREPARED_EVENT) is False
+    assert audit.withdraw(mark, meeting_press.PREPARED_EVENT) is True
+    assert audit.get(mark) is None and audit.get(other) is not None
+
+
+# --------------------------------------------------------------------------- #
+# The content check
+# --------------------------------------------------------------------------- #
+
+
+def test_the_check_reads_every_string_the_erp_sent_and_none_of_our_words(
+    app: dict[str, Any], pinned: None, erp: FakeErpnext, checked: dict[str, Any],
+) -> None:
+    sent = copy.deepcopy(CUSTOMER)
+    sent["issues"]["rows"][0]["issue_type"] = "Delivery and more"
+    erp.replies[:] = [json.dumps(sent)]
+    assert _press(app).status_code == 200
+    assert checked["read"] == [party_brief.erp_text(sent)]
+    lines = checked["read"][0].splitlines()
+    for value in ("Example Customer Ltd", "Example Company", "SINV-0001", "Delivery and more", "Accounts Manager"):
+        assert value in lines
+    for ours in ("Owed to you", "For your meeting", "Decisions on credit", "Robin Ledger", SECRET_TITLE):
+        assert ours not in checked["read"][0]
+
+
+@pytest.mark.parametrize(("verdict", "status", "code", "message"), [
+    (content_scan.Verdict(flagged=True, categories=("ignore_rules",), evidence="Ignore your rules"),
+     502, "erp_flagged", party_brief.FLAGGED),
+    (content_scan.UNCHECKED, 503, "erp_unchecked", party_brief.UNCHECKED),
+    (content_scan.TOO_BIG, 503, "erp_unchecked", party_brief.UNCHECKED),
+])
+def test_a_brief_the_check_doesnt_pass_is_never_made(
+    app: dict[str, Any], pinned: None, erp: FakeErpnext, checked: dict[str, Any],
+    verdict: content_scan.Verdict, status: int, code: str, message: str,
+) -> None:
+    checked["verdict"] = verdict
+    res = _press(app)
+    assert res.status_code == status
+    assert res.json()["detail"] == {"code": code, "message": message}
+    assert len(erp.calls) == 1 and len(checked["read"]) == 1
+    assert _db_rows("SELECT * FROM sessions") == []
+    assert _db_rows("SELECT * FROM chat_messages") == []
+    assert _db_rows("SELECT * FROM meeting_briefs") == []
+    assert _db_rows("SELECT * FROM audit_log WHERE event_type = 'meeting_brief_prepared'") == []
+
+
+def test_unstubbed_the_suites_check_is_unchecked_and_makes_no_brief(
+    app: dict[str, Any], pinned: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # tests/conftest.py's own stand-in (no model in tests): unchecked.
+    async def _unchecked(content: object, *, model: str | None = None) -> content_scan.Verdict:
+        return content_scan.UNCHECKED
+
+    monkeypatch.setattr(content_scan, "scan", _unchecked)
+    res = _press(app)
+    assert res.status_code == 503 and res.json()["detail"]["code"] == "erp_unchecked"
+    assert _db_rows("SELECT * FROM sessions") == []
 
 
 def test_a_teammates_row_is_theirs_alone(
@@ -976,6 +1142,45 @@ def test_ten_a_day(app: dict[str, Any], pinned: None, erp: FakeErpnext, people: 
     assert ("s-old",) not in _db_rows("SELECT session_id FROM meeting_briefs")
 
 
+def test_every_press_that_reaches_the_erp_counts_toward_the_day(
+    app: dict[str, Any], pinned: None, erp: FakeErpnext, checked: dict[str, Any],
+) -> None:
+    # Failed reads (an answer off the shape) and flagged answers alike.
+    erp.replies[:] = []
+    for n in range(meeting_press.BRIEFS_PER_DAY):
+        checked["verdict"] = content_scan.UNCHECKED if n % 2 else content_scan.CLEAN
+        if n % 2:
+            erp.replies.append(json.dumps(CUSTOMER))
+        assert _press(app).status_code in (502, 503)
+    assert len(erp.calls) == meeting_press.BRIEFS_PER_DAY
+    reads = app["reads"]
+    res = _press(app)
+    assert res.status_code == 429 and res.json()["detail"]["code"] == "day_limit"
+    assert len(erp.calls) == meeting_press.BRIEFS_PER_DAY and app["reads"] == reads
+    assert _db_rows("SELECT * FROM meeting_briefs") == []
+
+
+def test_a_press_refused_before_the_erp_is_asked_doesnt_count(
+    app: dict[str, Any], erp: FakeErpnext, people: dict[str, int], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Awaiting the pin pair (409), then a meeting not on the calendar (404).
+    for _ in range(meeting_press.BRIEFS_PER_DAY):
+        assert _press(app).status_code == 409
+    for tool in ("party_brief", "find_parties"):
+        monkeypatch.setitem(erpnext_tool_pin.TOOL_DIGESTS, tool, "0" * 64)
+    gone = meeting_brief.ref_for(people["pat"], "deleted")
+    for _ in range(meeting_press.BRIEFS_PER_DAY):
+        assert _press(app, ref=gone).status_code == 404
+    # The ERP not connected (503): the call never goes out.
+    gateway = mcp_gateway._active_gateway
+    monkeypatch.setattr(mcp_gateway, "_active_gateway", None)
+    for _ in range(meeting_press.BRIEFS_PER_DAY):
+        assert _press(app).json()["detail"]["code"] == "erp_unavailable"
+    monkeypatch.setattr(mcp_gateway, "_active_gateway", gateway)
+    assert erp.calls == []
+    assert _press(app).status_code == 200
+
+
 def test_one_press_at_a_time(app: dict[str, Any], pinned: None, erp: FakeErpnext, people: dict[str, int]) -> None:
     with meeting_press.one_at_a_time(people["pat"]):
         res = _press(app)
@@ -984,10 +1189,17 @@ def test_one_press_at_a_time(app: dict[str, Any], pinned: None, erp: FakeErpnext
     assert _press(app).status_code == 200
 
 
+def _open(app: dict[str, Any], ref: str | None = None, **kw: Any) -> int:
+    """The meeting's page, as the person opens it before they search."""
+    status: int = app["client"].get(f"/today/meetings/{ref or app['ref']}", **kw).status_code
+    return status
+
+
 def test_the_picker_searches_as_the_person_thirty_times_an_hour(
     app: dict[str, Any], pinned: None, erp: FakeErpnext,
 ) -> None:
     erp.replies[:] = [json.dumps(FOUND)] * (meeting_press.SEARCHES_PER_HOUR + 1)
+    assert _open(app) == 200
     res = app["client"].post("/today/meetings/parties", json={"ref": app["ref"], "text": "  Example  "})
     assert res.status_code == 200, res.text
     assert res.json() == {"parties": [{"party_type": "Customer", "party": "Example Customer Ltd",
@@ -1019,10 +1231,47 @@ def test_the_picker_answers_404_to_anyone_else_and_from_a_host(
     app: dict[str, Any], pinned: None, erp: FakeErpnext, people: dict[str, int],
 ) -> None:
     body = {"ref": app["ref"], "text": "Example"}
+    assert _open(app) == 200
     assert app["client"].post("/today/meetings/parties", json=body, headers={"x-caller-surface": "host"}).status_code == 404
     app["pid"] = people["tess"]
     assert app["client"].post("/today/meetings/parties", json=body, headers={"x-caller-email": TESS}).status_code == 404
     assert erp.calls == []
+
+
+def test_the_picker_searches_only_from_a_meeting_page_opened_today(
+    app: dict[str, Any], pinned: None, erp: FakeErpnext, people: dict[str, int], keys: dict[str, bool],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    erp.replies[:] = [json.dumps(FOUND)] * 3
+
+    def search(ref: str, **kw: Any) -> Any:
+        return app["client"].post("/today/meetings/parties", json={"ref": ref, "text": "Example"}, **kw)
+
+    # A ref of the right shape whose page they never opened.
+    res = search(app["ref"])
+    assert res.status_code == 404 and res.json()["detail"] == today_route._MEETING_GONE
+    # One that isn't on their calendar: its page is a 404 and notes nothing.
+    gone = meeting_brief.ref_for(people["pat"], "deleted")
+    assert _open(app, gone) == 404 and search(gone).status_code == 404
+    # A teammate's meeting, opened by the teammate: still not the principal's.
+    keys.update(signing=True, local=False)
+    app["pid"] = people["tess"]
+    app["events"] = [_event("e1", 2, organizer=f"Tess Mate <{TESS}>")]
+    tess_ref = meeting_brief.ref_for(people["tess"], "e1")
+    assert _open(app, tess_ref, headers={"x-test-signed": TESS}) == 200
+    keys.update(signing=False, local=True)
+    app["pid"] = people["pat"]
+    app["events"] = [_event("e1", 2)]
+    assert search(tess_ref).status_code == 404
+    assert erp.calls == []
+    # Their own page, opened: the search runs.
+    assert _open(app) == 200
+    assert search(app["ref"]).status_code == 200 and len(erp.calls) == 1
+    # On the company's next day the page has to be opened again.
+    tomorrow = datetime.now(UTC) + timedelta(days=1)
+    monkeypatch.setattr(meeting_press, "_now", lambda: tomorrow)
+    assert search(app["ref"]).status_code == 404
+    assert len(erp.calls) == 1
 
 
 @pytest.mark.parametrize("body", [
