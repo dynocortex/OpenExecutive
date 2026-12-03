@@ -104,8 +104,14 @@ _SENSITIVE_KEYS = re.compile(
 
 
 def _is_sensitive_tool(name: str) -> bool:
-    lowered = name.lower()
-    return any(s in lowered for s in _SENSITIVE_SUBSTRINGS)
+    """Whether ``name`` is on the sensitive list, spelled as the gateway
+    reads it (``mcp_gateway._normalize_tool_name``: lowercase, ``-`` as
+    ``_``), the list's entries too, so ``erpnext__read-attachment`` is as
+    sensitive as ``erpnext__read_attachment``."""
+    from openexecutive.orchestrator.mcp_gateway import _normalize_tool_name
+
+    normalized = _normalize_tool_name(str(name))
+    return any(_normalize_tool_name(s) in normalized for s in _SENSITIVE_SUBSTRINGS)
 
 
 def _scrub_input(value: Any) -> Any:

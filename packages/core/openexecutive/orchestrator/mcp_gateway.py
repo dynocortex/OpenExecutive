@@ -1009,16 +1009,33 @@ def _person_reads_evidence(normalized: str) -> bool:
     )
 
 
+def parse_call_arguments(arguments: Any) -> Any:
+    """A ``call_tool`` input's ``arguments`` as the gateway reads them: a
+    JSON string is parsed, and one that isn't valid JSON is an empty dict.
+    Anything else comes back as it is."""
+    if isinstance(arguments, str):
+        try:
+            return json.loads(arguments)
+        except (json.JSONDecodeError, RecursionError):
+            logger.warning("call_tool: arguments was a string but not valid JSON — using empty dict")
+            return {}
+    return arguments
+
+
 def _evidence_awaiting_pin() -> bool:
     """Whether the pin of ``read_attachment`` is still the one for the job's
     path alone (``connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN``): until
     oe_connector's description for a person's read lands with its pin pair,
-    a person's path is refused."""
+    a person's path is refused. A pin with no digest for it at all keeps the
+    gate shut too: a missing key is no pin pair."""
     from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
     from openexecutive.prompts.connected_systems import ERPNEXT_EVIDENCE_AWAITING_PIN
 
+    pinned = TOOL_DIGESTS.get(erpnext_caller.EVIDENCE_TOOL[len(_ERPNEXT_PREFIX):])
+    if pinned is None:
+        return True
     waiting = ERPNEXT_EVIDENCE_AWAITING_PIN.get(erpnext_caller.EVIDENCE_TOOL)
-    return waiting is not None and TOOL_DIGESTS.get(erpnext_caller.EVIDENCE_TOOL[len(_ERPNEXT_PREFIX):]) == waiting
+    return waiting is not None and pinned == waiting
 
 
 def _check_evidence_read(
@@ -4798,13 +4815,7 @@ class MCPGateway:
                 acting=mcp_client_acting(turn_session),
             )
         session = self._require_session()
-        arguments = tool_input.get("arguments", {})
-        if isinstance(arguments, str):
-            try:
-                arguments = json.loads(arguments)
-            except (json.JSONDecodeError, RecursionError):
-                logger.warning("call_tool: arguments was a string but not valid JSON — using empty dict")
-                arguments = {}
+        arguments = parse_call_arguments(tool_input.get("arguments", {}))
         tool_name = tool_input.get("name", "")
         normalized = _normalize_tool_name(tool_name)
         # A supplier's agent (integrations.erpnext_a2a) reaches its own

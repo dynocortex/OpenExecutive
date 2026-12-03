@@ -23,9 +23,12 @@ What bounds it here, in plain code:
   as raw JSON, unlabelled, so the gateway refuses it inside one.
 - **Caps**: ``MAX_FILE_READS`` file reads a turn, each slot taken before the
   gateway's first await (``take_read_slot``); listings aren't counted. The
-  result is held to the contract's own caps (``shape_result``):
-  ``MAX_CHARS`` characters of text and tables, ``MAX_ATTACHMENTS`` files,
-  and none of ``NEVER_KEYS``.
+  result is rebuilt from the contract's own shapes and caps, failing closed
+  (``shape_result``): the listing's or the read's keys only (never one of
+  ``NEVER_KEYS``), ``MAX_CHARS`` characters of text and tables,
+  ``MAX_ATTACHMENTS`` files, names on one line of ``MAX_LABEL_CHARS``,
+  ``MAX_NOTES`` notes, or one of oe_connector's refusals; anything else
+  reaches the model only as ``UNREADABLE_RESULT``.
 - **Labelled and held**: the chat loop wraps it as
   ``<untrusted_content source="erpnext_attachment">`` (``WRAP_SOURCE``) and
   ``outside_content`` counts it as its own source (``ERPNEXT_FILE``): checked
@@ -33,7 +36,8 @@ What bounds it here, in plain code:
   the draft card and scripts shut, and also holds direct messages and invites.
 - **Not kept**: its input and result are on the audit's sensitive list and
   the process log shows ``<private>``; each read writes one row of its own,
-  the reader's (``audit_read``): the DocType, the record, the file's id,
+  the reader's (``audit_read``): the DocType, the record and the file's id,
+  each only in the contract's shape (never a sentence the model chose),
   pages and characters read, ``no_text`` and whether the check flagged it,
   never the text or the file's name.
 - **Not a figure source**: the answer check takes figures from
@@ -43,6 +47,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from contextvars import ContextVar
 from typing import Any
 
@@ -142,12 +147,177 @@ CAP_REFUSAL = (
 )
 
 
-def _without_never_keys(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {k: _without_never_keys(v) for k, v in value.items() if k not in NEVER_KEYS}
-    if isinstance(value, list):
-        return [_without_never_keys(v) for v in value]
+# What the model reads in place of anything that isn't the contract's
+# listing, read or refusal: never the ERP's text raw.
+UNREADABLE_RESULT = "The ERP's answer for this attachment couldn't be read."
+# A file's name, a record's, a company's or a date: one line, at most this long.
+MAX_LABEL_CHARS = 140
+# The contract's notes: at most this many, each at most this long.
+MAX_NOTES = 3
+MAX_NOTE_CHARS = 300
+# A refusal's words: at most this long, one line (the vector's refusals).
+MAX_REFUSAL_CHARS = 600
+# The keys the contract's results carry (the vector's listing and read), at
+# each level; any other key is dropped.
+LISTING_KEYS = frozenset({"doctype", "name", "company", "attachments", "notes"})
+LISTED_FILE_KEYS = frozenset({"file", "file_name", "size", "private", "added_on"})
+READ_KEYS = frozenset({"doctype", "name", "company", "file", "text", "tables", "no_text", "truncated", "notes"})
+READ_FILE_KEYS = frozenset({"file", "file_name", "kind", "size", "pages", "added_on"})
+KINDS = frozenset({"pdf", "png", "jpeg"})
+# oe_connector's refusal words (the vector's ``refusals``), each ``{...}``
+# filled as plain text on one line.
+REFUSAL_WORDS: tuple[str, ...] = (
+    "Reading attachments is turned off on this site; an ERPNext operator turns it on with "
+    "oe_connector_read_attachment: 1.",
+    "No one reads attachments in a conversation on this site; an ERPNext operator lists the "
+    "DocTypes in oe_connector_evidence_doctypes.",
+    "Attachments are read only from: {listed}.",
+    "name is required, e.g. 'ACC-PINV-2026-00012'",
+    "{doctype} '{name}' was not found, or this ERPNext user cannot read it",
+    "No readable attachment '{file}' on {doctype} '{name}'. Call without `file` to list them.",
+    "'{file_name}' is larger than the {mb} MB this tool reads.",
+    "'{file_name}' isn't a PDF, PNG or JPEG file, so it isn't read.",
+    "'{file_name}' has {pages} pages, more than this tool reads.",
+    "'{file_name}' couldn't be read ({why}).",
+    "read_attachment reads a document attached to an ERPNext record only in a person's own private "
+    "conversation in OpenExecutive, never on the panel or in a shared one.",
+    "read_attachment reads a document attached to an ERPNext record: it needs per-person access "
+    "(oe_connector_caller_public_keys), in a person's own private conversation or the "
+    "invoice-capture job's run.",
+)
+_REFUSALS = tuple(
+    re.compile("".join(
+        r"[^\r\n]{1,140}" if part.startswith("{") else re.escape(part)
+        for part in re.split(r"(\{[a-z_]+\})", words) if part
+    ))
+    for words in REFUSAL_WORDS
+)
+# How an MCP server prefixes a tool's error text (mcp_gateway._ERROR_TEXT_PREFIXES).
+_ERROR_PREFIX = re.compile(r"^(?:Error (?:executing|calling) tool [A-Za-z0-9_.-]{1,80}: ?|Error: ?|Tool error: ?)")
+# The ERP's names for a record (a naming series such as MAT-DN-2026-00001,
+# no spaces, so no sentence fits) and a file's id (e.g. abc123def4), as an
+# audit row may keep them.
+RECORD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,139}")
+FILE_ID = re.compile(r"[0-9a-fA-F]{6,40}")
+
+
+class _Unshaped(ValueError):
+    """A result that isn't the contract's."""
+
+
+def _label(value: Any, *, empty: bool = False) -> str:
+    """A one-line string of at most ``MAX_LABEL_CHARS``: whitespace runs and
+    control characters become one space."""
+    if not isinstance(value, str):
+        raise _Unshaped("not a string")
+    line = " ".join("".join(c if c.isprintable() else " " for c in value).split())[:MAX_LABEL_CHARS]
+    if not line and not empty:
+        raise _Unshaped("empty")
+    return line
+
+
+def _count(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise _Unshaped("not a count")
     return value
+
+
+def _flag(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise _Unshaped("not a flag")
+    return value
+
+
+def _notes(value: Any) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
+        raise _Unshaped("notes")
+    return [" ".join(n.split())[:MAX_NOTE_CHARS] for n in value[:MAX_NOTES]]
+
+
+def _record_head(body: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "doctype": _label(body["doctype"]),
+        "name": _label(body["name"]),
+        **({"company": _label(body["company"], empty=True)} if "company" in body else {}),
+    }
+
+
+def _listed_file(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict) or not isinstance(item.get("file"), str):
+        raise _Unshaped("attachment")
+    shaped: dict[str, Any] = {"file": _label(item["file"])}
+    if "file_name" in item:
+        shaped["file_name"] = _label(item["file_name"])
+    if "size" in item:
+        shaped["size"] = _count(item["size"])
+    if "private" in item:
+        shaped["private"] = _flag(item["private"])
+    if "added_on" in item:
+        shaped["added_on"] = _label(item["added_on"])
+    return shaped
+
+
+def _shape_listing(body: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(body["attachments"], list):
+        raise _Unshaped("attachments")
+    shaped = _record_head(body)
+    shaped["attachments"] = [_listed_file(a) for a in body["attachments"][:MAX_ATTACHMENTS]]
+    if "notes" in body:
+        shaped["notes"] = _notes(body["notes"])
+    return shaped
+
+
+def _read_file(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict) or not isinstance(item.get("file"), str):
+        raise _Unshaped("file")
+    shaped: dict[str, Any] = {"file": _label(item["file"])}
+    if "file_name" in item:
+        shaped["file_name"] = _label(item["file_name"])
+    if "kind" in item:
+        if item["kind"] not in KINDS:
+            raise _Unshaped("kind")
+        shaped["kind"] = item["kind"]
+    for key in ("size", "pages"):
+        if key in item:
+            shaped[key] = _count(item[key])
+    if "added_on" in item:
+        shaped["added_on"] = _label(item["added_on"])
+    return shaped
+
+
+def _cell(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise _Unshaped("cell")
+
+
+def _shape_read(body: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(body["text"], list) or not isinstance(body["tables"], list):
+        raise _Unshaped("text or tables")
+    shaped = _record_head(body)
+    shaped["file"] = _read_file(body["file"])
+    pages: list[dict[str, Any]] = []
+    for page in body["text"]:
+        if not isinstance(page, dict) or not isinstance(page.get("text"), str):
+            raise _Unshaped("page")
+        pages.append({"page": _count(page.get("page")), "text": page["text"]})
+    tables: list[dict[str, Any]] = []
+    for table in body["tables"]:
+        if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
+            raise _Unshaped("table")
+        rows = []
+        for row in table["rows"]:
+            if not isinstance(row, list):
+                raise _Unshaped("row")
+            rows.append([_cell(c) for c in row])
+        tables.append({"page": _count(table.get("page")), "rows": rows})
+    shaped["text"], shaped["tables"] = pages, tables
+    for key in ("no_text", "truncated"):
+        if key in body:
+            shaped[key] = _flag(body[key])
+    if "notes" in body:
+        shaped["notes"] = _notes(body["notes"])
+    return shaped
 
 
 def _cap_text(body: dict[str, Any]) -> None:
@@ -157,8 +327,6 @@ def _cap_text(body: dict[str, Any]) -> None:
     cut = False
     pages: list[Any] = []
     for page in body.get("text") or []:
-        if not isinstance(page, dict) or not isinstance(page.get("text"), str):
-            continue
         text = page["text"]
         if left <= 0:
             cut = True
@@ -167,12 +335,9 @@ def _cap_text(body: dict[str, Any]) -> None:
             text, cut = text[:left], True
         left -= len(text)
         pages.append({**page, "text": text})
-    if "text" in body:
-        body["text"] = pages
+    body["text"] = pages
     tables: list[Any] = []
     for table in body.get("tables") or []:
-        if not isinstance(table, dict) or not isinstance(table.get("rows"), list):
-            continue
         rows: list[Any] = []
         for row in table["rows"]:
             size = len(json.dumps(row, ensure_ascii=False))
@@ -185,43 +350,83 @@ def _cap_text(body: dict[str, Any]) -> None:
             tables.append({**table, "rows": rows})
         if cut:
             break
-    if "tables" in body:
-        body["tables"] = tables
+    body["tables"] = tables
     if cut:
         body["truncated"] = True
 
 
+def _refusal_words(text: str, body: Any) -> str | None:
+    """oe_connector's refusal, as one of the contract's words, or None."""
+    if isinstance(body, dict) and set(body) == {"error"} and isinstance(body["error"], str):
+        words = body["error"]
+    elif body is None:
+        words = text
+    else:
+        return None
+    words = _ERROR_PREFIX.sub("", words.strip(), count=1).strip()
+    if len(words) > MAX_REFUSAL_CHARS or not any(r.fullmatch(words) for r in _REFUSALS):
+        return None
+    return words
+
+
 def shape_result(text: str) -> str:
-    """A ``read_attachment`` result as the model may see it: none of
-    ``NEVER_KEYS`` at any depth, at most ``MAX_ATTACHMENTS`` files listed,
-    and at most ``MAX_CHARS`` characters of text and tables. A result that
-    isn't a JSON object (a refusal, an error) comes back as it came."""
+    """A ``read_attachment`` result as the model may see it, failing closed:
+    the contract's listing or read, rebuilt from its own keys only (none of
+    ``NEVER_KEYS``, nothing unknown), at most ``MAX_ATTACHMENTS`` files listed,
+    names and dates on one line of at most ``MAX_LABEL_CHARS``, at most
+    ``MAX_NOTES`` notes of ``MAX_NOTE_CHARS``, and at most ``MAX_CHARS``
+    characters of text and tables; or one of oe_connector's refusals, as
+    ``{"error": words}``. Anything else (not JSON, cut short, another shape,
+    words that aren't the contract's) is ``UNREADABLE_RESULT``, never the
+    text it came as."""
     try:
         body = json.loads(text)
     except (TypeError, ValueError, RecursionError):
-        return text
-    if not isinstance(body, dict):
-        return text
-    shaped = _without_never_keys(body)
-    if isinstance(shaped.get("attachments"), list) and len(shaped["attachments"]) > MAX_ATTACHMENTS:
-        shaped["attachments"] = shaped["attachments"][:MAX_ATTACHMENTS]
-    if "text" in shaped or "tables" in shaped:
-        _cap_text(shaped)
-    return json.dumps(shaped, ensure_ascii=False)
+        body = None
+    try:
+        if isinstance(body, dict) and "error" not in body:
+            if "attachments" in body and not ({"file", "text", "tables"} & set(body)):
+                return json.dumps(_shape_listing(body), ensure_ascii=False)
+            if {"file", "text", "tables"} <= set(body) and "attachments" not in body:
+                shaped = _shape_read(body)
+                _cap_text(shaped)
+                return json.dumps(shaped, ensure_ascii=False)
+        elif isinstance(text, str):
+            words = _refusal_words(text, body)
+            if words is not None:
+                return json.dumps({"error": words}, ensure_ascii=False)
+    except (_Unshaped, KeyError):
+        pass
+    return json.dumps({"error": UNREADABLE_RESULT})
+
+
+def _audit_arguments(arguments: Any) -> dict[str, Any]:
+    """The call's arguments as the gateway reads them
+    (``mcp_gateway.parse_call_arguments``), kept only where they hold the
+    contract's shapes: a DocType from ``EVIDENCE_DOCTYPES``, a record name
+    like the ERP's (``RECORD_NAME``, else "(not shown)"), and a file id like
+    the ERP's (``FILE_ID``, else left out). Never a file's name."""
+    from openexecutive.orchestrator.mcp_gateway import parse_call_arguments
+
+    parsed = parse_call_arguments(arguments)
+    args = parsed if isinstance(parsed, dict) else {}
+    doctype, name, file = args.get("doctype"), args.get("name"), args.get("file")
+    kept: dict[str, Any] = {
+        "doctype": doctype if isinstance(doctype, str) and doctype in EVIDENCE_DOCTYPES else "(not shown)",
+        "record": name if isinstance(name, str) and RECORD_NAME.fullmatch(name) else "(not shown)",
+    }
+    if isinstance(file, str) and FILE_ID.fullmatch(file):
+        kept["file"] = file
+    return kept
 
 
 def read_summary(arguments: Any, result: object) -> dict[str, Any]:
     """What the reader's own audit row keeps of one call: the DocType, the
-    record's name, the file's id (or how many a listing named), the pages and
+    record's name and the file's id, each only in the contract's shape
+    (``_audit_arguments``), or how many files a listing named, the pages and
     characters read, ``no_text``, and whether it came back. Never the text,
     a table or the file's name. ``result`` is the gateway's (shaped) text."""
-    args = arguments if isinstance(arguments, dict) else {}
-    summary: dict[str, Any] = {
-        "doctype": str(args.get("doctype") or "")[:140],
-        "record": str(args.get("name") or "")[:140],
-    }
-    if args.get("file"):
-        summary["file"] = str(args["file"])[:140]
+    summary: dict[str, Any] = _audit_arguments(arguments)
     try:
         body = json.loads(result) if isinstance(result, str) else None
     except (TypeError, ValueError, RecursionError):

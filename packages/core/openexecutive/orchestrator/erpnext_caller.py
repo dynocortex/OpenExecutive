@@ -134,7 +134,9 @@ inside a script, or under any code marker, and only with
 "evidence"``, and ``mint`` signs that purpose only for a ``user`` and that one
 tool, once it has asserted again, from the markers the panel, host and AI-app
 routes bind at their entry (``route_turn``), that none of those turns is in
-progress. The invoice-capture job's own read of the same tool keeps its
+progress, and read from the stores themselves that a turn is bound, the
+person is on the roster and no demo person, and the conversation is shared
+with nobody and no host page wrote in it. The invoice-capture job's own read of the same tool keeps its
 ``watch`` path, with no purpose.
 """
 from __future__ import annotations
@@ -333,9 +335,11 @@ def in_supplier_run() -> str:
 # Which kind of turn a route is answering, bound by the route itself at its
 # entry, never by a session flag or a tool: ERPNext's panel
 # (integrations.erpnext_panel), a host origin's page (the web chat route, for
-# a turn with Session.from_host) or another AI app (mcp_server). ``mint``
-# reads it to refuse the evidence purpose on such a turn, whatever
-# ``evidence_turn`` said, so one faulty check can't sign it there.
+# a request that itself came from a host origin, api.caller.from_host, or a
+# conversation the store says a host page wrote in; never from
+# Session.from_host) or another AI app (mcp_server). ``mint`` reads it to
+# refuse the evidence purpose on such a turn, whatever ``evidence_turn``
+# said, so one faulty check can't sign it there.
 ROUTE_PANEL = "panel"
 ROUTE_HOST = "host"
 ROUTE_AI_APP = "ai_app"
@@ -1453,6 +1457,37 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _evidence_store_refusal(email: str) -> str | None:
+    """``mint``'s own reads before it signs the evidence purpose, from the
+    stores rather than the session's flags: a turn is bound (an unattended
+    run with none never signs it), the person signed for is on the roster
+    and no demo person, and the conversation is shared with nobody and no
+    host origin's page wrote in it. Why not, or None. Fails closed."""
+    try:
+        from openexecutive.memory import episodic, session_store
+        from openexecutive.orchestrator.schedule_tools import current_session
+        from openexecutive.people.store import find_person_by_email
+
+        session = current_session.get()
+        if session is None or getattr(session, "unattended", False) is not False:
+            return "no evidence purpose outside a person's attended turn"
+        person = find_person_by_email(email)
+        if person is None or getattr(person, "demo", True) is not False:
+            return "no evidence purpose for a demo person or one off the roster"
+        session_id = str(getattr(session, "session_id", "") or "")
+        if not session_id:
+            return "no evidence purpose outside a stored conversation"
+        db_path = episodic.DB_PATH
+        if session_store.shared_with(session_id, db_path=db_path):
+            return "no evidence purpose in a shared conversation"
+        if session_store.host_wrote(session_id, db_path=db_path):
+            return "no evidence purpose in a conversation a host page wrote in"
+    except Exception:
+        logger.warning("erpnext_caller: evidence store checks unreadable — refusing", exc_info=True)
+        return "no evidence purpose while its checks can't be read"
+    return None
+
+
 def mint(
     setting: str,
     caller: ErpnextCaller,
@@ -1466,7 +1501,8 @@ def mint(
     """One assertion for one call of ``tool`` (oe_connector's own name, e.g.
     ``run_report``) with exactly ``arguments``; ``purpose`` adds that claim
     (``PURPOSE_DRAFT``, a person's only; ``PURPOSE_EVIDENCE``, a person's
-    read of a record's attachment only, never on a route turn). Raises
+    read of a record's attachment only, never on a route turn, and only
+    after ``_evidence_store_refusal``'s own reads). Raises
     ``ValueError`` on a malformed key; the message never includes it."""
     if caller.kind == "watch":
         if caller.email or caller.supplier or not WATCH_JOB_ID.fullmatch(caller.job):
@@ -1501,6 +1537,9 @@ def mint(
             raise ValueError("no evidence purpose inside a script or a code marker")
         if not attachment_reads_on():
             raise ValueError("attachment reads are off on this install")
+        why = _evidence_store_refusal(caller.email)
+        if why is not None:
+            raise ValueError(why)
     elif purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):
         raise ValueError("only a person's draft carries a purpose")
     kid, key = load_private_key(setting)

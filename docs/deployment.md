@@ -1302,13 +1302,16 @@ point the person to their own conversation. Each call is signed with
 
 **What holds it:** at most 5 files a turn (listings aren't counted), 15,000
 characters each. The text reaches the model labelled as an outsider's,
-after the content check. At Careful and Balanced the rest of that turn
+after the content check, and only in the shape the contract sets: an answer
+from the ERP in any other shape reaches it only as "The ERP's answer for
+this attachment couldn't be read." At Careful and Balanced the rest of that turn
 sends, writes, messages and invites nothing, and leaves no draft card or
 script; the person's next message does. Hands-off on the principal's own
 turn holds nothing, as for every read. Nothing of the text is kept: the
 audit log keeps one row per read, the reader's own (the DocType, the record,
-the file's id, pages and characters, and whether the check flagged it), and
-the process log shows `<private>`.
+the file's id, each only when it has the ERP's own shape, pages and
+characters, and whether the check flagged it), and the process log shows
+`<private>`.
 
 **On the ERPNext site:**
 

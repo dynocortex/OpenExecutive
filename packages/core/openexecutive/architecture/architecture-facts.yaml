@@ -12146,31 +12146,50 @@ integrations:
     (erpnext_caller.route_turn: panel, host, ai_app), that none is in
     progress, never from erpnext_panel_turn or evidence_turn, so one faulty
     check can't sign the purpose on the panel; it also refuses inside a
-    script or any code marker, and with the switch off. The branch refuses
+    script or any code marker, and with the switch off. The web chat route
+    binds the host mark from the request's own host surface
+    (api.caller.from_host) or the store's host lines (_host_wrote), never
+    from Session.from_host, so a wrong flag can't pass both checks. mint
+    then reads the stores itself (_evidence_store_refusal): a bound,
+    attended turn, the person signed for on the roster and no demo person
+    (find_person_by_email), and the conversation shared with nobody
+    (session_store.shared_with) and never written in by a host page
+    (session_store.host_wrote); unreadable refuses. The branch refuses
     a script's call (the chat loop marks each run_script call,
     erpnext_caller.script_calls), checks the contract's arguments (doctype
     and name, optional file, nothing else; Delivery Note, Purchase Order,
     Purchase Receipt or Sales Order, never Purchase Invoice), and takes one
     of 5 file reads a turn before its first await
     (erpnext_attachments.take_read_slot, on TurnOutside; listings free).
-    The result is shaped before anything reads it (shape_result): none of
-    the never-keys (fields, file_url, owner, attached_by), at most 20 files
-    and 15,000 characters of text and tables. Tool search keeps dropping it
+    The result is rebuilt before anything reads it, failing closed
+    (shape_result): the contract's listing or read keys only, by
+    allow-list at each level (so none of the never-keys: fields, file_url,
+    owner, attached_by), at most 20 files and 15,000 characters of text and
+    tables, file names and labels on one line of 140, at most 3 notes of
+    300, or one of the contract's refusal words (REFUSAL_WORDS, each
+    placeholder one line of 140); anything else (not JSON, truncated,
+    another shape) becomes UNREADABLE_RESULT, never the raw text. Tool search keeps dropping it
     but on such a turn (_evidence_listed), and
     ERPNEXT_DISCOVERY_QUERIES names it so a call by name is discovered;
     block 0 does not change. The pin: oe_connector's definition for people
     changes the description and digest in its own pair of PRs. Until it
     lands, connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN holds the
     job-only digest (e2890a5e) and the person's path is refused
-    (awaiting-pin) while TOOL_DIGESTS still has it; the job's path (its
+    (awaiting-pin) while TOOL_DIGESTS still has it, and also when
+    TOOL_DIGESTS has no read_attachment key at all; the job's path (its
     watch caller, under its own marker, no purpose, nothing reshaped) is
     unchanged. Logs: read_attachment is on the audit's sensitive names
     (input and result redacted), the process log shows <private> both ways,
     the chat loop's own row for the call is private to the reader, and each
     read writes one more row, the reader's (erpnext_attachments.audit_read,
-    private_to_person, or private to the principal): DocType, record, file
-    id, pages and characters read, no_text, flagged, never the text or the
-    file's name; its summary keeps mcp:erpnext__ so the conversation counts
+    private_to_person, or private to the principal): DocType (only from
+    EVIDENCE_DOCTYPES), record (only in RECORD_NAME's shape, else "(not
+    shown)"), file id (only in FILE_ID's shape, else left out), from the
+    arguments as mcp_gateway.parse_call_arguments reads them, refused calls
+    alike, then pages and characters read, no_text, flagged, never the text
+    or the file's name; the sensitive names are matched on the gateway's
+    normalised tool name (_normalize_tool_name), so read-attachment is
+    redacted too; its summary keeps mcp:erpnext__ so the conversation counts
     as having read ERPNext, and the principal reads a teammate's as actions
     only (api.routes.audit._redact). Not a figure source: answer_check takes
     figures from list_records, get_record and run_report only. The shared
