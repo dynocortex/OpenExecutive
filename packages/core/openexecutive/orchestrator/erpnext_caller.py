@@ -96,6 +96,16 @@ takes the brief's unsigned service path. Inside it ``caller_for`` answers
 ``watch`` with ``sub`` the job's id before any session logic; oe_connector
 holds the call to the job's listed reads. A draft tool is never signed as
 ``watch`` (``mint``).
+
+**Home's reads as a person.** ``proposed_rules_as`` marks Home's one read
+of what waits for the principal. ``party_brief_as`` marks a person's own
+read for a meeting's one-pager (``party_brief``) or their search for its
+party (``find_parties``), from their own request on the meeting's page:
+one call, those exact arguments, as their own ``user``, with no turn and no
+other marker, for an active, non-demo team member the request is verified
+as (``verified.caller_refusal``; a teammate by their own signed sign-in).
+The gateway reads them again from People when it signs, and signs one call
+under it.
 """
 from __future__ import annotations
 
@@ -105,11 +115,12 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
@@ -703,16 +714,56 @@ def proposal_call_for(tool: str, arguments: dict[str, Any]) -> ProposalCall | No
 # proposed_rules): Home's "Needs you" reads them from code, as the principal's
 # own caller, never a turn (connected_systems.ERPNEXT_WITHHELD_TOOLS).
 PROPOSED_RULES_TOOL = "erpnext__proposed_rules"
+# A person's own reads for a meeting's one-pager (oe_connector's party_brief
+# and find_parties, code only): made from code as that person's own ERPNext
+# user when they press Prepare or search for a party on a meeting's page,
+# never by a turn (briefing.meeting_press,
+# connected_systems.ERPNEXT_WITHHELD_TOOLS).
+PARTY_BRIEF_TOOL = "erpnext__party_brief"
+FIND_PARTIES_TOOL = "erpnext__find_parties"
+PERSON_READ_TOOLS = frozenset({PARTY_BRIEF_TOOL, FIND_PARTIES_TOOL})
+HOME_READ_TOOLS = frozenset({PROPOSED_RULES_TOOL}) | PERSON_READ_TOOLS
+# oe_connector's bounds on both tools' arguments (the shared vector,
+# tests/fixtures/erpnext/party_brief_vector.json).
+PARTY_TYPES = ("Customer", "Supplier")
+PARTY_NAME_MAX = 140
+FIND_TEXT_MIN = 3
+FIND_TEXT_MAX = 60
+
+
+class _Once:
+    """One use of a marker: the gateway takes it at the call it signs, and
+    any second call under the same marker is refused."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._spent = False
+
+    def take(self) -> bool:
+        with self._lock:
+            if self._spent:
+                return False
+            self._spent = True
+            return True
+
+    @property
+    def spent(self) -> bool:
+        return self._spent
 
 
 @dataclass(frozen=True)
 class HomeRead:
     """The one read Home's code makes as a person: the gateway tool, the
-    digest of its exact arguments, and who it runs as."""
+    digest of its exact arguments, and who it runs as. A person's own read
+    (``party_brief_as``) also names them by ``person_id``, which the gateway
+    reads again from People at the call, and is good for one call
+    (``once``)."""
 
     tool: str
     digest: str
     caller: ErpnextCaller
+    person_id: int | None = None
+    once: _Once | None = field(default=None, compare=False)
 
 
 _home_read: ContextVar[HomeRead | None] = ContextVar("erpnext_home_read", default=None)
@@ -749,8 +800,134 @@ def proposed_rules_as(arguments: dict[str, Any], person: Any) -> Iterator[None]:
         _home_read.reset(token)
 
 
+def _bounded(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, str) and low <= len(value) <= high and value == value.strip() and value.isprintable()
+
+
+def person_read_arguments_fit(tool: str, arguments: dict[str, Any]) -> bool:
+    """Whether ``arguments`` are what oe_connector's ``party_brief`` or
+    ``find_parties`` take, and nothing else (the shared vector's schemas)."""
+    keys = set(arguments)
+    party_type = arguments.get("party_type")
+    if "party_type" in keys and not (isinstance(party_type, str) and party_type in PARTY_TYPES):
+        return False
+    if tool == PARTY_BRIEF_TOOL:
+        return (
+            keys <= {"party_type", "party", "company"} and {"party_type", "party"} <= keys
+            and _bounded(arguments["party"], 1, PARTY_NAME_MAX)
+            and ("company" not in keys or _bounded(arguments["company"], 1, PARTY_NAME_MAX))
+        )
+    if tool == FIND_PARTIES_TOOL:
+        return keys <= {"text", "party_type"} and _bounded(arguments.get("text"), FIND_TEXT_MIN, FIND_TEXT_MAX)
+    return False
+
+
+def _person_refusal(person: Any) -> str | None:
+    """Why ``person`` can't have a read made as them, or None: an active
+    team member with an email, never a demo person. Fails closed."""
+    try:
+        from openexecutive.people.demo import is_demo_person
+
+        person_id = getattr(person, "id", None)
+        if (
+            not isinstance(person_id, int) or isinstance(person_id, bool)
+            or getattr(person, "active", False) is not True or getattr(person, "kind", "") != "team"
+            or not _email_of(person)
+        ):
+            return "person-read-not-a-person"
+        if getattr(person, "demo", False) or is_demo_person(person_id):
+            return "person-read-demo"
+    except Exception:
+        logger.warning("erpnext_caller: checking a person's read failed — refusing", exc_info=True)
+        return "person-read-not-a-person"
+    return None
+
+
+def _verified_as(person: Any, email: str, caller: Any) -> bool:
+    """Whether the request's ``caller`` is ``person`` themselves, checked
+    again here: ``verified.caller_refusal`` passes, and for a teammate it is
+    their own signed sign-in (``caller_refusal`` passes the local operator
+    for any address, which is the owner at the keyboard, never a teammate)."""
+    from openexecutive.api.caller import Caller, signing_on
+    from openexecutive.delegation.verified import caller_refusal
+
+    if not isinstance(caller, Caller) or caller_refusal(caller, email) is not None:
+        return False
+    if getattr(person, "is_principal", False) is True:
+        return True
+    return signing_on() and caller.kind == "user" and caller.email == email
+
+
+@contextmanager
+def party_brief_as(arguments: dict[str, Any], person: Any, *, tool: str, caller: Any) -> Iterator[None]:
+    """Mark the one ``erpnext__party_brief`` or ``erpnext__find_parties``
+    call (``tool``) with exactly ``arguments`` that a person's own request
+    makes, as their own ERPNext user, with no turn: their press of Prepare,
+    or their search for a party, on a meeting's page
+    (``briefing.meeting_press``). Code only: no tool sets it, and code with
+    no request behind it (a scheduler job) has no ``caller`` to give.
+
+    Raises ``WatchRefused`` under a turn or beside any other marker, for any
+    other tool or arguments that aren't oe_connector's shape, unless
+    ``person`` is an active team member with an email and not a demo
+    person, without per-person access (``ERPNEXT_CALLER_PRIVATE_KEY``), and
+    unless ``caller`` (the request's ``api.caller.Caller``) passes
+    ``verified.caller_refusal`` for them and, for a teammate, is their own
+    signed ``user`` sign-in. The gateway reads them again from People at the
+    call, and signs one call under it (``HomeRead.once``)."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if current_session.get() is not None:
+        raise WatchRefused("person-read-in-turn")
+    if other_marker_bound() or _watch_call.get() is not None:
+        raise WatchRefused("person-read-with-other-marker")
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if tool not in PERSON_READ_TOOLS or plain != arguments or not person_read_arguments_fit(tool, plain):
+        raise WatchRefused("person-read-arguments")
+    refused = _person_refusal(person)
+    if refused is not None:
+        raise WatchRefused(refused)
+    email = _email_of(person)
+    setting = signing_setting()
+    if not setting:
+        raise WatchRefused("watch-needs-keys")
+    try:
+        load_private_key(setting)
+    except ValueError:
+        raise WatchRefused("key-malformed") from None
+    if not _verified_as(person, email, caller):
+        raise WatchRefused("person-read-not-verified")
+    token = _home_read.set(HomeRead(
+        tool, arguments_digest(plain), ErpnextCaller("user", email), person_id=person.id, once=_Once(),
+    ))
+    try:
+        yield
+    finally:
+        _home_read.reset(token)
+
+
+def person_read_refusal(call: HomeRead) -> str | None:
+    """At call time, why a person's own read may not be signed, or None:
+    the person read again from People (archived, made a demo person, or a
+    new email since the marker was set). None for Home's other read."""
+    if call.person_id is None:
+        return None
+    from openexecutive.people.store import get_person
+
+    try:
+        person = get_person(call.person_id)
+    except Exception:
+        logger.warning("erpnext_caller: re-reading a person's read failed — refusing", exc_info=True)
+        return "person-read-not-a-person"
+    refused = _person_refusal(person)
+    if refused is not None:
+        return refused
+    return None if _email_of(person) == call.caller.email else "person-read-not-a-person"
+
+
 def home_read() -> HomeRead | None:
-    """Home's read being made (``proposed_rules_as``), or None."""
+    """Home's read being made (``proposed_rules_as``) or a person's own
+    (``party_brief_as``), or None."""
     return _home_read.get()
 
 

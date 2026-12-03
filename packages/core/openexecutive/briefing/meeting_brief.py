@@ -31,7 +31,8 @@ attendee (Outlook lists them apart). At most ``MAX_MEETINGS``, soonest first.
 
 **A row** carries the day, start and end (ISO 8601 with the company's
 offset), the title cut to one line of 80 characters, how many people
-outside, ``prepared`` (nothing prepares a meeting yet, so always false), and
+outside, ``prepared`` (set by GET /today from the person's
+``meeting_briefs`` rows, ``briefing.meeting_press``, never here), and
 an opaque ``ref``: a keyed hash of the person's id and the event's id
 (``ref_for``), never a provider's id. Never an attendee or a party. The key
 is this install's own: a random key made the first time a ref is, kept in
@@ -58,8 +59,9 @@ calendar again for the two days and finds the meeting by ``ref``, then
 returns its outside attendees' names and addresses, from their own
 calendar, to them alone. It reads no ERPNext and writes nothing. Its
 ``parties`` list stays empty: a meeting's parties come from the person's
-own party links, and this release has no links code to ask. (The first
-ref an install ever makes writes its key; nothing else.)
+own party links, and this release has no links code to ask, so the page's
+picker finds the party (``briefing.meeting_press``). (The first ref an
+install ever makes writes its key; nothing else.)
 
 **The one write.** The first background read of a local day that lists a
 meeting writes one ``meeting_brief_offered`` audit row for that person,

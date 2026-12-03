@@ -22,7 +22,10 @@ WITHHELD = sorted(cs.ERPNEXT_WITHHELD_TOOLS)
 
 def test_withheld_tools_are_pinned_and_on_no_list_that_uses_them() -> None:
     pinned = {f"{erpnext_tool_pin.ERPNEXT_PREFIX}{name}" for name in erpnext_tool_pin.TOOL_DIGESTS}
-    assert pinned >= cs.ERPNEXT_WITHHELD_TOOLS
+    assert pinned >= cs.ERPNEXT_WITHHELD_TOOLS - cs.ERPNEXT_WITHHELD_AWAITING_PIN
+    # A tool's pin pair takes it off the awaiting list.
+    assert not pinned & cs.ERPNEXT_WITHHELD_AWAITING_PIN
+    assert cs.ERPNEXT_WITHHELD_AWAITING_PIN <= cs.ERPNEXT_WITHHELD_TOOLS
     for used in (
         set(cs.PINNED_ERPNEXT_TOOLS), set(cs.ERPNEXT_CODE_ONLY_TOOLS), set(cs.ERPNEXT_SUPPLIER_TOOLS),
         set(cs.ERPNEXT_DRAFT_TOOLS), set(cs.ERPNEXT_DISCOVERY_QUERIES),

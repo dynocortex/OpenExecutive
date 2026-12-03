@@ -26,12 +26,16 @@ DELIVERING_ERPNEXT: ContextVar[bool] = ContextVar("delivering_erpnext", default=
 # Audit event for a conversation that took in what another one read from
 # ERPNext (a past-chat hit): from then on it counts as having read it too.
 CARRIED_EVENT = "erpnext_carried"
+# Audit event for a meeting's brief (briefing.meeting_press): written for
+# its conversation before the one-pager is saved there, so that
+# conversation counts as having read ERPNext from its first message.
+BRIEF_EVENT = "meeting_brief_prepared"
 
 
 def session_read_erpnext(session_id: str | None) -> bool:
-    """Whether the conversation ``session_id`` read ERPNext in any turn, or
-    took in what one read (``CARRIED_EVENT``), by the audit log. False for
-    no id. Fails closed."""
+    """Whether the conversation ``session_id`` read ERPNext in any turn, took
+    in what one read (``CARRIED_EVENT``), or holds a meeting's brief
+    (``BRIEF_EVENT``), by the audit log. False for no id. Fails closed."""
     if not session_id:
         return False
     try:
@@ -45,6 +49,7 @@ def session_read_erpnext(session_id: str | None) -> bool:
                 event_type="tool_invocation", session_id=session_id, q="mcp:erpnext__", limit=1, all_owners=True
             )
             or audit.query(event_type=CARRIED_EVENT, session_id=session_id, limit=1, all_owners=True)
+            or audit.query(event_type=BRIEF_EVENT, session_id=session_id, limit=1, all_owners=True)
         )
     except Exception:
         logger.warning("couldn't check whether a conversation read ERPNext — keeping it private", exc_info=True)

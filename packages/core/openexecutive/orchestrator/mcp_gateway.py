@@ -1011,7 +1011,8 @@ def _only_proposal_marker() -> bool:
 
 def _home_reads(normalized: str) -> bool:
     """Whether this withheld tool is Home's own read of it
-    (``erpnext_caller.proposed_rules_as``): exactly this tool bound, with no
+    (``erpnext_caller.proposed_rules_as``) or a person's own read for a
+    meeting's brief (``party_brief_as``): exactly this tool bound, with no
     turn and no other marker. Its arguments are checked by
     ``_check_home_read``."""
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -1036,17 +1037,23 @@ def _check_home_read(
 ) -> tuple[str | None, ErpnextCaller | None]:
     """Who Home's read runs as: only inside its marker for exactly this tool
     and these arguments, as the person the marker names. Every turn, job and
-    other path is refused."""
+    other path is refused. A person's own read (``party_brief_as``) is
+    checked again here: the person read from People once more, and one call
+    signed under the marker, never a second."""
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
     marker = erpnext_caller.home_read_for(normalized, plain)
-    refusal = "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
+    refusal = (
+        "it reads for a person's own meeting brief, and only that code asks it. Do not retry."
+        if normalized in erpnext_caller.PERSON_READ_TOOLS
+        else "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
+    )
     if marker is None or not _home_reads(normalized):
         return _refuse_erpnext_call(tool_name, "home-read-outside-home", refusal), None
     setting = erpnext_caller.signing_setting()
     if not setting:
         return _refuse_erpnext_call(
             tool_name, "home-read-needs-keys",
-            "ERPNext's proposed rules need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+            "This ERPNext read needs per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
         ), None
     try:
         load_private_key(setting)
@@ -1057,6 +1064,11 @@ def _check_home_read(
             "ERPNext's caller key is misconfigured on this install. Tell the "
             "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
         ), None
+    refused = erpnext_caller.person_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    if marker.once is not None and not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "home-read-spent", refusal), None
     return None, marker.caller
 
 
@@ -4742,21 +4754,30 @@ class MCPGateway:
             )
             if watch_refused is not None:
                 return watch_refused
+            from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
             from openexecutive.prompts.connected_systems import (
                 ERPNEXT_AUDIT_TOOL,
                 ERPNEXT_CODE_ONLY_TOOLS,
+                ERPNEXT_WITHHELD_AWAITING_PIN,
                 ERPNEXT_WITHHELD_TOOLS,
             )
 
             # Pinned but withheld (connected_systems.ERPNEXT_WITHHELD_TOOLS):
             # refused on every path but its own job's read
-            # (_job_reads_withheld).
+            # (_job_reads_withheld) or Home's (_home_reads).
             if normalized in ERPNEXT_WITHHELD_TOOLS and not (
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
             ):
                 return _refuse_erpnext_call(
                     tool_name, "withheld",
                     "OpenExecutive doesn't use this ERPNext tool yet. Do not retry.",
+                )
+            # A withheld tool still waiting for its pin pair is refused even
+            # under its own marker, before anything reaches ERPNext.
+            if normalized in ERPNEXT_WITHHELD_AWAITING_PIN and normalized[len(_ERPNEXT_PREFIX):] not in TOOL_DIGESTS:
+                return _refuse_erpnext_call(
+                    tool_name, "awaiting-pin",
+                    "this install has not pinned ERPNext's definition of it yet, so it is not used. Do not retry.",
                 )
             # The oversight tool runs only inside the export's own marker, and
             # that marker runs nothing else.
@@ -4787,7 +4808,7 @@ class MCPGateway:
                 )
             if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
-            elif normalized == erpnext_caller.PROPOSED_RULES_TOOL:
+            elif normalized in erpnext_caller.HOME_READ_TOOLS:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)
             elif erpnext_caller.is_erpnext_write(normalized):
                 blocked, erp_caller = _check_erpnext_draft(tool_name, normalized, arguments)

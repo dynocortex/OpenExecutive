@@ -3,14 +3,16 @@
 import Link from "next/link";
 
 import type { MeetingItem } from "@/lib/api";
-import { isMeetingRef, meetingWhen, outsideLabel, preparePath } from "@/lib/meetingsToPrepare";
+import { briefPath, isMeetingRef, meetingWhen, outsideLabel, preparePath } from "@/lib/meetingsToPrepare";
 
 import { buttonClass } from "../ui/Button";
 
 // Meetings to prepare on Home: your own meetings with someone outside the
 // company, today's still ahead and tomorrow's (GET /today
 // `meetings_to_prepare`). Each opens its own page, which shows who is
-// outside. Titles are calendar text: rendered as text, never as markup.
+// outside and prepares its brief from the ERP; once prepared, Open goes to
+// the brief's conversation. Titles are calendar text: rendered as text,
+// never as markup.
 
 export const MEETINGS_TO_PREPARE_ID = "meetings-to-prepare";
 
@@ -32,12 +34,33 @@ export default function MeetingsToPrepare({ items, now }: { items: MeetingItem[]
                 <span className="tabular-nums">{meetingWhen(m, at)}</span> · {outsideLabel(m.outside)}
               </p>
             </div>
-            <Link href={preparePath(m.ref)} className={buttonClass("secondary", "sm")}>
-              Prepare
-            </Link>
+            <MeetingActions item={m} />
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+// Prepare opens the meeting's page; once its brief is made, Open goes to the
+// brief's conversation first, and Prepare stays for another party or company.
+function MeetingActions({ item }: { item: MeetingItem }) {
+  const brief = briefPath(item);
+  if (!brief) {
+    return (
+      <Link href={preparePath(item.ref)} className={buttonClass("secondary", "sm")}>
+        Prepare
+      </Link>
+    );
+  }
+  return (
+    <span className="flex items-center gap-2">
+      <Link href={brief} className={buttonClass("secondary", "sm")}>
+        Open
+      </Link>
+      <Link href={preparePath(item.ref)} className={buttonClass("ghost", "sm")}>
+        Prepare again
+      </Link>
+    </span>
   );
 }

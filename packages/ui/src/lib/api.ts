@@ -6006,7 +6006,9 @@ export interface CalendarNextItem {
 // One of the viewer's own meetings to prepare (GET /today
 // `meetings_to_prepare`): today's still ahead or tomorrow's, with someone
 // outside the company. Times are ISO 8601 with the company's offset; `ref`
-// is opaque and `href` is the meeting's own page.
+// is opaque and `href` is the meeting's own page. `prepared` once the viewer
+// made its brief, and `brief_href` is that conversation (optional for older
+// API builds).
 export interface MeetingItem {
   ref: string;
   day: string;
@@ -6016,6 +6018,7 @@ export interface MeetingItem {
   outside: number;
   prepared: boolean;
   href: string;
+  brief_href?: string | null;
 }
 
 export interface MeetingAttendee {
@@ -6042,6 +6045,64 @@ export async function getMeetingToPrepare(ref: string, signal?: AbortSignal): Pr
   if (res.status === 404) return null;
   if (res.status === 503) throw new Error("Your calendar couldn't be read just now. Try again in a minute.");
   if (!res.ok) throw new Error(`Failed to load the meeting: ${res.statusText}`);
+  return res.json();
+}
+
+export type PartyType = "Customer" | "Supplier";
+
+// A customer or supplier the ERP found for the picker: `party` is the ERP's
+// own name (what Prepare takes); `title` and `type` are shown as text.
+export interface PartyFound {
+  party_type: PartyType;
+  party: string;
+  title: string;
+  type: string;
+}
+
+export interface PartySearch {
+  parties: PartyFound[];
+  truncated: boolean;
+}
+
+// A brief made: its conversation (`href`), the company it is for, and the
+// others with this party's documents (each can be prepared for in turn).
+export interface PreparedBrief {
+  conversation_id: string;
+  href: string;
+  title: string;
+  company: string;
+  other_companies: string[];
+}
+
+// The server's own words for why a search or a press didn't go ahead.
+async function meetingError(res: Response, fallback: string): Promise<Error> {
+  if (res.status === 404) return new Error("That meeting isn't on your calendar any more.");
+  if (res.status === 422) return new Error(fallback);
+  return delegationError(res, fallback);
+}
+
+/** The ERP's customers and suppliers whose name holds `text`, as the viewer may read them. */
+export async function searchMeetingParties(ref: string, text: string, partyType?: PartyType): Promise<PartySearch> {
+  const res = await fetch(`${API_BASE}/today/meetings/parties`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(partyType ? { ref, text, party_type: partyType } : { ref, text }),
+  });
+  if (!res.ok) throw await meetingError(res, "Type 3 to 60 letters of the name.");
+  return res.json();
+}
+
+/** Prepare the meeting's brief for one party (and company): a new conversation of the viewer's. */
+export async function prepareMeetingBrief(
+  ref: string,
+  choice: { party_type: PartyType; party: string; company?: string },
+): Promise<PreparedBrief> {
+  const res = await fetch(`${API_BASE}/today/meetings/${encodeURIComponent(ref)}/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(choice),
+  });
+  if (!res.ok) throw await meetingError(res, "The brief couldn't be prepared. Try again in a moment.");
   return res.json();
 }
 

@@ -61,3 +61,24 @@ export function meetingWhen(item: { day: string; start: string; end: string }, n
 export function outsideLabel(count: number): string {
   return `${count} ${count === 1 ? "person" : "people"} from outside the company`;
 }
+
+// A brief's conversation, as the API links it (/chats/<uuid>): anything else
+// is no link.
+const BRIEF_HREF_RE = /^\/chats\/[A-Za-z0-9-]{8,64}$/;
+
+/** The conversation a prepared meeting's brief is in, or null. */
+export function briefPath(item: { prepared: boolean; brief_href?: string | null }): string | null {
+  const href = item.brief_href ?? "";
+  return item.prepared && BRIEF_HREF_RE.test(href) ? href : null;
+}
+
+/** What the picker sends: the typed letters as one line, or null when not 3 to 60. */
+export function searchText(raw: string): string | null {
+  const text = raw.split(/\s+/).filter(Boolean).join(" ");
+  return text.length >= 3 && text.length <= 60 ? text : null;
+}
+
+/** "customer" / "supplier", for "a customer in the ERP". */
+export function partyKind(partyType: string): string {
+  return partyType === "Supplier" ? "supplier" : "customer";
+}

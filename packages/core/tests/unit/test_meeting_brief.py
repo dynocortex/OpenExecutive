@@ -408,7 +408,7 @@ def test_meetings_to_prepare_comes_from_the_held_list_and_queues_a_read(
     assert again.tasks == []  # at most once in 15 minutes
     assert [i.model_dump() for i in items] == [{
         "ref": row.ref, "day": row.day, "start": row.start, "end": row.end, "title": "Review",
-        "outside": 2, "prepared": False, "href": f"/briefing/prepare/{row.ref}",
+        "outside": 2, "prepared": False, "href": f"/briefing/prepare/{row.ref}", "brief_href": None,
     }]
     # Someone else asking gets nothing, and queues nothing.
     other = BackgroundTasks()
@@ -639,7 +639,7 @@ def test_the_page_reads_one_meeting_with_who_is_outside_and_writes_nothing(
         "meeting": {
             "ref": ref, "day": "2026-12-02", "start": "2026-12-02T11:00:00+01:00",
             "end": "2026-12-02T12:00:00+01:00", "title": "Quarterly review", "outside": 2,
-            "prepared": False, "href": f"/briefing/prepare/{ref}",
+            "prepared": False, "href": f"/briefing/prepare/{ref}", "brief_href": None,
         },
         "attendees": [
             {"name": "Olga Out", "email": "olga@customer.example"},
@@ -905,10 +905,12 @@ def test_meeting_item_is_published_as_agreed() -> None:
     item = schemas["MeetingItem"]
     assert item["type"] == "object"
     assert set(item["required"]) == {"ref", "day", "start", "end", "title", "outside", "prepared", "href"}
-    assert {k: v["type"] for k, v in item["properties"].items()} == {
+    assert {k: v.get("type") for k, v in item["properties"].items()} == {
         "ref": "string", "day": "string", "start": "string", "end": "string", "title": "string",
-        "outside": "integer", "prepared": "boolean", "href": "string",
+        "outside": "integer", "prepared": "boolean", "href": "string", "brief_href": None,
     }
+    # Added after the first release, and optional: a prepared row's conversation.
+    assert {t.get("type") for t in item["properties"]["brief_href"]["anyOf"]} == {"string", "null"}
     today = schemas["TodayResponse"]["properties"]["meetings_to_prepare"]
     assert today["type"] == "array" and today["items"]["$ref"].endswith("/MeetingItem")
     detail = spec["paths"]["/today/meetings/{ref}"]["get"]["responses"]["200"]["content"]["application/json"]
