@@ -15232,7 +15232,10 @@ delegation:
     thread reads (threads_read) and 5 attachment reads (attachments_read) — then _open_mailbox (shared with
     ghostwrite_email) sets touched_mail, marks the conversation
     mail_private and runs gmail_status. search_my_email: a Gmail-style
-    query through the client's search_threads (Outlook translates it), or
+    query through the client's search_threads (Outlook translates it,
+    keeping parentheses that pair up around a term, so an OR group's
+    date limits the whole group; never cut inside a group at Graph's
+    255 characters), or
     with no query the newest message of each thread that reached their
     Primary/Focused inbox in the last 3 days (inbox_message_ids +
     get_message); summaries only (thread_id, subject, from, date), each on

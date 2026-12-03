@@ -532,16 +532,68 @@ def _recipients(addresses: list[str]) -> list[dict[str, Any]]:
 # Gmail search operators that mean the same in Outlook's search (KQL).
 _KQL_FIELDS = frozenset({"from", "to", "cc", "subject"})
 _NEWER_THAN = re.compile(r"(\d{1,4})([dmy])")
+# KQL's own operators: a group holding only these holds no term.
+_KQL_OPERATORS = frozenset({"OR", "AND", "NOT"})
+# Graph's longest $search text.
+_SEARCH_MAX = 255
+
+
+def _kept_groups(tokens: list[str]) -> list[str]:
+    """``tokens`` without a parenthesis that has no partner, and without a
+    group that holds no term (only operators or other parentheses)."""
+    drop: set[int] = set()
+    open_at: list[int] = []
+    pairs: list[tuple[int, int]] = []
+    for i, token in enumerate(tokens):
+        if token == "(":
+            open_at.append(i)
+        elif token == ")":
+            if open_at:
+                pairs.append((open_at.pop(), i))
+            else:
+                drop.add(i)
+    drop.update(open_at)
+    for start, end in pairs:
+        inner = tokens[start + 1:end]
+        if not any(t not in ("(", ")") and t not in _KQL_OPERATORS for t in inner):
+            drop.update((start, end))
+    return [t for i, t in enumerate(tokens) if i not in drop]
+
+
+def _render(tokens: list[str]) -> str:
+    return " ".join(tokens).replace("( ", "(").replace(" )", ")")
+
+
+def _fitted(tokens: list[str]) -> str:
+    """``tokens`` as text of at most ``_SEARCH_MAX`` characters: whole
+    terms from the start, never cut inside a word or a group. A term that
+    doesn't fit ends the text there; a dangling operator goes, and each
+    group still open is closed."""
+    kept: list[str] = []
+    depth = 0
+    for token in tokens:
+        after = depth + (token == "(") - (token == ")")
+        if len(_render([*kept, token, *[")"] * after])) > _SEARCH_MAX:
+            break
+        kept.append(token)
+        depth = after
+    while kept and (kept[-1] == "(" or kept[-1] in _KQL_OPERATORS):
+        if kept.pop() == "(":
+            depth -= 1
+    return _render(_kept_groups([*kept, *[")"] * depth]))
 
 
 def _search_text(value: str, *, today: datetime | None = None) -> str:
     """A Gmail-style search as Outlook search (KQL) text, with nothing that
     could end the quoted string: words, ``from:`` ``to:`` ``cc:`` and
     ``subject:`` pass through, ``newer_than:14d`` becomes a received date,
-    and any other Gmail operator (``in:``, ``label:``, ``is:``…) is dropped."""
+    and any other Gmail operator (``in:``, ``label:``, ``is:``…) is dropped.
+    Parentheses stay, for precedence as Graph's $search documents them (an
+    OR group with a date: ``(from:a OR from:b) newer_than:30d`` limits both
+    to the date, not only ``from:b``), when they pair up and hold a term."""
     now = today or datetime.now(UTC)
     terms: list[str] = []
-    for word in re.sub(r'["\\()]', " ", value).split():
+    for word in re.sub(r"([()])", r" \1 ", re.sub(r'["\\]', " ", value)).split():
         field, sep, rest = word.partition(":")
         if not sep:
             terms.append(word)
@@ -550,7 +602,7 @@ def _search_text(value: str, *, today: datetime | None = None) -> str:
         elif field.lower() == "newer_than" and (match := _NEWER_THAN.fullmatch(rest.lower())):
             days = int(match.group(1)) * {"d": 1, "m": 31, "y": 366}[match.group(2)]
             terms.append(f"received>={(now - timedelta(days=days)).strftime('%Y-%m-%d')}")
-    return " ".join(terms)[:255]
+    return _fitted(_kept_groups(terms))
 
 
 # --------------------------------------------------------------------------- #

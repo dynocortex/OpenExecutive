@@ -287,8 +287,10 @@ DEALINGS_MEETINGS = 10
 DEALINGS_CONTACTS = 5
 DEALINGS_SEARCH_SLOTS = 3
 # The search built from the linked domains stays under both mailboxes' limits
-# (Gmail's 300 characters here, Outlook's 255).
-_DEALINGS_QUERY_MAX = 250
+# (Gmail's 300 characters here, Outlook's 255): Outlook's text writes the
+# 14-character newer_than:90d as a 20-character received date, so 249 here
+# is 255 there, with the whole group and the date kept.
+_DEALINGS_QUERY_MAX = 249
 
 MY_DEALINGS_WITH_TOOL: dict[str, Any] = {
     "name": MY_DEALINGS_WITH,

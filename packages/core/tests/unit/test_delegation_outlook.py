@@ -431,8 +431,53 @@ def test_search_keeps_what_outlook_understands() -> None:
     assert ol._search_text('from:dana@example.com subject:pilot newer_than:14d', today=today) == (
         "from:dana@example.com subject:pilot received>=2026-10-01"
     )
-    assert ol._search_text('in:inbox -in:chats label:x is:unread "budget" (q3)', today=today) == "budget q3"
+    assert ol._search_text('in:inbox -in:chats label:x is:unread "budget" (q3)', today=today) == "budget (q3)"
     assert '"' not in ol._search_text('a" OR "b\\', today=today)
+
+
+def test_search_keeps_an_or_groups_parentheses_so_the_date_limits_every_domain() -> None:
+    today = datetime(2026, 10, 15, tzinfo=UTC)
+    query = "(from:a.example OR to:a.example OR from:b.example OR to:b.example) newer_than:90d"
+    assert ol._search_text(query, today=today) == (
+        "(from:a.example OR to:a.example OR from:b.example OR to:b.example) received>=2026-07-17"
+    )
+    # The longest search my_dealings_with builds still fits whole, the date
+    # with it (Graph's $search stops at 255 characters).
+    from openexecutive.orchestrator import mail_read_tools as mr
+
+    domains = [f"{c * 20}.example" for c in "abcdefgh"]
+    built, used = mr._dealings_query(domains)
+    assert 1 < len(used) < len(domains) and len(built) <= mr._DEALINGS_QUERY_MAX
+    text = ol._search_text(built, today=today)
+    assert len(text) <= 255
+    assert text.startswith("(from:") and text.endswith(") received>=2026-07-17")
+    assert text.count("(") == text.count(")") == 1
+    # At the cap exactly, too.
+    exact = "x" * (mr._DEALINGS_QUERY_MAX - len("(from: OR to:) newer_than:90d"))
+    edge = ol._search_text(f"(from:{exact[:len(exact) // 2]} OR to:{exact[len(exact) // 2:]}) newer_than:90d",
+                           today=today)
+    assert len(edge) == 255 and edge.endswith(") received>=2026-07-17")
+
+
+def test_search_drops_unbalanced_or_empty_parentheses_and_never_cuts_inside_a_group() -> None:
+    today = datetime(2026, 10, 15, tzinfo=UTC)
+    # A model's own query: a stray parenthesis on either side, an empty group,
+    # a group of only an operator, a group of only Gmail operators.
+    assert ol._search_text("((budget) OR q3", today=today) == "(budget) OR q3"
+    assert ol._search_text("budget) OR (q3", today=today) == "budget OR q3"
+    assert ol._search_text("() budget ( (OR) q3 )", today=today) == "budget (OR q3)"
+    assert ol._search_text("(in:inbox label:x) budget", today=today) == "budget"
+    assert ol._search_text(")(", today=today) == ""
+    # Too long: whole terms go from the end, a dangling OR with them, and
+    # every group still open is closed.
+    long_a, long_b = "a" * 150, "b" * 150
+    text = ol._search_text(f"(from:{long_a}.example OR (to:{long_b}.example OR q3)) newer_than:3d", today=today)
+    assert text == f"(from:{long_a}.example)"
+    nested = ol._search_text(f"(x OR (y OR {'z' * 300})) w", today=today)
+    assert nested == "(x OR (y))"
+    for value in ("(" * 300 + "a", "a " * 200 + "(b OR c)", f"(a OR {'b' * 260} OR c) d"):
+        out = ol._search_text(value, today=today)
+        assert len(out) <= 255 and out.count("(") == out.count(")")
 
 
 def test_search_threads_lists_each_conversation_once() -> None:

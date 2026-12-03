@@ -1328,6 +1328,114 @@ def test_on_outlook_a_turn_out_of_thread_reads_leaves_the_rest_unchecked(
     assert session.turn_delegation.mail_verified == {}
 
 
+RAIL = "metro-rail.example"
+
+
+class GraphSearchMailbox(OutlookMailbox):
+    """Outlook's search as Graph runs it: the query turned into Outlook's
+    text (outlook._search_text), then evaluated with its grouping, OR and
+    the implicit AND, over each thread's sender, recipients and date, in the
+    order the threads were stored (oldest first here, as a best-match order
+    may well put them)."""
+
+    def __init__(self, mail: list[tuple[str, str, tuple[str, ...], float]]) -> None:
+        from openexecutive.delegation.gmail import MailMessage, MailThread
+
+        self.mail = [(tid, sender, to, NOW - timedelta(days=days)) for tid, sender, to, days in mail]
+        threads = {
+            tid: MailThread(id=tid, messages=[MailMessage(
+                id=f"{tid}-m", thread_id=tid, from_addr=sender, to=list(to), subject=SUBJECT, date=format_datetime(when),
+                labels=["INBOX"], text="x", sender_authenticated=True,
+            )])
+            for tid, sender, to, when in self.mail
+        }
+        summaries = [
+            ThreadSummary(id=tid, subject=SUBJECT, sender=sender, date=format_datetime(when),
+                          sender_authenticated=True, participants=list(to))
+            for tid, sender, to, when in self.mail
+        ]
+        super().__init__(summaries, threads)
+        self.texts: list[str] = []
+
+    def matching(self, text: str) -> list[str]:
+        """The threads Graph's search text ``text`` finds."""
+        tokens = text.replace("(", " ( ").replace(")", " ) ").split()
+
+        def on(address: str, domain: str) -> bool:
+            return address.lower().endswith(("@" + domain, "." + domain))
+
+        def term(token: str, sender: str, to: tuple[str, ...], when: datetime) -> bool:
+            field, _, value = token.partition(":")
+            if token.startswith("received>="):
+                return when.date() >= datetime.fromisoformat(token.removeprefix("received>=")).date()
+            if field == "from":
+                return on(sender, value)
+            if field == "to":
+                return any(on(a, value) for a in to)
+            return token.lower() in SUBJECT.lower()
+
+        def evaluate(sender: str, to: tuple[str, ...], when: datetime) -> bool:
+            at = 0
+
+            def either() -> bool:
+                nonlocal at
+                value = both()
+                while at < len(tokens) and tokens[at] == "OR":
+                    at += 1
+                    value = both() or value
+                return value
+
+            def both() -> bool:
+                nonlocal at
+                value = one()
+                while at < len(tokens) and tokens[at] != "OR" and tokens[at] != ")":
+                    value = one() and value
+                return value
+
+            def one() -> bool:
+                nonlocal at
+                token = tokens[at]
+                at += 1
+                if token == "(":
+                    value = either()
+                    at += 1  # its ")"
+                    return value
+                return term(token, sender, to, when)
+
+            return either()
+
+        return [tid for tid, sender, to, when in self.mail if evaluate(sender, to, when)]
+
+    async def search_threads(self, query: str, *, max_results: int = 5) -> list[ThreadSummary]:
+        from openexecutive.delegation.outlook import _search_text
+
+        self._marked()
+        self.queries.append((query, max_results))
+        text = _search_text(query)
+        self.texts.append(text)
+        found = set(self.matching(text))
+        return [s for s in self.search if s.id in found][:max_results]
+
+
+def test_on_outlook_the_window_holds_for_every_linked_domain(roster: Any, on: None, links: dict[str, Any]) -> None:
+    links["domains"] = [DOMAIN, RAIL]
+    old = [(f"t{40 + i}", ANA, (OWNER,), 200) for i in range(mr.DEALINGS_THREADS)]
+    recent = [("t31", ANA, (OWNER,), 5), ("t32", f"kim@{RAIL}", (OWNER,), 10), ("t33", OWNER, (f"kim@{RAIL}",), 2)]
+    mailbox = GraphSearchMailbox([*old, *recent])
+    out = _dealings(_dealings_session(mailbox))
+    (text,) = mailbox.texts
+    assert text.startswith(f"(from:{DOMAIN} OR to:{DOMAIN} OR from:{RAIL} OR to:{RAIL}) received>=")
+    # No thread older than the window, for either domain, takes one of the
+    # ten places: the recent ones all come back.
+    assert "older" not in out["mail"].get("left_out", {})
+    assert {t["thread_id"] for t in out["mail"]["threads"]} == {"t31", "t32"}
+    assert out["mail"]["left_out"] == {"unverified": 1}  # t33: claims their address, their mailbox didn't send it
+    # Without the group, the date would hold the last domain only, and the
+    # old threads would fill the places.
+    flat = text.replace("(", "").replace(")", "")
+    assert {f"t{40 + i}" for i in range(mr.DEALINGS_THREADS)} <= set(mailbox.matching(flat))
+
+
 # --------------------------------------------------------------------------- #
 # A flagged story's audit row
 # --------------------------------------------------------------------------- #
