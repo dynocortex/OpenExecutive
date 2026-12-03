@@ -409,6 +409,64 @@ def test_other_markers_refuse_beside_a_record_check(on: SimpleNamespace) -> None
     assert erpnext_caller.record_check() is None
 
 
+def test_a_record_check_and_a_party_domains_evidence_or_promise_read_refuse_beside_each_other(
+    on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Main's party-domains read and attachment-evidence turn (#365, #384)
+    beside a record check, both ways. An evidence read needs a turn, which a
+    record check never runs under, so that side is asserted by construction:
+    every turn condition an evidence read lives in refuses the record check."""
+    monkeypatch.setenv("ERPNEXT_ATTACHMENT_READS", "true")
+    monkeypatch.setattr("openexecutive.people.party_links.covers", lambda _p: True)
+    monkeypatch.setattr(erpnext_caller, "caller_for", lambda _s: erpnext_caller.ErpnextCaller("user", OWNER))
+    monkeypatch.setattr("openexecutive.memory.history_chat.private_chat", lambda _s: True)
+    domains = {"party_type": "Customer", "start": 0}
+    read = {"doctype": "Delivery Note", "name": "MAT-DN-2026-00001", "file": "abc123def4"}
+    turn = _principal_turn(on)
+    assert erpnext_caller.evidence_turn(turn)
+    setting = erpnext_caller.signing_setting()
+
+    # Beside a record check: no party-domains read, no promise check, no
+    # evidence turn and no evidence signature.
+    with _marked(on.owner):
+        with pytest.raises(erpnext_caller.WatchRefused, match="home-read-with-other-marker"), \
+                erpnext_caller.party_domains_as(domains, on.owner):
+            pass
+        with pytest.raises(erpnext_caller.PromiseReadRefused, match="promise-read-with-other-marker"), \
+                erpnext_caller.promise_check_as({"doctype": "Sales Invoice", "name": "X"}, on.owner,
+                                                tool="erpnext__get_record", caller=PRINCIPAL_CALLER):
+            pass
+        assert not erpnext_caller.evidence_turn(turn)
+        with pytest.raises(ValueError, match="code marker"):
+            erpnext_caller.mint(setting, erpnext_caller.ErpnextCaller("user", OWNER), tool="read_attachment",
+                                arguments=read, purpose=erpnext_caller.PURPOSE_EVIDENCE)
+        assert not record_doc_tools.offered(turn)
+
+    # And a record check beside each of them.
+    with erpnext_caller.party_domains_as(domains, on.owner):
+        assert erpnext_caller.home_read() is not None
+        with pytest.raises(RecordCheckRefused, match="record-check-with-other-marker"), _marked(on.owner):
+            pass
+    with erpnext_caller.promise_check_as({"doctype": "Sales Invoice", "name": "X"}, on.owner,
+                                         tool="erpnext__get_record", caller=PRINCIPAL_CALLER):
+        assert erpnext_caller.promise_read() is not None
+        with pytest.raises(RecordCheckRefused, match="record-check-with-other-marker"), _marked(on.owner):
+            pass
+    # Every place an evidence read can happen: a person's own turn, a
+    # route's turn (which also refuses the evidence purpose) and a script's.
+    for where in (
+        lambda: set_session(turn),
+        erpnext_caller.script_calls,
+        *((lambda k=k: erpnext_caller.route_turn(k))  # type: ignore[misc]
+          for k in (erpnext_caller.ROUTE_PANEL, erpnext_caller.ROUTE_HOST, erpnext_caller.ROUTE_AI_APP)),
+    ):
+        with where(), pytest.raises(RecordCheckRefused, match="record-check-in-turn"), _marked(on.owner):
+            pass
+    with erpnext_caller.route_turn(erpnext_caller.ROUTE_PANEL):
+        assert not record_doc_tools.offered(turn)
+    assert erpnext_caller.record_check() is None and erpnext_caller.home_read() is None
+
+
 def test_a_refused_check_writes_only_the_gateways_row(on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     gateway = mcp_gateway.get_active_gateway()
     assert gateway is not None
