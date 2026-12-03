@@ -190,11 +190,13 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # principal's own caller, never by a turn, and a meeting's one-pager
 # (party_brief) and the search for its party (find_parties) to a person's
 # own press on the meeting's page, read by code as that person's own caller
-# (erpnext_caller.party_brief_as). Tool search never shows them, and the
-# model is never offered one, with one exception: with
-# ERPNEXT_ATTACHMENT_READS on, a person reads a record's attachment
-# (read_attachment) on their own turn (erpnext_caller.evidence_turn), where
-# the gateway lets it through and tool search shows it
+# (erpnext_caller.party_brief_as), and a person's own list of their
+# customers' and suppliers' web domains (party_domains) to party links,
+# read by code as that person's own caller (erpnext_caller.party_domains_as).
+# Tool search never shows them, and the model is never offered one, with one
+# exception: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
+# attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),
+# where the gateway lets it through and tool search shows it
 # (orchestrator.erpnext_attachments).
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
@@ -204,6 +206,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__find_parties",
     "erpnext__mail_invoices_to_fill",
     "erpnext__party_brief",
+    "erpnext__party_domains",
     "erpnext__propose_rule",
     "erpnext__proposed_rules",
     "erpnext__read_attachment",
@@ -217,6 +220,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
 ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
     "erpnext__find_parties",
     "erpnext__party_brief",
+    "erpnext__party_domains",
 })
 
 # Withheld tools a person may read on their own turn (read_attachment, as

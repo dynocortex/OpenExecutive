@@ -1077,6 +1077,13 @@ class Settings(BaseSettings):
     # there, and this on with the site off only sends more cards to the
     # principal.
     erpnext_draft_sod: Literal["off", "agent"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
+    # Party links (people/party_links.py): a person's own correspondents
+    # linked to ERPNext's customers and suppliers by web domain, from their
+    # own list read as them when they open Home. "principal" for the
+    # principal alone, "all" for every team member with Act as me too. Off
+    # by default; needs ERPNEXT_CALLER_PRIVATE_KEY and oe_connector's
+    # party_domains (the site's oe_connector_party_domains, and the pin).
+    erpnext_party_links: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_PARTY_LINKS")
     # Promises a customer made to pay or a supplier made to deliver, each
     # kept to one ERPNext document and checked against it as the person who
     # recorded it (integrations/erpnext_promises.py). Unset or "off": no
