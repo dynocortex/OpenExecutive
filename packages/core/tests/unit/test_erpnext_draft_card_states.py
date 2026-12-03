@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — pytest fixtures imported from test_erpnext_drafts share their names with the test parameters.
-"""A draft card as it stands, in the product's words (the pilot's S14 capture,
-Nov 7, 2026): the card and its refusals call ERPNext "the ERP" on an install
+"""A draft card as it stands, in the product's words (the pilot's
+capture): the card and its refusals call ERPNext "the ERP" on an install
 with a name; a reply speaks of this conversation's earlier cards only as each
 stands; and a card's chip follows what became of it."""
 from __future__ import annotations

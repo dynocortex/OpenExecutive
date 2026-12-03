@@ -15,7 +15,7 @@ the model chooses the file, the folder and the name:
   one shared with named people outside the team is saved into only on the
   person's tap, on an approval card that names who else can open it
   (``action_cards`` ``save_files``), so nothing lands where an outsider can
-  read it unseen (the owner, Nov 8, 2026). With ``root``,
+  read it unseen. With ``root``,
   the top of the Executive's own Drive. On OneDrive any folder of its own
   drive, whose upload path can't reach another drive; a name already there
   gets " (2)". Or, with ``folder`` ``documents``, the company's Documents

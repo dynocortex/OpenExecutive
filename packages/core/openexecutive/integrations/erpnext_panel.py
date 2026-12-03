@@ -889,7 +889,7 @@ async def erpnext_panel_chat(request: Request) -> JSONResponse:
     if email in _in_flight:
         return _error(429, "busy", "The Executive is still answering your last question.")
     # A demo person's cap is the day's (people.demo, below), not the hour's: a
-    # prospect working through the guides asks many in a row (owner, Oct 29).
+    # prospect working through the guides asks many in a row.
     demo_asker = getattr(person, "demo", False) is True
     if not demo_asker and not _rate.allow(email, time.monotonic()):
         return _error(429, "rate_limited", "You have asked a lot this hour; try again later.")

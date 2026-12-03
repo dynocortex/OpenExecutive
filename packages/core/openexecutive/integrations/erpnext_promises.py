@@ -1031,7 +1031,7 @@ def _audit(event: str, summary: str, owner: int, details: dict[str, Any]) -> Non
 
 @dataclass(frozen=True)
 class Terms:
-    """What the owner asked to record."""
+    """The promise its owner wants recorded."""
 
     doctype: str
     name: str

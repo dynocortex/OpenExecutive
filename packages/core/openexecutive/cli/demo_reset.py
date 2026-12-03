@@ -7,7 +7,7 @@ fixtures' format (oe_connector's ``docs/demo/openexecutive-demo-data-plan.md``):
 ``docs/*.md`` and a ``bundle.json`` naming the format, the company, when it was
 made and ERPNext's site. This applies it.
 
-What it does (decided by the owner, Oct 27, 2026):
+What it does:
 
 - **Replaces the company:** the profile, ``company/docs/`` and their
   collection, departments and goals, decisions, initiatives, advice, briefing

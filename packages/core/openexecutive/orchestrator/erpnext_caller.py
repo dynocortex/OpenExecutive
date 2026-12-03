@@ -25,7 +25,7 @@ anything the model or the message says:
   own Chats), the person signed in to this app, under signed callers only,
   in a conversation nobody else reads: from the session's signed caller,
   never from anything the page or the model says (``_host_caller``; the
-  owner's choice, Oct 29, 2026). Only ERPNext's reads reach this
+  by design). Only ERPNext's reads reach this
   (``schedule_tools.host_allows_erpnext_read``);
 - the person in ERPNext's own "Ask the Dynocortex" panel
   (``Session.erpnext_panel_email``, set only by integrations/erpnext_panel.py

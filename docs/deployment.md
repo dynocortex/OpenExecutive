@@ -1347,7 +1347,7 @@ the account's limit stops the principal too, while the total cap stops only
 demo people and tells the principal. Stop it by setting `ERPNEXT_HOST_PAGE_TURNS=false` and restarting the
 API, or with `oe_connector_panel_via_chat: 0` on the site.
 
-**The trade the owner accepted (Nov 2, 2026).** A panel conversation is saved as
+**The trade accepted by design.** A panel conversation is saved as
 the person's, as a native Chats one is. Any script on ERPNext's origin can read
 it with the person's Open Executive session, through the host list's
 `/sessions` reads, as it can read native Chats today. F1 adds no endpoint or

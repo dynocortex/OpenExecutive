@@ -2146,7 +2146,7 @@ async def _chat_turn(
 
             # A stopped or timed-out reply never reached the Executive's own
             # check, and is saved as the person last saw it: checked and
-            # corrected here first (decided Nov 4, 2026). A disconnected one is
+            # corrected here first. A disconnected one is
             # saved as streamed: nobody is there to show the correction to.
             if (stopped or timed_out) and full_response.strip():
                 from openexecutive.audit import cost_caps

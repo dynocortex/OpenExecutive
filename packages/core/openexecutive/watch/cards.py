@@ -218,7 +218,7 @@ def reviewer_notices(person_id: int | None, now: datetime | None = None) -> list
     or snoozed themselves
     (``alerts.store.reader_states``). Each comes back unread with their own
     snooze, as their Home shows it; the stored row, which the principal and
-    the job's runner read, is never changed here (the owner's L6 Q5 a: a
+    the job's runner read, is never changed here (by design: a
     named reader's ack, snooze and reopen are their own). Fails closed."""
     from openexecutive.alerts import store
     from openexecutive.alerts.lifecycle import _is_snoozed, is_expired
