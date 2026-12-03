@@ -11206,8 +11206,10 @@ integrations:
     modified, event) rows (INSERT OR IGNORE, table erpnext_change_notices,
     pruned after KEEP_DAYS = 7, at most MAX_ROWS = 100,000 or TableFull, a
     503) in one BEGIN IMMEDIATE on a worker thread, so only new events
-    reach the SUBSCRIBERS (code only; the first wakes watch jobs); a store
-    error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
+    reach the SUBSCRIBERS (code only: watch_jobs wakes watch jobs, then
+    promises flags open promises; dispatch runs each apart, one that
+    raises is logged by name and counted failed, and the other still runs);
+    a store error is a 503 (Retry-After 60), nothing woken. last_seq(doctype, name)
     reads the highest seq kept (seq strictly increasing per site, never
     reused, gaps normal, from oe_connector's autoincrement sequence), for the keep-up job.
     200 {accepted, repeats, dropped} after the record; one private
@@ -13201,7 +13203,30 @@ watch:
     later payment closes it as kept late. Checks on the owner's own POST
     /promises/check only: flagged first (flag_seq > checked_seq; flag()
     ignores a seq that isn't larger), then past-date ones unchecked for 6
-    hours; 3 reads a request, each promise once a minute (read_at). Applied
+    hours. Flags come from the change notices' "promises" subscriber
+    (erpnext_change_notices.SUBSCRIBERS, after watch_jobs;
+    flag_notices, by NOTICE_FLAGS, each pair one the vector's
+    EVENTS_BY_DOCTYPE lists): a Sales Invoice's cancel or status and a
+    Purchase Order's cancel, update_after_submit or status flag the
+    promises on that document; a Sales Invoice submit (a credit note names
+    itself), a Payment Entry's or Journal Entry's submit or cancel flag
+    every promise to pay in the notice's company, and a Purchase Receipt's
+    submit or cancel and a Purchase Invoice's submit every promise to
+    deliver in it, since a notice carries no references. Only open ones
+    (held open ones too, whose check only notes) and this code's own kept
+    closes within 30 days; each target at the batch's largest seq, run off
+    the event loop. Flags only: no ERPNext read, model, message or audit
+    row (the receiver's integration_inbound row gets {"taken": n}, the
+    notices it took, never how many promises, which would tell the
+    principal a teammate holds one); flagged ones are read least recently
+    checked first, so company-wide flags reach every promise in turn;
+    notice_pairs() is empty while ERPNEXT_PROMISES is off. Opening the
+    Promises page checks flagged promises first, then those past their date;
+    the web app's Home sends the same check when it shows a promise past its
+    date (the ERP's Home doesn't); Check now checks one. Breaker: a check closes at most BREAKER_CLOSES =
+    100 promises an hour across the install (closed_by code in the last
+    BREAKER_WINDOW); past it _apply answers "breaker", changes nothing,
+    and the promise stays flagged for a later look; 3 reads a request, each promise once a minute (read_at). Applied
     in one BEGIN IMMEDIATE transaction only while open, not held and no later
     read applied; checked_seq is the flag_seq read at the start. A hand close
     holds (held); a hand reopen is open and held, checks only note; the code

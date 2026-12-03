@@ -1144,6 +1144,32 @@ ERPNext as that person (at most three reads each time). `GET /today` and
 `GET /badges` read only the app's own rows; the check is a separate call Home
 makes when it shows a promise past its date (at most three reads).
 
+With [change notices](#change-notices-from-erpnext-optional) on as well, a
+payment, credit note, receipt or a change to the invoice or order flags the
+promises it may have moved. Opening the Promises page checks up to three
+of its owner's promises: the flagged ones first, then those past their date
+and not checked in six hours. The web app's Home runs the same check when it
+shows a promise past its date (the ERP's Home doesn't), and **Check now**
+checks the one promise it's pressed on. So a paid invoice closes as kept on
+the next of these rather than once its date has passed. A flag is all a
+notice does: nothing reads ERPNext, calls a model or sends a message until
+the owner checks, and the check still reads as them. Without notices, a
+promise is checked on **Check now**, and once its date has passed. At most
+100 promises close by a check in an hour across the install; past that the
+rest stay open and flagged for a later check.
+
+After restoring ERPNext from an older backup, its change notices number
+from where that backup left off, so a promise flagged since then stays
+unflagged by new notices until the numbers pass the old ones. After such a
+restore, clear both numbers in the `erpnext_promises` table of the app's
+database:
+
+```bash
+docker compose exec api sqlite3 /data/episodic_memory.db "UPDATE erpnext_promises SET flag_seq = 0, checked_seq = 0"
+```
+
+Checks from the Promises page and **Check now** work either way.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
@@ -1359,6 +1385,16 @@ under its own caps: at most 12 woken runs a job a day, 10 minutes apart.
 - **On the ERPNext site:** `oe_connector_change_notices` lists the DocTypes to
   notify (oe_connector's own documentation). Turn them on one at a time:
   Purchase Invoice first, then Bank Transaction, then Purchase Order.
+- **For promises** (`ERPNEXT_PROMISES` on): the site must also send Sales
+  Invoice (submit, cancel, status), Payment Entry and Journal Entry (submit,
+  cancel), Purchase Order (cancel, update_after_submit, status), Purchase
+  Receipt (submit, cancel) and Purchase Invoice (submit). A notice only flags
+  the promises it may have moved: those on the invoice or order it names, or,
+  for a payment, journal, credit note or receipt, which doesn't say what it
+  settles, every open promise in its company. Opening the Promises page
+  checks the flagged ones first, as that person, and so does the web app's
+  Home when it shows a promise past its date. Without a DocType, its promises are checked only on
+  Check now and once past their date.
 - **Checking it:** a woken run shows in Settings → Watch jobs as "after a
   change in ERPNext". The audit has one `integration_inbound` row (kind
   `erpnext_changes`) a batch, with counts only, and one
@@ -1563,7 +1599,8 @@ Each setting below is read at start, so restart the API after changing it.
   stay on their readers' Home until they dismiss them or they expire.
 - **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
   The route answers 503, the site keeps its notices, and every watch job
-  keeps its schedule.
+  keeps its schedule. Promises are no longer flagged, so each is checked on
+  Check now and once past its date.
 - **No attachments read in conversations:** `ERPNEXT_ATTACHMENT_READS=false`.
   The tool is withheld from every turn again, as before; the invoice-capture
   job's own reads go on. On the site, unsetting
