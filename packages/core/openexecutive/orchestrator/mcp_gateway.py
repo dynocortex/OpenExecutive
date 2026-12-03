@@ -1011,10 +1011,10 @@ def _only_proposal_marker() -> bool:
 
 def _home_reads(normalized: str) -> bool:
     """Whether this withheld tool is Home's own read of it
-    (``erpnext_caller.proposed_rules_as`` or ``party_domains_as``): exactly
-    this tool bound, with no
-    turn and no other marker. Its arguments are checked by
-    ``_check_home_read``."""
+    (``erpnext_caller.proposed_rules_as`` or ``party_domains_as``) or a
+    person's own read for a meeting's brief (``party_brief_as``): exactly
+    this tool bound, with no turn and no other marker (a promise check's
+    included). Its arguments are checked by ``_check_home_read``."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     reading = erpnext_caller.home_read()
@@ -1022,6 +1022,7 @@ def _home_reads(normalized: str) -> bool:
         reading is not None
         and reading.tool == normalized
         and current_session.get() is None
+        and erpnext_caller.promise_read() is None
         and erpnext_caller.proposal_call() is None
         and erpnext_caller.watch_call() is None
         and not erpnext_caller.in_brief_run()
@@ -1037,14 +1038,20 @@ def _check_home_read(
 ) -> tuple[str | None, ErpnextCaller | None]:
     """Who Home's read runs as: only inside its marker for exactly this tool
     and these arguments, as the person the marker names. Every turn, job and
-    other path is refused."""
+    other path is refused. A person's own read (``party_brief_as``) is
+    checked again here: the person read from People once more, and one call
+    signed under the marker, never a second."""
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
     marker = erpnext_caller.home_read_for(normalized, plain)
-    refusal = (
-        "it lists the web domains of the customers and suppliers a person may read, and only code reads it "
-        "for them. Do not retry." if normalized == erpnext_caller.PARTY_DOMAINS_TOOL
-        else "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
-    )
+    if normalized == erpnext_caller.PARTY_DOMAINS_TOOL:
+        refusal = (
+            "it lists the web domains of the customers and suppliers a person may read, and only code reads it "
+            "for them. Do not retry."
+        )
+    elif normalized in erpnext_caller.PERSON_READ_TOOLS:
+        refusal = "it reads for a person's own meeting brief, and only that code asks it. Do not retry."
+    else:
+        refusal = "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
     if marker is None or not _home_reads(normalized):
         return _refuse_erpnext_call(tool_name, "home-read-outside-home", refusal), None
     setting = erpnext_caller.signing_setting()
@@ -1062,6 +1069,55 @@ def _check_home_read(
             "ERPNext's caller key is misconfigured on this install. Tell the "
             "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
         ), None
+    refused = erpnext_caller.person_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    if marker.once is not None and not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "home-read-spent", refusal), None
+    return None, marker.caller
+
+
+def _check_promise_read(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a promise's read runs as: only inside its marker
+    (``erpnext_caller.promise_check_as``) for exactly this tool and these
+    arguments, once, with no turn and no other marker, as the owner it
+    names, checked again in People now. Every other path is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.promise_read_for(normalized, plain)
+    refusal = "it reads one promise's document for its owner, and only that check makes it. Do not retry."
+    if (
+        marker is None
+        or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        or plain.get("doctype") not in erpnext_caller.PROMISE_DOCTYPES
+        or current_session.get() is not None
+        or erpnext_caller.bound_besides_promise_read()
+    ):
+        return _refuse_erpnext_call(tool_name, "promise-read-outside-check", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "promise-read-needs-keys",
+            "Promises are checked only with per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.promise_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    # One call per marker: a second one under it is refused.
+    if not marker.take():
+        return _refuse_erpnext_call(tool_name, "promise-read-spent", refusal), None
     return None, marker.caller
 
 
@@ -3424,8 +3480,8 @@ async def _check_google_file_write(
             if domains is None:
                 domains = _company_domains_with(exec_address)
             # Owned by the company and shared with no one outside it: a file
-            # open to named outsiders is not written into (the owner, Nov 8,
-            # 2026, keeping the fork's rule over SenteLabsAI/OpenExecutive#686).
+            # open to named outsiders is not written into (the fork's rule,
+            # kept over SenteLabsAI/OpenExecutive#686).
             if _company_item(item, exec_address, domains):
                 continue
         return _refuse(
@@ -4639,7 +4695,7 @@ class MCPGateway:
         own_check = (
             called in ERPNEXT_CODE_ONLY_TOOLS and erpnext_caller.in_answer_check_run()
         ) or (
-            # The draft card's own draft_check on ERPNext's desk (114.a):
+            # The draft card's own draft_check on ERPNext's desk:
             # code marks exactly this call (erpnext_caller.draft_check_run);
             # no model sets the marker, and _check_erpnext_draft still holds it.
             # Likewise a job's proposal (proposal_for_job, _check_erpnext_proposal).
@@ -4649,7 +4705,7 @@ class MCPGateway:
         )
         # A demo person's turn reads and answers only: any other gateway call
         # is refused outright, at every level and never as an Approve card
-        # (people.demo, the owner, Nov 8, 2026).
+        # (people.demo).
         from openexecutive.orchestrator.outside_content import outside_allows_mcp_call
         from openexecutive.people.demo import demo_refusal, demo_turn
 
@@ -4718,6 +4774,15 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-home-read",
                 "Home's read makes only the one call its code set up. Do not retry.",
             )
+        # And a promise's read: its one ERPNext read and nothing else.
+        promise = erpnext_caller.promise_read()
+        if promise is not None and (
+            normalized != promise.tool or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        ):
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-promise-read",
+                "a promise's check makes only the one read its code set up. Do not retry.",
+            )
         # Files saved from someone's own mail are theirs alone, and their
         # folder is no model's to name (see `_saved_files_hidden`). The save's
         # own code-built calls are the one exception.
@@ -4747,21 +4812,30 @@ class MCPGateway:
             )
             if watch_refused is not None:
                 return watch_refused
+            from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
             from openexecutive.prompts.connected_systems import (
                 ERPNEXT_AUDIT_TOOL,
                 ERPNEXT_CODE_ONLY_TOOLS,
+                ERPNEXT_WITHHELD_AWAITING_PIN,
                 ERPNEXT_WITHHELD_TOOLS,
             )
 
             # Pinned but withheld (connected_systems.ERPNEXT_WITHHELD_TOOLS):
             # refused on every path but its own job's read
-            # (_job_reads_withheld).
+            # (_job_reads_withheld) or Home's (_home_reads).
             if normalized in ERPNEXT_WITHHELD_TOOLS and not (
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
             ):
                 return _refuse_erpnext_call(
                     tool_name, "withheld",
                     "OpenExecutive doesn't use this ERPNext tool yet. Do not retry.",
+                )
+            # A withheld tool still waiting for its pin pair is refused even
+            # under its own marker, before anything reaches ERPNext.
+            if normalized in ERPNEXT_WITHHELD_AWAITING_PIN and normalized[len(_ERPNEXT_PREFIX):] not in TOOL_DIGESTS:
+                return _refuse_erpnext_call(
+                    tool_name, "awaiting-pin",
+                    "this install has not pinned ERPNext's definition of it yet, so it is not used. Do not retry.",
                 )
             # The oversight tool runs only inside the export's own marker, and
             # that marker runs nothing else.
@@ -4790,7 +4864,9 @@ class MCPGateway:
                     "it opens a place in ERPNext beside ERPNext's own panel, and "
                     "only a turn from that panel has one. Do not retry.",
                 )
-            if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
+            if erpnext_caller.promise_read() is not None:
+                blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
+            elif normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
             elif normalized in erpnext_caller.HOME_READ_TOOLS:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)

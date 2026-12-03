@@ -959,6 +959,7 @@ async def reset_all_state(
         # above only guards the file).
         if EPISODIC_DB_PATH.exists():
             from openexecutive.delegation.schema import TABLES as DELEGATION_TABLES
+            from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
             from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
             from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
@@ -973,7 +974,9 @@ async def reset_all_state(
                                # Always in the loop: notes and switches.
                                *HISTORY_TABLES,
                                # Take the lead: switches, rules, its log.
-                               *TAKE_THE_LEAD_TABLES):
+                               *TAKE_THE_LEAD_TABLES,
+                               # Promises and what was proposed.
+                               *PROMISE_TABLES):
                     if _conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (_table,)
                     ).fetchone():

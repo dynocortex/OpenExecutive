@@ -762,6 +762,38 @@ def _aggregate_names(arguments: dict[str, Any]) -> frozenset[str]:
     return frozenset(names)
 
 
+# A meeting brief's answer (oe_connector's ``party_brief``, read by code
+# alone: ``briefing.party_brief`` holds it to the shared shape), read by its
+# own keys rather than a DocType's fields: each count with what it counts,
+# the shares and days apart, and every other number money in the answer's
+# currency (``limit`` among them, which other results' filters use).
+PARTY_BRIEF_TOOL = "erpnext__party_brief"
+_PARTY_BRIEF_COUNTS: dict[tuple[str, ...], str] = {
+    ("owed", "open"): "open invoices",
+    ("owed", "overdue"): "overdue invoices",
+    ("orders", "open"): "open orders",
+    ("orders", "late"): "late orders",
+    ("orders", "saved_not_submitted"): "saved orders",
+    ("deliveries", "count"): "delivery notes",
+    ("deliveries", "credit_notes"): "credit notes, returns",
+    ("deliveries", "lines_late"): "late receipt lines, items",
+    ("deliveries", "lines_short"): "short receipt lines, items",
+    ("deliveries", "lines_rejected"): "rejected receipt lines, items",
+    ("deliveries", "open_lines_past_due"): "open order lines, items",
+    ("quotations", "open"): "open quotations",
+    ("quotations", "lapsed"): "lapsed quotations",
+    ("issues", "open"): "open issues",
+    ("contracts", "active"): "active contracts",
+    ("credit", "record", "settled_invoices"): "settled invoices",
+    ("credit", "record", "paid_late"): "invoices paid late",
+}
+_PARTY_BRIEF_NOT_MONEY = frozenset({
+    ("credit", "share_used"),
+    ("credit", "record", "median_days_after_due"),
+    ("credit", "record", "most_days_after_due"),
+})
+
+
 class _Reader:
     """Reads the turn's results into lists of rows and single values."""
 
@@ -860,9 +892,45 @@ class _Reader:
                 self._note_kind(got, key)
                 self._note_count(got, key)
 
+    def party_brief(self, payload: dict[str, Any]) -> None:
+        """A meeting brief's answer (``PARTY_BRIEF_TOOL``): every number a
+        single value, by its path's meaning."""
+        currency = payload.get("currency")
+        self._company = currency if isinstance(currency, str) else None
+        self._document = None
+        self._doctype = "party brief"
+
+        def walk(value: Any, path: tuple[str, ...]) -> None:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if isinstance(key, str) and not key.startswith("_"):
+                        walk(item, (*path, key))
+            elif isinstance(value, list):
+                for item in value:
+                    walk(item, path)
+            else:
+                got = _number(value, False)
+                if got is None:
+                    return
+                self.cells.append((got, False))
+                self.headline.append(got)
+                counted = _PARTY_BRIEF_COUNTS.get(path)
+                if counted is not None:
+                    self.counts.append((abs(got), counted))
+                if counted is not None or path in _PARTY_BRIEF_NOT_MONEY:
+                    self.other.add(round(abs(got), 6))
+                    return
+                self.money.add(round(abs(got), 6))
+                self._note_currency(got, path[-1] if path else "")
+
+        walk(payload, ())
+
     def result(self, result: ErpnextResult) -> None:
         payload = result.payload
         if not isinstance(payload, dict):
+            return
+        if result.tool == PARTY_BRIEF_TOOL:
+            self.party_brief(payload)
             return
         truncated = payload.get("truncated") is True
         doctype = payload.get("doctype") or result.arguments.get("doctype")

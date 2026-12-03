@@ -1,4 +1,4 @@
-"""The month-end close job (phase 2, A14): last month's close checklist,
+"""The month-end close job (phase 2): last month's close checklist,
 read from the books, with a ToDo for whoever owns each open item.
 
 **When** (``runs_on``, company time, weekdays at 07:30): the first working

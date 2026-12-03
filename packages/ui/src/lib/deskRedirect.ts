@@ -44,6 +44,7 @@ export const FORWARDED_KEYS: ReadonlySet<string> = new Set([
   "event_type",
   "find",
   "for",
+  "id",
   "mode",
   "new",
   "q",

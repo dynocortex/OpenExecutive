@@ -7,6 +7,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import ErpnextAlertDraftButton from "@/components/ErpnextAlertDraftButton";
+import { RecordPromise } from "@/components/PromiseCards";
 import RosterRequestCard from "@/components/RosterRequestCard";
 import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu, { type OverflowItem } from "@/components/ui/OverflowMenu";
@@ -436,6 +437,10 @@ export default function ProposalCard({
       {/* An ERPNext alert's suggested draft (a restock, a follow-up); renders
           nothing unless GET /erpnext/alert-drafts listed this alert. */}
       <ErpnextAlertDraftButton alertId={proposal.alert_id} />
+
+      {/* An overdue invoice's alert: record what the customer promised.
+          Nothing unless GET /promises/recordable listed this alert. */}
+      <RecordPromise alertId={proposal.alert_id} />
 
       {/* An ERP alert's records behind it, as ERPNext sent them. */}
       {proposal.evidence && proposal.evidence.length > 0 && <WhatMoved tables={proposal.evidence} />}

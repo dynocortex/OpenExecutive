@@ -134,7 +134,7 @@ PANEL_NOTE = (
     "Asked for in the ERP's panel. Approve it only if you asked for it there; "
     "otherwise dismiss it."
 )
-# On a card asked for from ERPNext's desk (114.a): signed in, but the turn's
+# On a card asked for from ERPNext's desk: signed in, but the turn's
 # words came through another app's page, which a script there may have written.
 DESK_NOTE = (
     "Asked for from the ERP's desk. Approve it only if you asked for it there; "
@@ -511,7 +511,7 @@ def _proposer(session: Any) -> tuple[Any, str] | str:
             return "This ERPNext user is not on the team in OpenExecutive, so no draft can be proposed for them."
         principal = bool(panel_person.is_principal)
     elif host_turn(session):
-        # ERPNext's desk (114.a): the person signed in to this app, whom
+        # ERPNext's desk: the person signed in to this app, whom
         # caller_for below holds to a signed sign-in and a private
         # conversation (erpnext_caller._host_caller). The page names no one.
         pid = getattr(session, "caller_person_id", None)
@@ -558,7 +558,7 @@ def offer_refusal(session: Any) -> str | None:
         # this app (``_proposer``: erpnext_caller's host caller, signed, on a
         # conversation private to them). It never approves: a card is
         # approved only in this app's own page or frame (``approve``), signed
-        # in (decided Nov 6, 2026).
+        # in.
         if getattr(session, "private_to_principal", False) is True or str(getattr(session, "origin_channel", "") or "") == "email":
             return "ERPNext drafts are proposed only when the person asks in a chat, never from an email."
         who = _proposer(session)
@@ -979,7 +979,7 @@ def earlier_cards(person_id: int, session_id: Any, *, leaving: int) -> list[dict
     """``person_id``'s other draft cards left in this conversation, oldest
     first, each with what became of it (``action_chips.card_outcome``) and,
     once approved, the draft's name: so a reply speaks of each as it stands,
-    never "still waiting" for one approved or closed (S14, Nov 7, 2026).
+    never "still waiting" for one approved or closed.
     Cards from other conversations are left out."""
     from openexecutive.memory.decision_ledger import list_instances
     from openexecutive.orchestrator.action_chips import card_outcome

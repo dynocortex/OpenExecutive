@@ -53,6 +53,7 @@ from openexecutive.cli.fixture_loader import (
     PER_CLIENT_CACHE_TABLES as _PER_CLIENT_CACHE_TABLES,
 )
 from openexecutive.delegation.schema import TABLES as DELEGATION_TABLES
+from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
 from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
 from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
@@ -153,6 +154,9 @@ _BLANK_WIPE_TABLES = (
     # Take the lead (orchestrator/take_the_lead.py): its switches, rules and
     # log, per company.
     *TAKE_THE_LEAD_TABLES,
+    # Promises from this company's customers and suppliers, and what was
+    # proposed (integrations/erpnext_promises.py).
+    *PROMISE_TABLES,
     # Legacy talent / staff-onboarding tables. Both features are gone and
     # nothing writes these any more, but the rows may still exist on upgraded
     # installs and they carry candidate PII (names, employers, screening

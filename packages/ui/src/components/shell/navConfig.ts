@@ -60,6 +60,12 @@ interface BuildOpts {
    * that doesn't know keeps the tab.
    */
   hasDepartments?: boolean;
+  /**
+   * Whether the Promises page answers this viewer (GET /workspace's
+   * `promises_on`: their own promises, with the switch covering them). Work's
+   * Promises tab shows only then. Defaults to false.
+   */
+  promisesOn?: boolean;
 }
 
 // What the profile at /company-profile is called. A team's is its company.
@@ -182,6 +188,16 @@ const WORK_TABS: NavItem[] = [
   },
 ];
 
+// Work's Promises tab: what customers promised to pay and suppliers to
+// deliver, each kept to its ERP document. Listed only for a viewer the page
+// answers (BuildOpts.promisesOn).
+export const PROMISES_TAB: NavItem = {
+  href: "/promises",
+  label: "Promises",
+  icon: "check-circle",
+  description: "What customers promised to pay and suppliers to deliver, checked against the ERP as you.",
+};
+
 // The Delegate hub's tabs: what the Executive does as you (Act as me,
 // Handle it for me) and on its own (Take the lead). Each is a named feature,
 // so its tab shows the brand label. What it does for you sits beside each
@@ -228,13 +244,14 @@ export function buildHubs({
   mode = "team",
   roleKind = null,
   hasDepartments = true,
+  promisesOn = false,
 }: BuildOpts = {}): Hub[] {
   const work: Hub = {
     key: "work",
     label: "Work",
     icon: "briefcase",
     description: "Workflows, finished documents and the watch list.",
-    tabs: WORK_TABS,
+    tabs: promisesOn ? [...WORK_TABS, PROMISES_TAB] : WORK_TABS,
   };
   const people: Hub =
     mode === "solo"
@@ -265,8 +282,13 @@ export function buildHubs({
 // The hub a page belongs to, or null for a page that isn't in one.
 export function hubForPath(pathname: string, opts: BuildOpts = {}): Hub | null {
   // On the Departments pages the tab shows even before the first department
-  // exists: that is where it gets added.
-  const withTab = isNavActive("/departments", pathname) ? { ...opts, hasDepartments: true } : opts;
+  // exists: that is where it gets added. On the Promises page its own tab
+  // shows: the page says itself when it doesn't answer.
+  const withTab = isNavActive("/departments", pathname)
+    ? { ...opts, hasDepartments: true }
+    : isNavActive(PROMISES_TAB.href, pathname)
+      ? { ...opts, promisesOn: true }
+      : opts;
   return (
     buildHubs(withTab).find((hub) => hub.tabs.some((tab) => isNavActive(tab.href, pathname))) ?? null
   );
@@ -296,8 +318,9 @@ export function buildDestinations({
   mode = "team",
   roleKind = null,
   hasDepartments = true,
+  promisesOn = false,
 }: BuildOpts = {}): Destination[] {
-  const hubs = buildHubs({ isOnboarded, mode, roleKind, hasDepartments });
+  const hubs = buildHubs({ isOnboarded, mode, roleKind, hasDepartments, promisesOn });
   const hubEntry = (hub: Hub): Destination => ({
     key: hub.key,
     href: hub.tabs[0].href,

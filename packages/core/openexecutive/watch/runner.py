@@ -22,6 +22,13 @@ The principal can also run a job once now (``start_now``, from POST
 (``claim_now``), the same ``run_job``, sharing the day's caps with the
 slots; a slot's claim waits while it is fresh (``_run_now_busy``).
 
+ERPNext can wake a job early too (``start_on_notice``, from a change notice,
+``integrations.erpnext_change_notices``): only a job that declares the
+notice's DocType and event (``WatchJob.wakes``), as a row keyed
+``notice@HH:MM:SS`` (``claim_now`` with its own cap, ``NOTICE_RUNS_CAP_DAY``,
+and ``NOTICE_GAP`` between woken runs), the same ``run_job`` with its usual
+listed reads. The notice chooses nothing the run reads.
+
 A run (``run_job``, its own task):
 
 1. **Reads.** Each read's arguments are built by the job's code from its
@@ -238,6 +245,17 @@ _tasks: dict[str, asyncio.Task[RunOutcome]] = {}
 RUN_NOW_PREFIX = "now@"
 # At most this many a job a company day, so a stuck button can't loop.
 RUN_NOW_CAP_DAY = 3
+# A run ERPNext woke (``start_on_notice``): "notice@HH:MM:SS", company time.
+NOTICE_PREFIX = "notice@"
+# At most this many woken runs a job a company day, each at least
+# NOTICE_GAP after the job's last woken run: a flood of documents costs at
+# most this, and the job's slots catch up on the rest. A scheduled run
+# doesn't hold a wake back (a mailed invoice just after a slot still gets
+# its card within minutes); it shares the day's card caps all the same.
+NOTICE_RUNS_CAP_DAY = 12
+NOTICE_GAP = timedelta(minutes=10)
+# The rows that aren't a schedule's slot: a fresh one holds every slot.
+_UNSCHEDULED = (RUN_NOW_PREFIX, NOTICE_PREFIX)
 
 # The reason step's system prompt: a constant, cached as is, never formatted.
 REASON_SYSTEM = (
@@ -500,8 +518,8 @@ def _run_now_busy(conn: Any, job_id: str, now: datetime, stamp: str) -> tuple[bo
     alive = running is not None and not running.done()
     for day, slot, started_at in conn.execute(
         f"SELECT day, slot, started_at FROM {RUNS_TABLE} "  # noqa: S608
-        "WHERE job = ? AND status = 'running' AND substr(slot, 1, 4) = ?",
-        (job_id, RUN_NOW_PREFIX),
+        "WHERE job = ? AND status = 'running' AND (substr(slot, 1, ?) = ? OR substr(slot, 1, ?) = ?)",
+        (job_id, len(_UNSCHEDULED[0]), _UNSCHEDULED[0], len(_UNSCHEDULED[1]), _UNSCHEDULED[1]),
     ).fetchall():
         if _stale(started_at, now) and not alive:
             conn.execute(
@@ -533,20 +551,30 @@ def _stalled_now(job_id: str, stalled: Sequence[tuple[str, str]]) -> None:
 
 class RunNowRefused(Exception):
     """Why a run-now didn't start, as a code: ``job_off``, ``paused``,
-    ``held``, ``already_running`` or ``run_now_cap``."""
+    ``held``, ``already_running`` or ``run_now_cap``; for a woken run
+    (``start_on_notice``) also ``quiet_hours``, ``not_today``,
+    ``notice_cap`` and ``too_soon``."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
 
 
-def claim_now(job_id: str, day: str, slot: str, now: datetime, *, path: Path | None = None) -> None:
+def claim_now(
+    job_id: str, day: str, slot: str, now: datetime, *, path: Path | None = None,
+    prefix: str = RUN_NOW_PREFIX, cap: int = RUN_NOW_CAP_DAY, cap_code: str = "run_now_cap",
+    gap: timedelta | None = None,
+) -> None:
     """Take a run-now row (``slot`` "now@HH:MM:SS" of the company's ``day``)
     for ``job_id``, atomically, or raise ``RunNowRefused``: ``already_running``
     while any run of the job (any day, any slot) is still fresh, or the slot
     is taken this second; ``run_now_cap`` after ``RUN_NOW_CAP_DAY`` run-now
     rows that day. A run-now left running past ``STALE_AFTER`` is failed
-    first, never retried; a stale scheduled row is left to ``claim``."""
+    first, never retried; a stale scheduled row is left to ``claim``.
+
+    A woken run's row (``start_on_notice``) is taken the same way with its
+    own ``prefix``, ``cap`` and ``cap_code``, and ``too_soon`` while its
+    last row of that prefix (any day) started under ``gap`` ago."""
     stamp = now.astimezone(UTC).isoformat()
     conn = connect(path)
     try:
@@ -558,16 +586,24 @@ def claim_now(job_id: str, day: str, slot: str, now: datetime, *, path: Path | N
         ).fetchall():
             busy = busy or not _stale(started_at, now)
         taken = conn.execute(
-            f"SELECT COUNT(*) FROM {RUNS_TABLE} WHERE job = ? AND day = ? AND substr(slot, 1, 4) = ?",  # noqa: S608
-            (job_id, day, RUN_NOW_PREFIX),
+            f"SELECT COUNT(*) FROM {RUNS_TABLE} WHERE job = ? AND day = ? AND substr(slot, 1, ?) = ?",  # noqa: S608
+            (job_id, day, len(prefix), prefix),
         ).fetchone()[0]
         clash = conn.execute(
             f"SELECT 1 FROM {RUNS_TABLE} WHERE job = ? AND day = ? AND slot = ?",  # noqa: S608
             (job_id, day, slot),
         ).fetchone()
+        soon = False
+        if gap is not None:
+            for (started_at,) in conn.execute(
+                f"SELECT started_at FROM {RUNS_TABLE} WHERE job = ? AND substr(slot, 1, ?) = ?",  # noqa: S608
+                (job_id, len(prefix), prefix),
+            ).fetchall():
+                soon = soon or not _started_before(started_at, now - gap)
         refused = (
             "already_running" if busy or clash is not None
-            else "run_now_cap" if int(taken) >= RUN_NOW_CAP_DAY
+            else cap_code if int(taken) >= cap
+            else "too_soon" if soon
             else ""
         )
         if not refused:
@@ -606,6 +642,30 @@ def start_now(job: registry.WatchJob, now: datetime) -> tuple[str, str]:
     and it is kept in ``_tasks``, so neither ``maybe_run`` nor another
     run-now starts the job while it lives."""
     from openexecutive.memory.workspace_settings import get_user_timezone
+
+    _held(job)
+    local = now.astimezone(get_user_timezone())
+    day, slot = local.date().isoformat(), RUN_NOW_PREFIX + local.strftime("%H:%M:%S")
+    claim_now(job.id, day, slot, now)
+    _start(job, day, slot)
+    return day, slot
+
+
+def _started_before(started_at: object, when: datetime) -> bool:
+    """Whether a row's ``started_at`` is before ``when``; an unreadable one
+    counts as long ago."""
+    try:
+        started = datetime.fromisoformat(str(started_at))
+    except ValueError:
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return started <= when
+
+
+def _held(job: registry.WatchJob) -> None:
+    """Raise ``RunNowRefused`` unless an unscheduled run of ``job`` may
+    start: the switches, the scheduler's own holds, and no live task."""
     from openexecutive.scheduler.pause import is_paused
     from openexecutive.scheduler.runner import _company_profile_active, _rotation_pause_active
 
@@ -618,9 +678,12 @@ def start_now(job: registry.WatchJob, now: datetime) -> tuple[str, str]:
     running = _tasks.get(job.id)
     if running is not None and not running.done():
         raise RunNowRefused("already_running")
-    local = now.astimezone(get_user_timezone())
-    day, slot = local.date().isoformat(), RUN_NOW_PREFIX + local.strftime("%H:%M:%S")
-    claim_now(job.id, day, slot, now)
+
+
+def _start(job: registry.WatchJob, day: str, slot: str) -> None:
+    """Start the claimed unscheduled run in its own task, in an empty
+    context (nothing of what asked for it reaches its reads or rows); a
+    task that can't be created fails its row."""
     try:
         task = asyncio.get_running_loop().create_task(
             run_job(job, day, slot=slot), context=contextvars.Context(),
@@ -630,7 +693,71 @@ def start_now(job: registry.WatchJob, now: datetime) -> tuple[str, str]:
         _finish(job.id, day, RunOutcome("failed", error="run_failed"), [], path=None, slot=slot)
         raise
     _tasks[job.id] = task
-    return day, slot
+
+
+async def start_on_notice(job: registry.WatchJob, now: datetime) -> str:
+    """Start one run of ``job`` now because ERPNext said a document of a
+    kind it declares (``WatchJob.wakes``) changed: "started", or why not as
+    a code (``RunNowRefused``'s, or "unavailable"). Never raises; a run
+    started writes one ``watch_job_run_notice`` audit row, codes only (a
+    refusal is counted on the batch's ``integration_inbound`` row). Its
+    claim and its audit row are written on a worker thread, so a busy
+    database never stalls the loop; only the task's start runs on it. Two
+    wakes racing for one job meet in ``claim_now``'s transaction, and the
+    second is ``already_running``.
+
+    As ``start_now`` in all but who asks: unattended, so it is held as a
+    slot is, by the master switch, with ``SCHEDULER_ENABLED`` off, inside
+    ``ERPNEXT_WATCH_QUIET_HOURS`` and on a day the job doesn't run; and its rows' own cap and gap
+    (``NOTICE_RUNS_CAP_DAY``, ``NOTICE_GAP``) are apart from the
+    principal's. A refusal is counted, never queued: the job's next slot
+    catches up. The notice reaches nothing of the run, which reads its own
+    listing as on its slot."""
+    from openexecutive.audit import log_event
+    from openexecutive.config import get_settings
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    day = slot = ""
+    try:
+        if not master_on():
+            raise RunNowRefused("job_off")
+        if not get_settings().scheduler_enabled:
+            # No scheduler, no unattended work: a slot wouldn't run either.
+            raise RunNowRefused("held")
+        _held(job)
+        local = now.astimezone(get_user_timezone())
+        if in_quiet_hours(local.time()):
+            raise RunNowRefused("quiet_hours")
+        if local.weekday() not in job.weekdays or not runs_today(job, local.date()):
+            raise RunNowRefused("not_today")
+        day, slot = local.date().isoformat(), NOTICE_PREFIX + local.strftime("%H:%M:%S")
+        await asyncio.to_thread(
+            claim_now, job.id, day, slot, now, prefix=NOTICE_PREFIX, cap=NOTICE_RUNS_CAP_DAY,
+            cap_code="notice_cap", gap=NOTICE_GAP,
+        )
+        _start(job, day, slot)
+        outcome = "started"
+    except RunNowRefused as refused:
+        outcome = refused.code
+    except Exception:
+        logger.error("watch: couldn't wake job %s on a change notice", job.id)
+        outcome = "unavailable"
+    if outcome != "started":
+        # Counted on the batch's own audit row, not a row each: a flood of
+        # notices can't bury the audit log in refusals.
+        return outcome
+    try:
+        await asyncio.to_thread(
+            log_event,
+            "watch_job_run_notice",
+            f"Watch job {job.id} woken by a change in ERPNext",
+            actor="erpnext_change_notices",
+            details={"job": job.id, "outcome": outcome, "day": day, "slot": slot},
+            private=True,
+        )
+    except Exception:
+        logger.error("watch: couldn't audit job %s's wake", job.id)
+    return outcome
 
 
 def _stale(started_at: object, now: datetime) -> bool:
@@ -1723,7 +1850,7 @@ def has_number_word(line: str) -> bool:
 # Not barred, though they once were: request(ed), approval, invoice, wire and
 # transfer are ordinary project words ("the tenant's request", "design approval
 # is done", "wire runs", "no invoice until handover"), so a line using them is
-# kept (the review of ladislav-urban/OpenExecutive#232, the owner's 5.a).
+# kept (the review of ladislav-urban/OpenExecutive#232).
 BARRED_WORDS: frozenset[str] = frozenset({
     "link", "links", "url", "urls", "http", "https", "www", "click", "email", "e-mail",
     "pay", "paid", "payment", "payments", "approve", "approved",

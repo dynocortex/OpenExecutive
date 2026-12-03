@@ -50,8 +50,8 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # the wording was tightened (same rules, ~27% shorter) to cut the cached prefix.
 # And again: report outcomes not tool calls, read before ruling a cause out,
 # and correct an earlier figure once (pilot panel round, Nov 1, 2026).
-# And again: Home's queue is named "Your decision", not "Needs you" (the
-# owner's wording, Nov 2, 2026), one word in a static constant.
+# And again: Home's queue is named "Your decision", not "Needs you" (as
+# worded), one word in a static constant.
 # And again: identifiers written exactly as the records have them, and read
 # what the records can show rather than say it wasn't checked (Nov 2, 2026).
 # And again: read a document's history before saying nothing was done, work
