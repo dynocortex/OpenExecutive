@@ -679,7 +679,7 @@ def test_a_refused_check_leaves_no_card_and_says_why_in_our_words(rules: FakeErp
 
 
 def test_the_route_lists_a_persons_own_cards(
-    rules: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+    rules: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, signed: dict[str, Any],
 ) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -699,6 +699,11 @@ def test_the_route_lists_a_persons_own_cards(
     # Nobody else sees it, the principal included for a teammate's card.
     assert client.post(f"/decisions/{card.id}/approve", json={"edits": None},
                        headers={"x-caller-email": TEAM}).status_code == 404
+    # A host origin's page, or a request not verified as them, gets none.
+    host = {"x-caller-email": OWNER, "x-caller-surface": "host"}
+    assert client.get("/erpnext/rule-cards", headers=host).json() == {"cards": []}
+    signed["refusal"] = "signing_required"
+    assert client.get("/erpnext/rule-cards", headers={"x-caller-email": OWNER}).json() == {"cards": []}
 
 
 # --------------------------------------------------------------------------- #
@@ -988,6 +993,19 @@ def test_a_card_left_mid_approval_after_a_try_closes_instead_of_waiting(
     after = get_decision_instance(card.id)
     assert after is not None and after.status == STATUS_FAILED
     assert json.loads(after.final_payload_json or "{}")["closed_code"] == erpnext_rules.CLOSED_SEAL_UNKNOWN
+
+
+def test_any_refusal_after_an_unanswered_try_closes_as_seal_unknown(
+    rules: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    card = _card(rules, roster)
+    rules.replies.append(json.dumps({"error": "timed out"}))
+    with pytest.raises(erpnext_rules.ApproveRefused):
+        _approve(card)
+    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    with pytest.raises(erpnext_rules.ApproveRefused) as refused:
+        _approve(get_decision_instance(card.id))
+    assert refused.value.code == erpnext_rules.CLOSED_SEAL_UNKNOWN
 
 
 def test_mint_never_signs_a_persons_rule_call_without_the_rule_purpose(rules: FakeErpnext) -> None:

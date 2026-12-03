@@ -59,6 +59,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -1207,9 +1208,10 @@ async def _carry_out(
         })
         return proposed
     code = refusal_code(_said(raw))
-    if code == "same_proposal" and int(payload.get("attempts") or 0) > 0:
-        # An earlier try had no answer and the ERP has it now: proposed, by
-        # this card most likely, but its seal never came back here.
+    if code is not None and int(payload.get("attempts") or 0) > 0:
+        # An earlier try had no answer: whatever the ERP refuses now (the same
+        # proposal, a moved fingerprint, a full day), that try may have
+        # proposed it, and its seal never came back here.
         code = CLOSED_SEAL_UNKNOWN
     if code in _CLOSED_SAYS:
         closed = CLOSED_CHANGED if code == "changed" else code
@@ -1272,6 +1274,16 @@ def cards(person: Any) -> list[dict[str, Any]]:
             "attempts": int(payload.get("attempts") or 0),
         })
     return found
+
+
+def viewer_verified(person: Any, caller: Any) -> bool:
+    """Whether the API ``caller`` is verified as ``person`` on this app's own
+    page, by ``card_owner_verified``'s rule. Fails closed."""
+    return card_owner_verified(
+        SimpleNamespace(approver_person_id=getattr(person, "id", None), proposed_payload_json=json.dumps(
+            {"person_id": getattr(person, "id", None)})),
+        caller,
+    )
 
 
 def card_owner_verified(instance: Any, caller: Any) -> bool:

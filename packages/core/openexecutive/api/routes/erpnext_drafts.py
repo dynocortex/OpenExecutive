@@ -310,9 +310,10 @@ class RuleCardsOut(BaseModel):
 
 @router.get("/erpnext/rule-cards", response_model=RuleCardsOut)
 async def get_erpnext_rule_cards(request: Request) -> RuleCardsOut:
+    from openexecutive.api import caller as api_caller
     from openexecutive.api.caller import signing_on
     from openexecutive.api.routes.chat import _resolve_caller_person_id
-    from openexecutive.integrations.erpnext_rules import cards
+    from openexecutive.integrations.erpnext_rules import cards, viewer_verified
     from openexecutive.people.store import get_person
 
     person_id = _resolve_caller_person_id(request)
@@ -322,6 +323,10 @@ async def get_erpnext_rule_cards(request: Request) -> RuleCardsOut:
     # A teammate's cards hold the ERP's figures read as them: only under
     # signed sign-ins, as their drafts.
     if not person.is_principal and not signing_on():
+        return RuleCardsOut(cards=[])
+    # Only to the request verified as them on this app's own page, as the
+    # decision routes serve the card (never a host origin's page).
+    if not viewer_verified(person, api_caller.caller(request)):
         return RuleCardsOut(cards=[])
     try:
         found = cards(person)

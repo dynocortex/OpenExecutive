@@ -168,8 +168,8 @@ export function RuleCardItem({
         {when && <span className="text-sm text-fg-subtle tabular-nums">{when}</span>}
       </div>
       {view.why && (
-        // Whoever asked, in the Executive's words: a headline, never the rule.
-        <div className="text-sm text-fg-muted break-words">As asked: {view.why}</div>
+        // The Executive's own summary of the ask, never the rule itself.
+        <div className="text-sm text-fg-muted break-words">In the Executive&rsquo;s words: {view.why}</div>
       )}
       <div className="mt-2 text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">{view.rule}</div>
 
