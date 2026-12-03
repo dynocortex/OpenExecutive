@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import { useProductName } from "@/components/embed/EmbedProvider";
 import Button from "@/components/ui/Button";
 import { approveRuleCard, dismissRuleCard, getRuleCards, type RuleCard, type RuleProposed } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/relativeTime";
@@ -146,6 +147,7 @@ export function RuleCardItem({
   onGone: (id: number) => void;
 }) {
   const s = useSyncExternalStore(subscribe, read, readOnServer);
+  const product = useProductName();
   const id = card.decision_id;
   const view = card.view;
   const busy = s.busy[id] ?? null;
@@ -168,8 +170,8 @@ export function RuleCardItem({
         {when && <span className="text-sm text-fg-subtle tabular-nums">{when}</span>}
       </div>
       {view.why && (
-        // The Executive's own summary of the ask, never the rule itself.
-        <div className="text-sm text-fg-muted break-words">In the Executive&rsquo;s words: {view.why}</div>
+        // The app's own summary of the ask (a model's words), never the rule itself.
+        <div className="text-sm text-fg-muted break-words">In {product}&rsquo;s words: {view.why}</div>
       )}
       <div className="mt-2 text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">{view.rule}</div>
 
