@@ -13038,8 +13038,10 @@ watch:
     job: when other jobs' cards fill it, a job with none of its own waiting
     for that reviewer still leaves one (so one job's cards never starve
     another's), and a job that already has one there is capped
-    (share_full). The reviewer's own asks filling it (reviewer_full) and
-    OPEN_CARDS_MAX (10) waiting in all hold every job back. The check (CHECK_TRIES 2 for one that doesn't answer; a
+    (share_full). The reviewer's own asks filling it, jobs' cards holding
+    OPEN_CARDS_MAX - JOB_RESERVE (8), and OPEN_CARDS_MAX (10) waiting in
+    all hold every job back (reviewer_full); cards mid-approval count as
+    waiting. The check (CHECK_TRIES 2 for one that doesn't answer; a
     change or block sends the document's name) must read back the card: a
     create its doctype, operation and DraftSpec.expect; an update
     erpnext_changes.summary_refusal's reading and whose "yours" or

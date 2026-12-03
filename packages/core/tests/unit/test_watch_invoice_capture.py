@@ -21,6 +21,7 @@ from openexecutive.memory.decision_ledger import (
     STATUS_APPROVED_UNCHANGED,
     STATUS_FAILED,
     STATUS_PROPOSED,
+    claim_for_execution,
     create_decision_instance,
     get_decision_instance,
     list_instances,
@@ -889,3 +890,29 @@ def test_the_reviewers_own_asks_and_the_ceiling_still_hold_every_job_back(team: 
     _waiting(team.dan, drafts.OPEN_CARDS_MAX - room, job="quote-follow-up")
     assert len(drafts.open_cards(team.dan)) == drafts.OPEN_CARDS_MAX
     assert drafts.job_room(JOB.id, team.dan) == "reviewer_full"
+
+
+def test_jobs_together_leave_the_reviewer_room_for_their_own_asks(team: SimpleNamespace) -> None:
+    # One job's five, then one each from others: jobs stop at
+    # OPEN_CARDS_MAX - JOB_RESERVE, under the ceiling.
+    _waiting(team.cara, drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)
+    others = ["collections", "late-deliveries", "month-end", "orders-at-risk", "payment-checks"]
+    for job in others[: drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE - (drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)]:
+        assert drafts.job_room(job, team.cara) is None
+        _waiting(team.cara, 1, job=job)
+    assert len(drafts.open_cards(team.cara)) == drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE
+    assert drafts.job_room(JOB.id, team.cara) == "reviewer_full"
+
+
+def test_a_card_being_approved_still_counts_as_waiting(
+    team: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Invoice capture's one card is mid-approval: the job still has it there,
+    # so a full room keeps its second back (a failed approval puts it back).
+    _waiting(team.cara, drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)
+    _waiting(team.cara, 1, job=JOB.id)
+    mine = next(c for c in drafts.open_cards(team.cara) if drafts._payload(c).get("job") == JOB.id)
+    assert claim_for_execution(mine.id, resolver_person_id=team.cara)
+    monkeypatch.setattr(drafts, "_APPROVING", {mine.id})
+    assert all(drafts._payload(c).get("job") != JOB.id for c in drafts.open_cards(team.cara))
+    assert drafts.job_room(JOB.id, team.cara) == "share_full"

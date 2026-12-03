@@ -1349,9 +1349,11 @@ JOB_REASON_MAX = 200
 JOB_OPEN_MAX = 10
 # Headroom jobs' cards leave in a reviewer's OPEN_CARDS_MAX for their own.
 # When other jobs' cards fill the rest, a job with none of its own waiting
-# for that reviewer may still leave one (never past OPEN_CARDS_MAX), so one
-# job's cards can't take the room another job needs (job_room).
+# for that reviewer may still leave one, so one job's cards can't take the
+# room another job needs (job_room); jobs together never hold more than
+# OPEN_CARDS_MAX - JOB_RESERVE, so the reviewer's own asks always fit.
 JOB_HEADROOM = 5
+JOB_RESERVE = 2
 SOD_JOB_TEXT = "You set up this job, so someone else approves its cards. Nothing was made."
 # ERPNext checks a job card's signed configured_by against the configurer the
 # site records for the job (oe_connector_watch_jobs[job].configured_by,
@@ -1439,21 +1441,31 @@ def job_card_waiting(dedup_key: str) -> bool:
 
 
 def job_room(job_id: str, reviewer_id: int) -> str | None:
-    """Why a job may leave no more cards now, or None.
+    """Why a job may leave no more cards now, or None. Cards an approval is
+    carrying out count as waiting: a failed approval puts them back.
 
     - ``job_full``: ``JOB_OPEN_MAX`` of the job's own cards wait.
     - ``reviewer_full``: the reviewer has ``OPEN_CARDS_MAX`` cards waiting
-      (a hard ceiling for every job), or ``OPEN_CARDS_MAX - JOB_HEADROOM``
-      that aren't jobs' cards, so their own asks still fit.
+      (a hard ceiling), jobs' cards hold ``OPEN_CARDS_MAX - JOB_RESERVE``
+      of them, or ``OPEN_CARDS_MAX - JOB_HEADROOM`` that aren't jobs'
+      cards wait: either way their own asks still fit.
     - ``share_full``: ``OPEN_CARDS_MAX - JOB_HEADROOM`` wait and this job
       already has one of them. A job with none waiting for the reviewer
       still gets one, so another job's cards never starve it."""
+    from openexecutive.memory.decision_ledger import STATUS_EXECUTING, list_instances
+
     if len(job_cards(job_id)) >= JOB_OPEN_MAX:
         return "job_full"
-    waiting = open_cards(reviewer_id)
+    waiting = list(open_cards(reviewer_id)) + list(
+        list_instances(DECISION_CLASS, status=STATUS_EXECUTING, approver_person_id=reviewer_id, limit=1000)
+    )
     room = OPEN_CARDS_MAX - JOB_HEADROOM
     jobs = [_payload(c).get("job") for c in waiting if _payload(c).get("source") == JOB_SOURCE]
-    if len(waiting) >= OPEN_CARDS_MAX or len(waiting) - len(jobs) >= room:
+    if (
+        len(waiting) >= OPEN_CARDS_MAX
+        or len(jobs) >= OPEN_CARDS_MAX - JOB_RESERVE
+        or len(waiting) - len(jobs) >= room
+    ):
         return "reviewer_full"
     if len(waiting) >= room and job_id in jobs:
         return "share_full"
