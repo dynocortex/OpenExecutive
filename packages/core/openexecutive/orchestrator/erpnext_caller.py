@@ -122,6 +122,23 @@ person, unless the request's API caller is verified as that person
 sign-ins are on and that caller is their own ``user``. The gateway lets only
 those two reads on those DocTypes through under it, and checks the person
 and the caller again when it signs.
+
+**Record checks** (``knowledge.record_check``). A company document tagged
+to an ERPNext record is listed, opened, deleted or uploaded over on the
+Knowledge page only for someone who may read that record, asked as them.
+``record_check_as`` covers exactly one ``erpnext__list_records`` call with
+exactly those arguments (a check of up to 20 names of a tag DocType, or the
+tag picker's search, as ``record_check.arguments_fit`` builds them), once,
+as that person's own ``user`` caller, with no turn and no other marker. It
+is refused while ``ERPNEXT_RECORD_TAGS`` is off, for a demo person and
+anyone not an active team member with an email, without
+``ERPNEXT_CALLER_PRIVATE_KEY``, on a host origin's request, and unless the
+request's API caller is verified as that person (``verified_as``: a
+teammate only by their own signed sign-in). Every other marker refuses
+beside it, and it beside them. The gateway lets only that one read through
+under it, and checks the person, the caller and the switch again when it
+signs. In a person's own turn the same read runs as the turn's own caller,
+with no marker (``record_check.lookup_turn``).
 """
 from __future__ import annotations
 
@@ -347,6 +364,9 @@ def _marked(call: DraftCall) -> Iterator[None]:
     if held is not None and held.unattended:
         # A job's check never has another draft marker set inside it.
         raise ValueError("no draft marker inside a watch job's check")
+    if _record_check.get() is not None:
+        # A record check makes its one read and nothing else.
+        raise ValueError("no draft marker inside a record check")
     token = _draft_call.set(call)
     try:
         yield
@@ -577,7 +597,7 @@ class WatchRefused(Exception):
 def other_marker_bound() -> bool:
     """Whether any marker but a watch read's is set: the brief's, the
     oversight export's, the answer check's, a supplier's, a draft's, a
-    job's proposal, Home's read or a promise check's."""
+    job's proposal, Home's read, a promise check's or a record check's."""
     return bool(
         _brief_run.get()
         or _oversight_run.get()
@@ -587,12 +607,13 @@ def other_marker_bound() -> bool:
         or _proposal_call.get() is not None
         or _home_read.get() is not None
         or _promise_read.get() is not None
+        or _record_check.get() is not None
     )
 
 
 def bound_besides_promise_read() -> bool:
-    """Whether any marker but a promise check's is set (a watch read's
-    included)."""
+    """Whether any marker but a promise check's is set (a watch read's and
+    a record check's included)."""
     return bool(
         _brief_run.get()
         or _oversight_run.get()
@@ -602,7 +623,30 @@ def bound_besides_promise_read() -> bool:
         or _proposal_call.get() is not None
         or _home_read.get() is not None
         or _watch_call.get() is not None
+        or _record_check.get() is not None
     )
+
+
+def bound_besides_record_check() -> bool:
+    """Whether any marker but a record check's is set (a watch read's and a
+    promise check's included)."""
+    return bool(
+        _brief_run.get()
+        or _oversight_run.get()
+        or _answer_check_run.get()
+        or _supplier_run.get()
+        or _draft_call.get() is not None
+        or _proposal_call.get() is not None
+        or _home_read.get() is not None
+        or _watch_call.get() is not None
+        or _promise_read.get() is not None
+    )
+
+
+def any_marker_bound() -> bool:
+    """Whether any code marker is set, a watch read's, a promise check's and
+    a record check's included."""
+    return other_marker_bound() or _watch_call.get() is not None
 
 
 def _watch_today() -> date:
@@ -1126,6 +1170,146 @@ def promise_read_refusal(call: PromiseRead) -> str | None:
     refused = _promise_person_refusal(person, call.api_kind, call.api_email, call.api_caller)
     if refused is None and _email_of(person) != call.caller.email:
         return "promise-read-person"
+    return refused
+
+
+# A record check (knowledge.record_check): whether a person may read the ERP
+# record a company document is tagged to, or their search for one to tag it
+# to, asked as them from their own Knowledge page request with no turn.
+RECORD_CHECK_TOOL = "erpnext__list_records"
+
+
+@dataclass(frozen=True)
+class RecordCheck:
+    """The one read a record check makes as a person: the gateway tool, the
+    digest of its exact arguments, who it runs as, their People id and the
+    API caller their request was verified as. Good for one call
+    (``once``)."""
+
+    tool: str
+    digest: str
+    caller: ErpnextCaller
+    person_id: int
+    api_caller: Any = field(default=None, compare=False)
+    once: _Once = field(default_factory=_Once, compare=False)
+
+
+_record_check: ContextVar[RecordCheck | None] = ContextVar("erpnext_record_check", default=None)
+
+
+class RecordCheckRefused(Exception):
+    """A record check that may not be marked; ``reason`` is a short code for
+    the log, never the ERP's text."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def verified_as(person: Any, email: str, caller: Any) -> bool:
+    """Whether the request's ``caller`` is ``person`` themselves: the
+    principal as Home's reads are (``verified.caller_refusal``), a teammate
+    only by their own signed ``user`` sign-in, never the operator acting for
+    them or local login's open mode, which pass for any address."""
+    return _verified_as(person, email, caller)
+
+
+def _record_check_person_refusal(person: Any, caller: Any) -> str | None:
+    """Why ``person`` may not have a record checked as them from the request
+    ``caller`` made, or None. Fails closed."""
+    try:
+        from openexecutive.knowledge.record_docs import switch_on
+    except Exception:
+        return "record-check-off"
+    if not switch_on():
+        return "record-check-off"
+    refused = _person_refusal(person)
+    if refused is not None:
+        return refused
+    try:
+        if getattr(caller, "surface", "") == "host" or not _verified_as(person, _email_of(person), caller):
+            return "record-check-not-verified"
+    except Exception:
+        logger.warning("erpnext_caller: verifying a record check failed — refusing", exc_info=True)
+        return "record-check-not-verified"
+    return None
+
+
+@contextmanager
+def record_check_as(arguments: dict[str, Any], person: Any, *, caller: Any) -> Iterator[None]:
+    """Mark the one ``erpnext__list_records`` call with exactly
+    ``arguments`` that a person's own Knowledge page request makes, as their
+    own ERPNext user, with no turn: whether they may read the records a
+    company document is tagged to, or their search for a record to tag one
+    to (``knowledge.record_check``). Code only: no tool sets it.
+
+    Raises ``RecordCheckRefused`` under a turn or beside any other marker,
+    for arguments other than a check's or a search's as
+    ``record_check.arguments_fit`` builds them, while ``ERPNEXT_RECORD_TAGS``
+    is off, unless ``person`` is an active, non-demo team member with an
+    email whom ``caller`` (the request's ``api.caller.Caller``, never a host
+    origin's) is verified as (``verified_as``), and without per-person access
+    (``ERPNEXT_CALLER_PRIVATE_KEY``). The gateway checks all of it again when
+    it signs, and signs one call under it."""
+    from openexecutive.knowledge.record_check import arguments_fit
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if current_session.get() is not None:
+        raise RecordCheckRefused("record-check-in-turn")
+    if any_marker_bound():
+        raise RecordCheckRefused("record-check-with-other-marker")
+    plain = {k: v for k, v in arguments.items() if k != ASSERTION_ARG}
+    if plain != arguments or not arguments_fit(plain):
+        raise RecordCheckRefused("record-check-arguments")
+    refused = _record_check_person_refusal(person, caller)
+    if refused is not None:
+        raise RecordCheckRefused(refused)
+    setting = signing_setting()
+    if not setting:
+        raise RecordCheckRefused("record-check-needs-keys")
+    try:
+        load_private_key(setting)
+    except ValueError:
+        raise RecordCheckRefused("key-malformed") from None
+    token = _record_check.set(RecordCheck(
+        RECORD_CHECK_TOOL, arguments_digest(plain), ErpnextCaller("user", _email_of(person)), int(person.id),
+        api_caller=caller,
+    ))
+    try:
+        yield
+    finally:
+        _record_check.reset(token)
+
+
+def record_check() -> RecordCheck | None:
+    """The record check being made (``record_check_as``), or None."""
+    return _record_check.get()
+
+
+def record_check_for(tool: str, arguments: dict[str, Any]) -> RecordCheck | None:
+    """The record check marker covering exactly this call, or None."""
+    call = _record_check.get()
+    if call is None or call.tool != tool or call.digest != arguments_digest(arguments):
+        return None
+    return call
+
+
+def record_check_refusal(call: RecordCheck) -> str | None:
+    """At call time, why a record check may not be signed, or None: the
+    person read again from People (archived, made a demo person, a new
+    email), the request's caller verified again, the switch read again."""
+    from openexecutive.people.store import get_person
+
+    if call.tool != RECORD_CHECK_TOOL or call.caller.kind != "user":
+        return "record-check-tool"
+    try:
+        person = get_person(call.person_id)
+    except Exception:
+        logger.warning("erpnext_caller: re-reading a record check's person failed — refusing", exc_info=True)
+        return "person-read-not-a-person"
+    refused = _record_check_person_refusal(person, call.api_caller)
+    if refused is None and _email_of(person) != call.caller.email:
+        return "person-read-not-a-person"
     return refused
 
 

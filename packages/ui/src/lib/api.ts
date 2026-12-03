@@ -704,11 +704,17 @@ export async function updateCompanyProfile(patch: Partial<CompanyProfile>): Prom
 
 export async function uploadDocument(
   file: File,
-  domain = "general"
+  domain = "general",
+  record: { doctype: string; name: string } | null = null
 ): Promise<{ filename: string; chunks_indexed: number; domain: string }> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("domain", domain);
+  if (record) {
+    // Linked to an ERP record as it is uploaded (only its uploader may).
+    formData.append("erp_doctype", record.doctype);
+    formData.append("erp_name", record.name);
+  }
 
   const res = await fetch(`${API_BASE}/documents`, {
     method: "POST",
@@ -736,13 +742,92 @@ export interface CompanyDoc {
   domain?: string | null;
   /** A standing rule: in every chat turn (front matter `always: true`). */
   standing?: boolean;
+  /** The ERP record it is linked to; listed only for people who may read it. */
+  record?: DocRecord | null;
+  /** Whether the viewer may link it to a record or remove its link. */
+  may_tag?: boolean;
+}
+
+/** The ERP record a document is linked to. */
+export interface DocRecord {
+  doctype: string;
+  name: string;
+  company: string;
+  tagged_at: string;
+  source?: string;
+}
+
+/** Whether documents can be linked to ERP records here, and to which kinds. */
+export interface RecordTagsInfo {
+  enabled: boolean;
+  doctypes: string[];
+  /** The owner only: linked documents they can't open (never their names). */
+  hidden?: number;
+}
+
+export interface CompanyDocList {
+  documents: CompanyDoc[];
+  record_tags: RecordTagsInfo;
 }
 
 export async function listDocuments(): Promise<CompanyDoc[]> {
+  return (await listDocumentsWithTags()).documents;
+}
+
+export async function listDocumentsWithTags(): Promise<CompanyDocList> {
   const res = await fetch(`${API_BASE}/documents`);
   if (!res.ok) throw new Error("Failed to list documents");
   const data = await res.json();
-  return data.documents;
+  return {
+    documents: data.documents ?? [],
+    record_tags: data.record_tags ?? { enabled: false, doctypes: [] },
+  };
+}
+
+async function docDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") return data.detail;
+  } catch {
+    // not JSON
+  }
+  return fallback;
+}
+
+/** Records of one kind whose names start with `text`, as the ERP shows them to the viewer. */
+export async function searchRecords(doctype: string, text: string): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/documents/records/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ doctype, text }),
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The ERP couldn't be searched just now."));
+  const data = await res.json();
+  return (data.records ?? []).map((r: { name: string }) => r.name);
+}
+
+export async function linkDocument(filename: string, doctype: string, name: string): Promise<DocRecord> {
+  const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}/record`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ doctype, name }),
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The document couldn't be linked."));
+  return (await res.json()).record;
+}
+
+export async function unlinkDocument(filename: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}/record`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The link couldn't be removed."));
+}
+
+/** The owner's: remove the links of every linked document they can't open. */
+export async function releaseHiddenLinks(): Promise<number> {
+  const res = await fetch(`${API_BASE}/documents/records/release`, { method: "POST" });
+  if (!res.ok) throw new Error(await docDetail(res, "The links couldn't be removed."));
+  return (await res.json()).released ?? 0;
 }
 
 export async function deleteDocument(filename: string): Promise<void> {

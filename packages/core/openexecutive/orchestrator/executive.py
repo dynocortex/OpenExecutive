@@ -50,6 +50,7 @@ from openexecutive.orchestrator import (
     extensions,
     levels,
     outside_content,
+    record_doc_tools,
     take_the_lead,
     tool_groups,
     turn_progress,
@@ -254,6 +255,9 @@ def _kept_after_empty_rewrite(first: str) -> str:
 # The tools that read the speaker's own notes or earlier chats: private rows,
 # withheld from the process log, and checked like a mail read.
 _OWN_RECALL_TOOL_NAMES: frozenset[str] = HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_NAMES
+# documents_about reads documents only people who may read their ERP record
+# see: private rows, withheld from the process log.
+_RECORD_DOC_TOOL_NAMES: frozenset[str] = record_doc_tools.RECORD_DOC_TOOL_NAMES
 
 
 def _private_to_principal(session: Any) -> bool:
@@ -340,7 +344,7 @@ def _log_value(tool_name: str, value: Any) -> str:
 
     if (
         tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
-        or turn_touched_delegate_mail()
+        or tool_name in _RECORD_DOC_TOOL_NAMES or turn_touched_delegate_mail()
     ):
         return "<private>"
     return _trunc(value)
@@ -957,6 +961,7 @@ def _private_tool_row(tool_name: str) -> bool:
         tool_name in DELEGATION_TOOL_NAMES
         or tool_name in FACT_TOOL_HANDLERS
         or tool_name in _OWN_RECALL_TOOL_NAMES
+        or tool_name in _RECORD_DOC_TOOL_NAMES
         # An installed extension's tool that quotes the speaker's own data
         # (orchestrator/extensions.py, private_row).
         or extensions.private_row(tool_name)
@@ -2870,6 +2875,13 @@ class Executive:
         if not mcp_client and not replaying and search_person(current_session.get()) is not None:
             delegation_tools = [*delegation_tools, *CHAT_SEARCH_TOOLS]
             turn_handlers = {**turn_handlers, **CHAT_SEARCH_TOOL_HANDLERS}
+        # Documents tagged to an ERP record: documents_about joins the same
+        # way, only on a person's own private turn with record tags on
+        # (record_doc_tools.offered: never the panel, a host page, an AI app,
+        # a demo person, an email turn or an unattended run).
+        if not mcp_client and not replaying and record_doc_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *record_doc_tools.RECORD_DOC_TOOLS]
+            turn_handlers = {**turn_handlers, **record_doc_tools.RECORD_DOC_TOOL_HANDLERS}
         # Tools an installed extension adds (orchestrator/extensions.py): only
         # on a turn someone is in, never an unattended run or a turn private
         # to the principal, and only where each tool says it is offered.

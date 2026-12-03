@@ -455,7 +455,6 @@ async def _apply_state_from_source(
     alerts, watch rows and run row instead (``monitoring/research/carry.py``),
     so the scan runs weekly rather than after every reset.
     """
-    from openexecutive.knowledge.loader import ingest_file
     from openexecutive.knowledge.store import ChromaDBStore
     from openexecutive.memory.company_profile import CompanyProfile
 
@@ -537,13 +536,26 @@ async def _apply_state_from_source(
 
     confluence_sync.reset_local_state(profile_path=settings.company_profile_path)
 
+    # Documents tagged to an ERP record (knowledge/record_docs.py): their
+    # collection is rebuilt from the tags, like the company's. A document no
+    # longer on disk loses its row; a demo reset clears the tags of the
+    # documents it loads, so the demo's documents start in everyone's
+    # search; any other load keeps a loaded document's tag (hidden, never
+    # opened by a load).
+    from openexecutive.knowledge import record_docs
+
+    store.delete_record_docs()
+    loaded = sorted(company_docs_dir.glob("*.md"))
+    try:
+        record_docs.prune([p.name for p in company_docs_dir.iterdir() if p.is_file()])
+        if demo_reset:
+            record_docs.clear_tags(p.name for p in loaded)
+    except Exception:
+        logger.exception("fixture: the document tags couldn't be updated; tagged documents stay hidden")
+
     docs_indexed = 0
-    for dest_doc in sorted(company_docs_dir.glob("*.md")):
-        docs_indexed += await ingest_file(
-            path=dest_doc,
-            store=store,
-            collection=ChromaDBStore.COMPANY_COLLECTION,
-        )
+    for dest_doc in loaded:
+        docs_indexed += await record_docs.index_document(dest_doc, store)
 
     # ── 4. Seed people first so episodic seeding can resolve
     #       assigned_to_person on scheduled_actions, and departments seeding
@@ -855,6 +867,8 @@ async def reset_all_state(
 
         store = ChromaDBStore(persist_directory=settings.vector_store_path)
         store.delete_company_docs()
+        # Documents tagged to an ERP record went with the docs above.
+        store.delete_record_docs()
         store.delete_documents(
             collection=ChromaDBStore.RESEARCH_COLLECTION,
             where={"type": "recent_research"},
@@ -960,6 +974,7 @@ async def reset_all_state(
         if EPISODIC_DB_PATH.exists():
             from openexecutive.delegation.schema import TABLES as DELEGATION_TABLES
             from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
+            from openexecutive.knowledge.record_docs import TABLES as RECORD_DOC_TABLES
             from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
             from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
@@ -976,7 +991,9 @@ async def reset_all_state(
                                # Take the lead: switches, rules, its log.
                                *TAKE_THE_LEAD_TABLES,
                                # Promises and what was proposed.
-                               *PROMISE_TABLES):
+                               *PROMISE_TABLES,
+                               # Who uploaded each document, and its tag.
+                               *RECORD_DOC_TABLES):
                     if _conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (_table,)
                     ).fetchone():

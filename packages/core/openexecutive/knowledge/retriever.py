@@ -422,8 +422,12 @@ def retrieve(
             domain_filter=_with_general(effective_domains),
             n_results=n_company,
         )
+        # Never a document tagged to an ERP record (knowledge/record_docs.py):
+        # its own collection is the boundary, and this the backstop.
+        from openexecutive.knowledge.record_docs import without_tagged
+
         company_results = [
-            r for r in raw_company if _passes_threshold(r, distance_threshold)
+            r for r in without_tagged(raw_company) if _passes_threshold(r, distance_threshold)
         ]
     else:
         company_results = []

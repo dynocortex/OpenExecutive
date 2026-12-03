@@ -1082,6 +1082,14 @@ class Settings(BaseSettings):
     # Working days (Monday to Friday) after a promise's date before it counts
     # as missed, so a payment entered the next morning is still on time.
     erpnext_promise_grace_days: int = Field(1, ge=0, le=10, alias="ERPNEXT_PROMISE_GRACE_DAYS")
+    # Company documents tagged to an ERP record (knowledge/record_docs.py):
+    # a tagged document leaves the general search and is shown, opened and
+    # found by documents_about only for people who may read that record,
+    # checked as them. Off (the default): nothing is tagged or looked up, and
+    # documents already tagged stay hidden from every search until it is on
+    # again or the principal removes their tags. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    erpnext_record_tags: bool = Field(False, alias="ERPNEXT_RECORD_TAGS")
     # Watch jobs (watch/): the operator's master switch for the unattended
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.

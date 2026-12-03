@@ -87,6 +87,9 @@ _SENSITIVE_SUBSTRINGS = (
     "recall_history",
     # search_past_chats returns the speaker's own earlier chats.
     "search_past_chats",
+    # documents_about returns documents only people who may read their ERP
+    # record see; it writes its own name-only row (record_doc_tools).
+    "documents_about",
 )
 
 # Keys inside a tool_input dict whose values are stripped before being

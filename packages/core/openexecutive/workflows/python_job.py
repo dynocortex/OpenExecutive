@@ -581,9 +581,14 @@ async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], l
             # order given comes in as "invoice (2).pdf", as the tool says.
             name = _free_name(turn_files.safe_name(item.name), {n.lower() for n in files})
             files[name] = item.data
+    from openexecutive.knowledge import record_check
+
     for name in tool_input.get("knowledge_files") or []:
         path = _knowledge_file(str(name))
-        if path is None:
+        # A document tagged to an ERP record only for an asker who may read
+        # that record, in their own turn (knowledge/record_check.py); else
+        # the same answer as for no such file.
+        if path is None or not await record_check.turn_may_read_document(path.name):
             return _err(f"no Knowledge file named {str(name)[:80]!r}")
         files[path.name] = await asyncio.to_thread(path.read_bytes)
     text_files = tool_input.get("text_files") or {}

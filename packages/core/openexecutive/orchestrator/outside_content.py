@@ -1461,6 +1461,14 @@ def source_of(tool_name: str, tool_input: Any) -> str | None:
         return GATEWAY
     if tool_name in _FETCH_TOOLS:
         return _FETCH_TOOLS[tool_name]
+    if tool_name == "documents_about":
+        # A document tagged to a customer, a supplier or a contract is an
+        # outsider's words (a contract the other party drafted): read as a
+        # document is. One tagged to the company's own records is its own.
+        from openexecutive.orchestrator.record_doc_tools import OUTSIDE_DOCTYPES
+
+        doctype = tool_input.get("doctype") if isinstance(tool_input, dict) else None
+        return DOCUMENT if doctype in OUTSIDE_DOCTYPES else None
     from openexecutive.orchestrator.extensions import reads_outside
 
     return APP if reads_outside(tool_name) else None
