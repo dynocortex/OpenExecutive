@@ -13436,7 +13436,12 @@ watch:
     words in wrap_untrusted. It returns promise, maker, quote, amount,
     document as written, by; keep() requires maker fits, quote verbatim in
     own words, document in own words, _terms_from (window 30 days back, 60
-    ahead), then the content check. Caps (mail_room, both paths): 5 new
+    ahead), then the content check. Amount (both paths): kept only when
+    amount_in_quote finds that figure, to the cent, in the quote (thousands
+    separators , . ' and spaces, either decimal mark, both readings of
+    1.234); otherwise the card has none, so record takes the invoice's
+    whole outstanding and a part payment can't keep it. Caps (mail_room,
+    both paths): 5 new
     mail cards a day per person (MAIL_CARDS_PER_DAY), 10 waiting
     (MAIL_CARDS_OPEN), one per message ever (the proposal's message_id,
     which record keeps on the promise). _LOOKED keeps a retried message

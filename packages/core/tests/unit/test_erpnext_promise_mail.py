@@ -484,3 +484,88 @@ def test_the_watcher_skips_the_executives_own_mail(mail: SimpleNamespace, monkey
     executive = get_settings().exec_email_address.strip().lower()
     assert _watch(mail, _message(sender=executive)) is False
     assert mail.calls == []
+
+
+# --------------------------------------------------------------------------- #
+# The amount: only one the quote states
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(("amount", "quote", "kept"), [
+    (6310.5, "We will pay USD 6,310.50 by Friday", True),
+    (6310.5, "We will pay 6.310,50 \u20ac by Friday", True),
+    (6310.5, "We will pay 6 310,50 by Friday", True),
+    (6310.5, "We will pay 6\u202f310,50 CHF by Friday", True),
+    (6310.5, "We will pay CHF 6'310.50 by Friday", True),
+    (6310.5, "We will pay -6,310.50 by Friday", True),
+    (6310, "We will pay $6,310 by Friday", True),
+    (6310, "We will pay 6.310 by Friday", True),
+    (6.31, "We will pay 6.310 by Friday", True),
+    (1234, "We will pay invoice 107 1.234 by Friday", True),
+    (6000, "We will pay USD 6,310.50 by Friday", False),
+    (6310, "We will pay USD 6,310.50 by Friday", False),
+    (6310.5, "We will pay in full by Friday", False),
+    (1.23, "We will pay 1.234 by Friday", False),
+    (6310.505, "We will pay 6,310.505 by Friday", False),
+    (True, "We will pay 1 by Friday", False),
+])
+def test_an_amount_counts_only_when_the_quote_states_it(amount: Any, quote: str, kept: bool) -> None:
+    assert pm.amount_in_quote(amount, quote) is kept
+
+
+FIGURES = ["USD 6,310.50", "6.310,50 \u20ac", "6 310,50"]
+
+
+def _amount_mail(on: SimpleNamespace, figure: str) -> str:
+    """A thread whose promise states ``figure``; returns the quote."""
+    quote = f"We will pay {figure} on ACC-SINV-2026-00107 by Friday"
+    text = f"Hi Olivia,\n\n{quote}, December 4.\n\nSam"
+    on.mailbox.threads["t-metro"] = MailThread(id="t-metro", messages=[_message(text)])
+    return quote
+
+
+@pytest.mark.parametrize("figure", FIGURES)
+def test_a_turn_keeps_an_amount_the_quote_states(mail: SimpleNamespace, figure: str) -> None:
+    quote = _amount_mail(mail, figure)
+    result = _propose(_turn(mail), {**PROPOSAL, "quote": quote, "amount": 6310.5})
+    assert "decision_id" in result and "left off" not in result["note"]
+    [proposal] = _proposals()
+    assert proposal["amount"] == 6310.5
+
+
+@pytest.mark.parametrize("amount", [6000, 6310, 63105])
+def test_a_turn_leaves_an_amount_the_quote_doesnt_state_off_the_card(mail: SimpleNamespace, amount: float) -> None:
+    quote = _amount_mail(mail, "USD 6,310.50")
+    result = _propose(_turn(mail), {**PROPOSAL, "quote": quote, "amount": amount})
+    assert result["status"] == "waiting_for_approval" and "left off" in result["note"]
+    [proposal] = _proposals()
+    assert proposal["amount"] is None and proposal["quote"] == quote
+
+
+def test_a_turn_leaves_an_amount_off_when_the_quote_names_none(mail: SimpleNamespace) -> None:
+    # The planted figure is elsewhere in the email, not in the quote.
+    text = "Hi Olivia,\n\n" + SAID + "\n\nWe paid 500.00 last week.\n\nSam"
+    mail.mailbox.threads["t-metro"] = MailThread(id="t-metro", messages=[_message(text)])
+    assert "decision_id" in _propose(_turn(mail), {**PROPOSAL, "amount": 500})
+    assert [p["amount"] for p in _proposals()] == [None]
+
+
+@pytest.mark.parametrize("figure", FIGURES)
+def test_the_watcher_keeps_an_amount_the_quote_states(mail: SimpleNamespace, figure: str) -> None:
+    quote = _amount_mail(mail, figure)
+    text = mail.mailbox.threads["t-metro"].messages[0].text
+    mail.answer = {**mail.answer, "quote": quote, "amount": 6310.5}
+    assert _watch(mail, _message(text)) is True
+    assert [p["amount"] for p in _proposals()] == [6310.5]
+
+
+@pytest.mark.parametrize("amount", [6000, 6310])
+def test_the_watcher_leaves_an_amount_the_quote_doesnt_state_off_the_card(
+    mail: SimpleNamespace, amount: float,
+) -> None:
+    quote = _amount_mail(mail, "USD 6,310.50")
+    text = mail.mailbox.threads["t-metro"].messages[0].text
+    mail.answer = {**mail.answer, "quote": quote, "amount": amount}
+    assert _watch(mail, _message(text)) is True
+    [proposal] = _proposals()
+    assert proposal["amount"] is None and proposal["quote"] == quote
