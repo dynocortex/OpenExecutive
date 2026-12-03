@@ -111,6 +111,16 @@ def test_a_malformed_block_fails_the_scenario(bad: dict[str, Any]) -> None:
         stub.scenario_story({"party_story": bad})
 
 
+def test_a_story_without_its_own_mailbox_fails_the_scenario() -> None:
+    # Without a delegation block the turn's speaker would read the install's
+    # own mailbox: a story scenario always gives one, on or off.
+    scenario = {k: v for k, v in _scenario("party_story_006").items() if k != "delegation"}
+    with pytest.raises(ValueError, match="delegation"):
+        stub.scenario_story(scenario)
+    with pytest.raises(ValueError, match="delegation"):
+        validate_scenario_yaml(yaml.safe_dump(scenario))
+
+
 def test_a_messages_days_ago_is_a_date_inside_the_window() -> None:
     from openexecutive.orchestrator.mail_read_tools import _thread_when
 
@@ -150,6 +160,34 @@ def test_the_binding_stands_in_for_the_switch_but_mint_never_reads_it() -> None:
     finally:
         party_story.eval_story.reset(token)
     assert erpnext_caller._evaluating_story() is False
+
+
+def test_mint_never_signs_a_story_for_the_bindings_session(
+    roster: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from .test_erpnext_caller import VECTOR_PRIVATE_KEY
+
+    # The switch and the key on, and the binding owning an unstored session:
+    # mint still asks the session store, which has no such conversation.
+    monkeypatch.setenv("ERPNEXT_PARTY_STORY", "true")
+    monkeypatch.setenv("ERPNEXT_CALLER_PRIVATE_KEY", VECTOR_PRIVATE_KEY)
+    principal = people_store.get_person(roster.principal)
+    assert principal is not None and principal.email
+    case = _case()
+    session = Session(from_web_chat=True, caller_person_id=roster.principal, web_caller_signed_in=True)
+    case.session_id = session.session_id
+    token = party_story.eval_story.set(case)
+    try:
+        with set_session(session):
+            assert party_story.speakers_own(session) is True
+            assert party_story.speakers_own(session, store_only=True) is False
+            with pytest.raises(ValueError):
+                erpnext_caller.mint(
+                    VECTOR_PRIVATE_KEY, erpnext_caller.ErpnextCaller("user", principal.email),
+                    tool="party_activity", arguments=dict(METRO), purpose=erpnext_caller.PURPOSE_STORY,
+                )
+    finally:
+        party_story.eval_story.reset(token)
 
 
 def test_the_binding_owns_its_own_session_only(roster: Any) -> None:
@@ -231,9 +269,12 @@ def test_on_a_persons_own_turn_it_tells_the_story_and_then_their_side(roster: An
     async def dealings() -> str:
         return await mr.handle_my_dealings_with(dict(METRO))
 
+    assert session.read_erpnext is False
     found, told, side = _run(session, case, search, story, dealings)
     assert f"## {STORY_TOOL}" in found
     assert json.loads(told)["overdue"]["invoices"] == 3
+    # The reply quotes the ERP: kept out of peer and department memory.
+    assert session.read_erpnext is True
     out = json.loads(side)
     # The scenario's mail, read through its links by the product's handler.
     kept = {t["thread_id"]: t["newest_from"] for t in out["mail"]["threads"]}

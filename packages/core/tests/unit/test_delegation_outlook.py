@@ -465,14 +465,27 @@ def test_search_drops_unbalanced_or_empty_parentheses_and_never_cuts_inside_a_gr
     # a group of only an operator, a group of only Gmail operators.
     assert ol._search_text("((budget) OR q3", today=today) == "(budget) OR q3"
     assert ol._search_text("budget) OR (q3", today=today) == "budget OR q3"
-    assert ol._search_text("() budget ( (OR) q3 )", today=today) == "budget (OR q3)"
+    assert ol._search_text("() budget ( (OR) q3 )", today=today) == "budget (q3)"
+    # An operator left with nothing to join, once a Gmail operator is dropped.
+    assert ol._search_text("(from:a OR label:x)", today=today) == "(from:a)"
+    assert ol._search_text("(in:inbox OR from:a) x", today=today) == "(from:a) x"
+    assert ol._search_text("OR a AND", today=today) == "a"
+    assert ol._search_text("a NOT b NOT", today=today) == "a NOT b"
     assert ol._search_text("(in:inbox label:x) budget", today=today) == "budget"
     assert ol._search_text(")(", today=today) == ""
     # Too long: whole terms go from the end, a dangling OR with them, and
-    # every group still open is closed.
+    # every group still open is closed; the search's window stays.
     long_a, long_b = "a" * 150, "b" * 150
     text = ol._search_text(f"(from:{long_a}.example OR (to:{long_b}.example OR q3)) newer_than:3d", today=today)
-    assert text == f"(from:{long_a}.example)"
+    assert text == f"(from:{long_a}.example) received>=2026-10-12"
+    many = " OR ".join(f"from:{c * 20}.example" for c in "abcdefghijkl")
+    cut = ol._search_text(f"({many}) newer_than:90d", today=today)
+    assert len(cut) <= 255 and cut.endswith(") received>=2026-07-17") and cut.count("(") == 1
+    # Two windows hold as the narrower; a date an OR joins stays where it is.
+    assert ol._search_text("newer_than:3d newer_than:10d b", today=today) == "b received>=2026-10-12"
+    assert ol._search_text("a OR newer_than:3d", today=today) == "a OR received>=2026-10-12"
+    # A window too old to write is capped, never an error.
+    assert ol._search_text("x newer_than:9999y", today=today).startswith("x received>=1926-")
     nested = ol._search_text(f"(x OR (y OR {'z' * 300})) w", today=today)
     assert nested == "(x OR (y))"
     for value in ("(" * 300 + "a", "a " * 200 + "(b OR c)", f"(a OR {'b' * 260} OR c) d"):

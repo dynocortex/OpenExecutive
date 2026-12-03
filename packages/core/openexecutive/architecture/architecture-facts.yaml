@@ -15235,8 +15235,9 @@ delegation:
     mail_private and runs gmail_status. search_my_email: a Gmail-style
     query through the client's search_threads (Outlook translates it,
     keeping parentheses that pair up around a term, so an OR group's
-    date limits the whole group; never cut inside a group at Graph's
-    255 characters), or
+    date limits the whole group, and dropping an operator left with
+    nothing to join; never cut inside a group at Graph's 255 characters,
+    and a received date outside every group kept whole), or
     with no query the newest message of each thread that reached their
     Primary/Focused inbox in the last 3 days (inbox_message_ids +
     get_message); summaries only (thread_id, subject, from, date), each on

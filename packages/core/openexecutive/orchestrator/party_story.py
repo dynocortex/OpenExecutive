@@ -54,7 +54,8 @@ logger = logging.getLogger(__name__)
 # conversation is the speaker's (speakers_own: the eval's own session, never
 # stored), and for the speaker's party links (mail_read_tools). Every other
 # rule of the turn still applies, and nothing reaches the ERP: the stand-in
-# answers party_activity itself. mint never reads it.
+# answers party_activity itself. mint never reads it: its own ownership
+# check asks the session store alone (speakers_own(store_only=True)).
 eval_story: ContextVar[Any] = ContextVar("party_story_eval", default=None)
 
 MY_DEALINGS_WITH = "my_dealings_with"
@@ -158,7 +159,7 @@ def surface_refusal(session: Any) -> tuple[str, str] | None:
         return "story-no-turn", words("story-no-turn")
 
 
-def speakers_own(session: Any) -> bool:
+def speakers_own(session: Any, *, store_only: bool = False) -> bool:
     """Whether the session store says ``session``'s conversation is its
     speaker's own: a stored row whose owner is the turn's
     ``caller_person_id``. The web chat route stores the row, with its owner,
@@ -171,7 +172,7 @@ def speakers_own(session: Any) -> bool:
         session_id = str(getattr(session, "session_id", "") or "")
         if not isinstance(pid, int) or isinstance(pid, bool) or not session_id:
             return False
-        case = eval_story.get()
+        case = None if store_only else eval_story.get()
         if case is not None:
             # The eval's own turn: the runner binds the stand-in to that
             # session alone, which no store holds.

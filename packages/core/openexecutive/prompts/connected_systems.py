@@ -583,8 +583,8 @@ _ERPNEXT_METRICS = (
 
 # A customer's or supplier's story (orchestrator.party_story): how a turn
 # tells it, while ERPNEXT_PARTY_STORY and per-person access are on
-# (party_story_prompt_on). A constant, offered on that switch alone, never per
-# turn or speaker, so block 0 is byte-identical while it is off and changes
+# (party_story_prompt_on). A constant, offered on that switch alone (or on an
+# eval's own turn, whose stand-in is bound), never per turn or speaker, so block 0 is byte-identical while it is off and changes
 # once when it is switched. The order works inside the Act as me lockdown,
 # which refuses ERPNext's reads once a round has read mail; the answer check
 # holds the reply's figures to party_activity's result (answer_check).

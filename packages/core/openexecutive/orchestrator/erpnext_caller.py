@@ -1862,7 +1862,8 @@ def _story_session_refusal(email: str) -> str | None:
         return "no story purpose for anyone but the turn's own speaker"
     from openexecutive.orchestrator.party_story import speakers_own
 
-    if not speakers_own(session):
+    # The session store's own word, never an eval's stand-in.
+    if not speakers_own(session, store_only=True):
         return "no story purpose in a conversation that isn't the speaker's own"
     return None
 

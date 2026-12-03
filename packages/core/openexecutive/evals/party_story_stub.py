@@ -119,6 +119,10 @@ def scenario_story(scenario: dict[str, Any]) -> StoryCase | None:
     raw = scenario.get("party_story")
     if raw is None:
         return None
+    if not isinstance(scenario.get("delegation"), dict):
+        # Its own mailbox, on or off (``enabled: false``): never the
+        # install's, which the turn's speaker would otherwise read.
+        raise ValueError("party_story: give a `delegation` block too (enabled: false for Act as me off)")
     if not isinstance(raw, dict) or not isinstance(raw.get("parties"), list) or not raw["parties"]:
         raise ValueError("party_story: a mapping with a non-empty `parties` list")
     for key in ("expect_story", "expect_mail"):
@@ -253,6 +257,10 @@ class StoryGateway:
         failed = '"error"' in text[:20]
         call["arguments"] = dict(arguments)
         call["answered"] = not failed
+        if session is not None:
+            # The reply quotes the ERP: kept out of peer and department
+            # memory, as the gateway marks every ERP read (Session.read_erpnext).
+            session.read_erpnext = True
         # On a turn being checked, what its figures may come from, as the
         # gateway notes every ERPNext read.
         note_erpnext_result(STORY_TOOL, arguments, text, failed=failed)
