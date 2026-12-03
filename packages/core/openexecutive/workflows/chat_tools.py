@@ -78,6 +78,7 @@ ACCESS: dict[str, tuple[str, str]] = {
     "save_file": (CHAT_ONLY, "saves files into the company's Drive for the person who asked"),
     "run_python_job": (CHAT_ONLY, "reads the principal's Knowledge files; unattended runs never get it"),
     "documents_about": (CHAT_ONLY, "reads documents tagged to an ERP record as the person asking"),
+    "erp_file": (CHAT_ONLY, "exports ERP rows into a file as the person asking, kept on their own Documents"),
     "draft_artifact": (USE, "publish a document, sheet or report"),
     "get_artifact": (USE, "read a past deliverable"),
     "list_artifacts": (USE, "list past deliverables"),
@@ -172,6 +173,7 @@ def chat_tool_definitions() -> dict[str, dict[str, Any]]:
     from openexecutive.orchestrator import tool_groups, turn_progress
     from openexecutive.orchestrator.chat_search_tools import CHAT_SEARCH_TOOLS
     from openexecutive.orchestrator.delegation_tools import DELEGATION_TOOLS
+    from openexecutive.orchestrator.erp_file_tools import ERP_FILE_TOOLS
     from openexecutive.orchestrator.executive import _offered_skill_tools
     from openexecutive.orchestrator.history_tools import HISTORY_TOOLS
     from openexecutive.orchestrator.knowledge_tools import KNOWLEDGE_TOOLS
@@ -182,7 +184,8 @@ def chat_tool_definitions() -> dict[str, dict[str, Any]]:
 
     tools = [
         *SPECIALIST_TOOLS, *_offered_skill_tools(), *MCP_TOOLS, *DELEGATION_TOOLS,
-        *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS, *RECORD_DOC_TOOLS, *KNOWLEDGE_TOOLS, tool_groups.USE_TOOL_TOOL,
+        *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS, *RECORD_DOC_TOOLS, *ERP_FILE_TOOLS, *KNOWLEDGE_TOOLS,
+        tool_groups.USE_TOOL_TOOL,
         {"name": tool_groups.OPEN_TOOLS},
         {"name": turn_progress.SHOW_PROGRESS},
         {"name": step_script.RUN_SCRIPT_TOOL}, {"name": step_script.LIST_SAVED_TOOLS_TOOL},

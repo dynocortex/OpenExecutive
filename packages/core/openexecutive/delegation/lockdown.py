@@ -174,6 +174,9 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
 })
 
 MAIL_TOUCHED_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    # A file of ERP rows (orchestrator.erp_file_tools): read as the speaker
+    # from the ERP, while the lockdown holds, as the ERP's own reads are.
+    "erp_file",
     # Answering a Needs you card carries out what its Approvals level held:
     # never on a turn that read mail (card_answers also refuses after any
     # outside read).

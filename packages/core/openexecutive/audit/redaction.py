@@ -93,6 +93,9 @@ _SENSITIVE_SUBSTRINGS = (
     # documents_about returns documents only people who may read their ERP
     # record see; it writes its own name-only row (record_doc_tools).
     "documents_about",
+    # erp_file names the ERP data asked for, and its label the ERP's text
+    # about the file; the store writes its own rows (orchestrator.erp_files).
+    "erp_file",
     # A document attached to an ERPNext record (erpnext__read_attachment), an
     # outsider's text read in the reader's own conversation: none of it is
     # kept. The read writes its own row, without the text
