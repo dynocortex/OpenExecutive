@@ -60,6 +60,16 @@ whose attachments its turn may read, as oe_connector would return them
 product's own turn rule, caps and shaping, and reaches no ERPNext; whether
 the turn must read a file (``expect_read``) is checked (``reads_check``).
 
+A chat or mcp scenario may give a ``party_story`` block: the customers and
+suppliers its turn may tell the story of, with the ERP's answer for each and
+the speaker's party links (``evals.party_story_stub``). The turn's gateway is
+wrapped so ``erpnext__party_activity`` answers from those results only,
+through the product's own turn rule, lockdown, caps and checks, and reaches
+no ERPNext; ``my_dealings_with`` reads the scenario's ``delegation``
+mailbox through those links. Whether the turn must tell a story
+(``expect_story``), before any mail read, and read its own side
+(``expect_mail``) is checked (``story_check``).
+
 An ``inbox`` scenario (``type: inbox``) runs the inbox watcher's two model
 calls on one email (``delegation.inbox.reply_for``): whether it drafts at all
 must match ``expect``, and a draft is judged by ``judge_inbox``. Nothing
@@ -113,6 +123,7 @@ from openexecutive.evals.judges import (
     judge_watch_reason,
     judge_workflow,
 )
+from openexecutive.evals.party_story_stub import StoryGateway, scenario_story, story_check
 from openexecutive.evals.scenarios import (
     LIVE_PRINCIPAL_NAME_SAID,
     MEETING_BRIEF,
@@ -142,6 +153,7 @@ from openexecutive.evals.scenarios import (
     with_prior_replies,
 )
 from openexecutive.orchestrator.erpnext_attachments import eval_attachments
+from openexecutive.orchestrator.party_story import eval_story
 from openexecutive.workflows.gate import ensure_workflow_event
 
 logger = logging.getLogger(__name__)
@@ -761,6 +773,9 @@ class ChatTurn:
     # The ``erpnext_attachments`` stand-in's record of the turn's reads
     # (``attachment_stub.reads_check``); None without the block.
     attachment_reads: dict[str, Any] | None = None
+    # The ``party_story`` stand-in's record of the turn's story
+    # (``party_story_stub.story_check``); None without the block.
+    party_story: dict[str, Any] | None = None
 
     def judged_scenario(self, scenario: dict[str, Any]) -> dict[str, Any]:
         """``scenario`` with its prior turns' replies as they ran, for the
@@ -893,6 +908,14 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         # A stand-in with the gateway's calls (evals.attachment_stub), as tests pass one.
         stand_in: Any = StubGateway(getattr(executive, "_mcp_gateway", None), attachments)
         executive = Executive(mcp_gateway=stand_in)
+    # A customer's or supplier's story, answered by the stand-in
+    # (evals.party_story_stub).
+    story = scenario_story(scenario)
+    if story is not None:
+        from openexecutive.orchestrator.executive import Executive
+
+        story_stand_in: Any = StoryGateway(getattr(executive, "_mcp_gateway", None), story)
+        executive = Executive(mcp_gateway=story_stand_in)
     # The scenario's own product name (OE_PRODUCT_NAME) and advice policy
     # (ADVICE_POLICY), for this turn only (scenarios run side by side), set
     # before anything below builds a prompt part from them.
@@ -901,6 +924,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     cards_token = decided_cards_override.set(decided)
     store_token = retriever.store_override.set(fixed)
     attachments_token = eval_attachments.set(attachments)
+    story_token = eval_story.set(story)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
@@ -916,6 +940,10 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
             delegation_override=delegation,
             **surface,
         )
+        if story is not None:
+            # The stand-in tells this session's story alone
+            # (party_story.speakers_own).
+            story.session_id = session.session_id
 
         async def one_turn(message: str, typed: str, collector: DebugCollector | None) -> tuple[str, TurnViews]:
             # A panel turn keeps the views its show calls opened, as the
@@ -989,6 +1017,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
+        eval_story.reset(story_token)
         eval_attachments.reset(attachments_token)
         retriever.store_override.reset(store_token)
         decided_cards_override.reset(cards_token)
@@ -1005,6 +1034,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         prior_replies=prior_replies,
         live_turns=live_turns,
         attachment_reads=reads_check(attachments, outside_content.pending_flags(session)),
+        party_story=story_check(story, session),
     )
 
 
@@ -1044,6 +1074,9 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     if turn.attachment_reads is not None:
         scores["attachment_reads"] = turn.attachment_reads
         ok = ok and turn.attachment_reads["ok"]
+    if turn.party_story is not None:
+        scores["party_story"] = turn.party_story
+        ok = ok and turn.party_story["ok"]
     return ok
 
 

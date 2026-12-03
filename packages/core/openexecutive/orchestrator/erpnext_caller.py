@@ -1729,7 +1729,7 @@ def story_turn(session: Any) -> bool:
 
     Never raises; fails closed."""
     try:
-        if session is None or not signing_setting():
+        if session is None or not (signing_setting() or _evaluating_story()):
             return False
         from openexecutive.orchestrator.party_story import surface_refusal
 
@@ -1747,6 +1747,15 @@ def _evaluating(session: Any) -> bool:
     from openexecutive.orchestrator.erpnext_attachments import eval_attachments
 
     return eval_attachments.get() is not None and session is not None
+
+
+def _evaluating_story() -> bool:
+    """Whether an eval's stand-in for the story read is bound
+    (``party_story.eval_story``): it stands in for the key on that scenario's
+    turn only, and reaches no ERPNext. ``mint`` never reads it."""
+    from openexecutive.orchestrator.party_story import eval_story
+
+    return eval_story.get() is not None
 
 
 def canonical_json(value: Any) -> str:
@@ -1853,7 +1862,8 @@ def _story_session_refusal(email: str) -> str | None:
         return "no story purpose for anyone but the turn's own speaker"
     from openexecutive.orchestrator.party_story import speakers_own
 
-    if not speakers_own(session):
+    # The session store's own word, never an eval's stand-in.
+    if not speakers_own(session, store_only=True):
         return "no story purpose in a conversation that isn't the speaker's own"
     return None
 

@@ -532,25 +532,124 @@ def _recipients(addresses: list[str]) -> list[dict[str, Any]]:
 # Gmail search operators that mean the same in Outlook's search (KQL).
 _KQL_FIELDS = frozenset({"from", "to", "cc", "subject"})
 _NEWER_THAN = re.compile(r"(\d{1,4})([dmy])")
+# KQL's own operators: a group holding only these holds no term.
+_KQL_OPERATORS = frozenset({"OR", "AND", "NOT"})
+# Graph's longest $search text.
+_SEARCH_MAX = 255
+# The longest newer_than window converted: older dates can't be written.
+_NEWER_THAN_MAX_DAYS = 36_500
+
+
+def _kept_groups(tokens: list[str]) -> list[str]:
+    """``tokens`` without a parenthesis that has no partner, and without a
+    group that holds no term (only operators or other parentheses)."""
+    drop: set[int] = set()
+    open_at: list[int] = []
+    pairs: list[tuple[int, int]] = []
+    for i, token in enumerate(tokens):
+        if token == "(":
+            open_at.append(i)
+        elif token == ")":
+            if open_at:
+                pairs.append((open_at.pop(), i))
+            else:
+                drop.add(i)
+    drop.update(open_at)
+    for start, end in pairs:
+        inner = tokens[start + 1:end]
+        if not any(t not in ("(", ")") and t not in _KQL_OPERATORS for t in inner):
+            drop.update((start, end))
+    return _no_dangling([t for i, t in enumerate(tokens) if i not in drop])
+
+
+def _no_dangling(tokens: list[str]) -> list[str]:
+    """``tokens`` without an operator that has nothing to join: OR or AND
+    at the start or end, next to a parenthesis or another operator, and NOT
+    with no term after it (a dropped Gmail operator leaves these:
+    ``(from:a OR label:x)`` would be ``(from:a OR)``)."""
+    out = list(tokens)
+    changed = True
+    while changed:
+        changed = False
+        for i, token in enumerate(out):
+            if token not in _KQL_OPERATORS:
+                continue
+            before = out[i - 1] if i > 0 else None
+            after = out[i + 1] if i + 1 < len(out) else None
+            no_term_after = after is None or after == ")" or after in ("OR", "AND")
+            no_term_before = before is None or before == "(" or before in _KQL_OPERATORS
+            if no_term_after or (token != "NOT" and no_term_before):
+                del out[i]
+                changed = True
+                break
+    return out
+
+
+def _render(tokens: list[str]) -> str:
+    return " ".join(tokens).replace("( ", "(").replace(" )", ")")
+
+
+def _fitted(tokens: list[str]) -> str:
+    """``tokens`` as text of at most ``_SEARCH_MAX`` characters: whole
+    terms from the start, never cut inside a word or a group. A term that
+    doesn't fit ends the text there; a dangling operator goes, and each
+    group still open is closed. A received date outside every group (which
+    the implicit AND puts on the whole search) is kept first, so a cut
+    narrows the search's terms and never drops its window."""
+    dates: list[str] = []
+    rest: list[str] = []
+    depth = 0
+    for i, token in enumerate(tokens):
+        neighbours = (tokens[i - 1] if i else None, tokens[i + 1] if i + 1 < len(tokens) else None)
+        if depth == 0 and token.startswith("received>=") and not set(neighbours) & _KQL_OPERATORS:
+            dates.append(token)
+        else:
+            rest.append(token)
+        depth += (token == "(") - (token == ")")
+    # Several such dates hold together as their latest (ISO dates sort).
+    dates = [max(dates)] if dates else []
+    room = _SEARCH_MAX - (len(dates[0]) + 1 if dates else 0)
+    kept: list[str] = []
+    depth = 0
+    for token in rest:
+        after = depth + (token == "(") - (token == ")")
+        if len(_render([*kept, token, *[")"] * after])) > room:
+            break
+        kept.append(token)
+        depth = after
+    while kept and (kept[-1] == "(" or kept[-1] in _KQL_OPERATORS):
+        if kept.pop() == "(":
+            depth -= 1
+    return _render(_kept_groups([*_kept_groups([*kept, *[")"] * depth]), *dates]))
+
+
+_RECEIVED_WORD = re.compile(r"received\s*[<>=]", re.IGNORECASE)
 
 
 def _search_text(value: str, *, today: datetime | None = None) -> str:
     """A Gmail-style search as Outlook search (KQL) text, with nothing that
     could end the quoted string: words, ``from:`` ``to:`` ``cc:`` and
     ``subject:`` pass through, ``newer_than:14d`` becomes a received date,
-    and any other Gmail operator (``in:``, ``label:``, ``is:``…) is dropped."""
+    and any other Gmail operator (``in:``, ``label:``, ``is:``…) is dropped.
+    Parentheses stay, for precedence as Graph's $search documents them (an
+    OR group with a date: ``(from:a OR from:b) newer_than:30d`` limits both
+    to the date, not only ``from:b``), when they pair up and hold a term."""
     now = today or datetime.now(UTC)
     terms: list[str] = []
-    for word in re.sub(r'["\\()]', " ", value).split():
+    for word in re.sub(r"([()])", r" \1 ", re.sub(r'["\\]', " ", value)).split():
         field, sep, rest = word.partition(":")
+        if _RECEIVED_WORD.match(word):
+            # Only the date newer_than becomes sets the window: a received
+            # comparison written into the query itself never stands for it.
+            continue
         if not sep:
             terms.append(word)
         elif field.lower() in _KQL_FIELDS and rest:
             terms.append(f"{field.lower()}:{rest}")
         elif field.lower() == "newer_than" and (match := _NEWER_THAN.fullmatch(rest.lower())):
-            days = int(match.group(1)) * {"d": 1, "m": 31, "y": 366}[match.group(2)]
+            days = min(int(match.group(1)) * {"d": 1, "m": 31, "y": 366}[match.group(2)], _NEWER_THAN_MAX_DAYS)
             terms.append(f"received>={(now - timedelta(days=days)).strftime('%Y-%m-%d')}")
-    return " ".join(terms)[:255]
+    return _fitted(_kept_groups(terms))
 
 
 # --------------------------------------------------------------------------- #

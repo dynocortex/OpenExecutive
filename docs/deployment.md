@@ -1470,14 +1470,14 @@ own mail and meetings with the party's people through their party links. It
 is off by default: with `ERPNEXT_PARTY_STORY` unset, neither tool is offered
 or run, and `erpnext__party_activity` stays withheld from every turn.
 
-**Where it is told:** only in a conversation private to the person asking, in
+**Where it's answered:** only in a conversation private to the person asking, in
 the web app's own Conversations (in the desk, "Open in full view"), the
 principal's included. Never on the ERP's panel, the desk's own Conversations
 screen (its turns are a host page's), a Slack, Discord, Telegram or Google
 Chat conversation (also when one is continued in the web app), a conversation
 someone else owns, a chat others read (the principal's too), a demo
-account, by email, another AI app's turn, or a queued or unattended run. There
-the model is told where it is told instead. Each `party_activity` call is
+account, by email, another AI app's turn, or a queued or unattended run.
+Elsewhere, the model says where to ask instead. Each `party_activity` call is
 signed with `purpose: "story"`, which oe_connector requires.
 
 **What holds it:** two stories a turn (two calls of each tool). The mail half
@@ -1487,14 +1487,24 @@ newest message is theirs, a teammate's or from a sender the mail service
 verified on a linked domain (theirs and a teammate's only with someone on a
 linked domain on that message). On Outlook each thread's newest message is
 read first, counted against the turn's twenty thread reads. A linked domain
-too long to search by reads nothing. With Read my calendar on, their meetings with the
-party's people in the last 30 days and the next 14 that they organized or
+too long to search reads nothing. With Read my calendar on, their meetings
+with the party's people in the last 30 days and the next 14 that they organized or
 accepted, at most 10; for the principal, up to 5 of their People contacts
 there. It counts as three of the turn's ten mailbox searches, marks the turn
 as every mailbox read does, and opens no thread itself. Nothing new is kept,
 and the process log carries counts only, never a party, an address or a
 subject. The usage report counts a turn that called `party_activity` as
 `party_story`.
+
+**How it's told:** the ERP's side first, on its own, then the person's own
+side; the model opens at most the three newest threads that bear on the
+question, and answers in the conversation in three parts: what the ERP shows
+(with its company, currency and period), what their own mail and meetings
+show, with dates, and what is open now. It describes and doesn't advise, and
+says nothing about credit. The answer check holds the reply's figures and
+names to the ERP's answer, as on any turn that read the ERP. With the switch
+and per-person access on, the cached system prompt carries one more constant paragraph saying so,
+so turning it on (or off) misses the prompt cache once.
 
 **On the ERPNext site:** `oe_connector_party_activity: 1`, and the caller key
 (`oe_connector_caller_public_keys`), as for every per-person read.

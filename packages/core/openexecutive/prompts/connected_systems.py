@@ -581,6 +581,50 @@ _ERPNEXT_METRICS = (
     "like the morning brief."
 )
 
+# A customer's or supplier's story (orchestrator.party_story): how a turn
+# tells it, while ERPNEXT_PARTY_STORY and per-person access are on
+# (party_story_prompt_on). A constant, offered on that switch alone (or on an
+# eval's own turn, whose stand-in is bound), never per turn or speaker, so block 0 is byte-identical while it is off and changes
+# once when it is switched. The order works inside the Act as me lockdown,
+# which refuses ERPNext's reads once a round has read mail; the answer check
+# holds the reply's figures to party_activity's result (answer_check).
+_ERPNEXT_STORY = (
+    "  A customer's or supplier's story (\"what's going on with Metro before my "
+    "call?\", \"how are things with our supplier?\"), only in the person's own "
+    "private conversation in the web app's Conversations: first, with `call_tool`, "
+    "call `erpnext__party_activity` {party_type: \"Customer\" or \"Supplier\", party: "
+    "its name in ERPNext, company?} alone, with no other call in that round. Then, in a "
+    "later round and only when it is among your tools, call `my_dealings_with` "
+    "{party_type, party: the name party_activity returned}: once their mail is read, "
+    "ERPNext's reads are refused for the rest of the turn. Open at most the three "
+    "newest threads it lists that bear on the question, with `read_my_email`. "
+    "Answer in the conversation, in three parts: what the ERP shows (with the "
+    "company, currency and period it covers), what their own mail and meetings show "
+    "(with dates), and what is open now. Say how many threads were left out and "
+    "why, as the result counts them. Without `my_dealings_with`, say their own mail "
+    "wasn't read and that Act as me (Delegate → Act as me) reads it. Where a part is "
+    "not shown or withheld, say so as the result does. Describe, don't advise: a "
+    "routine next step is fine, a verdict on the customer or supplier is not. The "
+    "story says nothing about credit: to a credit question give the figures and "
+    "say the person who holds credit decisions decides. When the call is refused "
+    "here, say in a sentence where to ask."
+)
+
+
+def party_story_prompt_on(settings: Settings) -> bool:
+    """Whether block 0 tells how a customer's or supplier's story is told:
+    ``ERPNEXT_PARTY_STORY`` on with per-person access (both fixed per
+    process), or an eval's stand-in bound for its own turn
+    (``party_story.eval_story``). Never raises."""
+    try:
+        if settings.erpnext_party_story is True and (settings.erpnext_caller_private_key or "").strip():
+            return True
+        from openexecutive.orchestrator.party_story import eval_story
+
+        return eval_story.get() is not None
+    except Exception:
+        return False
+
 
 def google_tool_manifest(settings: Settings) -> dict[str, tuple[str, ...]]:
     """``GOOGLE_TOOL_MANIFEST`` narrowed to what workspace-mcp actually loaded.
@@ -905,6 +949,8 @@ def render_connected_systems(
             lines.append(_erpnext_drafts(
                 erpnext_draft_doctypes(settings), teammates=bool(settings.erpnext_drafts_teammates),
             ))
+        if party_story_prompt_on(settings):
+            lines.append(_ERPNEXT_STORY)
 
     if others:
         lines.append(
