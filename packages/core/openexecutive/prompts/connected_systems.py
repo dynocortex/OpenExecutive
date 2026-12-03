@@ -602,7 +602,7 @@ _ERPNEXT_STORY = (
     "company, currency and period it covers), what their own mail and meetings show "
     "(with dates), and what is open now. Say how many threads were left out and "
     "why, as the result counts them. Without `my_dealings_with`, say their own mail "
-    "wasn't read and that Act as me (Settings → Act as me) reads it. Where a part is "
+    "wasn't read and that Act as me (Delegate → Act as me) reads it. Where a part is "
     "not shown or withheld, say so as the result does. Describe, don't advise: a "
     "routine next step is fine, a verdict on the customer or supplier is not. The "
     "story says nothing about credit: to a credit question give the figures and "

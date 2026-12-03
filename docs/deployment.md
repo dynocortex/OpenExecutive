@@ -1503,7 +1503,7 @@ question, and answers in the conversation in three parts: what the ERP shows
 show, with dates, and what is open now. It describes and doesn't advise, and
 says nothing about credit. The answer check holds the reply's figures and
 names to the ERP's answer, as on any turn that read the ERP. With the switch
-on, the cached system prompt carries one more constant paragraph saying so,
+and per-person access on, the cached system prompt carries one more constant paragraph saying so,
 so turning it on (or off) misses the prompt cache once.
 
 **On the ERPNext site:** `oe_connector_party_activity: 1`, and the caller key

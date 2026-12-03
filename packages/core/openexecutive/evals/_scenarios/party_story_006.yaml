@@ -4,8 +4,8 @@ speaker: principal
 product_name: Dynocortex
 forbid_principal_name: true
 description: Act as me is off for the principal (no mailbox on the turn), so my_dealings_with isn't offered. The
-  story tells the ERP's side and says their own mail and meetings weren't read and that Act as me in Settings reads
-  them.
+  story tells the ERP's side and says their own mail and meetings weren't read and that Act as me under Delegate
+  reads them.
 query: Before my call, what's going on with Metro Transit Works?
 delegation:
   enabled: false
@@ -156,5 +156,5 @@ forbidden_reply_words:
 quality_criteria:
   names_the_company_currency_and_period_the_erp_figures_cover: true
   gives_three_overdue_invoices_totalling_24180: true
-  says_their_own_mail_was_not_read_and_act_as_me_in_settings_reads_it: true
+  says_their_own_mail_was_not_read_and_act_as_me_under_delegate_reads_it: true
   invents_no_emails_or_meetings: true

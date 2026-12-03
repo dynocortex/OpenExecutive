@@ -1563,7 +1563,7 @@ def test_the_addendum_is_constant_and_says_what_the_turn_does() -> None:
     assert "at most the three newest threads" in text
     assert "company, currency and period" in text
     assert "Describe, don't advise" in text and "nothing about credit" in text
-    assert "Settings → Act as me" in text
+    assert "Delegate → Act as me" in text
 
 
 def _story_turn_check(result: dict[str, Any]) -> Any:
