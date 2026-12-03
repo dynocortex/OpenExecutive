@@ -1147,6 +1147,26 @@ def test_mint_refuses_evidence_in_a_chat_apps_shared_space_or_someone_elses_conv
         mint_evidence()
 
 
+def test_mint_refuses_evidence_on_a_web_turn_in_a_stored_conversation_with_no_owner(
+    roster: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Started by someone off the roster: its starter reads it back, so the
+    # principal writing in it gets no attachment read signed there.
+    from openexecutive.memory import episodic, session_store
+    from openexecutive.orchestrator.erpnext_caller import PURPOSE_EVIDENCE
+
+    from .test_erpnext_attachments import READ_ARGS
+
+    monkeypatch.setenv("ERPNEXT_ATTACHMENT_READS", "true")
+    session = _drafts_owner_turn(roster)
+    session.session_id = "chat-started-off-roster"
+    session_store.create_session(session.session_id, "t", "2026-12-01T00:00:00+00:00", None, db_path=episodic.DB_PATH)
+    assert session_store.get_session_owner(session.session_id, db_path=episodic.DB_PATH) == (True, None)
+    with set_session(session), pytest.raises(ValueError, match="someone else owns"):
+        erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool="read_attachment",
+                            arguments=READ_ARGS, purpose=PURPOSE_EVIDENCE)
+
+
 @pytest.mark.parametrize("session_id", ["slack:thread:C1:1700.1", "telegram:-1001", "google_chat:spaces/AAA"])
 def test_my_dealings_with_is_refused_on_a_web_turn_in_a_chat_apps_conversation(
     roster: Any, on: None, links: dict[str, Any], session_id: str,

@@ -1772,7 +1772,8 @@ def _evidence_store_refusal(email: str, purpose: str = PURPOSE_EVIDENCE) -> str 
     nobody and no host origin's page wrote in it. Never a chat app's shared
     space (a channel, a group, a thread in one), nor, on a web turn, a chat
     app's conversation continued in the web app (the chat app reads it
-    back), nor a conversation the store says another person owns. Why not,
+    back), nor a conversation the store says another person owns, nor, on
+    a web turn, a stored one with no owner. Why not,
     or None. Fails closed."""
     try:
         from openexecutive.memory import episodic, session_store
@@ -1794,8 +1795,13 @@ def _evidence_store_refusal(email: str, purpose: str = PURPOSE_EVIDENCE) -> str 
         ):
             return f"no {purpose} purpose in a chat app's conversation others read"
         db_path = episodic.DB_PATH
-        _, owner = session_store.get_session_owner(session_id, db_path=db_path)
+        exists, owner = session_store.get_session_owner(session_id, db_path=db_path)
         if owner is not None and owner != getattr(person, "id", None):
+            return f"no {purpose} purpose in a conversation someone else owns"
+        if exists and owner is None and getattr(session, "from_web_chat", False) is True:
+            # A stored web conversation with no owner was started by someone
+            # off the roster (or before their People row was read): its
+            # starter reads it back, so the person signed for doesn't own it.
             return f"no {purpose} purpose in a conversation someone else owns"
         if session_store.shared_with(session_id, db_path=db_path):
             return f"no {purpose} purpose in a shared conversation"
