@@ -588,8 +588,10 @@ def _is_session_starter(
 def _is_channel_namespaced(session_id: str) -> bool:
     """Ids with a `prefix:` namespace (`slack:dm:…`, `telegram:…`) belong to
     the channel adapters, which create their rows server-side. Web chats get a
-    bare uuid."""
-    return ":" in session_id
+    bare uuid (``conversation_ids.channel_namespaced``)."""
+    from openexecutive.memory.conversation_ids import channel_namespaced
+
+    return channel_namespaced(session_id)
 
 
 def _mail_private(session_id: str) -> bool:
@@ -603,24 +605,13 @@ def _mail_private(session_id: str) -> bool:
         return True
 
 
-# Chat-app sessions held in a shared space (a channel, a group, a thread in
-# one), which others in it read anyway; the principal may open them as before.
-_SHARED_SESSION_PREFIXES = (
-    "slack:channel:", "slack:thread:",
-    "discord:channel:", "discord:thread:", "discord:msg:",
-    "telegram:-",
-)
-
-
 def _shared_space(session_id: str) -> bool:
     """Whether ``session_id`` is a chat-app channel or group conversation
-    rather than someone's own chat. A Slack DM's channel id starts with "D",
-    so a thread in a DM is still that person's own."""
-    if not session_id.startswith(_SHARED_SESSION_PREFIXES):
-        return False
-    if session_id.startswith(("slack:channel:", "slack:thread:")):
-        return not session_id.split(":", 3)[2].startswith("D")
-    return True
+    rather than someone's own chat (``conversation_ids.shared_space``), which
+    others in it read anyway; the principal may open them as before."""
+    from openexecutive.memory.conversation_ids import shared_space
+
+    return shared_space(session_id)
 
 
 def _teammates_own(owner: int | None) -> bool:

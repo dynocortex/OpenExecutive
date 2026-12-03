@@ -833,8 +833,10 @@ class DelegateOutlook:
         return ""
 
     async def search_threads(self, query: str, *, max_results: int = 5) -> list[ThreadSummary]:
-        """Conversations matching a search, best match first: subject, sender
-        and date only (no body text)."""
+        """Conversations matching a search, best match first: subject, sender,
+        date and recipients only (no body text), of the first message that
+        matched in each, which needn't be its newest (``ThreadSummary.newest``
+        is False)."""
         text = _search_text(query)
         if not text:
             return []
@@ -842,7 +844,10 @@ class DelegateOutlook:
             data = await self._get(client, "/messages", {
                 "$search": f'"{text}"',
                 "$top": 25,
-                "$select": "id,conversationId,subject,from,receivedDateTime,isDraft,internetMessageHeaders",
+                "$select": (
+                    "id,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,isDraft,"
+                    "internetMessageHeaders"
+                ),
             })
         summaries: dict[str, ThreadSummary] = {}
         for raw in data.get("value") or []:
@@ -859,6 +864,8 @@ class DelegateOutlook:
                 date=_iso(raw.get("receivedDateTime")),
                 sender_authenticated=raw.get("isDraft") is not True
                 and exchange_authenticated(_header_message(_header_list(raw)), addr),
+                participants=[*_addresses(raw.get("toRecipients")), *_addresses(raw.get("ccRecipients"))],
+                newest=False,
             )
             if len(summaries) >= max(1, min(max_results, 10)):
                 break

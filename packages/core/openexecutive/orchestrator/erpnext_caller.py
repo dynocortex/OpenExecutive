@@ -423,9 +423,11 @@ def in_script_call() -> bool:
 
 
 # Set by a workflow step around each gateway call it makes (its own, or its
-# script's: workflows.action_step._dispatch). A step's result goes into the
-# run's later steps and its report, so a person's own-turn reads (a record's
-# attachment, a party's story) are never made from one.
+# script's: workflows.action_step._dispatch), and by the reflection pass
+# around its own (workflows.executive_reflection._with_lead_tools). A step's
+# result goes into the run's later steps and its report, and the pass acts
+# on what it reads unattended, so a person's own-turn reads (a record's
+# attachment, a party's story) are never made from either.
 _workflow_call: ContextVar[bool] = ContextVar("erpnext_workflow_call", default=False)
 
 
@@ -1767,10 +1769,14 @@ def _evidence_store_refusal(email: str, purpose: str = PURPOSE_EVIDENCE) -> str 
     from the stores rather than the session's flags: a turn is bound (an
     unattended run with none never signs it), the person signed for is on
     the roster and no demo person, and the conversation is shared with
-    nobody and no host origin's page wrote in it. Why not, or None. Fails
-    closed."""
+    nobody and no host origin's page wrote in it. Never a chat app's shared
+    space (a channel, a group, a thread in one), nor, on a web turn, a chat
+    app's conversation continued in the web app (the chat app reads it
+    back), nor a conversation the store says another person owns. Why not,
+    or None. Fails closed."""
     try:
         from openexecutive.memory import episodic, session_store
+        from openexecutive.memory.conversation_ids import channel_namespaced, shared_space
         from openexecutive.orchestrator.schedule_tools import current_session
         from openexecutive.people.store import find_person_by_email
 
@@ -1783,7 +1789,14 @@ def _evidence_store_refusal(email: str, purpose: str = PURPOSE_EVIDENCE) -> str 
         session_id = str(getattr(session, "session_id", "") or "")
         if not session_id:
             return f"no {purpose} purpose outside a stored conversation"
+        if shared_space(session_id) or (
+            getattr(session, "from_web_chat", False) is True and channel_namespaced(session_id)
+        ):
+            return f"no {purpose} purpose in a chat app's conversation others read"
         db_path = episodic.DB_PATH
+        _, owner = session_store.get_session_owner(session_id, db_path=db_path)
+        if owner is not None and owner != getattr(person, "id", None):
+            return f"no {purpose} purpose in a conversation someone else owns"
         if session_store.shared_with(session_id, db_path=db_path):
             return f"no {purpose} purpose in a shared conversation"
         if session_store.host_wrote(session_id, db_path=db_path):
@@ -1799,7 +1812,10 @@ def _story_session_refusal(email: str) -> str | None:
     purpose, beside the stores': a turn of this app's own web chat that no
     chat app, panel, email, AI app, demo person, queued run or off-team
     sender sent, whose speaker (read from People by the turn's
-    ``caller_person_id``) is the person signed for. Why not, or None."""
+    ``caller_person_id``) is the person signed for, in a conversation of the web chat's
+    own (never an id in a chat app's namespace) that the session store says
+    that speaker owns. Why not, or None."""
+    from openexecutive.memory.conversation_ids import channel_namespaced
     from openexecutive.orchestrator.schedule_tools import current_session
 
     session = current_session.get()
@@ -1807,6 +1823,8 @@ def _story_session_refusal(email: str) -> str | None:
         return "no story purpose outside the web app's own Conversations"
     if str(getattr(session, "origin_channel", "") or "").strip():
         return "no story purpose on a chat app's, ERPNext's or an email's turn"
+    if channel_namespaced(str(getattr(session, "session_id", "") or "")):
+        return "no story purpose in a chat app's conversation continued in the web app"
     if any(
         getattr(session, flag, False) is not False
         for flag in ("from_host", "from_mcp_client", "demo_caller", "replay", "shared_chat")
@@ -1827,6 +1845,10 @@ def _story_session_refusal(email: str) -> str | None:
         return "no story purpose while its checks can't be read"
     if speaker is None or _email_of(speaker) != email:
         return "no story purpose for anyone but the turn's own speaker"
+    from openexecutive.orchestrator.party_story import speakers_own
+
+    if not speakers_own(session):
+        return "no story purpose in a conversation that isn't the speaker's own"
     return None
 
 

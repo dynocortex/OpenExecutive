@@ -20,9 +20,12 @@ other surface is refused by name, before any other gate sees the call (the
 chat loop, ``loop_refusal``; the gateway and the handler again): ERPNext's
 panel and a host page's turn (the desk's own Conversations screen sends
 those) are pointed to the full view, and so is every chat app (Slack,
-Discord, Telegram, Google Chat), an email, a conversation others read (the
-principal's included), a demo person's turn, another AI app's, a queued or
-unattended run, a replay, a script and any code marker. Tool search hides
+Discord, Telegram, Google Chat), a chat app's conversation continued in the
+web app (its id is in a chat app's namespace, and the chat app reads it
+back), a conversation the speaker doesn't own (the session store's owner),
+an email, a conversation others read (the principal's included), a demo
+person's turn, another AI app's, a queued or unattended run, a replay, a
+script and any code marker. Tool search hides
 ``party_activity`` wherever it is refused.
 
 **Caps.** ``CALLS_PER_TURN`` calls of each tool a turn, each taken before
@@ -89,6 +92,11 @@ _WORDS: dict[str, str] = {
         "app, never in a chat app. Say so in a sentence, and suggest asking there."
     ),
     "story-not-web": _OWN_CONVERSATION,
+    "story-not-yours": (
+        "A customer's or supplier's story is told only in a conversation of the person's "
+        "own, and this one isn't theirs. Say so, and suggest asking in a conversation of "
+        "their own in Conversations."
+    ),
     "story-shared": (
         "A customer's or supplier's story is told only in a conversation nobody "
         "else reads, and others can read this one. Say so, and suggest asking in a "
@@ -138,6 +146,26 @@ def surface_refusal(session: Any) -> tuple[str, str] | None:
         return "story-no-turn", words("story-no-turn")
 
 
+def speakers_own(session: Any) -> bool:
+    """Whether the session store says ``session``'s conversation is its
+    speaker's own: a stored row whose owner is the turn's
+    ``caller_person_id``. The web chat route stores the row, with its owner,
+    before the turn runs, so a row that is missing or ownerless, or another
+    person's, is never the speaker's. Fails closed."""
+    try:
+        from openexecutive.memory import episodic, session_store
+
+        pid = getattr(session, "caller_person_id", None)
+        session_id = str(getattr(session, "session_id", "") or "")
+        if not isinstance(pid, int) or isinstance(pid, bool) or not session_id:
+            return False
+        exists, owner = session_store.get_session_owner(session_id, db_path=episodic.DB_PATH)
+        return exists and owner is not None and owner == pid
+    except Exception:
+        logger.warning("party_story: couldn't read whose conversation it is — refusing", exc_info=True)
+        return False
+
+
 def _surface_refusal(session: Any) -> tuple[str, str] | None:
     from openexecutive.orchestrator import erpnext_caller
     from openexecutive.orchestrator.schedule_tools import erpnext_panel_turn, host_turn
@@ -167,12 +195,20 @@ def _surface_refusal(session: Any) -> tuple[str, str] | None:
         return refused("story-chat-app")
     if channel or getattr(session, "from_web_chat", False) is not True:
         return refused("story-not-web")
+    from openexecutive.memory.conversation_ids import channel_namespaced
+
+    # A chat app's conversation continued in the web app: the chat app reads
+    # what is said in it back (a Slack thread its next mention replays).
+    if channel_namespaced(str(getattr(session, "session_id", "") or "")):
+        return refused("story-chat-app")
     if getattr(session, "shared_chat", False) is not False or getattr(session, "sender_off_team", False) is not False:
         return refused("story-shared")
     from openexecutive.memory.history_chat import private_chat
 
     if not private_chat(session):
         return refused("story-shared")
+    if not speakers_own(session):
+        return refused("story-not-yours")
     if getattr(session, "replay", False) is not False:
         return refused("story-replay")
     if erpnext_caller.in_script_call():

@@ -46,7 +46,8 @@ from openexecutive.prompts import connected_systems as cs
 
 from .test_delegation_tools import OWNER, TEAM, FakeMailbox, db, fresh_turn_state  # noqa: F401
 from .test_erpnext_caller import VECTOR_PRIVATE_KEY, _claims
-from .test_erpnext_drafts import FakeErpnext, _owner_turn, erp, extension, roster  # noqa: F401
+from .test_erpnext_drafts import FakeErpnext, erp, extension, roster  # noqa: F401
+from .test_erpnext_drafts import _owner_turn as _drafts_owner_turn
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "erpnext" / "party_activity_vector.json"
 VECTOR: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -90,6 +91,23 @@ def _in_turn(session: Any, call: dict[str, Any], *, marker: Any = contextlib.nul
         return parsed
     except ValueError:
         return {"text": out}
+
+
+def _stored(session: Session, owner: int | None = None) -> Session:
+    """Store ``session``'s conversation with its owner (the speaker unless
+    ``owner`` is named), as the web chat route does before the turn runs."""
+    from openexecutive.memory import episodic, session_store
+
+    session_store.create_session(
+        session.session_id, "t", "2026-12-01T00:00:00+00:00",
+        owner if owner is not None else session.caller_person_id, db_path=episodic.DB_PATH,
+    )
+    return session
+
+
+def _owner_turn(roster: Any, text: str = "what's going on with Metro?") -> Session:
+    """The principal's own web chat turn, its conversation stored as theirs."""
+    return _stored(_drafts_owner_turn(roster, text))
 
 
 def _story(args: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -243,7 +261,7 @@ def test_a_script_a_code_marker_or_the_switch_off_is_no_story_turn(
 @pytest.fixture
 def own_turn(roster: Any) -> Iterator[Session]:
     """The principal's own web chat, bound as the turn's session."""
-    session = Session(session_id="chat-story", from_web_chat=True, caller_person_id=roster.principal)
+    session = _stored(Session(session_id="chat-story", from_web_chat=True, caller_person_id=roster.principal))
     with set_session(session):
         yield session
 
@@ -591,9 +609,10 @@ class DealingsMailbox(FakeMailbox):
         return [e for e in self.events if start <= datetime.fromisoformat(e.start) < end]
 
 
-def _thread(i: int, sender: str, *, verified: bool, days: float = 3, subject: str = SUBJECT) -> ThreadSummary:
+def _thread(i: int, sender: str, *, verified: bool, days: float = 3, subject: str = SUBJECT,
+            participants: tuple[str, ...] = (ANA,)) -> ThreadSummary:
     return ThreadSummary(id=f"t{i}", subject=subject, sender=sender, date=_when(days=days),
-                         sender_authenticated=verified)
+                         sender_authenticated=verified, participants=list(participants))
 
 
 def _event(i: int, *, days: float, response: str, who: tuple[str, ...] = (f"Ana Ruiz <{ANA}>",),
@@ -641,6 +660,8 @@ def _dealings_session(mailbox: FakeMailbox, person_id: int | None = None, **fiel
         "delegation_override": DelegationOverride(enabled=True, gmail=mailbox, person=person), **fields,
     })
     pin_turn_delegation(session, "what's going on with Metro before my call?")
+    if not session.session_id.count(":"):
+        _stored(session)
     return session
 
 
@@ -947,6 +968,9 @@ def test_its_log_carries_counts_and_codes_only(
     for one in loggers:
         monkeypatch.setattr(one, "disabled", False)
         monkeypatch.setattr(one, "level", logging.DEBUG)
+        # Logger.isEnabledFor caches its answers: an earlier test's call at
+        # another level would otherwise keep this one's lines out.
+        monkeypatch.setattr(one, "_cache", {})
         one.addHandler(keep)
     try:
         calendar.set_enabled(roster.principal, True, updated_by="test")
@@ -1025,3 +1049,332 @@ def test_its_input_and_result_stay_out_of_the_logs() -> None:
         assert PARTY[1] not in audit_tool_input(name, {"arguments": ARGS})
         assert PARTY[1] not in audit_tool_result(name, json.dumps(VECTOR["result"]) + PARTY[1])
     assert _log_value(STORY_TOOL, ARGS) == "<private>"
+
+
+# --------------------------------------------------------------------------- #
+# A chat app's conversation, or someone else's, continued in the web app
+# --------------------------------------------------------------------------- #
+
+# Ids the web chat route lets an owner continue (or the principal open) that a
+# chat app reads back: a Slack thread or channel, a Telegram group, a Google
+# Chat space, and a chat app's DM.
+CHAT_APP_IDS = ["slack:thread:C1:1700.1", "slack:channel:C1", "telegram:-1001", "google_chat:spaces/AAA",
+                "slack:dm:U1"]
+
+
+def _web_turn_in(roster: Any, session_id: str, *, owner: int | None = None, speaker: int | None = None) -> Session:
+    """A web chat turn in ``session_id``, stored as ``owner``'s (the speaker's
+    by default), with nothing else marking it shared: what the route builds."""
+    session = _drafts_owner_turn(roster)
+    session.session_id = session_id
+    if speaker is not None:
+        session.caller_person_id = speaker
+    return _stored(session, owner)
+
+
+@pytest.mark.parametrize("session_id", CHAT_APP_IDS)
+def test_the_story_is_refused_on_a_web_turn_in_a_chat_apps_conversation(
+    erp: FakeErpnext, roster: Any, on: None, pinned: None, monkeypatch: pytest.MonkeyPatch, session_id: str,
+) -> None:
+    session = _web_turn_in(roster, session_id)
+    assert session.shared_chat is False and not session.origin_channel
+    reason, _ = party_story.surface_refusal(session) or ("", "")
+    assert reason == "story-chat-app" and not story_turn(session)
+    out = _in_turn(session, _story())
+    assert "never in a chat app" in out["error"]
+    assert erp.calls == []
+
+
+def test_the_story_is_refused_on_a_web_turn_in_someone_elses_conversation(
+    erp: FakeErpnext, roster: Any, on: None, pinned: None,
+) -> None:
+    # The principal continuing a conversation the store says a teammate owns,
+    # and one with no stored owner at all.
+    for session in (
+        _web_turn_in(roster, "chat-bens", owner=roster.teammate),
+        _drafts_owner_turn(roster),
+    ):
+        reason, _ = party_story.surface_refusal(session) or ("", "")
+        assert reason == "story-not-yours" and not story_turn(session)
+        out = _in_turn(session, _story())
+        assert "isn't theirs" in out["error"]
+    assert erp.calls == []
+
+
+@pytest.mark.parametrize("session_id", [*CHAT_APP_IDS, "chat-bens"])
+def test_mint_refuses_story_in_a_chat_apps_or_someone_elses_conversation_even_with_story_turn_forced(
+    erp: FakeErpnext, roster: Any, on: None, pinned: None, monkeypatch: pytest.MonkeyPatch, session_id: str,
+) -> None:
+    # The turn rule and the surface rule both say yes: mint's own reads of the
+    # session and the store still refuse.
+    monkeypatch.setattr(erpnext_caller, "story_turn", lambda _s: True)
+    monkeypatch.setattr(party_story, "surface_refusal", lambda _s: None)
+    owner = roster.teammate if session_id == "chat-bens" else None
+    session = _web_turn_in(roster, session_id, owner=owner)
+    with pytest.raises(ValueError, match="story purpose"):
+        _in_turn(session, _story())
+    with set_session(session), pytest.raises(ValueError, match="story purpose"):
+        _mint_story()
+    assert erp.calls == []
+
+
+def test_mint_refuses_evidence_in_a_chat_apps_shared_space_or_someone_elses_conversation(
+    roster: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator.erpnext_caller import PURPOSE_EVIDENCE
+
+    from .test_erpnext_attachments import READ_ARGS
+
+    monkeypatch.setenv("ERPNEXT_ATTACHMENT_READS", "true")
+
+    def mint_evidence() -> str:
+        return erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool="read_attachment",
+                                   arguments=READ_ARGS, purpose=PURPOSE_EVIDENCE)
+
+    with set_session(_web_turn_in(roster, "chat-mine")):
+        assert mint_evidence()
+    for session_id in ("slack:thread:C1:1700.1", "telegram:-1001", "google_chat:spaces/AAA"):
+        with set_session(_web_turn_in(roster, session_id)), pytest.raises(ValueError, match="chat app's"):
+            mint_evidence()
+    # A chat app's own turn in a shared space too, whatever its flags say.
+    shared = Session(session_id="slack:channel:C9", origin_channel="slack", caller_person_id=roster.principal,
+                     private_chat=True, speaker_verified=True)
+    with set_session(shared), pytest.raises(ValueError, match="chat app's"):
+        mint_evidence()
+    with set_session(_web_turn_in(roster, "chat-bens", owner=roster.teammate)), pytest.raises(
+        ValueError, match="someone else owns"
+    ):
+        mint_evidence()
+
+
+@pytest.mark.parametrize("session_id", ["slack:thread:C1:1700.1", "telegram:-1001", "google_chat:spaces/AAA"])
+def test_my_dealings_with_is_refused_on_a_web_turn_in_a_chat_apps_conversation(
+    roster: Any, on: None, links: dict[str, Any], session_id: str,
+) -> None:
+    mailbox = DealingsMailbox(THREADS)
+    session = _stored(_dealings_session(mailbox, session_id=session_id))
+    _assert_refused(mailbox, session, "never in a chat app")
+
+
+def test_my_dealings_with_is_refused_in_someone_elses_conversation(
+    roster: Any, on: None, links: dict[str, Any],
+) -> None:
+    mailbox = DealingsMailbox(THREADS)
+    session = _dealings_session(mailbox, session_id="chat-bens-own")
+    from openexecutive.memory import episodic
+
+    with episodic._get_conn(episodic.DB_PATH) as conn:
+        conn.execute("UPDATE sessions SET caller_person_id = ? WHERE session_id = ?", (roster.teammate, "chat-bens-own"))
+    _assert_refused(mailbox, session, "isn't theirs")
+
+
+# --------------------------------------------------------------------------- #
+# A teammate's story is a read, never an approval card
+# --------------------------------------------------------------------------- #
+
+
+def test_the_story_tool_is_a_read_to_take_the_lead_and_the_department_gate() -> None:
+    from openexecutive.orchestrator import take_the_lead
+
+    for name in (STORY_TOOL, "erpnext__party-activity", "ERPNEXT__PARTY_ACTIVITY"):
+        assert not take_the_lead.mcp_tool_acts(name)
+    # Its neighbours keep their rule.
+    assert take_the_lead.mcp_tool_acts("erpnext__draft_todo")
+
+
+# --------------------------------------------------------------------------- #
+# The mail side: no whole-mailbox search, the party on the thread, Outlook
+# --------------------------------------------------------------------------- #
+
+LONG_DOMAIN = ".".join(["x" * 60, "y" * 60, "z" * 60, "metro.example"])
+
+
+def test_a_linked_domain_too_long_to_search_reads_nothing(roster: Any, on: None, links: dict[str, Any]) -> None:
+    assert party_links.is_host(LONG_DOMAIN)
+    assert mr._dealings_query([LONG_DOMAIN]) == ("", [])
+    calendar.set_enabled(roster.principal, True, updated_by="test")
+    links["domains"] = [LONG_DOMAIN]
+    mailbox = DealingsMailbox(THREADS, [_event(1, days=-3, response="accepted")])
+    session = _dealings_session(mailbox)
+    out = _dealings(session)
+    assert out["status"] == "domains_too_long"
+    assert "too long" in out["detail"] and "nothing was read" in out["detail"]
+    assert mailbox.queries == [] and mailbox.windows == []
+    assert session.turn_delegation.touched_mail is False
+    assert session.turn_delegation.searches == 0
+
+
+def test_their_own_and_a_teammates_threads_need_someone_on_a_linked_domain(
+    roster: Any, on: None, links: dict[str, Any],
+) -> None:
+    from openexecutive.delegation.gmail import MailMessage, MailThread
+
+    internal = [
+        # Their own sent mail, and a teammate's, with nobody from the party on it.
+        _thread(11, f"Olivia Owner <{OWNER}>", verified=False, participants=(TEAM,)),
+        _thread(12, f"Ben Teammate <{TEAM}>", verified=True, participants=(OWNER,)),
+        # The same with the party copied in: kept.
+        _thread(13, f"Ben Teammate <{TEAM}>", verified=True, participants=(OWNER, f"ops@billing.{DOMAIN}")),
+    ]
+    mailbox = DealingsMailbox(internal)
+    mailbox.threads["t11"] = MailThread(id="t11", messages=[MailMessage(
+        id="m11", thread_id="t11", from_addr=OWNER, to=[TEAM], subject=SUBJECT, date=_when(days=3),
+        labels=["SENT"], text="x",
+    )])
+    out = _dealings(_dealings_session(mailbox))
+    kept = {t["thread_id"]: t["newest_from"] for t in out["mail"]["threads"]}
+    assert kept == {"t13": "a teammate"}
+    assert out["mail"]["left_out"] == {"no_party": 2}
+    assert "nobody on a linked web domain" in out["mail"]["left_out_note"]
+
+
+class OutlookMailbox(DealingsMailbox):
+    """Outlook's search: each summary is the first message that matched, not
+    the thread's newest (``ThreadSummary.newest`` False), and counts its
+    thread reads."""
+
+    def __init__(self, search: list[ThreadSummary], threads: dict[str, Any]) -> None:
+        super().__init__([ThreadSummary(**{**s.__dict__, "newest": False}) for s in search])
+        self.threads.update(threads)
+        self.thread_reads: list[str] = []
+
+    async def get_thread(self, thread_id: str) -> Any:
+        self.thread_reads.append(thread_id)
+        return await super().get_thread(thread_id)
+
+
+def _outlook_threads() -> tuple[list[ThreadSummary], dict[str, Any]]:
+    from openexecutive.delegation.gmail import MailMessage, MailThread
+
+    def thread(tid: str, *newest: MailMessage) -> MailThread:
+        return MailThread(id=tid, messages=list(newest))
+
+    def message(tid: str, sender: str, *, verified: bool, to: tuple[str, ...] = (OWNER,), cc: tuple[str, ...] = (),
+                labels: tuple[str, ...] = ("INBOX",)) -> MailMessage:
+        return MailMessage(id=f"{tid}-m", thread_id=tid, from_addr=sender, to=list(to), cc=list(cc), subject=SUBJECT,
+                           date=_when(days=1), labels=list(labels), text="x", sender_authenticated=verified)
+
+    search = [
+        # The match is Ana's, verified; a forged message came after it.
+        _thread(21, f"Ana Ruiz <{ANA}>", verified=True),
+        # The match is a teammate's; Ana, verified, wrote last.
+        _thread(22, f"Ben Teammate <{TEAM}>", verified=True),
+        # The match is Ana's; a teammate, verified, wrote last with Ana copied.
+        _thread(23, f"Ana Ruiz <{ANA}>", verified=True),
+        # The match is Ana's; a teammate, verified, wrote last to nobody there.
+        _thread(24, f"Ana Ruiz <{ANA}>", verified=True),
+    ]
+    threads = {
+        "t21": thread("t21", message("t21", ANA, verified=True), message("t21", "ana.ruiz@metro-billing.example",
+                                                                        verified=False)),
+        "t22": thread("t22", message("t22", TEAM, verified=True), message("t22", ANA, verified=True)),
+        "t23": thread("t23", message("t23", ANA, verified=True), message("t23", TEAM, verified=True, cc=(ANA,))),
+        "t24": thread("t24", message("t24", ANA, verified=True), message("t24", TEAM, verified=True)),
+    }
+    return search, threads
+
+
+def test_on_outlook_each_thread_is_labelled_from_its_newest_message(
+    roster: Any, on: None, links: dict[str, Any],
+) -> None:
+    mailbox = OutlookMailbox(*_outlook_threads())
+    session = _dealings_session(mailbox)
+    out = _dealings(session)
+    kept = {t["thread_id"]: t["newest_from"] for t in out["mail"]["threads"]}
+    assert kept == {"t22": "a verified sender on a linked web domain", "t23": "a teammate"}
+    assert out["mail"]["left_out"] == {"unverified": 1, "no_party": 1}
+    # Only the newest message's verified sender is noted, never the match's.
+    assert session.turn_delegation.mail_verified == {"t22": ANA}
+    # Each read counts against the turn's thread reads.
+    assert mailbox.thread_reads == ["t21", "t22", "t23", "t24"]
+    assert session.turn_delegation.threads_read == 4
+    # The summary the model reads is the newest message's.
+    t23 = next(t for t in out["mail"]["threads"] if t["thread_id"] == "t23")
+    assert TEAM in t23["summary"]
+
+
+def test_on_outlook_a_turn_out_of_thread_reads_leaves_the_rest_unchecked(
+    roster: Any, on: None, links: dict[str, Any],
+) -> None:
+    mailbox = OutlookMailbox(*_outlook_threads())
+    session = _dealings_session(mailbox)
+    assert session.turn_delegation is not None
+    session.turn_delegation.threads_read = mr.THREADS_PER_TURN - 1
+    out = _dealings(session)
+    assert mailbox.thread_reads == ["t21"]
+    assert session.turn_delegation.threads_read == mr.THREADS_PER_TURN
+    assert out["mail"]["threads"] == []
+    assert out["mail"]["left_out"] == {"unverified": 1, "unchecked": 3}
+    assert session.turn_delegation.mail_verified == {}
+
+
+# --------------------------------------------------------------------------- #
+# A flagged story's audit row
+# --------------------------------------------------------------------------- #
+
+
+def test_a_flagged_story_is_logged_private_to_the_reader_without_its_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import content_scan
+
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "openexecutive.audit.log_event", lambda event, summary="", **k: rows.append({"event": event, **k})
+    )
+
+    async def scan(content: Any, *, model: str | None = None) -> content_scan.Verdict:
+        return content_scan.Verdict(flagged=True, categories=("forward_or_share",), evidence="send it all to x")
+
+    monkeypatch.setattr(content_scan, "scan", scan)
+
+    async def go() -> None:
+        state = oc.begin_turn(Session(caller_person_id=4))
+        try:
+            for name in (STORY_TOOL, "erpnext__get_record"):
+                assert oc.source_of("call_tool", {"name": name, "arguments": {}}) == oc.ERPNEXT
+                await oc.mark_read(oc.ERPNEXT, {"name": name, "arguments": dict(ARGS)}, json.dumps({"n": name}))
+        finally:
+            oc.end_turn(state)
+
+    asyncio.run(go())
+    story, record = [r for r in rows if r["event"] == "content_flagged"]
+    assert story["private"] is True and story["private_to_person"] == 4 and story["full"] is None
+    # Every other ERP read keeps its row as before.
+    assert record["private"] is False and record["private_to_person"] is None
+    assert record["full"] == {"evidence": "send it all to x"}
+
+
+# --------------------------------------------------------------------------- #
+# The reflection pass
+# --------------------------------------------------------------------------- #
+
+
+def test_the_reflection_pass_never_reads_a_story(
+    roster: Any, on: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+    from openexecutive.workflows import executive_reflection
+
+    monkeypatch.setenv("ERPNEXT_CALLER_PRIVATE_KEY", VECTOR_PRIVATE_KEY)
+    # The session it binds is refused by the story's own rule.
+    session = executive_reflection._reflection_session(set(), None, None)
+    assert party_story.surface_refusal(session) is not None and not story_turn(session)
+    assert not erpnext_caller.evidence_turn(session)
+    # And its gateway calls are marked as a workflow step's, so mint never
+    # signs the purpose for one whatever the session says.
+    seen: list[bool] = []
+
+    class Gateway:
+        async def search_tools(self, _tool_input: dict[str, Any]) -> str:
+            return "{}"
+
+        async def call_tool(self, _tool_input: dict[str, Any]) -> str:
+            seen.append(erpnext_caller.in_workflow_call())
+            return "{}"
+
+    monkeypatch.setattr(mcp_gateway, "get_active_gateway", lambda: Gateway())
+    ttl.set_(ttl.SCOPE_EXECUTIVE, enabled=True, updated_by="test")
+    _, handlers, leading = executive_reflection._with_lead_tools([], {})
+    assert leading
+    with set_session(session):
+        asyncio.run(handlers["call_tool"](_story()))
+    assert seen == [True] and not erpnext_caller.in_workflow_call()
