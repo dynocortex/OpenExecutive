@@ -2349,6 +2349,13 @@ def mint(
             raise ValueError(why)
     elif purpose is not None and (purpose != PURPOSE_DRAFT or caller.kind != "user"):
         raise ValueError("only a person's draft carries a purpose")
+    if (
+        caller.kind == "user" and purpose != PURPOSE_RULE
+        and f"erpnext__{tool}" in RULE_TOOLS
+    ):
+        # A person's rule_check or propose_rule is only ever an approval
+        # limit's, under its own purpose and checks.
+        raise ValueError("a person's approval-limit call carries the rule purpose")
     kid, key = load_private_key(setting)
     iat = int(time.time()) if now is None else now
     claims: dict[str, Any] = {

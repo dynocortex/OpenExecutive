@@ -135,6 +135,8 @@ def _served(instance: DecisionInstance, request: Request | None = None) -> Decis
     the stored row."""
     if instance.decision_class == "erpnext_promise":
         return _served_promise(instance, request)
+    if instance.decision_class == "erpnext_rule":
+        return _served_rule(instance, request)
     if instance.decision_class not in _HELD_CLASSES:
         return instance
     update: dict[str, Any] = {}
@@ -165,6 +167,24 @@ def _served_promise(instance: DecisionInstance, request: Request | None) -> Deci
     if not isinstance(payload, dict) or view is None:
         return instance
     return instance.model_copy(update={"proposed_payload_json": json.dumps({**payload, "view": view})})
+
+
+def _served_rule(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
+    """An approval-limit card as these routes serve it: whole only to a
+    request verified as its person on this app's own page
+    (``erpnext_rules.card_owner_verified``: never a host origin's page, a
+    teammate only under signed sign-ins), as GET /erpnext/rule-cards; anyone
+    else gets it without the rule, its view and its call."""
+    from openexecutive.integrations.erpnext_rules import card_owner_verified, served_payload
+
+    if request is not None and card_owner_verified(instance, api_caller.caller(request)):
+        return instance
+    return instance.model_copy(update={
+        "proposed_payload_json": served_payload(instance.proposed_payload_json),
+        "final_payload_json": (
+            served_payload(instance.final_payload_json) if instance.final_payload_json else instance.final_payload_json
+        ),
+    })
 
 
 def _payload_diff(original: dict[str, Any], final: dict[str, Any]) -> bool:

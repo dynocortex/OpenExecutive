@@ -793,6 +793,19 @@ async def settle() -> None:
         )
 
 
+def mark_erpnext_read() -> None:
+    """Record that the turn in progress read ERPNext from code (an approval
+    limit's own check, ``integrations.erpnext_rules``), as a gateway read of
+    it marks the turn below Hands-off (``_apply``). No turn bound: nothing to
+    mark."""
+    from openexecutive.orchestrator import outside_mode
+
+    state = current()
+    if state is None or state.mode == outside_mode.TRUST:
+        return
+    state.sources.add(ERPNEXT)
+
+
 def mark(source: str) -> None:
     """Record that the turn in progress read outside content it can't check
     (a web search, a read that failed). Only Careful marks the turn for it;
