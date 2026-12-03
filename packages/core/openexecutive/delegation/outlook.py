@@ -623,6 +623,9 @@ def _fitted(tokens: list[str]) -> str:
     return _render(_kept_groups([*_kept_groups([*kept, *[")"] * depth]), *dates]))
 
 
+_RECEIVED_WORD = re.compile(r"received\s*[<>=]", re.IGNORECASE)
+
+
 def _search_text(value: str, *, today: datetime | None = None) -> str:
     """A Gmail-style search as Outlook search (KQL) text, with nothing that
     could end the quoted string: words, ``from:`` ``to:`` ``cc:`` and
@@ -635,6 +638,10 @@ def _search_text(value: str, *, today: datetime | None = None) -> str:
     terms: list[str] = []
     for word in re.sub(r"([()])", r" \1 ", re.sub(r'["\\]', " ", value)).split():
         field, sep, rest = word.partition(":")
+        if _RECEIVED_WORD.match(word):
+            # Only the date newer_than becomes sets the window: a received
+            # comparison written into the query itself never stands for it.
+            continue
         if not sep:
             terms.append(word)
         elif field.lower() in _KQL_FIELDS and rest:

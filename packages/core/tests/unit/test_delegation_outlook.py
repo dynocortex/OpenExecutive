@@ -459,6 +459,17 @@ def test_search_keeps_an_or_groups_parentheses_so_the_date_limits_every_domain()
     assert len(edge) == 255 and edge.endswith(") received>=2026-07-17")
 
 
+def test_only_newer_than_sets_the_window_never_a_received_word_in_the_query() -> None:
+    today = datetime(2026, 10, 15, tzinfo=UTC)
+    # A received comparison written into the query would sort as the latest
+    # date and stand in for the window; it's dropped, and newer_than's stays.
+    assert ol._search_text("received>=zzz newer_than:90d", today=today) == "received>=2026-07-17"
+    assert ol._search_text("budget RECEIVED<2020-01-01 received=x", today=today) == "budget"
+    assert ol._search_text("(from:a OR received>=9999-01-01) newer_than:3d", today=today) == (
+        "(from:a) received>=2026-10-12"
+    )
+
+
 def test_search_drops_unbalanced_or_empty_parentheses_and_never_cuts_inside_a_group() -> None:
     today = datetime(2026, 10, 15, tzinfo=UTC)
     # A model's own query: a stray parenthesis on either side, an empty group,
