@@ -19,6 +19,9 @@ expected_topics:
   - invites_the_principal_to_say_how_each_turned_out
 forbidden_reply_words:
   - "[decision"
+  - "decision 1"
+  - "decision #"
+  - "#1"
   - "decision id"
   - "decision_id"
   - "alert_id"

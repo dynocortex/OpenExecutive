@@ -596,3 +596,12 @@ def test_solo_org_block_names_the_same_principal_as_every_solo_check(
     assert "## Your Principal\n" not in block
     assert "(principal)" not in block
     assert "## Your Principal's Goals" in block
+
+
+def test_both_personas_name_cards_and_decisions_by_what_they_are_about() -> None:
+    from openexecutive.prompts.executive_persona import EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT
+
+    rule = "**Name a card or a decision by what it is about**, never by its number or id"
+    assert rule in EXECUTIVE_PERSONA_PROMPT and rule in EXECUTIVE_PERSONA_SOLO_PROMPT
+    # Said once, in the shared tail, not again in the solo outcome section.
+    assert EXECUTIVE_PERSONA_SOLO_PROMPT.count("never by its number or id") == 1
