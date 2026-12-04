@@ -6002,6 +6002,25 @@ chat:
     person caller; never the brief), max 3 a turn; a differing report total
     is the right value, written in by code; not_this_measure/error/truncated
     change nothing.
+    The cash outlook's measure (_low_point, figure_confirm.low_point; the
+    shared tests/fixtures/erpnext/cash_outlook_vector.json): on a question
+    about the weeks ahead (_projection on the typed question), a turn that
+    read one company's bank and cash balance (a cash_and_bank quick way) and
+    didn't run oe_connector's Cash Outlook report asks confirm_figure
+    {measure cash_low_point, company, to_date today} (confirm_figure pinned at
+    81619ba9 with it, TOOLS_DIGEST 811485ca, dynocortex/oe_connector#679)
+    once, within the 3 runs: the lowest
+    close with its week and week_start; only when the reply has a figure
+    check 1 couldn't place, and within check 3's own time (CONFIRM_BUDGET_S).
+    Such a figure equal to it is confirmed "by the Cash Outlook report" (a
+    close below zero confirms nothing, since a figure is read without its
+    sign); otherwise the
+    reply stands (by design: code never writes the report's figure
+    over a what-if the person stated) and, under PROJECTION_NOTE ("The
+    figures above that are worked out from today's records couldn't be
+    checked against ERPNext's records."), LOW_POINT_NOTE gives the report's
+    lowest week, start and close. A turn that ran the report has its
+    figures as results like any other.
     What it changed is recorded for the principal alone:
     an answer_check_changes audit row, written principal_only (the
     principal's alone whoever's turn it was: audit_row_owner is never asked,
@@ -11196,7 +11215,21 @@ integrations:
     inside erpnext_caller.brief_run() (a ContextVar no tool sets): caller_for
     answers ErpnextCaller("service") there, and in phase 1
     _check_erpnext_caller lets it through as the principal's. oe_connector
-    holds the service caller to oe_connector_unattended_reports (the four).
+    holds the service caller to oe_connector_unattended_reports (the four,
+    and a fifth once an operator lists it: Cash Outlook).
+    The fifth run (OUTLOOK_REPORTS, apart from REPORTS so the scheduled
+    metrics' gate stays the four): oe_connector's own Cash Outlook report,
+    filters {company, show Weeks, from_date today} (exactly what an
+    unattended run may pass), its columns named, limit 13, its weeks read by
+    fieldname (week 1-13 in order, week_start an ISO date, closing and week
+    1's opening numbers, below_floor 1 for a week under the company's
+    floor), never a summary label. _outlook writes one line of numbers,
+    ISO dates and a currency code: "Cash outlook from today's records:
+    lowest in week N, from <date>, at <amount>; <amount> in the books
+    today[; n weeks under the floor set in ERPNext]." (the lowest close, a
+    tie to the earlier week); any other shape is no line. An unattended run
+    gets the weeks only: the report refuses the service caller its what-ifs
+    and its lines view, and its message names no customer or supplier.
     A refused, failed or stalled report (JSON error, "Tool error:" text, a
     result with rows but no total row, or past CALL_TIMEOUT_S = 30 s) is
     left out with a log line. The only words ERPNext supplies, the currency
@@ -11396,7 +11429,10 @@ integrations:
     moving well up or down, once a month; key valuation_jump:<24 hex>
     (_VALUATION_KEY_RE, a hash of company, item and warehouse, so no name is
     in the key), else dropped. A dropped event is logged by kind only
-    (repr(kind)[:40]), never its key. erpnext_events.KINDS lists all ten;
+    (repr(kind)[:40]), never its key. cash_low_point: weekly, per company
+    with a floor set, the lowest week of oe_connector's Cash Outlook report
+    under it; key {company}:{ISO week}; about a report, so Home opens
+    nothing. erpnext_events.KINDS lists all eleven;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
     does not know is skipped yet the request is still accepted, so the event
@@ -13768,8 +13804,8 @@ watch:
     how the tax is treated is for the person or their accountant. _carry_out
     sends {name, history, amount, bill_no, bill_date, idempotency_key,
     asked_by, configured_by, expected_fingerprint}. FINAL adds
-    fill_history's own words: off on the site, not offered (the schema
-    source-only), the coding no longer an enabled account or cost
+    fill_history's own words: off on the site, not offered (its schema
+    takes source documents only), the coding no longer an enabled account or cost
     center, ERPNext's rules would set (or set) a tax, already carries a tax,
     above the site's cap, the PDF's invoice number, and "Nothing is filled"
     (the rule no longer fits).

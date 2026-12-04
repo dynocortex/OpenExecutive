@@ -127,9 +127,21 @@ def _projection(typed_question: str | None) -> bool:
 
 
 PROJECTION_NOTE = (
-    "_The projected figures above are estimates; "
-    "they couldn't be checked against ERPNext's records._"
+    "_The figures above that are worked out from today's records "
+    "couldn't be checked against ERPNext's records._"
 )
+# Under it, when the turn worked an outlook out by hand and ERPNext's Cash
+# Outlook report could be asked (_low_point): the report's own lowest week.
+# The reply stands; code never writes the report's figure over the reply's,
+# which may hold a what-if the person stated.
+LOW_POINT_NOTE = (
+    "_ERPNext's Cash Outlook report, an outlook from today's records, has its lowest week as week {week}, "
+    "from {start}, at {amount}._"
+)
+
+
+def low_point_note(low: figure_confirm.LowPoint) -> str:
+    return LOW_POINT_NOTE.format(week=low.week, start=low.week_start, amount=f"{low.total:,.2f} {low.currency}")
 
 
 def in_product_words(text: str) -> str:
@@ -160,6 +172,8 @@ class AnswerCheckTurn:
     _sources: tuple[NumberFormat, figure_check.Sources, name_check.NameSources] | None = None
     # Check 3's report runs this turn: the quick total asked about -> the report's total.
     _reports: dict[str, float | None] = field(default_factory=dict)
+    # The Cash Outlook report's lowest week, when check 3 asked for it.
+    _low: figure_confirm.LowPoint | None = None
     _done: tuple[str, str] | None = None
     # Everything the turn's prompt held, raw, as it was assembled (the
     # planted cut's material: orchestrator.planted), and the spans of text
@@ -493,6 +507,12 @@ async def _sources(turn: AnswerCheckTurn) -> tuple[NumberFormat, figure_check.So
 async def _report(turn: AnswerCheckTurn, quick: figure_confirm.QuickTotal) -> float | None:
     """oe_connector's ``confirm_figure`` for ``quick``: the report's total as
     the turn's own caller, or None (refused, failed, cut off, not there)."""
+    return figure_confirm.report_total(await _ask_confirm(quick.arguments()))
+
+
+async def _ask_confirm(arguments: dict[str, Any]) -> Any:
+    """oe_connector's ``confirm_figure`` with ``arguments``, as the turn's own
+    caller: its parsed answer, or None (refused, failed, not there)."""
     from openexecutive.orchestrator import erpnext_caller
     from openexecutive.orchestrator.mcp_gateway import gateway_server_names, get_active_gateway
     from openexecutive.prompts.connected_systems import ERPNEXT_CONFIRM_TOOL, ERPNEXT_SERVER
@@ -503,12 +523,47 @@ async def _report(turn: AnswerCheckTurn, quick: figure_confirm.QuickTotal) -> fl
     try:
         with erpnext_caller.answer_check_run():
             raw = await asyncio.wait_for(
-                gateway.call_tool({"name": ERPNEXT_CONFIRM_TOOL, "arguments": quick.arguments()}), CONFIRM_TIMEOUT_S,
+                gateway.call_tool({"name": ERPNEXT_CONFIRM_TOOL, "arguments": arguments}), CONFIRM_TIMEOUT_S,
             )
     except Exception:
         logger.warning("answer_check: confirm_figure failed; the figure stands as check 1 left it", exc_info=True)
         return None
-    return figure_confirm.report_total(figure_check.parse_result(raw))
+    return figure_check.parse_result(raw)
+
+
+async def _low_point(
+    turn: AnswerCheckTurn, typed_question: str | None, figures: list[Figure], left: float,
+) -> figure_confirm.LowPoint | None:
+    """Check 3 for an outlook worked out by hand: on a question about the
+    weeks ahead (``_projection``), on a turn that read the company's bank and
+    cash balance and didn't run the Cash Outlook report, and a reply with a
+    figure no result holds, its lowest week, asked once as the turn's own
+    caller within the turn's report runs and what is ``left`` of check 3's
+    time; or None."""
+    from openexecutive.orchestrator import erpnext_caller
+
+    if not _projection(typed_question) or not erpnext_caller.signing_setting() or left <= 0:
+        return None
+    if not any(f.flagged and f.arithmetic is None for f in figures):
+        return None
+    if figure_confirm.ran_outlook(turn.results):
+        return None
+    context = await _context(turn)
+    company = figure_confirm.outlook_company(turn.results, context.get("measures"), date.today())
+    if company is None:
+        return None
+    arguments = figure_confirm.low_point_arguments(company, date.today())
+    key = json.dumps(arguments, sort_keys=True)
+    if key in turn._reports or len(turn._reports) >= figure_confirm.MAX_CONFIRMS:
+        return turn._low
+    try:
+        payload = await asyncio.wait_for(_ask_confirm(arguments), min(CONFIRM_TIMEOUT_S, left))
+    except TimeoutError:
+        payload = None
+    low = figure_confirm.low_point(payload)
+    turn._reports[key] = low.total if low is not None else None
+    turn._low = low
+    return low
 
 
 async def _confirm(turn: AnswerCheckTurn, figures: list[Figure]) -> list[tuple[Figure, float]]:
@@ -595,7 +650,19 @@ async def _check(
     # Check 3: a headline figure added up from a list read, held to its
     # standard report. A report that agrees clears a total over a cut-off list
     # too; one that differs gives the figure its right value.
+    started = asyncio.get_running_loop().time()
     reported = await _confirm(turn, figures) if models and not turn.brief else []
+    # An outlook worked out by hand: a figure no result holds that is the
+    # Cash Outlook report's lowest close is confirmed by it; the report's
+    # lowest week goes under the note (_whole) otherwise. Within the time
+    # check 3 has left. A close below zero confirms nothing: a figure is read
+    # without its sign, so the note shows the report's own.
+    left = CONFIRM_BUDGET_S - (asyncio.get_running_loop().time() - started)
+    low = await _low_point(turn, typed_question, figures, left) if models and not turn.brief else None
+    if low is not None and low.total >= 0:
+        for fig in figures:
+            if fig.flagged and fig.arithmetic is None and fig.matches(low.total):
+                fig.status, fig.how = "confirmed", f"the {figure_confirm.OUTLOOK_REPORT} report"
     counts.report_runs = len(turn._reports)
     counts.report_differs = len(reported)
     differs = {id(fig) for fig, _ in reported}
@@ -733,7 +800,10 @@ def _whole(
         counts.kept = 1
         counts.substituted += sum(1 for c in known if answer_correct.written(c) in out)
         counts.left_out = 0
-        return f"{out.rstrip()}\n\n{in_product_words(PROJECTION_NOTE)}"
+        note = in_product_words(PROJECTION_NOTE)
+        if turn._low is not None:
+            note += f"\n\n{in_product_words(low_point_note(turn._low))}"
+        return f"{out.rstrip()}\n\n{note}"
     if _keep_whole():
         known = [c for c in figure_fixes if c.right is not None]
         out = answer_correct.substitute(text, known) if known else text
