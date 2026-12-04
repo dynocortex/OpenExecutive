@@ -24,6 +24,7 @@ import pytest
 
 from openexecutive.api.caller import Caller
 from openexecutive.delegation import lockdown
+from openexecutive.delegation.settings import pin_turn_delegation
 from openexecutive.orchestrator import (
     erp_file_tools,
     erp_files,
@@ -325,6 +326,18 @@ def test_before_the_pin_pair_nothing_is_offered_or_reaches_the_erp(
 
 def test_the_principal_is_offered_it_in_their_own_chat(files: FakeErpnext, roster: SimpleNamespace) -> None:
     assert erp_file_tools.offered(_owner_turn(roster))
+
+
+@pytest.mark.parametrize("session_id", ["slack:dm:D0123", "discord:dm:42", "telegram:123456789"])
+def test_the_principal_is_offered_it_in_a_chat_apps_private_message(
+    files: FakeErpnext, roster: SimpleNamespace, session_id: str,
+) -> None:
+    dm = Session(
+        session_id=session_id, origin_channel=session_id.split(":")[0], caller_person_id=roster.principal,
+        speaker_verified=True,
+    )
+    pin_turn_delegation(dm, "a file of this month's sales invoices")
+    assert erp_file_tools.offered(dm)
 
 
 def test_a_verified_teammate_in_a_private_chat_is_offered_it_under_all_only(
