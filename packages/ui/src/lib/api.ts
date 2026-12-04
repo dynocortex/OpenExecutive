@@ -1,4 +1,4 @@
-import type { ErpFileList } from "@/lib/erpFiles";
+import type { ArtifactErpFile, ErpFileList } from "@/lib/erpFiles";
 import type { AlertApproval } from "@/lib/approvals";
 import type { AnswerSources } from "@/lib/answerSources";
 import type { DirectoryListing, DirectoryOption } from "@/lib/chatDirectory";
@@ -4158,6 +4158,9 @@ export interface ArtifactDetail extends ArtifactSummary {
   // Sanitized HTML for "html"; Markdown for every other format.
   body: string;
   rationale: string | null;
+  // Made from, or listing, the viewer's own ERP files (lib/erpFiles.ts).
+  from_erp_files?: boolean;
+  erp_files?: ArtifactErpFile[];
 }
 
 // Same-origin proxy URL, so a plain <a href> download carries the session.

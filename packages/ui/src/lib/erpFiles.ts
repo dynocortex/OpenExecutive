@@ -77,3 +77,24 @@ export function erpFileKeptFor(f: ErpFileSummary, now: Date = new Date()): strin
   if (days === 0) return "Deleted today";
   return `Deleted in ${days} ${days === 1 ? "day" : "days"}`;
 }
+
+/** One ERP file a document lists: what the API's artifact detail carries. */
+export interface ArtifactErpFile {
+  handle: string;
+  name?: string;
+  as_of?: string;
+  expires_at?: string;
+  expired: boolean;
+}
+
+/** A listed file's line on the document's page: its name and the day it was
+ * read, or that it has expired (files are deleted 7 days after they were read). */
+export function artifactErpFileLine(f: ArtifactErpFile): string {
+  if (f.expired || !f.name) return "An ERP file that has expired";
+  const read = f.as_of ? erpFileReadOn({ as_of: f.as_of } as ErpFileSummary) : "";
+  return read ? `${f.name} · ${read.replace("Read from the ERP", "read from the ERP")}` : f.name;
+}
+
+/** The note on a document made from the person's ERP files. */
+export const FROM_ERP_FILES_NOTE =
+  "Made from your ERP files, so it is never emailed as a file: share its link instead.";

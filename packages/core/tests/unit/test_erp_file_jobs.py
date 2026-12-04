@@ -329,3 +329,87 @@ def test_the_tool_row_keeps_none_of_a_jobs_output() -> None:
     assert not executive._erp_job("run_python_job", {"files": ["file:x.csv"]})
     assert not executive._erp_job("read_document", {"files": ["erp:" + "a" * 32]})
     assert "98765" not in python_job.ERP_JOB_ROW
+
+
+# --------------------------------------------------------------------------- #
+# Documents made from them
+# --------------------------------------------------------------------------- #
+
+
+def _draft(session: Session, extra: dict[str, Any], turn: Any = None) -> dict[str, Any]:
+    from openexecutive.orchestrator.artifact_tools import handle_draft_artifact
+
+    async def go() -> str:
+        with set_session(session):
+            state = turn or oc.begin_turn(session)
+            try:
+                return await handle_draft_artifact({"title": "Margins", "why_interesting": "asked",
+                                                    "document": "# Margins", **extra})
+            finally:
+                if turn is None:
+                    oc.end_turn(state)
+
+    return json.loads(asyncio.run(go()))
+
+
+def test_a_document_lists_the_persons_own_erp_files_and_is_kept_from_mail(
+    files: FakeErpnext, roster: SimpleNamespace,
+) -> None:
+    row = _keep(roster.principal)
+    out = _draft(_owner_turn(roster), {"files": [row.handle]})
+    assert out["files"] == [row.handle] and erp_files.artifact_marked(out["artifact_id"])
+    from_job, listed = erp_files.artifact_files(out["artifact_id"], roster.principal)
+    assert not from_job and listed[0]["name"] == "sales.csv" and listed[0]["expired"] is False
+    # Its page shows them to its owner only.
+    assert erp_files.artifact_files(out["artifact_id"], roster.teammate) == (False, [])
+    # Anything but the person's own erp: handles is refused.
+    theirs = _keep(roster.teammate)
+    for wrong in (["file:x.csv"], [theirs.handle], ["mail:abc#1"]):
+        assert "error" in _draft(_owner_turn(roster), {"files": wrong})
+    plain = _draft(_owner_turn(roster), {})
+    assert not erp_files.artifact_marked(plain["artifact_id"])
+
+
+def test_a_document_drafted_after_a_job_on_erp_files_is_marked(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]],
+) -> None:
+    row = _keep(roster.principal)
+    session = _owner_turn(roster)
+
+    async def go() -> dict[str, Any]:
+        from openexecutive.orchestrator.artifact_tools import handle_draft_artifact
+
+        with set_session(session):
+            state = oc.begin_turn(session)
+            try:
+                await python_job.handle_run_python_job(_code(row.handle))
+                return json.loads(await handle_draft_artifact(
+                    {"title": "Margins", "why_interesting": "asked", "document": "# Margins"},
+                ))
+            finally:
+                oc.end_turn(state)
+
+    out = asyncio.run(go())
+    assert erp_files.artifact_files(out["artifact_id"], roster.principal)[0] is True
+    assert "never emailed as a file" in out["note"]
+
+
+def test_mail_never_attaches_a_marked_document(files: FakeErpnext, roster: SimpleNamespace) -> None:
+    from openexecutive.orchestrator import mcp_gateway
+
+    row = _keep(roster.principal)
+    session = _owner_turn(roster)
+    marked = _draft(session, {"files": [row.handle]})["artifact_id"]
+    plain = _draft(session, {})["artifact_id"]
+
+    async def go(artifact_id: str) -> Any:
+        with set_session(session):
+            return await mcp_gateway._expand_artifact_attachments(
+                "google_workspace__send_gmail_message",
+                {"to": TEAM, "attachments": [{"artifact_id": artifact_id}]},
+            )
+
+    refused = asyncio.run(go(marked))
+    assert isinstance(refused, str) and "never emailed as a file" in refused
+    expanded = asyncio.run(go(plain))
+    assert not isinstance(expanded, str) and expanded[1] == [plain]

@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -110,6 +110,11 @@ class ArtifactDetail(ArtifactSummary):
     # every other format (a spreadsheet arrives as Markdown tables).
     body: str
     rationale: str | None = None
+    # A document standing on its owner's ERP files (orchestrator.erp_files):
+    # drafted after a job on them, and the files it lists, each with its name
+    # and dates or `expired`. Never emailed as a file. Its owner's alone.
+    from_erp_files: bool = False
+    erp_files: list[dict[str, Any]] = []
 
 
 @router.get("/artifacts")
@@ -131,7 +136,17 @@ async def get_artifact(composite_id: str, request: Request) -> ArtifactDetail:
     rec = _load(composite_id, request)
     stored = rec.stored or ""
     body = stored if rec.format == "html" else get_format(rec.format).display(stored)
-    return ArtifactDetail(**_summary(rec).model_dump(), body=body, rationale=rec.rationale)
+    from openexecutive.orchestrator.erp_files import artifact_files
+
+    try:
+        from_job, listed = artifact_files(rec.id, _viewer(request).person_id)
+    except Exception:
+        logger.warning("artifacts: couldn't read %s's ERP files", composite_id)
+        from_job, listed = False, []
+    return ArtifactDetail(
+        **_summary(rec).model_dump(), body=body, rationale=rec.rationale,
+        from_erp_files=from_job or bool(listed), erp_files=listed,
+    )
 
 
 @router.get("/artifacts/{composite_id}/download")

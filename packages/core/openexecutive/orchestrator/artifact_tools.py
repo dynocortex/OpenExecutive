@@ -101,7 +101,9 @@ DRAFT_ARTIFACT_TOOL: dict[str, Any] = {
         "or draft tool (Gmail or Outlook) with "
         "attachments=[{\"artifact_id\": \"<id>\"}] (add "
         "\"as\": \"docx\" to send a Markdown artifact as Word) and it is "
-        "rendered and attached for you."
+        "rendered and attached for you. A document that lists the person's "
+        "ERP files (files), or was drafted after a job on them, is never "
+        "emailed as a file: send its link."
     ),
     "input_schema": {
         "type": "object",
@@ -171,6 +173,15 @@ DRAFT_ARTIFACT_TOOL: dict[str, Any] = {
                 "description": (
                     "Optional provenance URLs you verified. Appended as a "
                     "'Sources' footer (not added to html)."
+                ),
+            },
+            "files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Optional: the person's own ERP files (erp:<id> handles) this "
+                    "document stands on, listed on its page by name and date. "
+                    "By reference only: their rows are never copied in."
                 ),
             },
             "supersedes": {
@@ -282,6 +293,13 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
     except ArtifactInputError as exc:
         return _err(str(exc))
 
+    # The person's own ERP files, by reference only (orchestrator.erp_files),
+    # and whether a job on them ran this turn: either keeps it from mail.
+    listed = _erp_handles(tool_input.get("files"))
+    if isinstance(listed, str):
+        return _err(listed)
+    from_job = _turn_ran_erp_job()
+
     prior_id: str | None = None
     supersedes = str(tool_input.get("supersedes") or "").strip()
     if supersedes:
@@ -324,6 +342,19 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         return _err(f"insert failed: {exc}")
 
     artifact_id = f"alert:{alert_id}"
+    if listed or from_job:
+        from openexecutive.orchestrator import erp_files
+
+        try:
+            erp_files.mark_artifact(artifact_id, viewer.person_id, from_job=from_job, handles=listed)
+        except Exception:
+            # Never left unmarked, where mail could take it.
+            logger.warning("draft_artifact: couldn't mark %s as made from ERP files; deleting it", artifact_id)
+            from openexecutive.alerts.store import delete_alert
+
+            if alert_id is not None:
+                delete_alert(alert_id)
+            return _err("the document couldn't be kept just now; try again")
     if prior_id:
         _retire_superseded(prior_id, viewer)
         await unindex_artifact(prior_id)
@@ -357,6 +388,10 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         result["external_url"] = built.url
     if prior_id:
         result["superseded"] = prior_id
+    if listed:
+        result["files"] = listed
+    if listed or from_job:
+        result["note"] = "It stands on the person's ERP files, so it is never emailed as a file: send its link."
     return json.dumps(result)
 
 
@@ -509,6 +544,44 @@ def _retire_superseded(prior_id: str, viewer: Viewer) -> None:
                 set_status(prior.id or 0, "read")
     except Exception:
         logger.exception("draft_artifact: retiring superseded %s failed", prior_id)
+
+
+def _erp_handles(raw: Any) -> list[str] | str:
+    """The ``erp:`` handles in ``files``, each one of the speaker's own
+    unexpired files, or what is wrong in words for the model. Only ``erp:``
+    handles: a document never takes any other file."""
+    if raw is None or raw == []:
+        return []
+    if not isinstance(raw, list) or len(raw) > 20:
+        return "files is a list of at most 20 of the person's own erp: handles"
+    from openexecutive.orchestrator import erp_files
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    handles: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if erp_files.file_id_of(text) is None:
+            return f"files takes only the person's own erp: handles; {text[:80]!r} isn't one"
+        try:
+            row = erp_files.owned_handle(text, current_session.get())
+        except erp_files.FileRefused as exc:
+            if exc.code == "erp-file-missing":
+                return f"{text}: no such file of this person's, or it has expired"
+            return (
+                "ERP files are listed only in the person's own private conversation, "
+                "and not after a mail read this turn"
+            )
+        handles.append(row.handle)
+    return sorted(set(handles))
+
+
+def _turn_ran_erp_job() -> bool:
+    """Whether a Python job on ERP files ran this turn
+    (``outside_content.TurnOutside.erp_jobs``)."""
+    from openexecutive.orchestrator import outside_content
+
+    state = outside_content.current()
+    return state is not None and state.erp_jobs > 0
 
 
 def _clamp_int(raw: Any, default: int, lo: int, hi: int) -> int:
