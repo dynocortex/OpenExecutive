@@ -6,26 +6,39 @@
 //
 // Card text in a hand-off may come from an outside sender, so a
 // "[Discuss mode" inside it is quoted harmlessly (quotedCardText here,
-// home_rules._card_text on the server): the only one left is the real note,
-// and the cut is at the last one. Only the person's own bubbles are cut;
-// what someone else in a shared chat sent shows whole.
+// home_rules._card_text on the server). Only the person's own bubbles are
+// cut; what someone else in a shared chat sent shows whole.
 //
-// Fail closed: the cut happens only when what follows the last marker is,
-// on one line to the end, one of the notes the hand-offs write (their
-// openings below). Anything else, typed or quoted, shows whole.
+// Fail closed: a bubble is cut only when it ends in one of the notes below,
+// word for word, ids aside. Nothing a sender writes can match one in full
+// unless it is that note, so nothing else is ever hidden.
+// tests/unit/test_handoff_seeds.py renders every seed the server writes and
+// checks it ends in exactly one of these.
 //
 // No imports, so `npm test` can exercise this.
+
+// The notes, word for word; {id} is the card's id. JSON strings, read by the
+// Python test between the two markers.
+// HANDOFF-NOTES-BEGIN
+export const HANDOFF_NOTES: readonly string[] = [
+  "[Discuss mode — alert_id={id}] This proposal is NOT YET approved. Answer my questions conversationally. When I explicitly approve (\"ok\", \"approve\", \"go ahead\", \"do it\"), switch to execute mode: actually attempt the work (use web_search and your other tools — don't just promise), reply inline with the deliverable, schedule a fresh follow-up via schedule_followup if it's time-bound, and call ack_alert(alert_id={id}, status=\"ack\"). If I dismiss it (\"never mind\", \"drop it\"), call ack_alert(alert_id={id}, status=\"dismissed\") and stop. Until explicit approval/dismissal, take no action and do not ack.",
+  "[Discuss mode — alert_id={id}, artifact id alert:{id}; to revise it, publish a new version with draft_artifact(supersedes=\"alert:{id}\")] This is a document for review, not an action to approve. Answer my questions about it conversationally. When I say I'm done (\"got it\", \"reviewed\", \"thanks\"), call ack_alert(alert_id={id}, status=\"ack\") to clear it from my queue. Take no other action.",
+  "[Discuss mode — alert_id={id}] This is a passive monitoring signal, not a proposal to approve. Explain why it matters, whether it warrants any action, and what you'd recommend. Answer conversationally. Only if I explicitly ask you to act should you do more than advise; do not ack or dismiss the alert yourself.",
+  "[Discuss mode] This booking is awaiting your approval on the briefing. Help me decide whether the time, attendees, and purpose make sense. Do NOT book, cancel, or ack anything from chat — I'll approve or dismiss it from the card itself.",
+  "[Discuss mode — alert_id={id}] This is an ERP alert, not a proposal to approve. Explain what caused it from the ERP's own records, starting with what moved most. Answer conversationally. Only if I explicitly ask you to act should you do more than explain; do not ack or dismiss the alert yourself.",
+  "[Discuss mode] Walk me through what's going on, why it matters, and what you'd recommend. The full details are in your briefing context. Answer conversationally — don't take any action unless I explicitly ask."
+];
+// HANDOFF-NOTES-END
 
 const NOTE_MARK = /\[\s*discuss\s+mode/gi;
 const NOTE_START = /\n\s*\[Discuss mode\b/g;
 
-// The notes' openings, as briefing/home_rules.py and components/briefing/
-// shared.tsx write them; a note is one line, to the end of the message.
-const NOTE = new RegExp(
-  String.raw`^\[Discuss mode(?: — alert_id=\d+(?:, artifact id alert:\d+; to revise it, publish a new version with draft_artifact\(supersedes="alert:\d+"\))?)?\] ` +
-    String.raw`(?:This is a passive monitoring signal|This is a document for review|This booking is awaiting|` +
-    String.raw`This proposal is NOT YET approved|This is an ERP alert|Walk me through what's going on)[^\n]*$`,
-);
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Each note as a whole-string pattern: its words exactly, any id.
+const NOTES = HANDOFF_NOTES.map((note) => new RegExp(`^${escape(note).replace(/\\\{id\\\}/g, "\\d+")}$`));
 
 /** Card text as a hand-off quotes it: never mistakable for its note. */
 export function quotedCardText(text: string): string {
@@ -33,10 +46,11 @@ export function quotedCardText(text: string): string {
 }
 
 /** The person's own ``text`` as their bubble shows it: without a hand-off's
- * note, cut at the last one. */
+ * note, when it ends in one, word for word. */
 export function shownUserText(text: string): string {
   let last = -1;
   for (const m of text.matchAll(NOTE_START)) last = m.index ?? last;
-  if (last < 0 || !NOTE.test(text.slice(last).trimStart())) return text;
-  return text.slice(0, last).trimEnd();
+  if (last < 0) return text;
+  const tail = text.slice(last).trim();
+  return NOTES.some((note) => note.test(tail)) ? text.slice(0, last).trimEnd() : text;
 }

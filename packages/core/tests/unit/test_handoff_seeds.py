@@ -65,3 +65,34 @@ def test_a_nudge_quotes_a_planted_marker_in_the_headline() -> None:
 
     source = Path(hr.__file__).read_text(encoding="utf-8")
     assert "it has gone quiet: {_card_text(proposal.headline)}" in source
+
+
+def _ui_notes() -> list[str]:
+    """The notes the UI hides, word for word (lib/handoffText.ts)."""
+    import json
+    import re
+    from pathlib import Path
+
+    ts = Path(__file__).resolve().parents[3] / "ui" / "src" / "lib" / "handoffText.ts"
+    text = ts.read_text(encoding="utf-8")
+    block = text.split("// HANDOFF-NOTES-BEGIN", 1)[1].split("// HANDOFF-NOTES-END", 1)[0]
+    array = block[block.index("["): block.rindex("]") + 1]
+    return [re.escape(n).replace(r"\{id\}", r"\d+") for n in json.loads(array)]
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [
+        lambda p: home_rules._discuss_prompt(p, is_artifact=False, is_monitoring=False, is_decision=False),
+        lambda p: home_rules._discuss_prompt(p, is_artifact=True, is_monitoring=False, is_decision=False),
+        lambda p: home_rules._discuss_prompt(p, is_artifact=False, is_monitoring=True, is_decision=False),
+        lambda p: home_rules._discuss_prompt(p, is_artifact=False, is_monitoring=False, is_decision=True),
+        home_rules._ask_why_prompt,
+    ],
+)
+def test_every_seed_ends_in_a_note_the_ui_hides_word_for_word(seed) -> None:  # type: ignore[no-untyped-def]
+    import re
+
+    text = seed(_proposal(body="Plain body", suggested_action="Do it"))
+    tail = text[text.rindex("[Discuss mode"):].strip()
+    assert any(re.fullmatch(note, tail) for note in _ui_notes()), tail
