@@ -1112,6 +1112,8 @@ def test_a_teammate_sees_their_cards_only_under_signed_sign_ins(
     assert client.get(f"/decisions/{card_id}", headers=ben).status_code == 404
     assert client.get("/decisions?decision_class=erpnext_draft", headers=ben).json() == []
     assert client.post(f"/decisions/{card_id}/approve", json={"edits": None}, headers=ben).status_code == 404
+    assert client.post(f"/decisions/{card_id}/reject", json={"reason": ""}, headers=ben).status_code == 404
+    assert client.post(f"/decisions/{card_id}/cancel", headers=ben).status_code == 404
 
 
 def test_dismissing_a_card_writes_nothing(
