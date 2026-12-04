@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, time, timedelta, tzinfo
 from typing import Any, Literal
@@ -253,8 +254,20 @@ def memory_line(action: str, subject: str) -> str:
     return f'{action}.\n"{s}"' if s else f"{action}."
 
 
+# The hand-off's own note to the Executive starts "[Discuss mode". The chat
+# hides that note from the person's own bubble (packages/ui lib/handoffText.ts),
+# so a "[Discuss mode" inside card text, which an outside sender may have
+# written, is quoted harmlessly: only the real note is ever hidden.
+_NOTE_MARK = re.compile(r"\[\s*discuss\s+mode", re.IGNORECASE)
+
+
+def _card_text(text: str | None) -> str:
+    """Card text as a hand-off quotes it: never mistakable for its note."""
+    return _NOTE_MARK.sub("(Discuss mode", text or "")
+
+
 def _monitoring_seed(proposal: Any) -> str:
-    body = proposal.body or proposal.headline
+    body = _card_text(proposal.body or proposal.headline)
     return (
         f"Help me understand this signal we're monitoring:\n\n{body}\n\n"
         f"[Discuss mode — alert_id={proposal.alert_id}] This is a passive "
@@ -270,10 +283,13 @@ def _discuss_prompt(proposal: Any, *, is_artifact: bool, is_monitoring: bool, is
     and may not do from chat for this kind of card."""
     alert_id = proposal.alert_id
     if is_artifact:
-        rationale = f"\n\nWhy you flagged it: {proposal.suggested_action}" if proposal.suggested_action else ""
+        rationale = (
+            f"\n\nWhy you flagged it: {_card_text(proposal.suggested_action)}"
+            if proposal.suggested_action else ""
+        )
         return (
             "Let's discuss this artifact you flagged for my review:\n\n"
-            f"# {proposal.headline}\n\n{proposal.body or ''}{rationale}\n\n"
+            f"# {_card_text(proposal.headline)}\n\n{_card_text(proposal.body)}{rationale}\n\n"
             f"[Discuss mode — alert_id={alert_id}, artifact id "
             f"alert:{alert_id}; to revise it, publish a new version with "
             f'draft_artifact(supersedes="alert:{alert_id}")] This is a document '
@@ -285,7 +301,7 @@ def _discuss_prompt(proposal: Any, *, is_artifact: bool, is_monitoring: bool, is
     if is_monitoring:
         return _monitoring_seed(proposal)
     if is_decision:
-        body = proposal.body or proposal.headline
+        body = _card_text(proposal.body or proposal.headline)
         return (
             f"Let's talk through this meeting I've proposed:\n\n{body}\n\n"
             "[Discuss mode] This booking is awaiting your approval on the "
@@ -293,8 +309,11 @@ def _discuss_prompt(proposal: Any, *, is_artifact: bool, is_monitoring: bool, is
             "make sense. Do NOT book, cancel, or ack anything from chat — I'll "
             "approve or dismiss it from the card itself."
         )
-    text = proposal.body or proposal.headline
-    suggested = f"\n\nIf I approve, you will:\n{proposal.suggested_action}" if proposal.suggested_action else ""
+    text = _card_text(proposal.body or proposal.headline)
+    suggested = (
+        f"\n\nIf I approve, you will:\n{_card_text(proposal.suggested_action)}"
+        if proposal.suggested_action else ""
+    )
     primer = (
         f"\n\n[Discuss mode — alert_id={alert_id}] "
         "This proposal is NOT YET approved. Answer my questions conversationally. "
@@ -315,7 +334,7 @@ def _ask_why_prompt(proposal: Any) -> str:
     the person's own question about it, answered with the tools as any chat
     turn is. It adds no reach, and the evidence itself stays out of it."""
     return (
-        f"Why did this happen? {proposal.headline}\n\n"
+        f"Why did this happen? {_card_text(proposal.headline)}\n\n"
         f"[Discuss mode — alert_id={proposal.alert_id}] This is an ERP alert, not a "
         "proposal to approve. Explain what caused it from the ERP's own records, "
         "starting with what moved most. Answer conversationally. Only if I explicitly "

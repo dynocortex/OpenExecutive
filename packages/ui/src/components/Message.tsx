@@ -347,7 +347,8 @@ export default function Message({
         <div className="min-w-0">
           <div className="mb-1 text-xs font-medium text-fg-muted">{author.name}</div>
           <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tl-sm bg-surface-elevated border border-line text-fg text-sm leading-relaxed">
-            <p className="whitespace-pre-wrap">{shownUserText(content)}</p>
+            {/* Someone else's words in a shared chat show whole: never cut. */}
+            <p className="whitespace-pre-wrap">{content}</p>
           </div>
         </div>
       </div>
