@@ -2639,12 +2639,20 @@ knowledge:
     reconcile) keep the empty result. drive_sync counts ParserBusy as failed
     for this tick and fetches the file again on the next, instead of
     recording it unreadable (which would drop its chunks until it changed).
-    Spawn failure (review): only FileNotFoundError / PermissionError (no
-    usable interpreter) falls back to parsing in-process, logged once, and
-    that parse runs outside the slot gate (it cannot be timed out, so a hung
-    one must not hold a slot). Any other OSError (ENOMEM, EAGAIN) is
-    WorkerStopped: memory pressure is exactly when an in-process parse would
-    hurt most.
+    Spawn failure: any child that can't be started (no usable interpreter,
+    ENOMEM, EAGAIN) is WorkerStopped, and the file is not read: a file
+    someone sent is never parsed in the API process (ported from upstream
+    ForeactLabs/OpenExecutive#960). read_document's page range counts and
+    slices the PDF in a child too (pdf_reader.page_range; so does the
+    provider-reading path, _model_slice), handing the slice back through a
+    temp file the parent makes, reads and removes in one blocking call after
+    the child exits (a cancelled read never leaves it behind; the child opens
+    it without O_CREAT and with O_NOFOLLOW). Caps: file_limit 4x the file
+    plus 16 MiB, checked again before reading back; memory_limit (RLIMIT_AS:
+    1 GiB plus 8 bytes per byte of the file, also on the text-layer child);
+    cpu_limit (RLIMIT_CPU: 120 s, below the wall-clock timeout). OCR sets
+    neither cap: its native libraries reserve address space freely. pypdf
+    is >=7.0.
     POST /documents, GET /documents/{filename} and intake uploads turn any
     other IsolatedError from a Word/Excel parse into a 422 ("Could not read
     <name>: ..."), not a 500. Only IsolatedError.kind (the exception's type)
