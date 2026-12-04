@@ -12473,6 +12473,57 @@ integrations:
     instructions): type supplier, run by evals.runner.run_supplier_scenario
     over the scenario's own documents (supplier_tools fakes oe_connector's
     answers) and judged by judge_supplier.
+  erpnext_authority: |
+    integrations/erpnext_authority.py: who decides, read from ERPNext's own
+    rules. The pin (dynocortex/oe_connector#688): may_decide 49476cd7,
+    TOOLS_DIGEST ace644ad, 36 tools; a pin without it makes the gateway
+    refuse the call, so every lookup falls back to People's scopes. Signed
+    only about a People row: the lookup takes a People id, never an address
+    (no email parameter), so whoever asks can't probe an address for an ERP
+    account or its roles (the verdict tells no_user apart and names roles).
+    Nothing in the product calls it here. may_decide(person,
+    doctype, company, amount, action, own, use, asker_id, expected_currency)
+    asks oe_connector's erpnext__may_decide about one People row (active,
+    kind team, not demo, with an email of at most 320 characters; anything
+    else is fallback no_person, with no call), inside
+    erpnext_caller.authority_run(arguments): a ContextVar holding the digest
+    of the exact arguments, set only by this module, never inside a watch
+    read or another marker; caller_for answers service inside it. The
+    gateway lets erpnext__may_decide (connected_systems.ERPNEXT_AUTHORITY_TOOL)
+    through only inside that marker and only with exactly those arguments,
+    runs nothing else inside it ("authority-outside-lookup"), and
+    _drop_blocked_tools never offers it to a model. Arguments
+    (tests/fixtures/erpnext/who_decides_vector.json, a byte copy of
+    oe_connector's): person (lowercased email), doctype from the 10 in
+    DECIDE_DOCTYPES, company, amount (finite, >= 0, company currency; only
+    for approve), action approve or raise_credit (Customer only), own. The
+    answer is kept only in its exact shape {decides, code, reason, doctype,
+    company, currency, amount, action} echoing the call, decides matching
+    the code's (CODES, 17), reason one line of at most 400 with no control
+    characters, currency [A-Z]{3} and the company's when expected_currency
+    is given. Fallbacks, never raised: off (ERPNEXT_ROLE_READS off, or the
+    site's "Reading who decides is off on this site"), limited (this side's
+    500 calls an hour, or the site's "Too many who-decides reads"), error
+    (any other refusal, a foreign answer: logged by code). Answers cached 10
+    minutes per person and arguments; fallbacks never cached. One
+    erpnext_authority_read audit row a call, private and principal-only:
+    use, asker id, person id, DocType, company, action, verdict, code;
+    never the reason or an email. erp_deciders asks team() (active team,
+    not demo, with an email; others first, the principal last, then
+    response_sla_hours, id), minus exclude, at most 25, until want say
+    yes, and stops at the first fallback, which it returns so the caller
+    uses People's scopes and says so. A lookup takes the asked person's
+    People id (read fresh), needs an asker (asker_id: an active team member,
+    not demo, else fallback no_asker) and a use from USES (who_decides,
+    route, credit, card_line), is refused in an unattended run (fallback
+    unattended) and without ERPNEXT_CALLER_PRIVATE_KEY (authority_run
+    refuses unsigned), needs expected_currency, and paces 100 calls an hour
+    an asker inside the 500 (its own pacing refusals logged, not audited;
+    a cache hit is audited). The reason must be printable with no invisible
+    or direction characters. Inside the marker the gateway refuses every
+    other tool of any server. Its uses (the who_decides_in_erp
+    tool, the credit raise's approvers, a card's who-submits line, separation
+    of duties all) are described with each use.
   party_links: |
     people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live
     until party_domains is pinned, live() = switch on and "party_domains"

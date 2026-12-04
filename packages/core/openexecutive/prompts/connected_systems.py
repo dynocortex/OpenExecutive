@@ -201,6 +201,12 @@ ERPNEXT_ANSWER_CHECK_TOOL = "erpnext__answer_check_context"
 ERPNEXT_CONFIRM_TOOL = "erpnext__confirm_figure"
 ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, ERPNEXT_CONFIRM_TOOL})
 
+# oe_connector's read of who may decide a document, for one team member
+# (integrations.erpnext_authority). Never listed to the model; the gateway
+# lets it through only inside erpnext_caller.authority_run, bound to its
+# exact arguments, signed as the service caller.
+ERPNEXT_AUTHORITY_TOOL = "erpnext__may_decide"
+
 # Tools oe_connector serves and this install pins (erpnext_tool_pin), but
 # no turn may call: reading an attachment (S4) and the mailed invoices to
 # fill belong to the invoice-capture job (phase 2), a supplier's bank-change fact (S5) belongs to the
@@ -525,7 +531,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "7e397dfcdf1e83797f844945a6229f6f1b901a20295acc30a7ec3ac5afade382"
+ERPNEXT_ARGS_WRITTEN_FOR = "ace644ad12ae12eff19c41973c0cde592dac8d2a131d92bb91724aa179154d41"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
