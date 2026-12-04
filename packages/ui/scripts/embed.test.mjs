@@ -9,7 +9,9 @@ import {
   acceptsEvent,
   badgeMessage,
   approveReadyMessage,
+  cardDecidedMessage,
   cardDoneMessage,
+  FRAME_TO_HOST_TYPES,
   embedRequested,
   hintWarning,
   isAppPath,
@@ -44,7 +46,17 @@ test("frame → host: every example is what the frame's builders send", () => {
   assert.deepEqual(signedInMessage(), byName["signed in"]);
   assert.deepEqual(approveReadyMessage(28), byName["approve ready"]);
   assert.deepEqual(cardDoneMessage(28, "approved"), byName["card done"]);
-  for (const message of Object.values(byName)) assert.equal(message.protocol, EMBED_PROTOCOL);
+  assert.deepEqual(cardDecidedMessage("approved"), byName["card decided"]);
+  for (const message of Object.values(byName)) {
+    assert.equal(message.protocol, EMBED_PROTOCOL);
+    assert.ok(FRAME_TO_HOST_TYPES.includes(message.type), message.type);
+  }
+});
+
+test("card-decided carries the outcome alone, never the card", () => {
+  for (const outcome of ["approved", "declined"]) {
+    assert.deepEqual(Object.keys(cardDecidedMessage(outcome)).sort(), ["outcome", "protocol", "type"]);
+  }
 });
 
 test("no message carries a secret, token or identity", () => {

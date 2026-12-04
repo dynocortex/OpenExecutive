@@ -1,14 +1,18 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
+import { useEmbed } from "@/components/embed/EmbedProvider";
 import {
   AUTO_RETURN_MS,
   DECIDED_HEADING,
+  HOST_RETURN_MS,
   PROPOSAL_SUMMARY,
   returnsOnItsOwn,
   type Decided,
 } from "@/lib/cardDecided";
+import { cardDecidedMessage } from "@/lib/embed";
 
 // The decided state shared by every card (lib/cardDecided.ts): the outcome
 // heading with its result line, announced to screen readers, and what was
@@ -83,4 +87,39 @@ export function useDecided(
     const timer = window.setTimeout(() => leaveRef.current(), AUTO_RETURN_MS);
     return () => window.clearTimeout(timer);
   }, [decided, onDecided]);
+}
+
+/**
+ * A card's own page once decided (app/cards/[id], app/cards/alert/[id]). On
+ * success, once the outcome has been on screen: in a host's frame the host
+ * is told, once, with `card-decided` (lib/embed.ts) addressed to exactly the
+ * origin that sent `init`, and goes back to its own list; anywhere else the
+ * page goes back to everything waiting. Nothing is sent before the server
+ * confirmed the decision (``decided`` is set only then), and a failure, or
+ * ``hold`` (an approval whose work failed), stays so the reason can be read.
+ * Opened from a host's page (``back``), the way back is offered and never
+ * followed on its own.
+ */
+export function useCardPageReturn(
+  decided: Decided | null | undefined,
+  back: string | null | undefined,
+  hold = false,
+): void {
+  const router = useRouter();
+  const { embedded, hostOrigin } = useEmbed();
+  const told = useRef(false);
+  useEffect(() => {
+    if (hold || !returnsOnItsOwn(decided) || back) return;
+    if (embedded && hostOrigin) {
+      if (told.current) return;
+      const outcome = decided;
+      const timer = window.setTimeout(() => {
+        told.current = true;
+        window.parent.postMessage(cardDecidedMessage(outcome), hostOrigin);
+      }, HOST_RETURN_MS);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(() => router.push("/"), AUTO_RETURN_MS);
+    return () => window.clearTimeout(timer);
+  }, [decided, back, hold, embedded, hostOrigin, router]);
 }

@@ -9210,8 +9210,20 @@ auth:
     pages. AppShell then drops AppSidebar,
     TopBar, MobileBottomNav and AskOEPanel, keeping HubTabs,
     PausedBanner and the page. Messages ready/init/theme/route/open/
-    badge/signed-in/approve-ready/approve-ask/size/card-done, examples in
-    lib/embed-examples.json shared with the host's tests. A host's native
+    badge/signed-in/approve-ready/approve-ask/size/card-done/card-decided,
+    examples in lib/embed-examples.json shared with the host's tests, every
+    type listed in embed-manifest.json's messages. A card's own page in
+    the host's frame (/cards/<id>, /cards/alert/<id>;
+    components/cards/Decided.tsx useCardPageReturn), once the server
+    confirmed a decision, shows the outcome for HOST_RETURN_MS (1.5 s,
+    lib/cardDecided.ts) and posts card-decided {outcome: approved |
+    declined} once, to exactly the origin that sent init, instead of going
+    to its own Home; the host goes back to its list on that message alone,
+    from its frame's window and this app's origin exactly
+    (embed-manifest.json cardPages). A failure sends nothing and the page
+    stays with the reason; it never carries the card's id. Outside a frame,
+    and on the bare page opened top level (?return=), nothing changes: Home
+    after AUTO_RETURN_MS, or the offered way back. A host's native
     Home approves a card through an inline frame of the app's own,
     /embed/approve/<id>?embed=1 (app/embed/approve/[id], lib/hostApprove.ts;
     framable by host origins, exempt from the shell, no route reports) that

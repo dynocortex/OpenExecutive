@@ -826,10 +826,20 @@ parent window, and every `init` field is validated. In a frame:
   Approve counts only under the rule above; without v2 it links to the card's own page,
   top level. It tells the host its height (`size`, at most 480 px) and, once answered,
   `card-done` (the card's id and `approved` or `not_now`). Nothing else crosses.
+- **A card decided on its own page in the host's frame sends the host back to its list.**
+  On `/cards/<id>` or `/cards/alert/<id>` inside a host's frame, once the server has
+  confirmed the decision, the page shows the outcome ("Approved") for 1.5 s and then sends
+  `card-decided` (`oe-embed/v1`, `{outcome}`: `approved` or `declined`, never the card's id
+  or number) once, to exactly the origin that sent `init`. The host goes back to its own
+  list on that message only, and only from its frame's window and exactly this app's
+  origin. A failed decision sends nothing, so the page stays and says why. Its link back
+  stays for a host that doesn't follow, and the same-tab page a browser without v2 opens
+  (top level, `?return=`) sends nothing and keeps "Back to <host>".
 
 `make embed-outputs` writes what a host app checks itself against without running this
-app or holding its secrets: `embed-manifest.json` (the navigation, the routes and the
-pieces a host places on its own screens, such as the inline Approve),
+app or holding its secrets: `embed-manifest.json` (the navigation, the routes, every
+`oe-embed/v1` message type, the card pages' `card-decided` and the pieces a host places
+on its own screens, such as the inline Approve),
 `host-list.json` and `openapi.json`.
 
 **What remains.** A host origin runs code Open Executive doesn't control: the host app,

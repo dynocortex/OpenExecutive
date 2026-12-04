@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import ApprovedRow from "@/components/briefing/ApprovedRow";
 import ProposalCard from "@/components/briefing/ProposalCard";
-import { DecidedHead } from "@/components/cards/Decided";
+import { DecidedHead, useCardPageReturn } from "@/components/cards/Decided";
 import { BackToHost, useCardReturn } from "@/components/shell/CardReturn";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
 import {
@@ -21,7 +21,7 @@ import {
   type ProposalItem,
 } from "@/lib/api";
 import type { AlertApproval } from "@/lib/approvals";
-import { AUTO_RETURN_MS, BACK_TO_LIST, returnsOnItsOwn, type Decided } from "@/lib/cardDecided";
+import { BACK_TO_LIST, type Decided } from "@/lib/cardDecided";
 
 // One of Home's proposal cards on a page of its own, by its alert id, as a
 // decision's is at /cards/<id>: what a host's frame opens to have it
@@ -33,12 +33,12 @@ import { AUTO_RETURN_MS, BACK_TO_LIST, returnsOnItsOwn, type Decided } from "@/l
 //
 // Once decided here, the outcome is the heading and what was proposed is
 // folded away; on success the page goes back to everything waiting after a
-// short pause, on a failure it stays (lib/cardDecided.ts). Never to a host's
-// page on its own. The card is named by what it is about, never its number.
+// short pause, and in a host's frame tells the host so it goes back to its
+// own list; on a failure it stays (useCardPageReturn, lib/cardDecided.ts).
+// Never to a host's page on its own. The card is named by what it is about, never its number.
 export default function AlertCardPage() {
   const params = useParams<{ id: string }>();
   const id = /^\d+$/.test(params?.id ?? "") ? Number(params.id) : null;
-  const router = useRouter();
   const back = useCardReturn(usePathname() ?? "/");
   // undefined while loading, null when it isn't the caller's or isn't waiting.
   const [card, setCard] = useState<AlertCard | null | undefined>(undefined);
@@ -79,14 +79,9 @@ export default function AlertCardPage() {
     [],
   );
 
-  // Back to everything waiting once a success has been shown; a failure
-  // stays, and so does an approval whose work already failed.
-  const goesBack = returnsOnItsOwn(decided?.outcome) && approval?.status !== "failed";
-  useEffect(() => {
-    if (!goesBack || back) return;
-    const timer = window.setTimeout(() => router.push("/"), AUTO_RETURN_MS);
-    return () => window.clearTimeout(timer);
-  }, [goesBack, back, router]);
+  // Back to the list once a success has been shown; a failure stays, and so
+  // does an approval whose work already failed.
+  useCardPageReturn(decided?.outcome, back, approval?.status === "failed");
 
   const onApprove = (p: ProposalItem) =>
     void act(async () => {
