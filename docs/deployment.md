@@ -1580,14 +1580,16 @@ reference (`draft_artifact`'s `files`). Every other file tool refuses an
   leave the host;
 - never runs beside a mail attachment or a file made from mail;
 - gives the model at most 4,000 characters of what it printed, as the ERP's
-  content, after a line naming the file and when it was read, and runs at
-  most 3 times a turn; the turn is held as after an ERP read;
+  content (file names included: a job may have made them from a row), after
+  a line in code's words naming each file's source and when it was read, and
+  runs at most 3 times a turn; the turn is held as after an ERP read;
 - keeps what it makes as the person's own ERP files, deleted with the file
   they came from, never as download links or files mail could attach;
 - leaves a tool row with none of what it printed.
 
-A document drafted on a turn that ran such a job, or listing files, is never
-emailed as a file.
+A document drafted in a conversation that ran such a job, one listing files,
+or a revision of either is never emailed as a file: the person downloads it
+from Documents and sends it themselves.
 
 **At rest:** the bytes are under `/data/company/erp_files/` (one folder per
 file, readable by the API's user alone). The name `erp_files` is used for
