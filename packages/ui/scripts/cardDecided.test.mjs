@@ -101,7 +101,9 @@ test("both card pages go back on success only, never to a host on their own", ()
   // In a frame: told once, after the pause, to exactly the origin that sent init.
   assert.match(body, /postMessage\(cardDecidedMessage\(outcome\), hostOrigin\)/);
   assert.match(body, /HOST_RETURN_MS/);
-  assert.doesNotMatch(body, /postMessage\([^)]*"\*"/);
+  // The only message it sends, so no second call can go to "*".
+  assert.equal(body.split("postMessage(").length - 1, 1);
+  assert.doesNotMatch(body, /postMessage\([\s\S]*?,\s*["'`]\*["'`]\s*\)/);
 });
 
 test("the host is told after the outcome has been seen, sooner than the page's own return", () => {
