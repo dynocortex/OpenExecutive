@@ -513,7 +513,7 @@ def _people_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _sender_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
-    """The mail's sender facts the owner's gate reads, cleaned."""
+    """The mail's sender facts the sender gate reads, cleaned."""
     policy = summary.get("sender_policy")
     if policy not in POLICIES:
         return None
