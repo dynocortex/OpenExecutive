@@ -464,6 +464,35 @@ def test_the_principal_makes_a_file_read_once_as_them(
     assert made and made[0]["_to"] == roster.principal and made[0]["handle"] == row.handle
 
 
+def test_the_file_is_kept_off_the_event_loop_under_the_stores_lock(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    kept = erp_files.keep
+    seen: list[tuple[bool, bool]] = []
+
+    def keep(*args: Any, **kwargs: Any) -> erp_files.ErpFile:
+        try:
+            asyncio.get_running_loop()
+            on_loop = True
+        except RuntimeError:
+            on_loop = False
+        row = kept(*args, **kwargs)
+        seen.append((on_loop, threading.current_thread() is threading.main_thread()))
+        return row
+
+    monkeypatch.setattr(erp_files, "keep", keep)
+    _serve(files)
+    out = _make(_owner_turn(roster))
+    assert "Made erp:" in out
+    assert seen == [(False, False)]
+    # In that thread it still takes the store's one threading lock, as its
+    # sweep, its deletions and its room check do: they wait for each other.
+    assert isinstance(erp_files._lock, type(threading.Lock()))
+    assert len(erp_files.list_files(roster.principal)) == 1
+
+
 def test_a_teammate_makes_their_own_file_and_nobody_else_sees_it(
     files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

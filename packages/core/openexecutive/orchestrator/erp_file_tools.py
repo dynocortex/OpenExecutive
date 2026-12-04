@@ -31,6 +31,7 @@ input nor its label; the store writes its own private rows.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import csv
@@ -588,7 +589,11 @@ async def handle_erp_file(tool_input: dict[str, Any]) -> str:
     label = label_of(manifest, args)
     name = erp_files.safe_name(tool_input.get("name"), _default_name(label))
     try:
-        row = erp_files.keep(owner, run_email, name, label, data, manifest["sha256"], manifest["as_of"])
+        # Up to 20 MB of disk and SQLite work under erp_files' own lock: off
+        # the event loop, in a worker thread that takes the same lock.
+        row = await asyncio.to_thread(
+            erp_files.keep, owner, run_email, name, label, data, manifest["sha256"], manifest["as_of"],
+        )
     except erp_files.FileRefused as refusal:
         erp_files.audit_refused(owner, refusal.code)
         logger.info("erp_file: refused (%s)", refusal.code)
