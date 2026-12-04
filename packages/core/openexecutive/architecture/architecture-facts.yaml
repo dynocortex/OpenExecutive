@@ -11487,6 +11487,50 @@ integrations:
     that an installment fell due since the card closes it like
     CHANGED_SINCE_PROPOSED.
 
+    Dispute drafts (integrations/erpnext_drafts.py DISPUTE_KINDS; the
+    shared vector tests/fixtures/erpnext/disputes_vector.json, a byte copy of
+    oe_connector's, blob b75cdfd6): DRAFT_TOOLS maps "OE Dispute" to
+    erpnext__draft_dispute, "Sales Invoice" (a credit note only) to
+    erpnext__draft_credit_note and "Delivery Note" (a return only) to
+    erpnext__draft_return_delivery. Each is off until ERPNEXT_DRAFT_DOCTYPES
+    lists it and its tool is pinned: connected_systems.
+    ERPNEXT_DRAFT_KINDS_AWAITING_PIN holds the three tools and
+    erpnext_draft_doctypes drops a kind whose tool is there and not in
+    TOOL_DIGESTS (a test holds the set apart from the pin, so the pin pair
+    removes it). Shapes: a dispute {sales_invoice, reason from
+    DISPUTE_REASONS, lines [{row, qty, rate?}] at most 20, each row once,
+    note? stored as one plain line of at most 300}; a credit note
+    {sales_invoice, dispute, lines [{row, qty, rate?}], posting_date?}; a
+    return {delivery_note, dispute, lines [{row, qty}], posting_date?}.
+    pin_from_check pins a credit note's and a return's posting_date as a
+    Dunning's, and the dedupe digest leaves it out. dispute_check needs the
+    fingerprint and a summary echoing the document, the dispute (or reason)
+    and the rows, and keeps the summary's company at the card's top level.
+    A dispute's check_extras keeps evidence (parse_evidence unchanged, or
+    dropped whole), the check's top-level notes (plain lines, untrusted) as
+    erp_notes and not_shown's DocTypes, in the payload outside the view:
+    never in the summary, the fingerprint or the model's copy; cards() adds
+    them to the card's notes and evidence (GET /erpnext/drafts evidence,
+    drawn by WhatMoved titled "The records"). Card views: the dispute's rows
+    with the invoiced rate and amount, the disputed amount, the note and
+    DISPUTE_CARD_WORDS; a credit note's rows, taxes, totals and where the
+    credit goes (settles_invoice, stays_billed); a return's warehouse. A
+    demo account is refused the three (DEMO_REFUSAL, the vector's words) at
+    proposal and approval; a teammate's card of these kinds is approved only
+    by own_signed_caller (signed callers on, a user caller with their own
+    address; never the operator under local login). Approval needs the
+    fingerprint and, for a credit note or a return, the pinned date.
+    DISPUTED: a Dunning card refused with DISPUTED_CODE ("DISPUTED: This
+    invoice has an open dispute", matched as todo_already_open is, at the
+    start or after a gateway wrapper) closes as closed_code "disputed"
+    (DISPUTED_TEXT; erpnext_draft_changed with reason disputed). After a
+    dispute card is made, flag_disputed_reminders adds DISPUTED_FLAG_NOTE to
+    every waiting Dunning card for that invoice (compare-and-set, once,
+    "disputed": true); the ERP still decides at approval. Audit rows are
+    the drafts' own, private, never the fields. cli.demo_reset.
+    close_dispute_cards closes the demo company's waiting cards of the three
+    kinds by their recorded company.
+
     Drafts a person approves (phase 4a, and 4b's Quotation and Purchase
     Order; integrations/erpnext_drafts.py; design oe_connector
     docs/finished_work/erpnext-phase4-plan.md). Off unless ERPNEXT_DRAFTS_ENABLED and
@@ -13695,6 +13739,20 @@ watch:
     {sales_invoice, dunning_type?}, key dunning:<invoice>:<type>, expect
     invoice, customer and company. check_fields: create Dunning only,
     exactly erpnext_drafts._dunning's output.
+    Disputed invoices: customer_payment_record's rows may carry disputed
+    [{sales_invoice, dispute, opened_on, days_open}] (at most DISPUTED_MAX
+    20, only while oe_connector_disputes is on; the read's shape is
+    unchanged). collections.disputed parses them (each invoice once, a
+    whole days_open), and build drops them before ranking (drop_disputed):
+    no DraftSpec, out of the amounts, days and totals, and a customer whose
+    every overdue invoice is disputed leaves the list. The row gains
+    ("Disputed", "<invoice>, open N days"; three, then "and N more"), the
+    facts disputed_invoices and oldest_dispute_days (numbers only), and the
+    notice one note in counts only ("N disputed invoices aren't chased. The
+    oldest dispute has been open N days."). The reason instruction may say
+    those aren't chased, never who is right; evals watch_collections_001
+    runs it (evals.scenarios._collections_finding builds a row through
+    customer_item).
   payment_checks: |
     watch.jobs.payment_checks: slots 08:00-18:00 hourly, weekdays 0-4,
     company time; card_cap_day 10 across the day's slots; settings company,
