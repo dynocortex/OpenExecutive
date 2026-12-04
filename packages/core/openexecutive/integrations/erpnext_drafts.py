@@ -148,6 +148,15 @@ DISPUTE_CARD_WORDS = (
     "Recording it stops reminders for this invoice. Anyone who may read the invoice in the ERP reads the "
     "dispute and its note. It decides nothing about who is right."
 )
+# How oe_connector refuses a reminder (build_dunning) for an invoice with an
+# open dispute (the vector's ``disputed.words``): matched by its start only.
+DISPUTED_CODE = "DISPUTED: This invoice has an open dispute"
+DISPUTED_TEXT = "This invoice has an open dispute in the ERP, so no reminder was made and the card is closed."
+# Added to a waiting reminder card once its invoice's dispute is recorded here.
+DISPUTED_FLAG_NOTE = (
+    "This invoice now has an open dispute in the ERP. Approving this reminder will be refused and the card "
+    "closed; dismiss it if it isn't needed."
+)
 # The most of ERPNext's own notes and unreadable parts a dispute card keeps.
 ERP_NOTES_MAX = 10
 
@@ -1308,6 +1317,9 @@ CLOSED_NO_ANSWER = "no_answer"
 # A job card's ToDo the ERP refused because one is already open for it
 # (ALREADY_OPEN_CODE): nothing new was made, and the open one is the follow-up.
 CLOSED_ALREADY_OPEN = "already_open"
+# A reminder the ERP refused because its invoice has an open dispute
+# (DISPUTED_CODE): nothing was made, and approving again would refuse again.
+CLOSED_DISPUTED = "disputed"
 # How far back, and how many, the turn's note looks: a card's own lifetime.
 DECIDED_WINDOW = CARD_TTL
 DECIDED_MAX = 5
@@ -1328,6 +1340,9 @@ _CLOSED_SAYS: dict[str, str] = {
     ),
     CLOSED_ALREADY_OPEN: (
         "closed when they approved it: a task for this was already open in the ERP, so nothing new was made"
+    ),
+    CLOSED_DISPUTED: (
+        "closed when they approved it: the invoice has an open dispute in the ERP, so no reminder was made"
     ),
 }
 
@@ -1776,6 +1791,45 @@ def already_open(reason: str) -> bool:
     (``ALREADY_OPEN_CODE``). Matched by its code only; its text is never
     shown."""
     return isinstance(reason, str) and _coded_re(ALREADY_OPEN_CODE).match(reason) is not None
+
+
+def disputed(reason: str) -> bool:
+    """Whether ERPNext refused a reminder because its invoice has an open
+    dispute (``DISPUTED_CODE``), matched as ``already_open`` matches its
+    code: at the start, or after the gateway's own wrapper."""
+    return isinstance(reason, str) and _coded_re(DISPUTED_CODE).match(reason) is not None
+
+
+def flag_disputed_reminders(invoice: str) -> int:
+    """Flag every reminder (Dunning) card still waiting for ``invoice``,
+    whoever's it is and whether a job or a chat left it, now that its
+    invoice has an open dispute: the card's notes say approving it will be
+    refused (``DISPUTED_FLAG_NOTE``), in code's words only. Compare-and-set,
+    so a card claimed or changed meanwhile is left as it is. Returns how
+    many were flagged."""
+    from openexecutive.memory.decision_ledger import (
+        STATUS_PROPOSED,
+        list_instances,
+        update_open_payload,
+    )
+
+    flagged = 0
+    for card in list_instances(DECISION_CLASS, status=STATUS_PROPOSED, limit=5000):
+        payload = _payload(card)
+        fields = payload.get("fields")
+        if (
+            payload.get("doctype") != "Dunning" or payload.get("operation", "create") != "create"
+            or payload.get("disputed") is True
+            or not isinstance(fields, dict) or fields.get("sales_invoice") != invoice
+        ):
+            continue
+        stored = payload.get("view")
+        view: dict[str, Any] = stored if isinstance(stored, dict) else {}
+        notes = [n for n in view.get("notes") or [] if isinstance(n, str)]
+        marked = {**payload, "disputed": True, "view": {**view, "notes": [*notes, DISPUTED_FLAG_NOTE]}}
+        if update_open_payload(card.id, marked, expected_json=card.proposed_payload_json):
+            flagged += 1
+    return flagged
 
 
 def _job_title(payload: dict[str, Any]) -> str:
@@ -2815,6 +2869,15 @@ async def _carry_out(
             "already_created": created["already_created"],
             **{k: created[k] for k in ("row_hash", "chain_index") if k in created},
         })
+        if operation == "create" and doctype == DISPUTE and isinstance(fields.get("sales_invoice"), str):
+            # Its invoice gets no reminder from now on: the cards waiting
+            # for one say so now, before anyone approves one to be refused.
+            try:
+                flagged = flag_disputed_reminders(fields["sales_invoice"])
+                if flagged:
+                    logger.info("erpnext_drafts: flagged %d waiting reminder card(s) after a dispute", flagged)
+            except Exception:
+                logger.warning("erpnext_drafts: couldn't flag the waiting reminder cards", exc_info=True)
         return created
     reason = _refusal_text(raw)
     if operation == "credit":
@@ -2884,6 +2947,19 @@ async def _carry_out(
                 "reason": filled[0], **_identities(payload),
             })
             raise ApproveRefused(409, filled[0], filled[1])
+    if doctype == "Dunning" and operation == "create" and disputed(reason):
+        # The invoice has an open dispute: no reminder is made for it from
+        # any card, so approving again would refuse again. Closed in fixed
+        # words; ERPNext's are kept in the record only.
+        finish_execution(
+            instance.id, STATUS_FAILED,
+            final_payload={**payload, "last_error": reason, "closed_code": CLOSED_DISPUTED},
+        )
+        audit("erpnext_draft_changed", f"Person {person.id}'s ERPNext reminder wasn't made: its invoice is disputed", {
+            "person_id": person.id, "decision_id": instance.id, "doctype": doctype, "reason": CLOSED_DISPUTED,
+            **_identities(payload),
+        })
+        raise ApproveRefused(409, CLOSED_DISPUTED, DISPUTED_TEXT)
     if wire is not None and doctype == "ToDo" and operation == "create" and already_open(reason):
         # A ToDo for this is already open in the ERP: handled, not failed.
         # No attempt is counted and nothing is retried; ERPNext's words are

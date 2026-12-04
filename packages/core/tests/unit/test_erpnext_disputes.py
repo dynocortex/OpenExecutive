@@ -22,6 +22,7 @@ from openexecutive.integrations import erpnext_drafts as drafts
 from openexecutive.integrations.erpnext_evidence import parse_evidence
 from openexecutive.memory.decision_ledger import (
     STATUS_APPROVED_UNCHANGED,
+    STATUS_FAILED,
     STATUS_PROPOSED,
     get_decision_instance,
 )
@@ -120,6 +121,7 @@ def test_this_side_holds_the_shared_contract() -> None:
         assert kind["fields"]["properties"]["lines"]["maxItems"] == drafts.MAX_LINES
         assert kind.get("pins", ["posting_date"]) == ["posting_date"]
     assert VECTOR["demo_refusal"]["words"] == drafts.DEMO_REFUSAL
+    assert VECTOR["disputed"]["words"].startswith(drafts.DISPUTED_CODE)
     # The card's notes are never excluded from the fingerprint by name: they
     # are outside the summary, which is what the fingerprint covers.
     assert "notes" not in KINDS["OE Dispute"]["fingerprint_excludes"]
@@ -470,3 +472,80 @@ def test_the_principals_card_is_approved_as_today(
     assert done["name"] == "DSP-2026-0003"
     closed = get_decision_instance(card.id)
     assert closed is not None and closed.status == STATUS_APPROVED_UNCHANGED
+
+
+# --------------------------------------------------------------------------- #
+# The pause: a reminder on a disputed invoice
+# --------------------------------------------------------------------------- #
+
+DISPUTED_WORDS = VECTOR["disputed"]["words"].replace("{dispute}", "DSP-2026-0003")
+
+
+def _reminder_card(erp: FakeErpnext, roster: SimpleNamespace, invoice: str = INVOICE) -> Any:
+    checked = {"ok": True, "doctype": "Dunning", "docstatus": 0, "fingerprint": FINGERPRINT,
+               "summary": {"sales_invoice": invoice, "customer": "Example Customer Ltd", "posting_date": "2026-12-03"}}
+    erp.replies.append(json.dumps(checked))
+    return _card(_propose(_owner_turn(roster, f"remind them about {invoice}"),
+                          {"why": "Chase it", "doctype": "Dunning", "fields": {"sales_invoice": invoice}}))
+
+
+@pytest.mark.parametrize("said", [
+    DISPUTED_WORDS,
+    json.dumps({"error": DISPUTED_WORDS}),
+    f"Error calling tool draft_dunning: {DISPUTED_WORDS}",
+])
+def test_a_reminder_refused_as_disputed_closes_with_fixed_words(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any], said: str,
+) -> None:
+    card = _reminder_card(erp, roster)
+    erp.replies.append(said)
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert (refused.value.status, refused.value.code, refused.value.message) == (
+        409, drafts.CLOSED_DISPUTED, drafts.DISPUTED_TEXT)
+    closed = get_decision_instance(card.id)
+    assert closed is not None and closed.status == STATUS_FAILED
+    assert json.loads(closed.final_payload_json)["closed_code"] == drafts.CLOSED_DISPUTED
+    [decided] = drafts.decided_cards(roster.principal, closed.originating_session_id)
+    assert drafts.decided_says(decided) == (
+        "closed when they approved it: the invoice has an open dispute in the ERP, so no reminder was made")
+    # Approving again calls nothing.
+    with pytest.raises(drafts.ApproveRefused):
+        _approve(card)
+    assert len(erp.calls) == 2
+
+
+def test_the_disputed_words_count_only_at_the_start(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    # A customer named after the words doesn't close the card: it waits again.
+    card = _reminder_card(erp, roster)
+    erp.replies.append(json.dumps({"error": f"Customer '{DISPUTED_WORDS}' is on hold."}))
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert refused.value.code == "draft_failed"
+    still = get_decision_instance(card.id)
+    assert still is not None and still.status == STATUS_PROPOSED
+    assert not drafts.disputed("A Customer DISPUTED: This invoice has an open dispute")
+
+
+def test_recording_a_dispute_flags_the_reminders_waiting_for_its_invoice(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    reminder = _reminder_card(erp, roster)
+    other = _reminder_card(erp, roster, "ACC-SINV-2026-00200")
+    dispute = _card(_left(erp, _owner_turn(roster), "OE Dispute", DISPUTE_FIELDS))
+    erp.replies.append(json.dumps({"ok": True, "doctype": "OE Dispute", "name": "DSP-2026-0003", "docstatus": 0}))
+    _approve(dispute)
+    flagged = get_decision_instance(reminder.id)
+    assert flagged is not None and flagged.status == STATUS_PROPOSED
+    assert drafts._payload(flagged)["disputed"] is True
+    cards = {c.decision_id: c for c in drafts.cards(people_store.get_person(roster.principal))}
+    assert drafts.DISPUTED_FLAG_NOTE in cards[reminder.id].notes
+    assert drafts.DISPUTED_FLAG_NOTE not in cards[other.id].notes
+    # Once only, however often a dispute is recorded.
+    assert drafts.flag_disputed_reminders(INVOICE) == 0
+    assert cards[reminder.id].notes.count(drafts.DISPUTED_FLAG_NOTE) == 1
+    # The flag never refuses on its own: the ERP decides at approval.
+    erp.replies.append(json.dumps({"ok": True, "doctype": "Dunning", "name": "DUN-1", "docstatus": 0}))
+    assert _approve(flagged)["name"] == "DUN-1"
