@@ -13287,7 +13287,104 @@ watch:
     principal ([] for anyone else); the Needs you count (home_rules
     "erpnext_rules") uses the last read and never calls ERPNext. The UI
     (components/ProposedRules.tsx) shows one card each, "To decide", linking
-    to the proposal in the desk; nothing is decided in this app.
+    to the proposal in the desk; nothing is decided in this app. An approval
+    limit a person's card proposed (kind Authorization Rule) is kept to
+    oe_connector's summary of that kind (the shared vector's
+    proposed_rules_summary): the transaction (one of the seven), at_or_above
+    (above 0, at most 1e9), a three-letter currency, the approving role and
+    asked_by_you; the card says "Approval limit proposed", and for a
+    principal who asked it themselves "Asked by you; another System Manager
+    decides". GET /erpnext/proposed-rules returns those fields too (empty
+    for a bank rule, whose own fields are then empty).
+  approval_limits: |
+    integrations.erpnext_rules (ERPNEXT_APPROVAL_RULES, off by default):
+    approval limits from plain words, one ERP Authorization Rule each - a
+    transaction (Sales Order, Purchase Order, Quotation, Delivery Note, Sales
+    Invoice, Purchase Invoice, Purchase Receipt), Grand Total from
+    at_or_above (the amount included), approved by one role, never a person,
+    a discount or a change to an existing rule. Contract:
+    tests/fixtures/erpnext/rule_check_vector.json (git blob ccea705d), read
+    by both repos' tests. The chat tool propose_erpnext_rule (an extension
+    tool in integrations.erpnext_extension, private dispatch row) takes
+    company, transaction, at_or_above, optional currency and approving_role,
+    and why (the card's line, never sent to the ERP); check_input checks the
+    shape only. The offer rule (erpnext_rules.refusal, plain code, our own
+    codes): the switch, per-person access, the ERP connected, the pin pair
+    landed, an attended turn, never the ERP's panel (rule-panel), the desk's
+    Conversations or a host route (rule-desk), another AI app, a turn private
+    to the principal, an email, a demo turn or demo person, a queued run, a
+    replay, a chat app's shared space or any conversation others read
+    (rule-shared); the asker is the principal or a verified teammate whom
+    caller_for signs as a user with that email. A teammate must also be a
+    System Manager in the ERP (rule_check's asker.system_manager), checked
+    after the check, before any card. Outside content: open after a turn read
+    only the ERP (outside_content._AFTER_ERPNEXT_READ), shut after mail (not
+    classified in the lockdown, so withheld), and its own marked check passes
+    the hold (_is_marked_rule_check). The handler runs rule_check from code,
+    inside erpnext_caller.rule_check_run (an attended turn, no route mark,
+    script, workflow or other marker, the switch, the pin, the vector's
+    arguments, an active non-demo team member with an email, per-person
+    access), as the turn's own caller; the gateway lets that one call through
+    (_check_rule_call: the marker for exactly these arguments, the turn's
+    caller_for equal to the marker's caller, the person read again from
+    People, one call per marker) and signs it with purpose rule. Its result
+    is held to the vector (parse_check); a refusal or a finding comes back to
+    the model as our own words for the vector's code, never the ERP's text.
+    The card (decision class erpnext_rule, approver_only, never an alert,
+    not in CHAT_CARD_CLASSES, so no chat app shows its buttons): one a turn
+    (TurnDelegation.rule_cards), three waiting, three days, never changed in
+    place (another fingerprint closes it and leaves a new one). card_view
+    builds every line in fixed words: the rule, the bands before and after
+    and their flags (adds_approver, takes_over, own_rules, workflow,
+    discount_rules) only for an asker who may read the ERP's rules (else the
+    count of other rules), the 90-day preview of documents the asker may
+    read, what it can't stop (Administrator, the role's own submits, split
+    documents, earlier approvals), and who decides (a note when no other
+    System Manager may). GET /erpnext/rule-cards lists the caller's own (a
+    teammate's under signed sign-ins); Home's Needs you counts them
+    (home_rules "erpnext_rule_cards"); the UI (components/RuleCards.tsx)
+    shows them on Today, under the chat reply and on /cards/{id}. Approve
+    (POST /decisions/{id}/approve -> erpnext_rules.approve): the card's
+    person only, never a host origin's page (own_page_only), verified as
+    them (caller_refusal; a teammate under signed sign-ins), the switch and
+    the pin again, live, the stored call held to the vector and to the card;
+    claimed, marked tried, then one propose_rule call exactly as stored
+    (kind Authorization Rule, company, rule {transaction, at_or_above,
+    approving_role}, expected_fingerprint) inside rule_card_run (no turn, no
+    other marker, the request's caller verified as the person). The gateway
+    accepts it in _check_erpnext_proposal beside the job's marker - a user
+    caller, no turn, no other marker - and signs it with purpose rule. mint
+    signs purpose rule only after its own checks
+    (erpnext_caller._rule_purpose_refusal): a user, rule_check or
+    propose_rule of the Authorization Rule kind in the vector's shape, no
+    route mark, script, workflow or other marker, the switch and the pin,
+    the marker for exactly this call and caller, the person again from
+    People; for the check, the bound turn read from the session (no panel,
+    host page, AI app, email, demo, queued, replay or private-to-principal
+    turn, a private conversation, caller_for the same person) and the stores
+    (_evidence_store_refusal); for the card, no turn at all. It refuses rule
+    on every other tool. oe_connector takes the asker from the signed caller
+    and never lets them decide their own proposal (separation of duties).
+    The answer's seal (name, row_hash, chain_index) goes on the card
+    (final payload "proposed") and on a private audit row
+    (erpnext_rule_proposed); erpnext_drafts.recorded_seals adds each as
+    rule:<name>:propose (erpnext_rules.recorded_seals, the first seal for a
+    name kept). A refusal with the vector's words closes the card with our
+    code (changed -> changed_since_proposed, same_proposal, caps, ...); no
+    answer puts it back to wait, three tries at most. Logs and audit rows
+    carry codes and ids only. Pin gate: rule_check is withheld and awaiting
+    its pin (ERPNEXT_WITHHELD_AWAITING_PIN), and
+    ERPNEXT_RULE_CARD_AWAITING_PIN holds propose_rule at its bank-only digest;
+    erpnext_caller.rule_cards_awaiting_pin keeps the tool off and both
+    markers refused until the pin pair removes both. Evals approval_limits_001
+    and 002 (live ERP, after the pin pair). Whenever the check answers (card
+    or no card) the handler marks the turn as an ERP read, sets
+    session.read_erpnext and writes the audit row erpnext_rule_checked
+    (details person_id only, private to the person, the conversation's
+    session_id), which audit.erpnext_reads.session_read_erpnext counts
+    (RULE_CHECK_EVENT): the check is made from code, so no mcp:erpnext__ row
+    names it, and a later Session of that conversation still keeps it out of
+    shared memory.
   erpnext_promises: |
     integrations.erpnext_promises: promises a customer made to pay one
     submitted Sales Invoice, or a supplier to deliver one submitted Purchase
@@ -13500,7 +13597,11 @@ watch:
     call_tool's marked-call bypass (_marked_write) and caller choice
     (proposal, then draft, then read), and outside_content (a write is never
     an ERPNext read; a proposal is never a turn's marked call).
-    draft_executor_run stays draft-only: no approval card runs propose_rule.
+    draft_executor_run stays draft-only: no draft card runs propose_rule. A
+    person's approval-limit card reaches it only under its own marker
+    (erpnext_caller.rule_card_run), for the Authorization Rule kind alone,
+    signed as that person with purpose rule (see approval_limits); the bank
+    kind stays the bank-rules job's (proposal_for_job).
   fill_card: |
     integrations.erpnext_fill: the invoice-capture job's fill card,
     oe_connector's draft_fill_purchase_invoice

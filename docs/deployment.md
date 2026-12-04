@@ -1595,6 +1595,77 @@ file: the start and one call per chunk in their private audit rows, the file
 on their Documents page only, gone 7 days after it was read, and none in the
 night's backup.
 
+### Approval limits from plain words (optional)
+
+A person can state an approval limit in a sentence ("purchase orders over
+$5,000 need the Accounts Manager's approval"). It becomes one ERP
+Authorization Rule: from an amount up, one kind of document (sales or
+purchase order, quotation, delivery note, sales or purchase invoice, purchase
+receipt) can be submitted only by someone with one role. It is based on the
+grand total only; discount limits stay with the ERP's own Authorization Rule
+screen. It is off by default: with `ERPNEXT_APPROVAL_RULES` unset,
+`propose_erpnext_rule` is neither offered nor run, and `rule_check` stays
+withheld from every turn.
+
+**How it goes:**
+
+1. The model fills fixed fields (company, document, amount, role, optional
+   currency and its own one-line "why"); it asks when the sentence doesn't
+   say which document, the amount or the role, and a person's name is never
+   a role.
+2. OpenExecutive's code asks the ERP's `rule_check` as the person asking. It
+   checks the role, the same rule already there or asked for, the company's
+   daily room for proposals and the currency, and returns who approves at
+   each amount before and after the rule, and how many of the last 90 days'
+   documents the person may read it would have reached. Nothing is written.
+3. A card is left for that person alone, in this app's chat and on Today,
+   with every line in fixed words built from that check: the rule, the
+   bands, the preview, what the rule can't stop (Administrator, the role's
+   own submits, split documents), and that another System Manager turns it on.
+   One a turn, three waiting, three days.
+4. Their tap, in this app's own page or frame (never the desk's page, never
+   a chat app's buttons), makes one `propose_rule` call exactly as stored,
+   signed as them with `purpose: "rule"` and the check's fingerprint. If
+   another rule, the role or the setting moved since, the ERP proposes
+   nothing and the card closes with that reason.
+5. A System Manager other than the asker enables it in the desk. From then
+   on the ERP checks it at every submit of that document for that company.
+
+**Who may ask:** the principal, or a verified teammate who is a System
+Manager in the ERP, in their own chat in this app or a private message.
+Never in the desk's Conversations, the ERP's panel, a chat app's shared
+space, by email, on a demo account, from another AI app, in a queued or
+unattended run, or in a turn that read mail (a turn that read only the ERP
+may still ask).
+
+**What is kept:** the card holds the rule and the proposal's seal
+(`row_hash`, `chain_index`), and a private audit row records the seal by
+ids only. `openexecutive draft-seals` lists it under the proposal's own key,
+`rule:<name>:propose`, so `oe-connector-verify-drafts --expect` can excuse
+the desk's later rows on it. Logs and audit rows carry codes, never the
+rule's values or the ERP's words. Home's "Needs you" shows the waiting
+proposal to a principal who is a System Manager, saying when they asked for
+it themselves (another System Manager decides).
+
+**On the ERPNext site:** "Authorization Rule" in the company's
+`oe_connector_rule_proposals` kinds (then clear the cache and restart web and
+workers), the caller key (`oe_connector_caller_public_keys`), and a System
+Manager other than the asker to enable it.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves `rule_check` and the person's kind of
+  `propose_rule`. Until this install pins both, nothing reaches the ERP
+  ("has not pinned").
+- `ERPNEXT_APPROVAL_RULES=true`, then restart the API.
+
+**Going live:** oe_connector's release and this one with the kind unlisted
+and the switch off; then both on together. Ask for a
+rule whose role someone may use, approve the card, enable the proposal as
+another System Manager, and check `verify-drafts --expect` with a fresh
+`draft-seals`.
+
 ### Change notices from ERPNext (optional)
 
 With change notices on, a mailed supplier invoice, a submitted one, an
@@ -1838,6 +1909,12 @@ Each setting below is read at start, so restart the API after changing it.
   `oe_connector_evidence_doctypes` refuses every person's read, and
   `oe_connector_read_attachment` not 1 refuses every read, the job's
   included.
+- **No approval limits asked for here:** unset `ERPNEXT_APPROVAL_RULES`. The
+  tool is neither offered nor run, and a waiting card refuses to approve
+  (`rules_off`). Rules already enabled stay in the ERP until withdrawn there.
+- **No approval limits proposed in the ERP:** take "Authorization Rule" out
+  of the company's `oe_connector_rule_proposals` kinds, then clear the cache
+  and restart web and workers. Checking, proposing and enabling stop for it.
 - **No customer's or supplier's story:** unset `ERPNEXT_PARTY_STORY`.
   Neither `party_activity` nor `my_dealings_with` is offered or run;
   conversations answer from the ERP's other reads, as before.

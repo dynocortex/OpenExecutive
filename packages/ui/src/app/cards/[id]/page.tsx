@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { ChatActionCards } from "@/components/ActionCards";
 import { ErpnextDraftCardItem, useErpnextDraftCards } from "@/components/ErpnextDraftCards";
 import { ChatPromiseCard } from "@/components/PromiseCards";
+import { RuleCardItem, useRuleCards } from "@/components/RuleCards";
 import { ReplyCardItem, useReplyCards } from "@/components/RepliesWaiting";
 import { BackToHost, useCardReturn } from "@/components/shell/CardReturn";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
@@ -28,6 +29,8 @@ export default function CardPage() {
   const reply = replies.cards.find((c) => c.decision_id === id);
   const drafts = useErpnextDraftCards();
   const draft = drafts.cards.find((c) => c.decision_id === id);
+  const rules = useRuleCards();
+  const ruleCard = rules.cards.find((c) => c.decision_id === id);
 
   useEffect(() => {
     if (id === null) return;
@@ -39,7 +42,7 @@ export default function CardPage() {
   }, [id]);
 
   const waiting = instance?.status === "proposed" || instance?.status === "executing";
-  const isDraft = instance?.decision_class === "erpnext_draft";
+  const isDraft = instance?.decision_class === "erpnext_draft" || instance?.decision_class === "erpnext_rule";
   return (
     <main className="mx-auto w-full max-w-2xl px-4 sm:px-6 py-6 space-y-4">
       {id === null || instance === null ? (
@@ -49,6 +52,11 @@ export default function CardPage() {
       ) : instance.decision_class === "erpnext_promise" ? (
         // A promise to record: theirs alone, recorded only on their tap.
         <ChatPromiseCard id={instance.id} />
+      ) : ruleCard ? (
+        // An approval limit to propose: approved here, never in the ERP.
+        <RuleCardItem card={ruleCard} onGone={rules.gone} emphasized />
+      ) : instance.decision_class === "erpnext_rule" && !rules.loaded ? (
+        <p className="text-sm text-fg-muted">Loading the card…</p>
       ) : draft ? (
         // Kept on screen once approved here, with what it made.
         <ErpnextDraftCardItem card={draft} onGone={drafts.gone} emphasized />

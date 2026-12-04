@@ -1091,6 +1091,13 @@ class Settings(BaseSettings):
     # app's Conversations. Off by default: off, neither tool is offered or
     # run. Needs ERPNEXT_CALLER_PRIVATE_KEY, and party links for the mail half.
     erpnext_party_story: bool = Field(False, alias="ERPNEXT_PARTY_STORY")
+    # Approval limits from plain words (integrations/erpnext_rules.py): a
+    # person's own chat leaves a card with one ERP Authorization Rule, checked
+    # as them; their tap proposes it for another System Manager to turn on.
+    # Off by default: off, the tool is neither offered nor run. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY, the site listing "Authorization Rule" in
+    # oe_connector_rule_proposals, and the tools' pin pair.
+    erpnext_approval_rules: bool = Field(False, alias="ERPNEXT_APPROVAL_RULES")
     # Promises a customer made to pay or a supplier made to deliver, each
     # kept to one ERPNext document and checked against it as the person who
     # recorded it (integrations/erpnext_promises.py). Unset or "off": no

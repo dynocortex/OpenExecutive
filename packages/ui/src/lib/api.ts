@@ -3426,6 +3426,8 @@ export async function getErpnextDraftCards(signal?: AbortSignal): Promise<Erpnex
 // (GET /erpnext/proposed-rules). `word` is bank-line text: shown as text only.
 export interface ProposedRule {
   name: string;
+  // "Bank Transaction Rule" (the bank-rules job's) or "Authorization Rule"
+  // (an approval limit a person's card proposed).
   kind: string;
   company: string;
   account: string;
@@ -3435,6 +3437,81 @@ export interface ProposedRule {
   misses: number;
   url: string;
   proposed: string;
+  // An approval limit's: its document, from what amount, the currency, the
+  // role that approves, and whether you asked for it (another System
+  // Manager decides).
+  transaction?: string;
+  at_or_above?: number | null;
+  currency?: string;
+  approving_role?: string;
+  asked_by_you?: boolean;
+}
+
+// An approval limit checked in the ERP for you, waiting for your tap
+// (GET /erpnext/rule-cards). Every line is this app's own fixed words, built
+// from the ERP's check: shown as text only.
+export interface RuleCardView {
+  rule: string;
+  company: string;
+  transaction: string;
+  amount: string;
+  role: string;
+  // The Executive's own line on what was asked.
+  why: string;
+  bands: { shown: boolean; before: string[]; after: string[]; flags: string[]; hidden: string };
+  preview: string;
+  exceptions: string[];
+  notes: string[];
+}
+
+export interface RuleCard {
+  decision_id: number;
+  created_at: string;
+  expires_at: string;
+  view: RuleCardView;
+  // Approvals tried that the ERP didn't answer; approving again is safe.
+  attempts: number;
+}
+
+// What approving a card proposed: the proposal's name in the ERP and its seal.
+export interface RuleProposed {
+  name: string;
+  row_hash: string;
+  chain_index: number;
+}
+
+export async function getRuleCards(signal?: AbortSignal): Promise<RuleCard[]> {
+  const res = await fetch(`${API_BASE}/erpnext/rule-cards`, { signal });
+  if (res.status === 403 || res.status === 404) return [];
+  if (!res.ok) throw await delegationError(res, "Couldn't load the approval limits waiting for you.");
+  const body = (await res.json()) as { cards: RuleCard[] };
+  return body.cards;
+}
+
+export async function approveRuleCard(id: number): Promise<RuleProposed | null> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: null }),
+  });
+  if (!res.ok) throw await delegationError(res, "Couldn't propose the rule.");
+  const body = (await res.json()) as { final_payload_json?: string | null };
+  try {
+    const payload = JSON.parse(body.final_payload_json ?? "{}") as { proposed?: RuleProposed };
+    return payload.proposed ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function dismissRuleCard(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: "" }),
+  });
+  if (res.status === 404 || res.status === 409) return; // already gone or handled
+  if (!res.ok) throw await delegationError(res, "Couldn't dismiss that card.");
 }
 
 // [] for anyone but the principal, a principal who isn't a System Manager,

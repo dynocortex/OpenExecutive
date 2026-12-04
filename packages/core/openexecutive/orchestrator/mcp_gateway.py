@@ -917,6 +917,7 @@ def _check_erpnext_draft(
         if erpnext_caller.watch_call() is not None or erpnext_caller.in_brief_run() or (
             erpnext_caller.in_oversight_run() or erpnext_caller.in_answer_check_run()
             or erpnext_caller.in_supplier_run() or erpnext_caller.record_check() is not None
+            or erpnext_caller.rule_call() is not None or erpnext_caller.export_call() is not None
         ):
             return _refuse_erpnext_call(tool_name, "job-check-with-other-marker", refusal), None
         if normalized != erpnext_caller.DRAFT_CHECK_TOOL:
@@ -1143,7 +1144,8 @@ def _check_story_read(
 
 def _only_proposal_marker() -> bool:
     """Whether a job's proposal marker is set and no other marker is (no
-    watch read, brief, oversight, answer check, supplier or draft)."""
+    watch read, brief, oversight, answer check, supplier, draft, approval
+    limit or person's export)."""
     return (
         erpnext_caller.proposal_call() is not None
         and erpnext_caller.watch_call() is None
@@ -1155,7 +1157,91 @@ def _only_proposal_marker() -> bool:
         and erpnext_caller.home_read() is None
         and erpnext_caller.promise_read() is None
         and erpnext_caller.record_check() is None
+        and erpnext_caller.rule_call() is None
+        and erpnext_caller.export_call() is None
     )
+
+
+def _rule_marked(normalized: str) -> bool:
+    """Whether this withheld tool is the one call an approval limit's marker
+    is bound to (``erpnext_caller.rule_check_run`` or ``rule_card_run``),
+    with no other marker and no watch read. Its arguments, its turn and its
+    person are checked by ``_check_rule_call``."""
+    marker = erpnext_caller.rule_call()
+    return (
+        marker is not None
+        and marker.tool == normalized
+        and erpnext_caller.watch_call() is None
+        and not erpnext_caller.bound_besides_rule_call()
+    )
+
+
+_RULE_OUTSIDE_CARD = (
+    "this checks or proposes an approval limit in the ERP, and only the approval-limit "
+    "tool's own code and its card ask it. Do not retry."
+)
+
+
+def _check_rule_call(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who an approval limit's call runs as, signed with ``purpose: "rule"``
+    (by ``_erpnext_downstream``): only inside its own marker for exactly
+    this tool and these arguments, with no other marker. ``rule_check`` only
+    on the person's own turn, as the turn's own caller, the one the marker
+    names; ``propose_rule`` only from the card's executor, with no turn, as
+    the person the card is for, their request verified again. Never before
+    the pin pair, with the switch off or without per-person access, and one
+    call under each marker. Every other path (a turn's own call, the panel,
+    a script, a job) is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.rule_call_for(normalized, plain)
+    if marker is None or not _rule_marked(normalized):
+        return _refuse_erpnext_call(tool_name, "rule-outside-card", _RULE_OUTSIDE_CARD), None
+    if erpnext_caller.rule_arguments_refusal(normalized, plain) is not None:
+        return _refuse_erpnext_call(tool_name, "rule-arguments", _RULE_OUTSIDE_CARD), None
+    turn = current_session.get() is not None
+    if marker.in_turn != turn or (normalized == erpnext_caller.RULE_CHECK_TOOL) != marker.in_turn:
+        return _refuse_erpnext_call(
+            tool_name, "rule-check-no-turn" if marker.in_turn else "rule-card-in-turn", _RULE_OUTSIDE_CARD,
+        ), None
+    if erpnext_caller.rule_cards_awaiting_pin():
+        return _refuse_erpnext_call(
+            tool_name, "awaiting-pin",
+            "this install has not pinned ERPNext's definition of it for approval limits yet, so it is not "
+            "used. Do not retry.",
+        ), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "rule-needs-keys",
+            "Approval limits need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    why = erpnext_caller.rule_call_refusal(marker)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, why, _RULE_OUTSIDE_CARD), None
+    if marker.in_turn:
+        # The turn's own caller, worked out again from the session: the
+        # person the marker names, and nobody else.
+        blocked, caller = _check_erpnext_caller(tool_name)
+        if blocked is not None:
+            return blocked, None
+        if caller != marker.caller:
+            return _refuse_erpnext_call(tool_name, "rule-not-the-asker", _RULE_OUTSIDE_CARD), None
+    if not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "rule-spent", _RULE_OUTSIDE_CARD), None
+    return None, marker.caller
 
 
 def _home_reads(normalized: str) -> bool:
@@ -1181,6 +1267,8 @@ def _home_reads(normalized: str) -> bool:
         and not erpnext_caller.in_answer_check_run()
         and not erpnext_caller.in_supplier_run()
         and not erpnext_caller.draft_marker_set()
+        and erpnext_caller.rule_call() is None
+        and erpnext_caller.export_call() is None
     )
 
 
@@ -1422,15 +1510,19 @@ def _job_proposes(normalized: str) -> bool:
 
 def _marked_write(normalized: str, plain: dict[str, Any]) -> bool:
     """Whether code marked exactly this write: a draft's marker, or a job's
-    proposal marker, for this tool and these arguments."""
+    proposal marker or an approval-limit card's, for this tool and these
+    arguments."""
     if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
-        return erpnext_caller.proposal_call_for(normalized, plain) is not None
+        return (
+            erpnext_caller.proposal_call_for(normalized, plain) is not None
+            or erpnext_caller.rule_call_for(normalized, plain) is not None
+        )
     return erpnext_caller.draft_call_for(normalized, plain) is not None
 
 
 _PROPOSAL_OUTSIDE_JOB = (
     "this proposes a rule in ERPNext for a person to enable; only a watch "
-    "job's own run leaves one. Do not retry."
+    "job's own run or a person's approval-limit card leaves one. Do not retry."
 )
 
 
@@ -1440,12 +1532,21 @@ def _check_erpnext_proposal(
     """Who a proposal tool's call runs as, as ``_check_erpnext_caller``:
     only inside ``erpnext_caller.proposal_for_job`` for exactly this tool and
     these arguments (the digest taken after the gateway's coercion), with no
-    turn and no other marker, signed as that job's ``watch`` caller. Every
-    turn, script, workflow, card executor and watch read is refused."""
+    turn and no other marker, signed as that job's ``watch`` caller; or,
+    beside it, inside an approval-limit card's own marker
+    (``erpnext_caller.rule_card_run``) for exactly this call, the
+    Authorization Rule kind only, with no turn and no other marker, as the
+    ``user`` the card is for (``_check_rule_call``). Every turn, script,
+    workflow, draft card's executor and watch read is refused."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
     marker = erpnext_caller.proposal_call_for(normalized, plain)
+    if marker is None and erpnext_caller.proposal_call() is None and erpnext_caller.rule_call() is not None:
+        card = erpnext_caller.rule_call_for(normalized, plain)
+        if card is None or card.in_turn or plain.get("kind") != erpnext_caller.RULE_KIND:
+            return _refuse_erpnext_call(tool_name, "proposal-outside-job", _PROPOSAL_OUTSIDE_JOB), None
+        return _check_rule_call(tool_name, normalized, arguments)
     if marker is None:
         return _refuse_erpnext_call(tool_name, "proposal-outside-job", _PROPOSAL_OUTSIDE_JOB), None
     if current_session.get() is not None:
@@ -5083,6 +5184,13 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-home-read",
                 "Home's read makes only the one call its code set up. Do not retry.",
             )
+        # And an approval limit's: its one call and nothing else.
+        ruling = erpnext_caller.rule_call()
+        if ruling is not None and normalized != ruling.tool:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-rule-call",
+                "an approval limit makes only the one call its code set up. Do not retry.",
+            )
         # And a record check: its one ERPNext read and nothing else.
         checking = erpnext_caller.record_check()
         if checking is not None and normalized != checking.tool:
@@ -5150,6 +5258,7 @@ class MCPGateway:
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
                 or _person_reads_evidence(normalized) or _person_reads_story(normalized)
                 or _person_exports(normalized)
+                or _rule_marked(normalized)
             ):
                 if normalized == erpnext_caller.STORY_TOOL:
                     reason, words = _story_not_here()
@@ -5206,8 +5315,17 @@ class MCPGateway:
                 blocked, erp_caller = _check_record_check(tool_name, normalized, arguments)
             elif erpnext_caller.promise_read() is not None:
                 blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
+            elif normalized == erpnext_caller.RULE_CHECK_TOOL:
+                # An approval limit's check: a branch and purpose of its own,
+                # under its own marker alone.
+                blocked, erp_caller = _check_rule_call(tool_name, normalized, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_RULE
             elif normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
+                if erp_caller is not None and erp_caller.kind == "user":
+                    # An approval-limit card's proposal: only a person's,
+                    # never a job's, carries the rule purpose.
+                    erp_purpose = erpnext_caller.PURPOSE_RULE
             elif normalized in erpnext_caller.HOME_READ_TOOLS:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)
             elif normalized == erpnext_caller.EVIDENCE_TOOL and erpnext_caller.watch_call() is None:
