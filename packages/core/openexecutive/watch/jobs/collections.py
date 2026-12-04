@@ -30,6 +30,13 @@ Its rules are code (``rank``, ``due_invoices``), unit-tested on fixed data:
   overdue total is below ``min_amount``, one marked ``phone_only``, or one
   whose payment record couldn't be read (``not_shown``, or not among the 50
   asked about).
+- **Never chased: an invoice with an open dispute.** The payment record names
+  each customer's overdue invoices with an open dispute (``disputed``, at
+  most ``DISPUTED_MAX``, while oe_connector keeps disputes). They are dropped
+  before ranking: no reminder for them, their amounts and days leave the
+  ranking, and a customer whose every overdue invoice is disputed leaves the
+  list. The customer's row names them with how long each has been open, and a
+  note in code's words counts them.
 
 It leaves one "Who to chase today" notice (up to ``NOTICE_MAX`` customers,
 each with a reason line from the reason step) and a Dunning draft card per
@@ -91,6 +98,13 @@ PROMPT_MIN_SETTLED = 3
 NOTICE_MAX = 10
 # The most reminder cards one run proposes (the runner caps them by the day).
 DRAFTS_MAX = 50
+# The most disputed invoices a customer's payment record names
+# (customer_payment_record's disputed, the disputes vector's disputed_max),
+# and the most a row names before "and N more".
+DISPUTED_MAX = 20
+# A dispute open longer than this (a hundred years) isn't one ERPNext keeps.
+DISPUTE_DAYS_MAX = 36_500
+DISPUTED_SHOWN = 3
 # What each rank says, in code's words.
 RULE_LARGE_LONG = "largest and longest overdue"
 RULE_PROMPT = "usually pays on time, late for the first time"
@@ -234,6 +248,66 @@ def records(result: Mapping[str, Any]) -> tuple[dict[str, Mapping[str, Any]], se
     return out, {_name(n) for n in hidden if _name(n)} if isinstance(hidden, list) else set()
 
 
+@dataclass(frozen=True)
+class Disputed:
+    """An overdue invoice with an open dispute, and how long it has been open."""
+
+    invoice: str
+    days_open: int
+
+
+def disputed(recs: Mapping[str, Mapping[str, Any]]) -> dict[str, list[Disputed]]:
+    """By customer, the overdue invoices their payment record says have an
+    open dispute (its ``disputed``), each once, at most ``DISPUTED_MAX``. A
+    record without it (disputes off in oe_connector) names none."""
+    out: dict[str, list[Disputed]] = {}
+    for customer, record in recs.items():
+        listed = record.get("disputed")
+        if not isinstance(listed, list):
+            continue
+        found: dict[str, Disputed] = {}
+        for entry in listed[:DISPUTED_MAX]:
+            if not isinstance(entry, Mapping):
+                continue
+            invoice, days = _name(entry.get("sales_invoice")), _count(entry.get("days_open"))
+            if invoice and days is not None and days <= DISPUTE_DAYS_MAX and invoice not in found:
+                found[invoice] = Disputed(invoice, days)
+        if found:
+            out[customer] = list(found.values())
+    return out
+
+
+def drop_disputed(debtors: dict[str, Debtor], paused: Mapping[str, list[Disputed]]) -> list[Disputed]:
+    """Take each customer's disputed invoices out of ``debtors`` (in place),
+    and a customer left with none out altogether; the ones taken out."""
+    taken: list[Disputed] = []
+    for customer, found in paused.items():
+        debtor = debtors.get(customer)
+        if debtor is None:
+            continue
+        names = {d.invoice for d in found}
+        owed = {i.invoice for i in debtor.invoices}
+        taken.extend(d for d in found if d.invoice in owed)
+        debtor.invoices = [i for i in debtor.invoices if i.invoice not in names]
+        if not debtor.invoices:
+            del debtors[customer]
+    return taken
+
+
+def _disputed_value(found: list[Disputed]) -> str:
+    shown = "; ".join(f"{d.invoice}, open {d.days_open} day{'' if d.days_open == 1 else 's'}" for d in found[:DISPUTED_SHOWN])
+    more = len(found) - DISPUTED_SHOWN
+    return f"{shown}; and {more} more" if more > 0 else shown
+
+
+def _disputed_note(taken: list[Disputed]) -> str:
+    oldest = max(d.days_open for d in taken)
+    days = f"{oldest} day{'' if oldest == 1 else 's'}"
+    if len(taken) == 1:
+        return f"1 disputed invoice isn't chased. Its dispute has been open {days}."
+    return f"{len(taken)} disputed invoices aren't chased. The oldest dispute has been open {days}."
+
+
 def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
@@ -344,7 +418,9 @@ def _pays(record: Mapping[str, Any] | None) -> str:
     return f"{on_time} of {settled} on time in 12 months{after}"
 
 
-def _facts(debtor: Debtor, rule: str, record: Mapping[str, Any] | None, reminders: int) -> dict[str, str | int | float]:
+def _facts(
+    debtor: Debtor, rule: str, record: Mapping[str, Any] | None, reminders: int, paused: list[Disputed] | None = None,
+) -> dict[str, str | int | float]:
     facts: dict[str, str | int | float] = {
         "overdue_amount": debtor.amount,
         "days_overdue": debtor.days,
@@ -352,6 +428,10 @@ def _facts(debtor: Debtor, rule: str, record: Mapping[str, Any] | None, reminder
         "reminders_sent": reminders,
         "ranked_as": rule,
     }
+    if paused:
+        # Counts only: the disputed invoices left out, and the oldest one's age.
+        facts["disputed_invoices"] = len(paused)
+        facts["oldest_dispute_days"] = max(d.days_open for d in paused)
     if record is not None:
         for key in ("settled_invoices", "paid_late", "median_days_after_due"):
             value = record.get(key)
@@ -370,6 +450,11 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
     sent_for, reminders = sent(sent_result)
     has_draft = waiting(drafts_result)
     recs, not_shown = records(record_result)
+    # Disputed invoices leave before anything is ranked or reminded.
+    paused = disputed(recs)
+    taken = drop_disputed(debtors, paused)
+    if not debtors:
+        return []
     ranked = rank(debtors, recs)
     given = receivables.get("currency")
     currency = given if isinstance(given, str) else ""
@@ -377,24 +462,15 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
 
     items: list[CardSpec] = []
     for debtor, rule in ranked[:NOTICE_MAX]:
-        record = recs.get(debtor.name)
-        due = due_invoices(debtor, sent_for, settings, today)
-        items.append(CardSpec(
-            key=f"customer:{debtor.name}",
-            summary=debtor.name,
-            values=(
-                ("Overdue", _money(debtor.amount, currency)),
-                ("Oldest", f"{debtor.days} days overdue"),
-                ("Invoices overdue", str(len(debtor.invoices))),
-                ("Pays", _pays(record)),
-                ("Reminders sent", str(reminders.get(debtor.name, 0))),
-                ("Reminders due", str(len(due))),
-                ("Ranked", rule),
-            ),
-            facts=_facts(debtor, rule, record, reminders.get(debtor.name, 0)),
+        items.append(customer_item(
+            debtor, rule, recs.get(debtor.name), reminders.get(debtor.name, 0),
+            len(due_invoices(debtor, sent_for, settings, today)), currency,
+            [d for d in taken if d in paused.get(debtor.name, [])],
         ))
 
     notes: list[str] = []
+    if taken:
+        notes.append(_disputed_note(taken))
     if len(ranked) > NOTICE_MAX:
         notes.append(f"{len(ranked) - NOTICE_MAX} more customers are overdue; the first {NOTICE_MAX} are shown.")
     unread = [d for d, _rule in ranked if d.name not in recs]
@@ -436,6 +512,31 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
         count=len(ranked),
     )
     return [notice, *drafts[:DRAFTS_MAX]]
+
+
+def customer_item(
+    debtor: Debtor, rule: str, record: Mapping[str, Any] | None, reminders: int, due: int, currency: str,
+    paused: list[Disputed],
+) -> CardSpec:
+    """One customer's row on the notice, with the facts its reason step is
+    shown: ``paused`` are their disputed invoices left out of the chase."""
+    values: tuple[tuple[str, str], ...] = (
+        ("Overdue", _money(debtor.amount, currency)),
+        ("Oldest", f"{debtor.days} days overdue"),
+        ("Invoices overdue", str(len(debtor.invoices))),
+        ("Pays", _pays(record)),
+        ("Reminders sent", str(reminders)),
+        ("Reminders due", str(due)),
+        ("Ranked", rule),
+    )
+    if paused:
+        values = (*values, ("Disputed", _disputed_value(paused)))
+    return CardSpec(
+        key=f"customer:{debtor.name}",
+        summary=debtor.name,
+        values=values,
+        facts=_facts(debtor, rule, record, reminders, paused),
+    )
 
 
 def check_fields(operation: str, doctype: str, fields: Mapping[str, Any], name: str = "") -> dict[str, Any] | str:
@@ -481,7 +582,8 @@ JOB: WatchJob = WatchJob(
     },
     reason_schema=ReasonSchema(
         "Say in one sentence why this customer is worth chasing today: how much they owe, for how long, "
-        "and how they usually pay."
+        "and how they usually pay. If some of their invoices are disputed, you may add that those aren't "
+        "chased; never say who is right."
     ),
     check_fields=check_fields,
     setting_bounds={"first_after_days": (1, 400), "repeat_after_days": (1, 400), "min_amount": (0, 1_000_000_000)},

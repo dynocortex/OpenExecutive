@@ -138,6 +138,23 @@ class DraftLineOut(BaseModel):
     created_by: str = ""
 
 
+class DraftEvidenceColumn(BaseModel):
+    key: str
+    label: str
+    type: Literal["text", "money", "number", "percent", "date", "doc"]
+
+
+class DraftEvidenceTable(BaseModel):
+    """One table of the records behind a dispute card, as ERPNext's check
+    read them (``erpnext_evidence.parse_evidence``): shown as text, never
+    read by a model. A ``doc`` cell is ``{"doctype", "name"}``."""
+
+    heading: str
+    currency: str | None = None
+    columns: list[DraftEvidenceColumn]
+    rows: list[dict[str, Any]]
+
+
 class CardPromiseOut(BaseModel):
     """The viewer's own open or missed promise on the document a card is
     about (integrations.erpnext_promise_cards.promise_line). Display only."""
@@ -174,6 +191,12 @@ class DraftCardOut(BaseModel):
     # On the viewer's own collections Dunning and late-deliveries ToDo cards:
     # their open or missed promise on that invoice or order, else null.
     promise: CardPromiseOut | None = None
+    # A dispute card's records (Delivered and invoiced, Prices, Inspections),
+    # for the person's eyes; [] on every other card.
+    evidence: list[DraftEvidenceTable] = []
+    # ERPNext's own lines beside them (the check's notes): the ERP's text,
+    # shown labelled as the ERP's, never among the card's notes.
+    erp_notes: list[str] = []
 
 
 class DraftCardsOut(BaseModel):

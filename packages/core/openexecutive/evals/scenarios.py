@@ -813,12 +813,72 @@ class WatchReasonCase:
     findings: list[WatchReasonFinding]
 
 
+_COLLECTIONS_KEYS = frozenset({
+    "customer", "overdue_amount", "days_overdue", "overdue_invoices", "ranked_as", "reminders_sent",
+    "reminders_due", "settled_invoices", "paid_late", "paid_on_time", "median_days_after_due",
+    "disputed_days", "expect_line",
+})
+
+
+def _collections_finding(raw: dict[str, Any], today: Any) -> Any:
+    """One customer's row of the collections notice, built by the job's own
+    ``customer_item`` from the scenario's figures: ``customer``,
+    ``overdue_amount``, ``days_overdue``, optional ``overdue_invoices``
+    (default 1), ``ranked_as`` (large_long, prompt or rest),
+    ``reminders_sent``, ``reminders_due``, the payment record's
+    ``settled_invoices`` / ``paid_late`` / ``paid_on_time`` /
+    ``median_days_after_due`` (left out: no record read), and
+    ``disputed_days``: how long each of their disputed invoices left out of
+    the chase has been open."""
+    from datetime import timedelta
+
+    from openexecutive.watch.jobs import collections as job
+
+    extra = set(raw) - _COLLECTIONS_KEYS
+    if extra:
+        raise ValueError(f"unknown keys {sorted(extra)}")
+    name = raw.get("customer")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("`customer`: text")
+
+    def count(key: str, default: int | None = None) -> int:
+        value = raw.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"`{key}`: a whole number of at least 0")
+        return value
+
+    amount = raw.get("overdue_amount")
+    if isinstance(amount, bool) or not isinstance(amount, int | float) or amount <= 0:
+        raise ValueError("`overdue_amount`: a positive number")
+    days, invoices = count("days_overdue"), max(count("overdue_invoices", 1), 1)
+    rules = {"large_long": job.RULE_LARGE_LONG, "prompt": job.RULE_PROMPT, "rest": job.RULE_REST}
+    rule = rules.get(str(raw.get("ranked_as", "rest")))
+    if rule is None:
+        raise ValueError(f"`ranked_as`: one of {sorted(rules)}")
+    debtor = job.Debtor(name, [
+        job.Overdue(f"INV-{n}", today - timedelta(days=days), days, round(float(amount) / invoices, 2))
+        for n in range(1, invoices + 1)
+    ])
+    record_keys = ("settled_invoices", "paid_late", "paid_on_time", "median_days_after_due")
+    record = {k: raw[k] for k in record_keys if k in raw} or None
+    disputed = raw.get("disputed_days", [])
+    if not isinstance(disputed, list):
+        raise ValueError("`disputed_days`: a list of whole numbers")
+    paused = [job.Disputed(f"DISPUTED-{n}", d) for n, d in enumerate(disputed, 1)
+              if isinstance(d, int) and not isinstance(d, bool) and d >= 0]
+    if len(paused) != len(disputed):
+        raise ValueError("`disputed_days`: a list of whole numbers")
+    return job.customer_item(
+        debtor, rule, record, count("reminders_sent", 0), count("reminders_due", 1), "", paused,
+    )
+
+
 # How a scenario gives one finding of each job it can run: (block, today) ->
 # the job's own CardSpec. Only a job listed here has watch_reason scenarios.
-# None is listed today: project status, the first, writes its sentence in
-# code from the figures (watch.jobs.project_status.standing), so it has no
-# model line to evaluate. A job with a reason step adds its builder here.
-_WATCH_FINDINGS: dict[str, Any] = {}
+# Project status writes its sentence in code from the figures
+# (watch.jobs.project_status.standing), so it has no model line to
+# evaluate. A job with a reason step adds its builder here.
+_WATCH_FINDINGS: dict[str, Any] = {"collections": _collections_finding}
 
 
 def scenario_watch_reason(scenario: dict[str, Any]) -> WatchReasonCase | None:
@@ -868,7 +928,7 @@ def scenario_watch_reason(scenario: dict[str, Any]) -> WatchReasonCase | None:
             spec = build(item, today)
         except ValueError as e:
             raise ValueError(f"watch_reason.findings[{n}]: {e}") from e
-        findings.append(WatchReasonFinding(str(item["project"]), spec, expect))
+        findings.append(WatchReasonFinding(str(item.get("project") or item.get("customer")), spec, expect))
     if len({f.spec.key for f in findings}) != len(findings):
         raise ValueError("watch_reason.findings: each finding needs its own project")
     return WatchReasonCase(job, findings)

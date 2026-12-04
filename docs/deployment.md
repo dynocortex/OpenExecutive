@@ -1017,6 +1017,48 @@ it, and asking again shows the letter as it is now. Submitting a Dunning
 sends nothing: the letter reaches the customer only when someone prints or
 emails it.
 
+A customer's dispute, and a credit note or a return against it, are three
+more kinds, each off until listed on both sides **and** until this install
+pins their oe_connector tools (`draft_dispute`, `draft_credit_note`,
+`draft_return_delivery`): until that release, listing them changes nothing.
+
+- **OE Dispute** records what a customer disputes on one submitted invoice:
+  its rows, a reason from a fixed list and a short plain note in the person's
+  words. Anyone who may read the invoice in ERPNext reads the dispute. It
+  decides nothing about who is right; while it is open, ERPNext refuses a
+  Dunning for that invoice, the collections job leaves it out of the morning's
+  chase (the customer's row names it with how long it has been open), a
+  reminder card for it closes when approved, and the reminder cards already
+  waiting for it say so. The card shows the records behind the invoice as
+  ERPNext reads them for the person: what was delivered and invoiced, the
+  prices and any inspection.
+- **Sales Invoice** is only ever a credit note against an invoice with an
+  open dispute, for the rows it names. It settles against that invoice and
+  the delivery stays billed; the card shows its lines, taxes and totals and
+  says so.
+- **Delivery Note** is only ever a return of goods behind an open dispute;
+  the card names the warehouse they come back into.
+
+```bash
+ERPNEXT_DRAFT_DOCTYPES=ToDo,Material Request,Dunning,OE Dispute,Sales Invoice,Delivery Note
+```
+
+```bash
+bench --site <site> set-config -p oe_connector_disputes 1
+bench --site <site> set-config -p oe_connector_draft_doctypes '["ToDo", "Material Request", "Dunning", "OE Dispute", "Sales Invoice", "Delivery Note"]'
+bench --site <site> set-config -p oe_connector_draft_max_value '{"Sales Invoice": 2000, "Delivery Note": 2000}'
+```
+
+Set the caps first: they are on the credit's or the return's size, and
+ERPNext's own approval limits don't apply to a credit note. A person submits
+a credit note or a return in ERPNext. A demo account is refused all three,
+and a teammate approves a card of these kinds only signed in as themselves
+(signed sign-ins on). The nightly demo reset closes the demo company's
+waiting cards of the three kinds. To stop: take them off
+`ERPNEXT_DRAFT_DOCTYPES`, which stops their waiting cards too; with
+`oe_connector_disputes` off on the site, collections chase disputed invoices
+again and the records stay.
+
 Two more kinds of card change what is already in ERPNext, each off until
 listed on both sides. An update changes listed fields of an unsubmitted
 Purchase Invoice the person owns or was assigned (an open ToDo they were

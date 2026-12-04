@@ -162,12 +162,28 @@ ERPNEXT_DISCOVERY_QUERIES: dict[str, str] = {
 ERPNEXT_DRAFT_TOOLS: frozenset[str] = frozenset({
     "erpnext__draft_check",
     "erpnext__draft_comment",
+    "erpnext__draft_credit_note",
+    "erpnext__draft_dispute",
     "erpnext__draft_dunning",
     "erpnext__draft_material_request",
     "erpnext__draft_purchase_order",
     "erpnext__draft_quotation",
+    "erpnext__draft_return_delivery",
     "erpnext__draft_todo",
     "erpnext__draft_update",
+})
+
+# Draft kinds whose oe_connector tool this install hasn't pinned yet: a
+# customer's dispute, a credit note against its invoice and a return of its
+# delivery (integrations.erpnext_drafts.DISPUTE_KINDS). Each stays off,
+# whatever ERPNEXT_DRAFT_DOCTYPES lists (erpnext_draft_doctypes), until its
+# pin pair pins the tool and removes it from here (a test holds the two
+# apart). Until then the gateway drops the unpinned definition too, so
+# nothing reaches it either way.
+ERPNEXT_DRAFT_KINDS_AWAITING_PIN: frozenset[str] = frozenset({
+    "erpnext__draft_credit_note",
+    "erpnext__draft_dispute",
+    "erpnext__draft_return_delivery",
 })
 
 # oe_connector's oversight tool: what became of the drafts made here. Never
@@ -545,12 +561,26 @@ _ERPNEXT_AS_CALLER = (
 # for the DocTypes this install drafts (erpnext_draft_doctypes).
 # Process-constant, like the lines above.
 _ERPNEXT_DRAFT_KINDS = {
+    "Delivery Note": "a return Delivery Note (goods coming back, only against an open dispute)",
     "Dunning": "a Dunning (a payment reminder letter for one overdue Sales Invoice; nothing reaches the customer until someone prints or emails it)",
     "Material Request": "a Material Request (a restock)",
+    "OE Dispute": "an OE Dispute (a customer's dispute of one invoice, recorded as they tell it)",
     "Purchase Order": "a Purchase Order (an order to a supplier, from lines or from a submitted Material Request or Supplier Quotation)",
     "Quotation": "a Quotation (a quote for a customer)",
+    "Sales Invoice": "a credit note (a return Sales Invoice, only against an open dispute)",
     "ToDo": "a ToDo (a follow-up assigned to someone)",
 }
+# A customer's dispute and what may follow it (integrations.erpnext_drafts
+# DISPUTE_KINDS), while any of the three is drafted here.
+_ERPNEXT_DISPUTE_DRAFTS = (
+    "A dispute is the customer's account, recorded as they tell it, never a finding: read the "
+    "invoice first and give its rows, give the records with their company and currency, say "
+    "who decides (from People), and never say who is right or that a credit is due. Recording "
+    "one stops reminders for that invoice. Prepare a credit note or a return only when they "
+    "ask for one, against the invoice's open dispute (named in its history). A dispute that "
+    "turns legal (a claim, a threat to sue) goes to a lawyer. A demo account records no "
+    "dispute, credit note or return. "
+)
 # Phase 4b's drafts, which ERPNext prices and which face a customer or
 # commit money once submitted.
 _ERPNEXT_PRICED_DRAFTS = (
@@ -582,6 +612,7 @@ def _erpnext_drafts(doctypes: Sequence[str], *, teammates: bool = False) -> str:
         "draft, as their own ERPNext user, that they review and submit in ERPNext "
         "themselves. "
         + (_ERPNEXT_PRICED_DRAFTS if {"Quotation", "Purchase Order"} & set(doctypes) else "")
+        + (_ERPNEXT_DISPUTE_DRAFTS if {"OE Dispute", "Sales Invoice", "Delivery Note"} & set(doctypes) else "")
         + "Say the card is waiting; never say the draft exists before "
         "they approve it. You never submit, cancel, amend, delete, send or pay "
         "anything in ERPNext, and no other document type can be drafted. Never "
@@ -695,7 +726,15 @@ def erpnext_draft_doctypes(settings: Settings) -> tuple[str, ...]:
     from openexecutive.integrations.erpnext_drafts import DRAFT_TOOLS
 
     listed = set(settings.erpnext_draft_doctypes)
-    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed)
+    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed and not draft_kind_awaiting_pin(DRAFT_TOOLS[d]))
+
+
+def draft_kind_awaiting_pin(tool: str) -> bool:
+    """Whether a draft kind's tool still waits for its pin pair
+    (``ERPNEXT_DRAFT_KINDS_AWAITING_PIN`` and not pinned): its kind is off."""
+    from openexecutive.orchestrator.erpnext_tool_pin import ERPNEXT_PREFIX, TOOL_DIGESTS
+
+    return tool in ERPNEXT_DRAFT_KINDS_AWAITING_PIN and tool[len(ERPNEXT_PREFIX):] not in TOOL_DIGESTS
 
 
 def erpnext_drafts_on(settings: Settings) -> bool:

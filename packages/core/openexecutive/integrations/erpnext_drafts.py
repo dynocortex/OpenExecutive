@@ -112,10 +112,59 @@ DRAFT_TOOLS: dict[str, str] = {
     # Phase 0 (S2): a payment reminder for an overdue invoice. Submitting it
     # sends nothing; the letter goes out only when a person prints or emails it.
     "Dunning": "erpnext__draft_dunning",
+    # A customer's dispute of one invoice, recorded in oe_connector's own
+    # OE Dispute (it stops reminders for that invoice and decides nothing),
+    # and against an open one only, a credit note (a return Sales Invoice)
+    # or a return Delivery Note. Each stays off until ERPNEXT_DRAFT_DOCTYPES
+    # lists it and its tool is pinned (connected_systems.erpnext_draft_doctypes).
+    # The shared contract: tests/fixtures/erpnext/disputes_vector.json.
+    "OE Dispute": "erpnext__draft_dispute",
+    "Sales Invoice": "erpnext__draft_credit_note",
+    "Delivery Note": "erpnext__draft_return_delivery",
 }
 # The drafts ERPNext prices: its draft_check returns each line's rate and
 # amount and the totals (a missing rate comes from its price list).
 PRICED: frozenset[str] = frozenset({"Quotation", "Purchase Order"})
+# The dispute kinds, by DocType as the vector keys them: a Sales Invoice is
+# only ever a credit note here, and a Delivery Note only a return.
+DISPUTE = "OE Dispute"
+CREDIT_NOTE = "Sales Invoice"
+RETURN_DELIVERY = "Delivery Note"
+DISPUTE_KINDS: frozenset[str] = frozenset({DISPUTE, CREDIT_NOTE, RETURN_DELIVERY})
+# What each is called on a card, in a chip and in the conversation's note.
+KIND_NOUNS: dict[str, str] = {DISPUTE: "dispute", CREDIT_NOTE: "credit note", RETURN_DELIVERY: "return delivery"}
+DISPUTE_REASONS = ("Short shipped", "Damaged", "Wrong price", "Not received", "Wrong item", "Other")
+DISPUTE_NOTE_MAX = 300
+ROW_MAX = 10_000
+# The vector's demo_refusal: a demo account never records a dispute, a credit
+# note or a return, at proposal or approval.
+DEMO_REFUSAL = "A demo account doesn't record disputes, credit notes or returns."
+# A teammate's card of these kinds is approved only signed in as themselves.
+OWN_SIGN_IN_TEXT = (
+    "A dispute, credit note or return card is approved only by its own person, signed in as themselves."
+)
+# What a dispute's card says, in code's words.
+DISPUTE_CARD_WORDS = (
+    "Recording it stops reminders for this invoice. Anyone who may read the invoice in the ERP reads the "
+    "dispute and its note. It decides nothing about who is right."
+)
+# How oe_connector refuses a reminder (build_dunning) for an invoice with an
+# open dispute (the vector's ``disputed.words``): matched by its start only.
+DISPUTED_CODE = "DISPUTED: This invoice has an open dispute"
+DISPUTED_TEXT = "This invoice has an open dispute in the ERP, so no reminder was made and the card is closed."
+# Added to a waiting reminder card once its invoice's dispute is recorded here.
+DISPUTED_FLAG_NOTE = (
+    "This invoice now has an open dispute in the ERP. Approving this reminder will be refused and the card "
+    "closed; dismiss it if it isn't needed."
+)
+# The most of ERPNext's own notes and unreadable parts a dispute card keeps.
+ERP_NOTES_MAX = 10
+# The records behind a dispute ERPNext may say it couldn't read as the
+# person; any other name is counted, never shown in the app's words.
+NOT_SHOWN_DOCTYPES = frozenset({
+    "Customer", "Delivery Note", "Item", "Item Price", "Price List", "Quality Inspection", "Sales Invoice",
+    "Sales Order",
+})
 
 CARDS_PER_TURN = 3
 OPEN_CARDS_MAX = 10
@@ -233,6 +282,13 @@ class DraftCard:
     # line for it, a model's words shown as "Why now".
     job_title: str = ""
     why_now: str = ""
+    # A dispute card's records, as ERPNext's check read them
+    # (``erpnext_evidence.parse_evidence``): for the person's eyes only, never
+    # in the model's copy of the card.
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    # ERPNext's own lines beside them (the check's notes): the ERP's text,
+    # shown apart from the card's notes and labelled as the ERP's.
+    erp_notes: list[str] = field(default_factory=list)
 
 
 def _one_line(value: Any, limit: int = SHOWN_MAX) -> str:
@@ -410,35 +466,135 @@ def _dunning(fields: dict[str, Any]) -> dict[str, Any]:
     dunning_type = _name(fields.get("dunning_type"), "dunning_type", required=False)
     if dunning_type:
         out["dunning_type"] = dunning_type
-    posting_date = _date(fields.get("posting_date"), "posting_date", required=False)
+    posting_date = _posting_date(fields)
     if posting_date:
-        # A day's grace for ERPNext's own time zone; it refuses a future date itself.
-        if posting_date > (datetime.now(UTC) + timedelta(days=1)).date().isoformat():
-            raise ValueError("posting_date can't be in the future.")
         out["posting_date"] = posting_date
     return out
+
+
+def _posting_date(fields: dict[str, Any]) -> str | None:
+    """A Dunning's, credit note's or return's optional ``posting_date``."""
+    posting_date = _date(fields.get("posting_date"), "posting_date", required=False)
+    # A day's grace for ERPNext's own time zone; it refuses a future date itself.
+    if posting_date and posting_date > (datetime.now(UTC) + timedelta(days=1)).date().isoformat():
+        raise ValueError("posting_date can't be in the future.")
+    return posting_date
+
+
+def _dispute_rows(lines: Any, *, rate: bool) -> list[dict[str, Any]]:
+    """A dispute kind's lines: each a row of its document by place (from 1),
+    the quantity, and where ``rate`` an optional rate. Each row once."""
+    listed = "row, qty and an optional rate" if rate else "row and qty"
+    allowed = {"row", "qty", "rate"} if rate else {"row", "qty"}
+    if not isinstance(lines, list) or not lines:
+        raise ValueError(f"`lines` must be a list of {{{listed}}}.")
+    if len(lines) > MAX_LINES:
+        raise ValueError(f"At most {MAX_LINES} lines.")
+    out: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for number, raw in enumerate(lines, start=1):
+        if not isinstance(raw, dict) or set(raw) - allowed:
+            raise ValueError(f"Line {number}: give only {listed}.")
+        row = raw.get("row")
+        if isinstance(row, bool) or not isinstance(row, int) or not 1 <= row <= ROW_MAX:
+            raise ValueError(f"Line {number}: `row` must be the row's number, from 1.")
+        if row in seen:
+            raise ValueError(f"Row {row} is given twice.")
+        seen.add(row)
+        qty = raw.get("qty")
+        if isinstance(qty, bool) or not isinstance(qty, int | float) or not 0 < qty <= QTY_MAX:
+            raise ValueError(f"Line {number}: `qty` must be a positive number.")
+        line: dict[str, Any] = {"row": row, "qty": qty}
+        given = raw.get("rate")
+        if rate and given is not None:
+            if isinstance(given, bool) or not isinstance(given, int | float) or not 0 <= given <= RATE_MAX:
+                raise ValueError(f"Line {number}: `rate` must be a number of at least 0, or left out.")
+            line["rate"] = given
+        out.append(line)
+    return out
+
+
+def _dispute(fields: dict[str, Any]) -> dict[str, Any]:
+    """An OE Dispute: the invoice, a reason from the fixed list, the disputed
+    rows and an optional note in the person's words (plain text, one line)."""
+    from openexecutive.utils.prompt_blocks import plain
+
+    _only(fields, frozenset({"sales_invoice", "reason", "lines", "note"}), DISPUTE)
+    out: dict[str, Any] = {"sales_invoice": _name(fields.get("sales_invoice"), "sales_invoice", required=True)}
+    reason = fields.get("reason")
+    if reason not in DISPUTE_REASONS:
+        raise ValueError(f"reason is one of: {', '.join(DISPUTE_REASONS)}.")
+    out["reason"] = reason
+    out["lines"] = _dispute_rows(fields.get("lines"), rate=True)
+    note = fields.get("note")
+    if note not in (None, ""):
+        if not isinstance(note, str):
+            raise ValueError(f"The note is plain text of at most {DISPUTE_NOTE_MAX} characters.")
+        text = " ".join(plain(note).split())
+        if len(text) > DISPUTE_NOTE_MAX:
+            raise ValueError(f"The note is plain text of at most {DISPUTE_NOTE_MAX} characters.")
+        if text:
+            out["note"] = text
+    return out
+
+
+def _credit_note(fields: dict[str, Any]) -> dict[str, Any]:
+    """A credit note: a return Sales Invoice against a disputed invoice, only
+    for rows its open dispute names, at an optional lower rate."""
+    _only(fields, frozenset({"sales_invoice", "dispute", "lines", "posting_date"}), "credit note")
+    out: dict[str, Any] = {
+        "sales_invoice": _name(fields.get("sales_invoice"), "sales_invoice", required=True),
+        "dispute": _name(fields.get("dispute"), "dispute", required=True),
+        "lines": _dispute_rows(fields.get("lines"), rate=True),
+    }
+    posting_date = _posting_date(fields)
+    if posting_date:
+        out["posting_date"] = posting_date
+    return out
+
+
+def _return_delivery(fields: dict[str, Any]) -> dict[str, Any]:
+    """A return Delivery Note of goods coming back, for rows behind its open
+    dispute."""
+    _only(fields, frozenset({"delivery_note", "dispute", "lines", "posting_date"}), "return delivery")
+    out: dict[str, Any] = {
+        "delivery_note": _name(fields.get("delivery_note"), "delivery_note", required=True),
+        "dispute": _name(fields.get("dispute"), "dispute", required=True),
+        "lines": _dispute_rows(fields.get("lines"), rate=False),
+    }
+    posting_date = _posting_date(fields)
+    if posting_date:
+        out["posting_date"] = posting_date
+    return out
+
+
+# The kinds whose posting date the check settles and the card pins, and what
+# the card calls the document.
+_PINS_POSTING_DATE: dict[str, str] = {"Dunning": "letter", CREDIT_NOTE: "credit note", RETURN_DELIVERY: "return"}
 
 
 def pin_from_check(doctype: str, fields: dict[str, Any], summary: Any) -> dict[str, Any] | str:
     """``fields`` with what ERPNext's check settled that approval must send
     again, or why no card can be left. A Dunning keeps the letter date the
     check used (its summary's ``posting_date``), so a card approved on a
-    later day builds the same letter with the same interest. Only the format
-    is checked here: ERPNext dates it in its own time zone, and checks the
-    date again at approval."""
-    if doctype != "Dunning" or fields.get("posting_date"):
+    later day builds the same letter with the same interest; a credit note
+    and a return keep theirs likewise. Only the format is checked here:
+    ERPNext dates it in its own time zone, and checks the date again at
+    approval."""
+    what = _PINS_POSTING_DATE.get(doctype)
+    if what is None or fields.get("posting_date"):
         return fields
     got = summary.get("posting_date") if isinstance(summary, dict) else None
     if not isinstance(got, str) or not _DATE_RE.fullmatch(got):
-        return "ERPNext didn't say which date the letter has, so no card was left. Try again in a moment."
+        return f"ERPNext didn't say which date the {what} has, so no card was left. Try again in a moment."
     try:
         datetime.strptime(got, "%Y-%m-%d")
     except ValueError:
-        return "ERPNext gave the letter an impossible date, so no card was left."
-    # The same bound approval re-checks (_dunning), so no card is left that
-    # approval would refuse.
+        return f"ERPNext gave the {what} an impossible date, so no card was left."
+    # The same bound approval re-checks (_posting_date), so no card is left
+    # that approval would refuse.
     if got > (datetime.now(UTC) + timedelta(days=1)).date().isoformat():
-        return "ERPNext dated the letter in the future, so no card was left."
+        return f"ERPNext dated the {what} in the future, so no card was left."
     return {**fields, "posting_date": got}
 
 
@@ -448,6 +604,9 @@ _SHAPES = {
     "Quotation": _quotation,
     "Purchase Order": _purchase_order,
     "Dunning": _dunning,
+    DISPUTE: _dispute,
+    CREDIT_NOTE: _credit_note,
+    RETURN_DELIVERY: _return_delivery,
 }
 
 
@@ -696,6 +855,10 @@ def card_view(doctype: str, summary: Any, fields: dict[str, Any]) -> dict[str, A
         _priced_view(doctype, got, fields, add, shown, lines, notes)
     elif doctype == "Dunning":
         _dunning_view(got, fields, add, shown, notes)
+    elif doctype == DISPUTE:
+        _dispute_view(got, fields, add, shown, lines, notes)
+    elif doctype in (CREDIT_NOTE, RETURN_DELIVERY):
+        _return_view(doctype, got, fields, add, shown, lines, notes)
     else:
         add("Company", "company")
         add("Type", "material_request_type")
@@ -773,6 +936,147 @@ def _dunning_view(
         text = _letter(got.get(key))
         if text:
             shown.append({"label": label, "value": text})
+
+
+def _checked_rows(got: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    """The check's lines by their row, each row once (the first)."""
+    raw = got.get("lines")
+    out: dict[int, dict[str, Any]] = {}
+    for line in raw if isinstance(raw, list) else []:
+        if not isinstance(line, dict):
+            continue
+        row = line.get("row")
+        if isinstance(row, int) and not isinstance(row, bool) and row not in out:
+            out[row] = line
+    return out
+
+
+def _stored_rows(fields: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = fields.get("lines")
+    return [r for r in raw if isinstance(r, dict)][:MAX_LINES] if isinstance(raw, list) else []
+
+
+def _dispute_view(
+    got: dict[str, Any], fields: dict[str, Any], add: Callable[..., None],
+    shown: list[dict[str, str]], lines: list[dict[str, str]], notes: list[str],
+) -> None:
+    """A dispute's card: the invoice, the reason, each disputed row as stored
+    with ERPNext's item, invoiced rate and amount beside it, the disputed
+    amount, the note as approval sends it, and what recording it does."""
+    currency = _currency(got.get("currency"))
+    add("Customer", "customer")
+    add("Invoice", "sales_invoice")
+    add("Reason", "reason")
+    checked = _checked_rows(got)
+    for row in _stored_rows(fields):
+        number = row.get("row")
+        match = checked.get(number) if isinstance(number, int) else None
+        lines.append({
+            "row": _shown(row.get("row")),
+            "item": _one_line(match.get("item_code"), NAME_MAX) if match else "",
+            "qty": _shown(row.get("qty")),
+            "rate": _money(match.get("invoiced_rate")) if match else "",
+            "amount": _money(match.get("amount")) if match else "",
+        })
+        if match is None:
+            notes.append(f"The ERP's check gave no figures for row {_shown(row.get('row'))}.")
+        elif "rate" in row:
+            notes.append(
+                f"Row {_shown(row.get('row'))}: the customer expected {_money(row.get('rate'))} {currency} a unit, "
+                f"against the invoiced {_money(match.get('invoiced_rate'))}.".replace("  ", " ")
+            )
+    if _number(got.get("disputed_amount")) is not None:
+        shown.append({"label": "Disputed amount", "value": f"{_money(got['disputed_amount'])} {currency}".strip()})
+    # The stored note, as approval sends it: already plain, one line.
+    if isinstance(fields.get("note"), str) and fields["note"]:
+        shown.append({"label": "Note", "value": fields["note"]})
+    notes.append(DISPUTE_CARD_WORDS)
+
+
+def _return_view(
+    doctype: str, got: dict[str, Any], fields: dict[str, Any], add: Callable[..., None],
+    shown: list[dict[str, str]], lines: list[dict[str, str]], notes: list[str],
+) -> None:
+    """A credit note's or a return's card: what it returns against, its
+    dispute and date, each row as ERPNext's check built it (cut to the stored
+    rows), a credit note's taxes and totals and where its credit goes, a
+    return's warehouse."""
+    currency = _currency(got.get("currency"))
+    company_currency = _currency(got.get("company_currency"))
+    against = fields.get("sales_invoice") if doctype == CREDIT_NOTE else fields.get("delivery_note")
+    add("Customer", "customer")
+    shown.append({
+        "label": "Credits invoice" if doctype == CREDIT_NOTE else "Returns delivery",
+        "value": _one_line(against, NAME_MAX),
+    })
+    add("Dispute", "dispute")
+    add("Posting date", "posting_date")
+    warehouse = _one_line(got.get("warehouse"), NAME_MAX) if doctype == RETURN_DELIVERY else ""
+    if warehouse:
+        shown.append({"label": "Comes back into", "value": warehouse})
+    checked = _checked_rows(got)
+    for row in _stored_rows(fields):
+        number = row.get("row")
+        match = checked.get(number) if isinstance(number, int) else None
+        if match is None:
+            stored_qty = _number(row.get("qty"))
+            lines.append({
+                "row": _shown(row.get("row")), "item": "", "qty": _shown(-stored_qty) if stored_qty is not None else "",
+                "rate": "", "amount": "",
+            })
+            notes.append(f"The ERP's check gave no figures for row {_shown(row.get('row'))}.")
+            continue
+        lines.append({
+            "row": _shown(row.get("row")),
+            "item": _one_line(match.get("item_code"), NAME_MAX),
+            "qty": _shown(match.get("qty")),
+            "rate": _money(match.get("rate")),
+            "amount": _money(match.get("amount")),
+        })
+        there = _one_line(match.get("warehouse"), NAME_MAX)
+        if doctype == RETURN_DELIVERY and there and there != warehouse:
+            notes.append(f"Row {_shown(row.get('row'))} comes back into {there}.")
+    taxes = got.get("taxes")
+    for tax in (taxes if isinstance(taxes, list) else [])[:MAX_LINES]:
+        if isinstance(tax, dict) and _number(tax.get("tax_amount")) is not None:
+            shown.append({
+                "label": f"Tax: {_one_line(tax.get('description'), 60) or 'tax'}",
+                "value": f"{_money(tax['tax_amount'])} {currency}".strip(),
+            })
+    raw_totals = got.get("totals")
+    totals: dict[str, Any] = raw_totals if isinstance(raw_totals, dict) else {}
+    if doctype == CREDIT_NOTE and _number(totals.get("net_total")) is not None:
+        shown.append({"label": "Net total", "value": f"{_money(totals['net_total'])} {currency}".strip()})
+    grand = _number(totals.get("grand_total"))
+    if grand is not None:
+        shown.append({"label": "Grand total", "value": f"{_money(grand)} {currency}".strip()})
+        base = _number(totals.get("base_grand_total"))
+        if company_currency and company_currency != currency and base is not None:
+            shown.append({"label": f"In {company_currency}", "value": f"{_money(base)} {company_currency}"})
+    if doctype == CREDIT_NOTE:
+        if isinstance(got.get("remarks"), str) and got["remarks"].strip():
+            shown.append({"label": "Remarks", "value": _one_line(got["remarks"])})
+        invoice = _one_line(against, NAME_MAX)
+        if got.get("settles_invoice") is True and grand is not None:
+            notes.append(f"Once submitted, it lowers what {invoice} owes by {_money(abs(grand))} {currency}.".replace("  ", " "))
+        elif got.get("settles_invoice") is False:
+            notes.append(
+                f"The ERP keeps this credit on the credit note itself, as it is more than {invoice} still owes: "
+                "someone allocates it in the ERP."
+            )
+        if got.get("stays_billed") is True:
+            notes.append("Nothing comes back, so the delivery stays billed.")
+        elif got.get("stays_billed") is False:
+            notes.append("The delivery shows the credited quantity as not billed again.")
+        notes.append(
+            "A person submits it in the ERP. The ERP's approval limits don't apply to a credit note, so its size "
+            "is checked here."
+        )
+    else:
+        notes.append(
+            "Once submitted, the goods come back into stock. The credit is a separate step: a credit note "
+            "against the invoice, here or in the ERP."
+        )
 
 
 def _number(value: Any) -> float | None:
@@ -876,9 +1180,10 @@ def _priced_view(
 
 
 def _digest(person_id: int, doctype: str, fields: dict[str, Any], scope: str = "") -> str:
-    if doctype == "Dunning":
-        # One letter per invoice and type: asking again on a later day is the
-        # same draft, whose new fingerprint replaces the waiting card.
+    if doctype in _PINS_POSTING_DATE:
+        # One letter per invoice and type (one credit note or return per
+        # dispute and rows): asking again on a later day is the same draft,
+        # whose new fingerprint replaces the waiting card.
         fields = {k: v for k, v in fields.items() if k != "posting_date"}
     # A watch job's cards are their own (scope "watch:<id>"): never the card
     # a person asked for in chat, nor replaced by one.
@@ -1021,6 +1326,9 @@ CLOSED_NO_ANSWER = "no_answer"
 # A job card's ToDo the ERP refused because one is already open for it
 # (ALREADY_OPEN_CODE): nothing new was made, and the open one is the follow-up.
 CLOSED_ALREADY_OPEN = "already_open"
+# A reminder the ERP refused because its invoice has an open dispute
+# (DISPUTED_CODE): nothing was made, and approving again would refuse again.
+CLOSED_DISPUTED = "disputed"
 # How far back, and how many, the turn's note looks: a card's own lifetime.
 DECIDED_WINDOW = CARD_TTL
 DECIDED_MAX = 5
@@ -1042,7 +1350,20 @@ _CLOSED_SAYS: dict[str, str] = {
     CLOSED_ALREADY_OPEN: (
         "closed when they approved it: a task for this was already open in the ERP, so nothing new was made"
     ),
+    CLOSED_DISPUTED: (
+        "closed when they approved it: the invoice has an open dispute in the ERP, so no reminder was made"
+    ),
 }
+
+
+def kind_label(doctype: str) -> str:
+    """What a card of ``doctype`` is called in a chip and the conversation's
+    note: "Quotation draft", "credit note draft", "dispute record"."""
+    if doctype == DISPUTE:
+        return "dispute record"
+    if doctype in KIND_NOUNS:
+        return f"{KIND_NOUNS[doctype]} draft"
+    return f"{doctype} draft"
 _REPLACED_SAYS = "closed: replaced by a newer card because the ERP now reads the draft differently"
 _UNKNOWN_CLOSE_SAYS = "closed; the reason wasn't recorded; don't guess one"
 # A dismissed or expired card someone had already tried to approve: that try
@@ -1193,7 +1514,8 @@ def render_decided_cards(found: list[DecidedCard] | tuple[DecidedCard, ...]) -> 
         zone = UTC
     lines = [in_product_reply(DECIDED_CARDS_NOTE)]
     for card in found:
-        label = f"{card.doctype} draft" if card.doctype in DRAFT_TOOLS else "A draft"
+        label = kind_label(card.doctype) if card.doctype in DRAFT_TOOLS else "A draft"
+        label = label[:1].upper() + label[1:]
         when = card.decided_at.astimezone(zone).strftime("%a %d %b %H:%M")
         says = decided_says(card)
         name = card.name if card.outcome == "approved" and _SHOWN_NAME_RE.fullmatch(card.name) else ""
@@ -1324,7 +1646,9 @@ def cards(person: Any) -> list[DraftCard]:
             doctype=str(payload.get("doctype") or ""),
             fields=[f for f in view.get("fields") or [] if isinstance(f, dict)],
             lines=[ln for ln in view.get("lines") or [] if isinstance(ln, dict)],
-            notes=[words(str(n)) for n in view.get("notes") or []],
+            notes=[words(str(n)) for n in view.get("notes") or []] + _not_shown_note(payload),
+            evidence=_card_evidence(payload),
+            erp_notes=_erp_notes(payload),
             last_error=words(str(payload.get("last_error") or "")),
             asked_in=str(payload.get("asked_in")) if payload.get("asked_in") in (ASKED_IN_PANEL, ASKED_IN_DESK) else "",
             operation=(
@@ -1335,6 +1659,95 @@ def cards(person: Any) -> list[DraftCard]:
             job_title=_job_title(payload),
             why_now=_one_line(payload.get("reason"), JOB_REASON_MAX) if payload.get("source") == JOB_SOURCE else "",
         ))
+    return out
+
+
+def _erp_notes(payload: dict[str, Any]) -> list[str]:
+    """A dispute card's lines from ERPNext's check (its ``notes``), cleaned
+    again on the way out. The ERP's text, shown on the card apart from its
+    own notes and labelled as the ERP's: never in the summary, the
+    fingerprint or the model's copy of the card."""
+    raw = payload.get("erp_notes")
+    out = [_one_line(n) for n in (raw if isinstance(raw, list) else [])[:ERP_NOTES_MAX] if isinstance(n, str)]
+    return [n for n in out if n]
+
+
+def _not_shown_note(payload: dict[str, Any]) -> list[str]:
+    """The card's own line for the records ERPNext couldn't read as the
+    person: only names from ``NOT_SHOWN_DOCTYPES``, the rest counted."""
+    hidden = payload.get("not_shown")
+    names = [n for n in (hidden if isinstance(hidden, list) else []) if isinstance(n, str)]
+    if not names:
+        return []
+    known = sorted({n for n in names if n in NOT_SHOWN_DOCTYPES})
+    others = len([n for n in names if n not in NOT_SHOWN_DOCTYPES])
+    listed = [*known, *([f"{others} other kind{'' if others == 1 else 's'}"] if others else [])]
+    return [f"Some records behind it can't be read as you in the ERP: {', '.join(listed)}."]
+
+
+def _card_evidence(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """A dispute card's records, checked again as they are read back."""
+    from openexecutive.integrations.erpnext_evidence import parse_evidence
+
+    if "evidence" not in payload:
+        return []
+    return parse_evidence(payload.get("evidence")) or []
+
+
+def dispute_check(doctype: str, fields: dict[str, Any], checked: dict[str, Any]) -> dict[str, Any] | str:
+    """What a dispute kind's card keeps beside its view, or why no card can
+    be left: ERPNext's fingerprint (its figures are the point), a summary
+    that echoes the document, the dispute and the rows asked for, and its
+    company (kept on the card for the nightly demo reset); and for a
+    dispute, ``check_extras``."""
+    noun = KIND_NOUNS[doctype]
+    if fingerprint_of(checked) is None:
+        return f"ERPNext didn't fingerprint this {noun}, so no card was left. Try again in a moment."
+    summary = checked.get("summary")
+    got: dict[str, Any] = summary if isinstance(summary, dict) else {}
+    if doctype == DISPUTE:
+        same = got.get("sales_invoice") == fields["sales_invoice"] and got.get("reason") == fields["reason"]
+    else:
+        against = fields["sales_invoice"] if doctype == CREDIT_NOTE else fields["delivery_note"]
+        same = got.get("return_against") == against and got.get("dispute") == fields["dispute"]
+    rows = {r["row"] for r in fields["lines"]}
+    company = got.get("company")
+    if (
+        not same or set(_checked_rows(got)) != rows
+        or not isinstance(company, str) or not company.strip() or len(company) > NAME_MAX
+    ):
+        return f"ERPNext's check doesn't match the {noun} asked for, so no card was left. Try again in a moment."
+    kept: dict[str, Any] = {"company": company.strip()}
+    if doctype == DISPUTE:
+        kept.update(check_extras(checked))
+    return kept
+
+
+def check_extras(checked: dict[str, Any]) -> dict[str, Any]:
+    """What a dispute's check returns beside its summary, as the card keeps
+    it (none of it in the summary, the fingerprint or the model's copy):
+    ``evidence`` when it passes ``parse_evidence`` unchanged (dropped whole
+    otherwise), ``notes`` as plain lines, and ``not_shown`` as the DocTypes
+    it couldn't read as the person."""
+    from openexecutive.integrations.erpnext_evidence import parse_evidence
+
+    out: dict[str, Any] = {}
+    evidence = parse_evidence(checked.get("evidence")) if checked.get("evidence") is not None else None
+    if evidence is not None:
+        out["evidence"] = evidence
+    notes = checked.get("notes")
+    kept = [_one_line(n) for n in (notes if isinstance(notes, list) else [])[:ERP_NOTES_MAX] if isinstance(n, str)]
+    if [n for n in kept if n]:
+        out["erp_notes"] = [n for n in kept if n]
+    hidden = checked.get("not_shown")
+    names: list[str] = []
+    for entry in (hidden if isinstance(hidden, list) else [])[:ERP_NOTES_MAX]:
+        doctype = entry.get("doctype") if isinstance(entry, dict) else entry
+        name = _one_line(doctype, 60) if isinstance(doctype, str) else ""
+        if name and name not in names:
+            names.append(name)
+    if names:
+        out["not_shown"] = names
     return out
 
 
@@ -1380,21 +1793,66 @@ ALREADY_OPEN_CODE = "todo_already_open:"
 ALREADY_OPEN_TEXT = "A task for this is already open in the ERP, so nothing new was made."
 
 
-@functools.lru_cache(maxsize=1)
-def _already_open_re() -> re.Pattern[str]:
+@functools.lru_cache(maxsize=4)
+def _coded_re(code: str) -> re.Pattern[str]:
+    """``code`` at the start of an error, or right after one of the
+    gateway's own error wrappers, never after other text."""
     from openexecutive.orchestrator.mcp_gateway import _ERROR_TEXT_PREFIXES
 
     wrappers = [
         re.escape(p) + (r"[A-Za-z0-9_-]{1,80}: " if p.endswith("tool ") else r"\s*") for p in _ERROR_TEXT_PREFIXES
     ]
-    return re.compile(r"(?:" + "|".join(wrappers) + r")?" + re.escape(ALREADY_OPEN_CODE))
+    return re.compile(r"(?:" + "|".join(wrappers) + r")?" + re.escape(code))
 
 
 def already_open(reason: str) -> bool:
     """Whether ERPNext refused a job card's ToDo as already open
     (``ALREADY_OPEN_CODE``). Matched by its code only; its text is never
     shown."""
-    return isinstance(reason, str) and _already_open_re().match(reason) is not None
+    return isinstance(reason, str) and _coded_re(ALREADY_OPEN_CODE).match(reason) is not None
+
+
+def disputed(reason: str) -> bool:
+    """Whether ERPNext refused a reminder because its invoice has an open
+    dispute (``DISPUTED_CODE``), matched as ``already_open`` matches its
+    code: at the start, or after the gateway's own wrapper."""
+    return isinstance(reason, str) and _coded_re(DISPUTED_CODE).match(reason) is not None
+
+
+def flag_disputed_reminders(invoice: str, by_card: int | None = None) -> int:
+    """Flag every reminder (Dunning) card still waiting for ``invoice``,
+    whoever's it is and whether a job or a chat left it, now that its
+    invoice has an open dispute: the card's notes say approving it will be
+    refused (``DISPUTED_FLAG_NOTE``), in code's words only. Compare-and-set,
+    so a card claimed or changed meanwhile is left as it is; each flagged
+    card records the dispute card that flagged it (``by_card``). Returns how
+    many were flagged."""
+    from openexecutive.memory.decision_ledger import (
+        STATUS_PROPOSED,
+        list_instances,
+        update_open_payload,
+    )
+
+    flagged = 0
+    for card in list_instances(DECISION_CLASS, status=STATUS_PROPOSED, limit=5000):
+        payload = _payload(card)
+        fields = payload.get("fields")
+        if (
+            payload.get("doctype") != "Dunning" or payload.get("operation", "create") != "create"
+            or payload.get("disputed") is True
+            or not isinstance(fields, dict) or fields.get("sales_invoice") != invoice
+        ):
+            continue
+        stored = payload.get("view")
+        view: dict[str, Any] = stored if isinstance(stored, dict) else {}
+        notes = [n for n in view.get("notes") or [] if isinstance(n, str)]
+        marked = {
+            **payload, "disputed": True, "disputed_by_card": by_card,
+            "view": {**view, "notes": [*notes, DISPUTED_FLAG_NOTE]},
+        }
+        if update_open_payload(card.id, marked, expected_json=card.proposed_payload_json):
+            flagged += 1
+    return flagged
 
 
 def _job_title(payload: dict[str, Any]) -> str:
@@ -1691,6 +2149,26 @@ _FIELD_HELP: dict[str, str] = {
         "supplier to order from, or a submitted supplier_quotation, with no items: "
         "ERPNext takes the lines from it (schedule_date optional)."
     ),
+    DISPUTE: (
+        "OE Dispute fields (a customer's dispute of one submitted Sales Invoice, recorded as they "
+        "tell it; read the invoice first): sales_invoice, reason (Short shipped, Damaged, Wrong price, "
+        "Not received, Wrong item or Other), lines (row: the invoice row's number from 1, qty: how "
+        "many they dispute, and only for a price dispute rate: the rate they expected; at most 20), "
+        "optional note (their words, plain text, at most 300 characters). Recording it stops reminders "
+        "for that invoice and decides nothing about who is right."
+    ),
+    CREDIT_NOTE: (
+        "Sales Invoice fields (only a credit note against a disputed invoice, never a new invoice; "
+        "only when they ask for one): sales_invoice, dispute (its open dispute's name, from the "
+        "invoice's history), lines (row and qty to credit, at most 20; rate only for a price credit: "
+        "the difference per unit). Give posting_date (YYYY-MM-DD) only when they name one."
+    ),
+    RETURN_DELIVERY: (
+        "Delivery Note fields (only a return of goods coming back, never a new delivery; only when "
+        "they say goods come back): delivery_note, dispute (its open dispute's name), lines (row of "
+        "the delivery note and qty coming back, at most 20). Give posting_date (YYYY-MM-DD) only when "
+        "they name one."
+    ),
 }
 
 
@@ -1813,6 +2291,8 @@ async def handle_propose(tool_input: dict[str, Any]) -> str:
     if isinstance(who, str):
         return _error(f"{PROPOSE} is not available here: {who} Say so; do not retry.")
     person, email = who
+    if operation == "create" and doctype in DISPUTE_KINDS and _demo(person):
+        return _error(f"{PROPOSE} is not available here: {DEMO_REFUSAL} Say so; do not retry.")
     full = _cards_full(person.id, doctype, _keyed(str(operation), target, fields))
     if full is not None:
         return _error(full)
@@ -1832,6 +2312,14 @@ async def handle_propose(tool_input: dict[str, Any]) -> str:
             pinned.erpnext_drafts -= 1
 
 
+def _demo(person: Any) -> bool:
+    """Whether ``person`` is a demo account: their flag, or the roster's
+    word, which fails closed."""
+    from openexecutive.people.demo import is_demo_person
+
+    return getattr(person, "demo", False) is not False or is_demo_person(getattr(person, "id", None))
+
+
 def _noun(operation: str) -> str:
     return {
         "update": "change", "comment": "comment", "credit": "credit-limit raise", "block": "hold",
@@ -1839,12 +2327,15 @@ def _noun(operation: str) -> str:
     }.get(operation, "draft")
 
 
-def _after_approval(operation: str) -> str:
+def _after_approval(operation: str, doctype: str = "") -> str:
     """What the tool's result tells the model approval will do."""
     where = (
         "The card is on Today in the OpenExecutive web app, and under this reply in its chat, "
         "for them to approve. "
     )
+    if operation == "create" and doctype == DISPUTE:
+        return ("Nothing is in ERPNext yet. " + where + "Approving records the dispute in ERPNext as them, "
+                "which stops reminders for that invoice; it decides nothing about who is right. ")
     if operation == "update":
         return ("Nothing is changed in ERPNext yet. " + where + "Approving makes exactly the change "
                 "it shows, as them, and the document stays unsubmitted. ")
@@ -1916,6 +2407,12 @@ async def _check_and_leave(
     if operation == "create" and doctype == "Dunning" and fingerprint_of(checked) is None:
         # Its figures are the point: never a card that approves blind.
         return _error("ERPNext didn't fingerprint this letter, so no card was left. Try again in a moment."), False
+    extra: dict[str, Any] = {}
+    if operation == "create" and doctype in DISPUTE_KINDS:
+        found = dispute_check(doctype, fields, checked)
+        if isinstance(found, str):
+            return _error(found), False
+        extra = found
     pinned = pin_from_check(doctype, fields, checked.get("summary")) if operation == "create" else fields
     if isinstance(pinned, str):
         return _error(pinned), False
@@ -1946,7 +2443,7 @@ async def _check_and_leave(
             person, doctype, fields, view, why,
             asked_by=email, session_id=getattr(session, "session_id", None),
             asked_in=asked_in, fingerprint=fingerprint_of(checked),
-            operation=operation, name=name,
+            operation=operation, name=name, extra=extra or None,
         )
     except Exception:
         logger.warning("erpnext_drafts: couldn't store the card", exc_info=True)
@@ -1979,7 +2476,7 @@ async def _check_and_leave(
         "earlier_cards": earlier,
         "note": (
             ("" if new else f"This is the card already waiting for the same {_noun(operation)}. ")
-            + _after_approval(operation)
+            + _after_approval(operation, doctype)
             + "Outside the web app, say "
             "where to find it. Speak of this conversation's earlier cards only as "
             "`earlier_cards` gives them (approved, dismissed, closed with nothing made, "
@@ -2013,7 +2510,7 @@ def chip(tool_input: dict[str, Any], parsed: dict[str, Any] | None) -> dict[str,
     if operation in ("update", "comment") and isinstance(doctype, str):
         noun = f"{'change to' if operation == 'update' else 'comment on'} a {_one_line(doctype, NAME_MAX)}"
     else:
-        noun = f"{doctype} draft" if doctype in DRAFT_TOOLS else "ERPNext draft"
+        noun = kind_label(doctype) if doctype in DRAFT_TOOLS else "ERPNext draft"
     return {
         "summary": in_product_reply(f"Waiting for your approval: {noun}").replace(": the ERP draft", ": a draft"),
         "link": "/",
@@ -2040,6 +2537,24 @@ def _desk_link(value: Any) -> str:
     if parts.scheme not in ("http", "https") or not parts.netloc or not parts.path.startswith(("/desk/", "/app/")):
         return ""
     return value
+
+
+def own_signed_caller(caller: Any, email: str) -> bool:
+    """Whether the request is ``email``'s own signed sign-in on this app's
+    own page: signed callers on, a ``user`` caller with that very address,
+    not from a host origin's page. Not the operator under local login, a
+    chat tap or an unsigned caller."""
+    from openexecutive.api.caller import HOST_SURFACE, signing_on
+
+    try:
+        return (
+            signing_on() and getattr(caller, "kind", None) == "user"
+            and getattr(caller, "surface", "") != HOST_SURFACE
+            and isinstance(getattr(caller, "email", None), str)
+            and caller.email.strip().lower() == email and "@" in email
+        )
+    except Exception:
+        return False
 
 
 async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[str, Any]:
@@ -2072,6 +2587,21 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
     # their cards stay but can't be carried out.
     if not person.is_principal and not (teammates_on() and person.kind == "team"):
         raise ApproveRefused(409, "principal_only", "For now only the account owner can approve ERP drafts.")
+    if payload.get("doctype") in DISPUTE_KINDS and payload.get("operation", "create") == "create":
+        # Never a demo account, and a teammate's only as their own signed
+        # caller: never the operator under local login, whom caller_refusal
+        # lets approve for any address.
+        if _demo(person):
+            raise ApproveRefused(409, "demo", DEMO_REFUSAL)
+        from openexecutive.api.caller import HOST_SURFACE
+
+        if getattr(caller, "surface", "") == HOST_SURFACE:
+            # Approved only in this app's own page or frame, whoever's it is.
+            raise ApproveRefused(
+                409, "own_page_only", "A dispute, credit note or return card is approved only in this app's own page.",
+            )
+        if not person.is_principal and not own_signed_caller(caller, email):
+            raise ApproveRefused(409, "own_sign_in_required", OWN_SIGN_IN_TEXT)
     if not drafts_on():
         raise ApproveRefused(409, "drafts_off", "ERP drafts are turned off here, or the ERP isn't connected.")
     # A watch job's card: its job, its reviewer and separation of duties.
@@ -2128,6 +2658,13 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
     if operation == "create":
         tool = DRAFT_TOOLS.get(doctype) if isinstance(doctype, str) else None
         rechecked = "a new draft has no name" if target is not None else check_fields(doctype, fields)
+        if doctype in DISPUTE_KINDS and (
+            fingerprint_of(payload) is None
+            or (doctype in _PINS_POSTING_DATE and not (isinstance(fields, dict) and fields.get("posting_date")))
+        ):
+            # Left only with ERPNext's fingerprint and, for a credit note or
+            # a return, the date its check settled: anything else was changed.
+            rechecked = "malformed"
     elif operation == "credit":
         from openexecutive.integrations import erpnext_credit
 
@@ -2364,6 +2901,15 @@ async def _carry_out(
             "already_created": created["already_created"],
             **{k: created[k] for k in ("row_hash", "chain_index") if k in created},
         })
+        if operation == "create" and doctype == DISPUTE and isinstance(fields.get("sales_invoice"), str):
+            # Its invoice gets no reminder from now on: the cards waiting
+            # for one say so now, before anyone approves one to be refused.
+            try:
+                flagged = flag_disputed_reminders(fields["sales_invoice"], int(instance.id))
+                if flagged:
+                    logger.info("erpnext_drafts: flagged %d waiting reminder card(s) after a dispute", flagged)
+            except Exception:
+                logger.warning("erpnext_drafts: couldn't flag the waiting reminder cards", exc_info=True)
         return created
     reason = _refusal_text(raw)
     if operation == "credit":
@@ -2433,6 +2979,19 @@ async def _carry_out(
                 "reason": filled[0], **_identities(payload),
             })
             raise ApproveRefused(409, filled[0], filled[1])
+    if doctype == "Dunning" and operation == "create" and disputed(reason):
+        # The invoice has an open dispute: no reminder is made for it from
+        # any card, so approving again would refuse again. Closed in fixed
+        # words; ERPNext's are kept in the record only.
+        finish_execution(
+            instance.id, STATUS_FAILED,
+            final_payload={**payload, "last_error": reason, "closed_code": CLOSED_DISPUTED},
+        )
+        audit("erpnext_draft_changed", f"Person {person.id}'s ERPNext reminder wasn't made: its invoice is disputed", {
+            "person_id": person.id, "decision_id": instance.id, "doctype": doctype, "reason": CLOSED_DISPUTED,
+            **_identities(payload),
+        })
+        raise ApproveRefused(409, CLOSED_DISPUTED, DISPUTED_TEXT)
     if wire is not None and doctype == "ToDo" and operation == "create" and already_open(reason):
         # A ToDo for this is already open in the ERP: handled, not failed.
         # No attempt is counted and nothing is retried; ERPNext's words are
