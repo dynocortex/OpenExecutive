@@ -105,13 +105,13 @@ export interface ArtifactErpFile {
 }
 
 /** A listed file's line on the document's page: its name and the day it was
- * read, or that it has expired (files are deleted 7 days after they were read). */
+ * read, or that it is no longer kept (deleted, or 7 days after it was read). */
 export function artifactErpFileLine(f: ArtifactErpFile): string {
-  if (f.expired || !f.name) return "An ERP file that has expired";
+  if (f.expired || !f.name) return "An ERP file that is no longer kept";
   const read = f.as_of ? erpFileReadOn({ as_of: f.as_of } as ErpFileSummary) : "";
   return read ? `${f.name} · ${read.replace("Read from the ERP", "read from the ERP")}` : f.name;
 }
 
 /** The note on a document made from the person's ERP files. */
 export const FROM_ERP_FILES_NOTE =
-  "Made from your ERP files, so it is never emailed as a file: share its link instead.";
+  "Made from your ERP files, so it is never emailed as a file: download it here and send it yourself.";

@@ -93,6 +93,6 @@ test("a document lists the ERP files it stands on, or that one expired", () => {
     }),
     "sales-2025.csv · read from the ERP Nov 30, 2026",
   );
-  assert.equal(artifactErpFileLine({ handle: "erp:00", expired: true }), "An ERP file that has expired");
+  assert.equal(artifactErpFileLine({ handle: "erp:00", expired: true }), "An ERP file that is no longer kept");
   assert.ok(!FROM_ERP_FILES_NOTE.includes("ERPNext"));
 });

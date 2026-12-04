@@ -103,7 +103,7 @@ DRAFT_ARTIFACT_TOOL: dict[str, Any] = {
         "\"as\": \"docx\" to send a Markdown artifact as Word) and it is "
         "rendered and attached for you. A document that lists the person's "
         "ERP files (files), or was drafted after a job on them, is never "
-        "emailed as a file: send its link."
+        "emailed as a file: they can download it from Documents and send it themselves."
     ),
     "input_schema": {
         "type": "object",
