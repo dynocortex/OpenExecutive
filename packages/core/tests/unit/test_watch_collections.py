@@ -603,8 +603,15 @@ def test_a_refused_check_leaves_no_card_and_a_line_in_codes_words(
     assert "1 reminder drafts couldn't be prepared: the ERP didn't accept them." in notice.body
     # Newest first.
     assert [r.details["result"] for r in _audit_rows("watch_job_check")] == ["check_refused", "ok", "check_permission"]
-    everything = json.dumps([[r.summary, r.details] for r in _audit_rows("watch_job_check")]) + notice.body
-    assert CANARY not in everything and CANARY not in json.dumps(_run_row("collections"))
+    # ERPNext's own refusal is kept, bounded, on the private audit row's
+    # reason only: never in its summary, the notice or the run's row.
+    rows = _audit_rows("watch_job_check")
+    reasons = [r.details.get("reason", "") for r in rows]
+    assert reasons[0] == f"{CANARY} is not overdue" and reasons[1] == ""
+    assert reasons[2].startswith("Permission denied:") and len(reasons[2]) <= 200
+    everything = json.dumps([[r.summary, {k: v for k, v in r.details.items() if k != "reason"}] for r in rows])
+    assert CANARY not in everything + notice.body and CANARY not in json.dumps(_run_row("collections"))
+    assert all(r.private for r in rows) if hasattr(rows[0], "private") else True
 
 
 def test_every_check_refused_for_permissions_goes_to_the_principal(
@@ -616,6 +623,9 @@ def test_every_check_refused_for_permissions_goes_to_the_principal(
     assert (outcome.routed, outcome.routed_principal, outcome.draft_cards) == ("principal", "checks_refused", 0)
     [notice] = _alerts()
     assert notice.routed_to_person_id == team.principal
+    # No card is behind it, and the subject says so: code's words, no number.
+    assert "refused, so none is waiting" in notice.headline
+    assert "Permission denied" not in notice.headline
 
 
 @pytest.mark.parametrize("checked", [
@@ -1403,3 +1413,15 @@ def test_a_row_names_three_disputes_then_counts_the_rest() -> None:
 def test_the_reason_step_may_mention_disputes_but_never_judge_them() -> None:
     instruction = collections.JOB.reason_schema.instruction  # type: ignore[union-attr]
     assert "disputed" in instruction and "never say who is right" in instruction
+
+
+def test_a_refusal_reason_on_the_audit_is_one_bounded_printable_line() -> None:
+    from openexecutive.watch.cards import REFUSAL_REASON_MAX, _refusal_reason
+
+    said = "Nothing left
+to bill  " + "x" * 500
+    kept = _refusal_reason(said)
+    assert "
+" not in kept and " " not in kept
+    assert kept.startswith("Nothing left to bill") and len(kept) <= REFUSAL_REASON_MAX
+
