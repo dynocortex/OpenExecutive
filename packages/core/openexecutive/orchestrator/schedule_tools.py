@@ -3124,8 +3124,11 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
         actor="executive",
         details={"alert_id": alert_id, "from_status": prior_status, "to_status": status},
     )
+    # The headline names the card wherever this is shown (its chip); the id
+    # is for tool calls only.
     return json.dumps(
-        {"status": status, "alert_id": alert_id, "prior_status": prior_status}
+        {"status": status, "alert_id": alert_id, "prior_status": prior_status,
+         "headline": existing.headline}
     )
 
 

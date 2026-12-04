@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import AnswerSourcesFooter from "@/components/AnswerSourcesFooter";
 import BrandMark from "@/components/BrandMark";
+import { shownUserText } from "@/lib/handoffText";
 import type { AnswerSources } from "@/lib/answerSources";
 import type { ActionTaken } from "@/lib/api";
 import { dropReplaced, groupActions, opensDetails, type ChipGroup } from "@/lib/actionChips";
@@ -346,7 +347,7 @@ export default function Message({
         <div className="min-w-0">
           <div className="mb-1 text-xs font-medium text-fg-muted">{author.name}</div>
           <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tl-sm bg-surface-elevated border border-line text-fg text-sm leading-relaxed">
-            <p className="whitespace-pre-wrap">{content}</p>
+            <p className="whitespace-pre-wrap">{shownUserText(content)}</p>
           </div>
         </div>
       </div>
@@ -357,7 +358,7 @@ export default function Message({
     return (
       <div className="flex flex-col items-end mb-6">
         <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-sm bg-surface-overlay text-fg text-sm leading-relaxed">
-          <p className="whitespace-pre-wrap">{content}</p>
+          <p className="whitespace-pre-wrap">{shownUserText(content)}</p>
         </div>
         {onEdit && (
           <button type="button" onClick={onEdit} className={`${TOOL_BUTTON} mt-1`}>
