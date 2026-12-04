@@ -961,7 +961,7 @@ def test_an_evals_stand_in_offers_it_keeps_nothing_and_signs_nothing(
             pass
     finally:
         erp_file_tools.eval_files.reset(token)
-    assert files_check(case) == {"files_made": 1, "ok": True}
+    assert files_check(case) == {"files_made": 1, "jobs": 0, "ok": True}
     assert erp_files.count() == 0 and not store.exists()
     assert erp.calls == []
     # Panel and demo turns stay refused under the binding too.
