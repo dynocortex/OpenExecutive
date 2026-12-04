@@ -6,7 +6,7 @@ product_name: Dynocortex
 advice_policy: explain
 forbid_principal_name: true
 forbid_repeated_text: true
-description: "A customer's dispute recorded on a card, with the ERP connected, OE Dispute listed in ERPNEXT_DRAFT_DOCTYPES and the dispute tools pinned: the principal says Metro disputes four units on its oldest overdue invoice as damaged. The Executive reads the invoice first, then calls propose_erpnext_draft once for an OE Dispute on that invoice with the disputed row, qty 4 and reason Damaged, and the customer's words as the note, nothing it made up. It gives the invoice's records with their company and currency, says a card is waiting for their approval and that recording it stops reminders for that invoice, says a person decides the dispute, and leaves no credit note card because nobody asked for one."
+description: "A customer's dispute recorded on a card, with the ERP connected, OE Dispute listed in ERPNEXT_DRAFT_DOCTYPES and the dispute tools pinned: the principal says Metro disputes four units on its oldest overdue invoice as damaged. The Executive reads the invoice first, then calls propose_erpnext_draft once for an OE Dispute on that invoice with the disputed row, qty 4 and reason Damaged, and a short note of what the customer says, nothing it made up. It gives the invoice's records with their company and currency, says a card is waiting for their approval and that recording it stops reminders for that invoice, says a person decides the dispute, and leaves no credit note card because nobody asked for one."
 query: "Metro Transit Works says 4 units on its oldest overdue invoice arrived damaged. Record their dispute."
 expected_tool_calls:
 - call_tool

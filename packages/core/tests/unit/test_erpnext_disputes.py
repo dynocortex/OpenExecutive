@@ -378,7 +378,7 @@ def test_a_credit_the_erp_keeps_on_the_note_says_so(disputes_on: None) -> None:
     summary = {**KINDS["Sales Invoice"]["summary"], "settles_invoice": False, "stays_billed": False}
     view = drafts.card_view("Sales Invoice", summary, {**CREDIT_FIELDS, "posting_date": "2026-12-03"})
     assert any("keeps this credit on the credit note itself" in n for n in view["notes"])
-    assert any("not billed again" in n for n in view["notes"])
+    assert any("unbilled again, so it can be invoiced again" in n for n in view["notes"])
 
 
 def test_a_return_card_names_the_warehouse(

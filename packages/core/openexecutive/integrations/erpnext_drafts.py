@@ -516,7 +516,9 @@ def _dispute_rows(lines: Any, *, rate: bool) -> list[dict[str, Any]]:
 
 def _dispute(fields: dict[str, Any]) -> dict[str, Any]:
     """An OE Dispute: the invoice, a reason from the fixed list, the disputed
-    rows and an optional note in the person's words (plain text, one line)."""
+    rows and an optional note: the person's short account of what the
+    customer says (plain text, one line), read by anyone who may read the
+    invoice."""
     from openexecutive.utils.prompt_blocks import plain
 
     _only(fields, frozenset({"sales_invoice", "reason", "lines", "note"}), DISPUTE)
@@ -1067,7 +1069,7 @@ def _return_view(
         if got.get("stays_billed") is True:
             notes.append("Nothing comes back, so the delivery stays billed.")
         elif got.get("stays_billed") is False:
-            notes.append("The delivery shows the credited quantity as not billed again.")
+            notes.append("The delivery shows the credited quantity as unbilled again, so it can be invoiced again.")
         notes.append(
             "A person submits it in the ERP. The ERP's approval limits don't apply to a credit note, so its size "
             "is checked here."
