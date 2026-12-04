@@ -164,5 +164,7 @@ test("the confirm dialog names the card by its own words, never its number", () 
   const dialog = read("../src/components/embed/FrameConfirm.tsx");
   assert.match(dialog, /confirmQuestion\(action\.verb, title\)/);
   assert.match(dialog, /!supported \|\| unnamed \?/);
+  // A People request is always answered on its own page, and says so plainly.
+  assert.match(dialog, /Open this request on \$\{productName\}'s own page to answer it\./);
 });
 
