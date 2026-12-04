@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { DecidedHead, Proposal } from "@/components/cards/Decided";
 import Button from "@/components/ui/Button";
 import {
   followUpPromise,
@@ -16,6 +17,7 @@ import {
   type PromiseRow,
   type RecordablePromise,
 } from "@/lib/api";
+import type { Decided } from "@/lib/cardDecided";
 import { promiseCardRows, recordLabel, yourPromiseLine } from "@/lib/promiseWords";
 
 // Promises a customer made to pay, or a supplier made to deliver, each kept
@@ -96,7 +98,14 @@ function readView(instance: DecisionInstance): CardView | null {
 
 const RECORDED = new Set(["approved_unchanged", "approved_with_edit", "executed"]);
 
-export function ChatPromiseCard({ id }: { id: number }) {
+export function ChatPromiseCard({
+  id,
+  onDecided,
+}: {
+  id: number;
+  // On the card's own page: told once it is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
+}) {
   const [instance, setInstance] = useState<DecisionInstance | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -116,12 +125,14 @@ export function ChatPromiseCard({ id }: { id: number }) {
   const waiting = instance.status === "proposed";
   if (!recorded && !waiting) return null;
 
-  const act = async (doing: string, run: () => Promise<DecisionInstance>, failed: string) => {
+  const act = async (doing: string, run: () => Promise<DecisionInstance>, failed: string, outcome: Decided) => {
     setBusy(doing);
     setError(null);
     try {
-      setInstance(await run());
+      const updated = await run();
+      setInstance(updated);
       void load();
+      if (outcome === "declined" || RECORDED.has(updated.status)) onDecided?.(outcome);
     } catch (err) {
       setError(err instanceof Error ? err.message : failed);
     } finally {
@@ -131,7 +142,12 @@ export function ChatPromiseCard({ id }: { id: number }) {
 
   return (
     <article className="mt-3 rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
-      <div className="text-xs font-semibold uppercase tracking-wide text-accent">A promise to record</div>
+      {recorded ? (
+        <DecidedHead decided="approved" heading="Recorded" />
+      ) : (
+        <div className="text-xs font-semibold uppercase tracking-wide text-accent">A promise to record</div>
+      )}
+      <Proposal decided={recorded ? "approved" : null}>
       <div className="mt-3 rounded-xl border border-line bg-surface px-3 py-2">
         <span className="block text-xs font-semibold uppercase tracking-wide text-fg-muted">What will be kept</span>
         <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
@@ -152,14 +168,13 @@ export function ChatPromiseCard({ id }: { id: number }) {
         )}
         <p className="mt-2 text-xs text-fg-muted">It is checked against the ERP as you when you record it.</p>
       </div>
-      {recorded ? (
-        <p className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">✓ Recorded.</p>
-      ) : (
+      </Proposal>
+      {recorded ? null : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
             disabled={busy !== null}
-            onClick={() => void act("Recording…", () => recordPromiseCard(instance.id), "The promise couldn't be recorded.")}
+            onClick={() => void act("Recording…", () => recordPromiseCard(instance.id), "The promise couldn't be recorded.", "approved")}
           >
             {busy ?? "Record"}
           </Button>
@@ -167,7 +182,7 @@ export function ChatPromiseCard({ id }: { id: number }) {
             variant="ghost"
             className="ml-auto"
             disabled={busy !== null}
-            onClick={() => void act("Dismissing…", () => rejectDecision(instance.id), "Couldn't dismiss it.")}
+            onClick={() => void act("Dismissing…", () => rejectDecision(instance.id), "Couldn't dismiss it.", "declined")}
           >
             Dismiss
           </Button>

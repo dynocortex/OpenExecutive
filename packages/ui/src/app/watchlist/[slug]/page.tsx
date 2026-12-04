@@ -150,7 +150,8 @@ function SignalRow({ signal }: { signal: WatchlistSignal }) {
           </a>
         )}
         {signal.promoted_alert_id != null && (
-          <span className="text-fg-subtle">alert #{signal.promoted_alert_id}</span>
+          // It became a card in Needs you; named there by what it is about.
+          <span className="text-fg-subtle">Raised a card</span>
         )}
       </div>
     </li>

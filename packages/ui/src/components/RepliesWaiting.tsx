@@ -14,6 +14,7 @@ import {
   sendReplyCard,
   type ReplyCard,
 } from "@/lib/api";
+import type { Decided } from "@/lib/cardDecided";
 import { formatRelativeTime } from "@/lib/relativeTime";
 import {
   cardGist,
@@ -136,6 +137,7 @@ export function ReplyCardItem({
   onGone,
   onRefresh,
   onChanged,
+  onDecided,
   emphasized = false,
   defaultOpen = false,
 }: {
@@ -146,6 +148,8 @@ export function ReplyCardItem({
   onGone: (id: number, note?: string) => void;
   onRefresh: () => Promise<void>;
   onChanged?: (card: ReplyCard) => void;
+  // On the card's own page: told once it is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
 }) {
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
@@ -187,6 +191,7 @@ export function ReplyCardItem({
     setError(null);
     try {
       await dismissReplyCard(card.decision_id);
+      onDecided?.("declined");
       onGone(card.decision_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't dismiss that reply.");
@@ -269,6 +274,7 @@ export function ReplyCardItem({
         },
       );
       if (result.status === "sent") {
+        onDecided?.("approved");
         onGone(
           card.decision_id,
           followUp
@@ -295,6 +301,7 @@ export function ReplyCardItem({
       const code = err instanceof ReplySendError ? err.code : "error";
       const message = err instanceof Error ? err.message : "Couldn't send that reply.";
       if (sendLeftNothing(code)) {
+        onDecided?.("failed");
         onGone(card.decision_id, message);
         return;
       }
