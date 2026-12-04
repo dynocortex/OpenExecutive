@@ -20,3 +20,20 @@ def flood_stderr_and_die(megabytes: int) -> None:
 
 def echo(value: str) -> str:
     return value
+
+
+def allocate(megabytes: int) -> int:
+    """Hold ``megabytes`` MB at once; its size if that was allowed."""
+    held = bytearray(megabytes * 1024 * 1024)
+    return len(held)
+
+
+def spin(seconds: float) -> float:
+    """Burn CPU for ``seconds`` of wall time."""
+    import time
+
+    end = time.monotonic() + seconds
+    n = 0.0
+    while time.monotonic() < end:
+        n += 1.0
+    return n
