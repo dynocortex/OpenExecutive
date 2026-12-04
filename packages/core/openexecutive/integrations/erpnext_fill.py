@@ -158,7 +158,7 @@ FINAL: tuple[tuple[str, str, str], ...] = (
     ),
     (
         "fills from a Purchase Order or a Purchase Receipt only", "history_not_offered",
-        "The ERP this connects to doesn't fill invoices from a supplier's last bills, so nothing was filled and the card "
+        "The ERP doesn't fill invoices from a supplier's last bills, so nothing was filled and the card "
         "is closed. Fill the draft in the ERP.",
     ),
     (

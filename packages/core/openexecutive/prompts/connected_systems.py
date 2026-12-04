@@ -419,7 +419,10 @@ _ERPNEXT_GUIDE = (
     "An overdue or receivable total is the Accounts Receivable report's, net "
     "of credit notes; a total you add up from invoices yourself says it is "
     "before credit notes.\n"
-    "  A cash outlook, or anything bucketed by due week, reads receivables "
+    "  A cash outlook runs ERPNext's Cash Outlook report when the catalog "
+    "lists it: a what-if is one of the report's own filters, and the answer "
+    "quotes the assumptions the report states. Where the catalog doesn't "
+    "list it, a cash outlook, or anything else bucketed by due week, reads receivables "
     "and payables with `list_records` grouped, not from the rows of the "
     "Accounts Receivable or Accounts Payable report: Sales Invoice and "
     "Purchase Invoice each, filtered on the company, docstatus 1, "
@@ -472,11 +475,11 @@ _ERPNEXT_GUIDE = (
     "or quote asks for is said as the shortfall itself, what is asked for less "
     "what is on hand, with both figures, never as \"short of\" the amount "
     "asked for.\n"
-    "  Over several turns, a forecast keeps the figures it gave: work each "
+    "  Over several turns, an outlook keeps the figures it gave: work each "
     "week again from the same reads, every week's end being the week before "
     "plus what comes in less what goes out, with the recurring overheads "
     "(rent, payroll, utilities, the company card) in every week they fall "
-    "in. A what-if on a forecast (a customer paying as late as it usually "
+    "in. A what-if on an outlook (a customer paying as late as it usually "
     "does, a bill moved) works those weeks again with the change and says "
     "whether the lowest week moves and what it ends at, never handing the "
     "re-run back. Never comment on an earlier answer's rounding; give the "
@@ -522,7 +525,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "a9f6bf7818d6d3734d2c3153cbac13e0f14ef01c9131a85437b64675493e7a99"
+ERPNEXT_ARGS_WRITTEN_FOR = "811485ca8d09046d65da7d3bd4c6c4babb4b86a298f5d78382729301e28136d7"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "

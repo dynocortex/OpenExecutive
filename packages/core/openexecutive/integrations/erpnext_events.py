@@ -96,6 +96,10 @@ KINDS: dict[str, str] = {
     # Yesterday's valuation rate of an item in a warehouse moving well up or
     # down; keyed by a hash of company, item and warehouse, once a month.
     "valuation_jump": "an item's valuation rate in a warehouse moving sharply in one day",
+    # Weekly, per company with a floor set: the lowest week of oe_connector's
+    # Cash Outlook report under it; keyed {company}:{ISO week}. It is about a
+    # report, not one document, so Home opens nothing (RECORD_DOCTYPES).
+    "cash_low_point": "the cash outlook from today's records falling under the floor the company set",
 }
 # The kinds whose event may name who it is for (``for_users``): the ERPNext
 # users oe_connector checked can read everything the text says. Each is
