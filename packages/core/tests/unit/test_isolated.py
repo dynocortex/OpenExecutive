@@ -500,22 +500,47 @@ def test_a_link_in_place_of_the_slice_file_is_not_followed(tmp_path) -> None:
 
 async def test_a_cancelled_page_range_leaves_no_slice_behind(tmp_path, monkeypatch) -> None:
     """Stop during a page range: the temp file is removed only after the
-    child has exited, so nothing is left in the temp folder."""
+    child has exited, so nothing is left in the temp folder, even when the
+    child writes its slice after the caller has gone.
+
+    Deterministic: the child is held on an event while the caller is
+    cancelled, then let go to write, as a real one still running would."""
     import asyncio
     import tempfile
+    import threading
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    data = _blank_pages(400)
-    task = asyncio.create_task(pdf_reader.page_range(data, 0, 300))
-    await asyncio.sleep(0.3)
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def held_child(func, data, start, end, out, **_limits):  # type: ignore[no-untyped-def]
+        started.set()
+        assert release.wait(30), "the test never let the child go"
+        try:
+            # What the real child does: write the slice into the file made for it.
+            with open(out, "r+b") as fh:
+                fh.write(b"%PDF-slice")
+            return 5
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(pdf_reader, "run_isolated", held_child)
+    task = asyncio.create_task(pdf_reader.page_range(b"%PDF", 0, 3))
+    assert await asyncio.to_thread(started.wait, 30)
+    # The child is running and the temp file exists while it does.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    deadline = time.monotonic() + 120
+    # Cancelled mid-run: the file is still there, as the child still has it.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+    release.set()
+    assert await asyncio.to_thread(finished.wait, 30)
+    # The thread reads and removes the file once the child is done.
+    deadline = time.monotonic() + 30
     while list(tmp_path.glob("*.pdf")) and time.monotonic() < deadline:
-        await asyncio.sleep(0.5)
-    # The thread finishes the child and removes the file on its own.
-    await asyncio.sleep(1.0)
+        await asyncio.sleep(0.05)
     assert list(tmp_path.glob("*.pdf")) == []
 
 
