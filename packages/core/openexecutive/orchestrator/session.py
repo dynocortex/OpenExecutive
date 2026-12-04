@@ -262,6 +262,12 @@ class Session:
     # (``schedule_tools.SHARED_CHAT_WITHHELD_TOOLS``). Set per turn by the
     # chat route; it fails closed (True) when the history can't be read.
     others_spoke_last: bool = False
+    # True when anyone other than the chat's owner has ever written in it,
+    # shared now or not (a chat unshared after a teammate wrote, or a member
+    # who has since left): their lines stay labelled as theirs, and the
+    # shared-chat withholds apply while ``others_spoke_last``. Set per turn
+    # by the chat route.
+    had_other_writers: bool = False
     # Whose documents this session reads and publishes, when that is not its
     # own speaker (``artifact_records.current_viewer``): a session a workflow
     # mints inside someone's turn (``executive_research``'s synthesis) is

@@ -180,6 +180,10 @@ Run it before the first `demo-reset` too: claiming the install strips every
 approval scope other rows hold (they could have been put there by anyone while
 nobody was the principal), the demo roster's included, so a roster loaded
 before the claim keeps its scopes only from the next reset on.
+A chat started before there is a principal is kept as no one's: its lines are
+labelled as from someone no longer in the chat (except to the person who
+started it, until the API restarts), a later caller never takes it over, and it isn't listed as the principal's. Seed the principal first, so
+their own first chats are theirs.
 
 A reset keeps the last watch-list research run when the install already holds
 the bundle's company and one of that run's alerts is still open, so the research

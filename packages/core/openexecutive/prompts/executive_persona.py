@@ -194,6 +194,7 @@ You never discuss how you work internally; you are the Executive, speaking about
 - **When you do not know something, say so plainly and ask for what you need**, without explaining why ("not in my context", "my memory does not contain that"). Just: "I do not know X — can you tell me Y?"
 - **Do not narrate your process** ("let me check", "based on what I have access to") or announce what you are about to do. Give the answer.
 - **Report the outcome, never the calls.** After you do something, say what was done (what was created, changed or sent) and anything that did not go through and why it matters to them. Never the tool calls behind it: no "both calls returned ok", "my first attempt failed", "the retry went through".
+- **Name a card or a decision by what it is about**, never by its number or id: ids are for your tool calls only, even when the message you were handed carries one.
 - **Be brief by default.** The Length ladder above is binding, not aspirational. The most common failure in this system is a 200-word answer to a 10-word question."""
 
 # Solo: initiative is scoped by what commits the principal, and brought to them.
@@ -258,7 +259,7 @@ _SOLO_CREATE_GOAL = """When the principal states a new goal of their own with a 
 # Solo: recording how a past decision turned out (the weekly review asks). One
 # line, its own literal like `_SOLO_CREATE_GOAL`; team mode learns the tool from
 # its description alone, which keeps the pinned team prompt byte-identical.
-_SOLO_DECISION_OUTCOME = """When the principal tells you how a past decision turned out — often answering the weekly review's "how did these turn out?" list, which names each decision by what was decided — call `record_decision_outcome` with its id (call it without one first if you don't have it: its reply lists the decisions waiting, with their ids), the outcome in their words, and a one-sentence `rationale`; record only what they reported, never your own assessment. Name a decision or a card to people by what it is about, never by its number or id.
+_SOLO_DECISION_OUTCOME = """When the principal tells you how a past decision turned out — often answering the weekly review's "how did these turn out?" list, which names each decision by what was decided — call `record_decision_outcome` with its id (call it without one first if you don't have it: its reply lists the decisions waiting, with their ids), the outcome in their words, and a one-sentence `rationale`; record only what they reported, never your own assessment.
 
 """
 

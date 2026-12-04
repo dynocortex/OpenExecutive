@@ -1329,11 +1329,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   sources={msg.role === "assistant" ? msg.sources : undefined}
                   feedback={msg.role === "assistant" && !member ? msg.feedback : undefined}
                   author={
-                    // Someone else's words, named or not (one who has left the
-                    // chat has no name here), never render as the viewer's own.
-                    shared && msg.role === "user" &&
-                    (msg.sender_name || (msg.sender_person_id != null && msg.sender_person_id !== you))
-                      ? { name: msg.sender_name || "Someone who left this chat", mine: msg.sender_person_id === you }
+                    // Someone else's words never render as the viewer's own, shared now
+                    // or not: the server names every line someone other than the owner
+                    // wrote, and in a shared chat a line from someone no longer in it (no
+                    // name here) is still someone else's.
+                    msg.role === "user" &&
+                    (msg.sender_name || (shared && msg.sender_person_id != null && msg.sender_person_id !== you))
+                      ? { name: msg.sender_name || "Someone no longer in this chat", mine: shared ? msg.sender_person_id === you : false }
                       : undefined
                   }
                   onFeedback={

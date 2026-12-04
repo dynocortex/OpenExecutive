@@ -236,7 +236,9 @@ def _someone_else(session: Any) -> bool:
     owner's trust in their own Executive, so it never covers these."""
     if getattr(session, "sender_off_team", False) is True:
         return True
-    if getattr(session, "shared_chat", False) is True and getattr(session, "others_spoke_last", False) is True:
+    if (
+        getattr(session, "shared_chat", False) is True or getattr(session, "had_other_writers", False) is True
+    ) and getattr(session, "others_spoke_last", False) is True:
         return True
     if getattr(session, "from_mcp_client", False) is True or getattr(session, "from_host", False) is True:
         return True

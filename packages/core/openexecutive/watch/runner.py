@@ -1262,6 +1262,9 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         if proposed_notice is not None:
             notices = [*notices, proposed_notice]
     to = run_route.person_id
+    # Every card the run tried was refused by ERPNext's check, and none is
+    # waiting: its notices say so in their subject, not only the count.
+    all_refused = made.checks > 0 and made.left == 0 and not made.capped
     if made.all_refused_for_permissions:
         # Nothing the reviewer could act on: the principal hears of it.
         to, outcome.routed = _principal_id(), "principal"
@@ -1335,7 +1338,7 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
         left = _leave_notice(
             job, day, spec, reason=reasons.get(spec.key, ""), key=key, found=_found(notices),
             reasons=reasons, notes=tuple(made.lines) if spec is target else (),
-            to=_principal_id() if spec.to_principal else to,
+            to=_principal_id() if spec.to_principal else to, refused=all_refused,
         ) is not None
         if left:
             outcome.cards += 1
@@ -2253,19 +2256,32 @@ def notice_subject(job: registry.WatchJob, day: str, found: int) -> str:
     return f"{job.title}: {found} found on {day}"
 
 
-def notice_headline(job: registry.WatchJob, day: str, spec: registry.CardSpec, found: int) -> str:
+def refused_subject(job: registry.WatchJob, day: str, found: int) -> str:
+    """A notice's subject when every card the run tried was refused by
+    ERPNext's check and none is waiting: code's words only, never ERPNext's."""
+    cards = "its card was" if found == 1 else "their cards were"
+    return f"{job.title}: {found} found on {day}; {cards} refused, so none is waiting"
+
+
+def notice_headline(
+    job: registry.WatchJob, day: str, spec: registry.CardSpec, found: int, *, refused: bool = False,
+) -> str:
     """The subject a notice is stored with: the finding's own ``subject``,
     cleaned, when it fully matches its job's ``subject_pattern`` (code's
     words and counts only), else ``notice_subject``."""
     own = clean(spec.subject, MAX_SUBJECT_CHARS) if spec.subject and job.subject_pattern else ""
     if own and re.fullmatch(job.subject_pattern, own) is None:
         own = ""
+    if refused:
+        # No card is behind it: the subject says so, not only the count.
+        return refused_subject(job, day, found)
     return own or notice_subject(job, day, found)
 
 
 def _leave_notice(
     job: registry.WatchJob, day: str, spec: registry.CardSpec, reason: str, key: str, *, found: int,
     reasons: Mapping[str, str] | None = None, notes: Sequence[str] = (), to: int | None = None,
+    refused: bool = False,
 ) -> int | None:
     """Store the notice as is: no triage, so no model rewrites its subject or
     body, or drops it. Private to ``to``: the reviewer ``cards.route`` named,
@@ -2278,7 +2294,7 @@ def _leave_notice(
             source=SOURCE,
             external_id=f"{key}:{day}",
             severity=NOTICE_SEVERITY,
-            headline=notice_headline(job, day, spec, found),
+            headline=notice_headline(job, day, spec, found, refused=refused),
             body=notice_body(job, day, spec, reason, reasons=reasons, notes=notes),
             topic_tags=[PRIVATE_ALERT_TAG],
             dedup_key=f"private:{key}",

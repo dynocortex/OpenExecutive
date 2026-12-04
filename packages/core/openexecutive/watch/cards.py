@@ -340,15 +340,38 @@ class DraftOutcome:
         return self.checks > 0 and self.permission_refused == self.checks
 
 
-def _audit_check(job: registry.WatchJob, day: str, operation: str, person_id: int, code: str) -> None:
+# The most of ERPNext's refusal kept on a check's audit row.
+REFUSAL_REASON_MAX = 200
+
+
+def _refusal_reason(said: str) -> str:
+    """ERPNext's refusal as the audit keeps it: one line, printable, at most
+    ``REFUSAL_REASON_MAX`` characters. ERPNext's own words: kept on the
+    private audit row only, never in a summary, a notice or what a model
+    reads."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(said or ""))
+    text = " ".join(text.split())
+    return text if len(text) <= REFUSAL_REASON_MAX else text[: REFUSAL_REASON_MAX - 1] + "…"
+
+
+def _audit_check(
+    job: registry.WatchJob, day: str, operation: str, person_id: int, code: str, reason: str = "",
+) -> None:
     from openexecutive.audit import log_event
 
+    details: dict[str, Any] = {
+        "job": job.id, "day": day, "operation": operation, "person_id": person_id, "result": code,
+    }
+    if reason:
+        # Why ERPNext refused, so it needn't be reproduced by hand: on this
+        # private row only, never in its summary.
+        details["reason"] = _refusal_reason(reason)
     try:
         log_event(
             "watch_job_check",
             f"Watch job {job.id} checked a card as person {person_id}: {code}",
             actor=f"watch:{job.id}",
-            details={"job": job.id, "day": day, "operation": operation, "person_id": person_id, "result": code},
+            details=details,
             private=True,
         )
     except Exception:
@@ -409,7 +432,8 @@ async def _check(
     job: registry.WatchJob, day: str, spec: registry.DraftSpec, fields: dict[str, Any], reviewer: Any, email: str,
 ) -> tuple[str, dict[str, Any]]:
     """ERPNext's check of one card as the reviewer: ("ok", the result) or a
-    reason code with {}."""
+    reason code with {}, or, for ERPNext's own refusal, with
+    ``{"refused": what it said}`` for the private audit row only."""
     from openexecutive.integrations import erpnext_drafts as drafts
     from openexecutive.orchestrator import erpnext_caller
 
@@ -435,8 +459,8 @@ async def _check(
         said = drafts._refusal_text(raw)
         if spec.doctype == "ToDo" and spec.operation == "create" and drafts.already_open(said):
             # oe_connector's duplicate-ToDo guard: one is already open.
-            return "check_already_open", {}
-        return ("check_permission" if _permission(said) else "check_refused"), {}
+            return "check_already_open", {"refused": said}
+        return ("check_permission" if _permission(said) else "check_refused"), {"refused": said}
     why = _echo_refusal(spec, fields, checked, email)
     if why is not None:
         return why, {}
@@ -854,7 +878,10 @@ async def _leave_one(
         again = job.check_fields(spec.operation, spec.doctype, pinned, spec.name) if isinstance(pinned, dict) else "no"
         if isinstance(pinned, str) or again != pinned:
             code = "check_fields"
-    _audit_check(job, day, spec.operation, reviewer.id, code)
+    _audit_check(
+        job, day, spec.operation, reviewer.id, code,
+        reason=str(checked.get("refused") or "") if code != "ok" else "",
+    )
     if code != "ok":
         _count_refusal(out, code)
         if code in KEPT_CODES:

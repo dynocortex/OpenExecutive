@@ -2852,8 +2852,13 @@ class Executive:
         # since the owner last did (`Session.others_spoke_last`): nothing
         # that sends to people or changes contacts (`SHARED_CHAT_WITHHELD_TOOLS`,
         # and the gateway's mail writes through `shared_chat_withholds`).
+        # Also a chat no longer shared, or one a member has left, where
+        # someone else wrote last (`Session.had_other_writers`).
         others_spoke = (
-            getattr(current_session.get(), "shared_chat", False) is True
+            (
+                getattr(current_session.get(), "shared_chat", False) is True
+                or getattr(current_session.get(), "had_other_writers", False) is True
+            )
             and getattr(current_session.get(), "others_spoke_last", False) is True
         )
         shared_withheld = SHARED_CHAT_WITHHELD_TOOLS if others_spoke else frozenset()
