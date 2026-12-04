@@ -467,7 +467,7 @@ async def delete_custom_workflow(name: str, request: Request) -> dict[str, str]:
     return {"status": "deleted", "name": name}
 
 
-@router.get("/workflows/custom/{name}/targets")
+@router.get("/workflows/custom/{name}/targets", dependencies=[Depends(refuse_demo_reader)])
 async def list_approved_targets(name: str) -> dict[str, Any]:
     """Where this workflow's tool steps may write without asking again."""
     from openexecutive.workflows.approved_targets import list_targets
@@ -478,9 +478,14 @@ async def list_approved_targets(name: str) -> dict[str, Any]:
 
 
 @router.delete("/workflows/custom/{name}/targets")
-async def forget_approved_target(name: str, value: str) -> dict[str, str]:
-    """Forget one approved target; the next write there asks again."""
+async def forget_approved_target(name: str, value: str, request: Request) -> dict[str, str]:
+    """Forget one approved target; the next write there asks again. Its
+    creator's or the principal's, like every other change (``_delete_rule``)."""
     from openexecutive.workflows.approved_targets import forget
+
+    if get_definition(name) is None:
+        raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
 
     if not forget(name, value):
         raise HTTPException(status_code=404, detail="That target isn't approved for this workflow")
@@ -524,6 +529,11 @@ async def save_designer_edit(name: str, request: Request) -> dict[str, Any]:
     session_id = body.get("session_id") if isinstance(body, dict) else None
     if not isinstance(session_id, str) or not session_id:
         raise HTTPException(status_code=422, detail="session_id is required")
+    if get_definition(name) is None:
+        raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    # Saving a designer edit changes the workflow: its creator's or the
+    # principal's, as PUT is (``_delete_rule``).
+    _refuse_unless_may_change(name, request)
     session = designer_routes._get_session(session_id)
     with designer_routes._one_turn(session):
         original = session.original

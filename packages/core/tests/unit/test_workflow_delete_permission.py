@@ -182,3 +182,92 @@ def test_creator_switches_their_own(team: Path) -> None:
     )
     assert r.status_code == 200, r.text
     assert r.json()["is_active"] is False
+
+
+def _designer_client() -> TestClient:
+    from openexecutive.api.routes.workflow_designer import router as designer_router
+
+    client = _client()
+    client.app.include_router(designer_router)  # type: ignore[attr-defined]
+    return client
+
+
+def _staged_edit(client: TestClient, email: str, title: str) -> tuple[str, dict[str, Any]]:
+    """Open a designer edit of sams_digest as ``email`` and stand in for the
+    model's turn: the session's draft becomes a rewrite titled ``title``."""
+    from openexecutive.api.routes import workflow_designer as wd
+    from openexecutive.workflows.dynamic_models import DynamicWorkflowDef
+    from openexecutive.workflows.dynamic_store import get_definition
+
+    r = client.post("/workflows/designer/edit", json={"name": "sams_digest"}, headers=_as(email))
+    assert r.status_code == 200, r.text
+    sid = r.json()["session_id"]
+    stored = get_definition("sams_digest")
+    assert stored is not None
+    changed = DynamicWorkflowDef.model_validate({**stored.model_dump(mode="json"), "title": title})
+    session = wd._designer_sessions[sid]
+    session.draft = wd.WorkflowDraft(definition=changed)
+    session.phase = "draft"
+    return sid, changed.model_dump(mode="json")
+
+
+def test_teammate_cannot_open_a_designer_edit_of_someone_elses(team: Path) -> None:
+    client = _designer_client()
+    _make(client, "sams_digest", MATE)
+    r = client.post("/workflows/designer/edit", json={"name": "sams_digest"}, headers=_as(OTHER))
+    assert r.status_code == 403, r.text
+    assert "created this workflow" in r.json()["detail"]
+
+
+def test_teammate_cannot_save_a_designer_edit_of_someone_elses(team: Path) -> None:
+    client = _designer_client()
+    _make(client, "sams_digest", MATE)
+    # Even holding a conversation its creator opened.
+    sid, reviewed = _staged_edit(client, MATE, "Rewritten by Riley")
+    r = client.post(
+        "/workflows/custom/sams_digest/save-edit",
+        json={"session_id": sid, "definition": reviewed},
+        headers=_as(OTHER),
+    )
+    assert r.status_code == 403, r.text
+    assert _title(client, "sams_digest") == "Sams Digest"
+
+
+def test_creator_saves_their_own_designer_edit(team: Path) -> None:
+    client = _designer_client()
+    _make(client, "sams_digest", MATE)
+    sid, reviewed = _staged_edit(client, MATE, "By Sam, by conversation")
+    r = client.post(
+        "/workflows/custom/sams_digest/save-edit",
+        json={"session_id": sid, "definition": reviewed},
+        headers=_as(MATE),
+    )
+    assert r.status_code == 200, r.text
+    assert _title(client, "sams_digest") == "By Sam, by conversation"
+
+
+def test_teammate_cannot_forget_someone_elses_approved_target(team: Path) -> None:
+    client = _client()
+    _make(client, "sams_digest", MATE)
+    r = client.delete(
+        "/workflows/custom/sams_digest/targets", params={"value": "x"}, headers=_as(OTHER),
+    )
+    assert r.status_code == 403, r.text
+    missing = client.delete("/workflows/custom/nope/targets", params={"value": "x"}, headers=_as(MATE))
+    assert missing.status_code == 404
+
+
+def test_chat_replaces_a_workflow_only_for_its_creator_or_the_principal(
+    team: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import workflow_authoring_tools as wat
+
+    client = _client()
+    _make(client, "sams_digest", MATE)
+    ids = {p.email: p.id for p in people_store.list_people(db_path=team)}
+    for email, refused in ((OTHER, True), (MATE, False), (OWNER, False)):
+        monkeypatch.setattr(wat, "_session_caller_id", lambda e=email: ids[e])
+        assert (wat._replace_refusal("sams_digest") is not None) is refused, email
+    monkeypatch.setattr(wat, "_session_caller_id", lambda: None)
+    assert wat._replace_refusal("sams_digest") == wat.REPLACE_NOT_YOURS
+
