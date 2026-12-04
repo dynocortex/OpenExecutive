@@ -491,7 +491,10 @@ def test_what_a_pdf_lacks_needs_a_person() -> None:
 def test_the_job_is_listed_with_its_reads_slots_and_bounds() -> None:
     assert registry.get("invoice-capture") is JOB
     assert [r.tool for r in JOB.reads] == [
-        "mail_invoices_to_fill", "read_attachment", "list_records", "list_records", "list_records"]
+        "mail_invoices_to_fill", "read_attachment", "list_records", "list_records", "list_records", "list_records"]
+    # The suppliers' last bills: a repeated read that may fail, made only
+    # while ERPNEXT_INVOICE_FILL_HISTORY is on (test_invoice_fill_history).
+    assert JOB.reads[5].repeat == invoice_capture.MAX_HISTORIES and JOB.reads[5].may_fail
     assert JOB.reads[1].repeat == invoice_capture.MAX_PDFS and JOB.reads[1].may_fail
     assert JOB.slots == invoice_capture.SLOTS and JOB.weekdays == frozenset(range(5))
     listing = invoice_capture.listing()
@@ -813,6 +816,18 @@ CONNECTOR_REFUSALS = (
     "a fill comes only from the invoice-capture job's card, which names who set it up.",
     "Purchase Invoice ACC-PINV-2026-00001 isn't empty: only an empty mailed draft is filled.",
     "Purchase Invoice ACC-PINV-2026-00001 isn't a draft.",
+    # A history fill's, as fill_history.py words them at dynocortex/oe_connector#674's head (badd0dfb).
+    "Fills from a supplier's last bills are off on this site (oe_connector_fill_history).",
+    "draft_fill_purchase_invoice fills from a Purchase Order or a Purchase Receipt only: "
+    "{source, lower, bill_no, bill_date}.",
+    "the cost center the supplier's last bills used, Main - A, is no longer an enabled cost center of Acme: a "
+    "person fills this invoice.",
+    "ERPNext's own rules would set a tax on this bill when saved (taxes), and the tax is a person's to set: a "
+    "person fills this invoice.",
+    "ERPNext set a tax on the saved draft (taxes); the tax is a person's to set. Nothing was filled.",
+    "Purchase Invoice ACC-PINV-1 already carries a tax: a person fills it.",
+    "the bill's total, 130.38, is above this site's cap for a draft Purchase Invoice (100.00): a person fills it.",
+    "the bill's own invoice number isn't R-2611. Nothing is filled.",
 )
 
 

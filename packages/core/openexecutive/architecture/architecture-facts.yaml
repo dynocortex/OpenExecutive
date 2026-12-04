@@ -13732,6 +13732,43 @@ watch:
     "a fill comes only from the invoice-capture job's card", "only an empty
     mailed draft is filled", "isn't a draft" (FINAL), and separation of
     duties.
+    The history shape (dynocortex/oe_connector#674's fill_history): a mailed bill
+    with no order or receipt, filled from the supplier's last bills. Its pin
+    pair moves draft_fill_purchase_invoice to cf8f9f10 and draft_check to
+    ce9e6a8b (its description lists the history fields), TOOLS_DIGEST
+    5fb37092, 34 tools. fill_fields takes
+    {history [3-12 names, each once], amount (> 0, to the cent, at most
+    1e9), bill_no, bill_date} or the source shape, never both
+    (history_fields). Off besides the above with ERPNEXT_INVOICE_FILL_HISTORY
+    (history_on, default false): the job makes no history read, and
+    approval_refusal refuses a history card with 409 fill_off. slice_of
+    takes summary shape "history" to history_slice: every key present, tax
+    exactly "not filled: you set it", the line qty 1 at the amount, its
+    item_code (or null), uom, expense_account and cost_center document
+    names, amount.from subtotal or total, history_filled_here 0..n,
+    against_usual's difference_pct an int; it keeps shape, history (names),
+    coding, amount, amount_from, bill_tax, bill_total, usual_tax_template,
+    net_total, grand_total and the sender and people facts as the source
+    slice does (_sender_slice, _people_slice). slice_refusal on a history
+    slice: the card's history, amount, bill number and date (a source
+    fields dict never passes as a history one); the gate; collides; then
+    check_fill_tax (grand_total isn't net_total: a tax on the draft) and
+    check_fill_total (net_total isn't the amount). echo_refusal adds the
+    job's own history, coding and amount_from (check_mismatch) and the
+    PDF's bill_total (check_fill_total). capped(): the day's cap counts a
+    history fill's bill_total, tax included. card_view's history_view labels
+    each value with its source (the bill's PDF with its page, "as on the
+    last n bills from <supplier>", the ERP), shows the bill's tax and the
+    template the last bills used as "Not filled: you set it", the bill
+    against the usual from 10% (against_usual, month_span), and notes that
+    how the tax is treated is for the person or their accountant. _carry_out
+    sends {name, history, amount, bill_no, bill_date, idempotency_key,
+    asked_by, configured_by, expected_fingerprint}. FINAL adds
+    fill_history's own words: off on the site, not offered yet (the schema
+    still source-only), the coding no longer an enabled account or cost
+    center, ERPNext's rules would set (or set) a tax, already carries a tax,
+    above the site's cap, the PDF's invoice number, and "Nothing is filled"
+    (the rule no longer fits).
   invoice_capture: |
     watch.jobs.invoice_capture: working days, slots 09:00, 11:00, 13:00 and
     15:00 company time, card_cap_day 30, settings company, days_back (14,
@@ -13744,7 +13781,7 @@ watch:
     Invoice (registry.mail_problem and mail_tool_problem mirror
     oe_connector's watch._mail_problem and _mail_tool_problem; the shared
     vectors hold the cases): never on get_record or another tool, nested,
-    in a filter or in a list. listing() is as_job_user with five reads:
+    in a filter or in a list. listing() is as_job_user with six reads:
     mail_invoices_to_fill {company $company, from_date $date};
     read_attachment {doctype Purchase Invoice, name $mail_draft, file
     $mail_file}, repeat 20, may_fail (one refused call is {"unread": true},
@@ -13759,6 +13796,38 @@ watch:
     with gate_reason), "Mailed invoices a person fills" (WHY codes), a
     finding's own notice when no card is left, and month_notices to the
     principal (approved fills and tried-but-unconfirmed ones).
+    The sixth read, only with ERPNEXT_INVOICE_FILL_HISTORY on
+    (_history_args): list_records Purchase Invoice {company $company,
+    supplier $party, docstatus 1, is_return 0, posting_date >= $date (13
+    months back, history_since)}, order_by "posting_date desc, name desc",
+    limit 100, repeat 20 (MAX_HISTORIES, one per supplier whose bill
+    choose_source left as no_receipt), may_fail. HISTORY_FIELDS: name,
+    supplier, posting_date, currency, base_net_total, taxes_and_charges,
+    base_total_taxes_and_charges, update_stock, modified and the lines'
+    item_code, uom, expense_account, cost_center, purchase_order, po_detail,
+    purchase_receipt, pr_detail and is_fixed_asset; no remark, description,
+    term, payment, contact or bank field. history_bills groups the rows by
+    bill (one row a line) and refuses the whole read on another supplier's
+    row, a bill's rows apart or a value of the wrong kind (history_unread);
+    a cut read drops its last bill and needs six whole ones (history_cut).
+    history_rule is oe_connector's fill_history.rule on the same plain
+    values, held to it by the byte-copied tests/fixtures/erpnext/
+    fill_history_vectors.json (its constants and cases; the
+    "oe_connector_only" cases turn on an item's own stock or fixed-asset
+    flags, which only oe_connector judges): the newest 6, at least 3 (too_few_bills); every
+    bill with lines and all alike on item, unit, account, cost center and
+    tax template (bills_disagree with its field); none billing goods
+    (bills_goods); the company's currency (not_company_currency); the
+    amount from the PDF's oe_connector figures subtotal, tax and bill_total
+    (a negative tax, a tax without a subtotal, or a subtotal and tax that
+    don't add up to the total: amount_unclear; no tax when the last bills
+    carried one: tax_missing); refused from 3 times the average
+    (far_above_usual), named from 10%. A fitting bill is a DraftSpec
+    {history, amount, bill_no, bill_date}, its expect the job's history,
+    coding, amount_from and bill_total, titled "Fill <draft> from
+    <supplier>'s last n bills"; otherwise a "person fills these" line in
+    code's words (why_line). month_notices shows a history fill's bill
+    total and "as the last n bills".
   collections: |
     watch.jobs.collections: 07:00 company time, card_cap_day 5, settings
     company, first_after_days 7, repeat_after_days 14, min_amount 0,

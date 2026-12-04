@@ -54,6 +54,21 @@ idempotency_key, asked_by: "job:invoice-capture", configured_by,
 expected_fingerprint}``, a fixed set with no ``doctype``. oe_connector
 rebuilds the fill under lock and refuses any difference from its
 fingerprint, then applies its own gate, separation of duties and caps.
+
+**A bill with no order or receipt** (the history shape): the job follows the supplier's newest bills
+(``invoice_capture.choose_history``), and the card's fields are
+``{history, amount, bill_no, bill_date}`` instead: the bills followed, the
+line's amount before tax (the PDF's subtotal, or its total when it shows no
+tax), the bill number and date. oe_connector's ``fill_history`` checks the
+same rule again as the reviewer and as the approver, against the bills each
+may read, and fills one line with the bills' item, unit, expense account and
+cost center. **It never sets a tax**: the card shows the bill's tax and the
+template the last bills used, and a person sets it in the ERP before
+submitting. Off with ``ERPNEXT_INVOICE_FILL_HISTORY`` here (no history read,
+no card, and approval refused) besides the switches above. The day's cap
+counts the bill's total, tax included. Nobody who made, changed or
+submitted a followed bill, or approved an earlier fill of one, approves it
+(``creators``).
 """
 from __future__ import annotations
 
@@ -93,6 +108,15 @@ _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _FIELDS = frozenset({"source", "lower", "bill_no", "bill_date"})
 _SOURCE_KEYS = frozenset({"doctype", "name"})
+# The history shape (oe_connector's fill_history.SHAPE): 3 to 12 bills
+# followed, the amount before tax to the cent, at most a billion.
+HISTORY = "history"
+_HISTORY_FIELDS = frozenset({"history", "amount", "bill_no", "bill_date"})
+HISTORY_MIN, HISTORY_MAX = 3, 12
+AMOUNT_MAX = 1_000_000_000
+AMOUNT_FROM = ("subtotal", "total")
+# What the card says of the tax, ERPNext's word for it on a history fill.
+TAX_LEFT = "not filled: you set it"
 
 # How oe_connector's final refusals of a fill read (draft_fill.py), each with
 # the code and the words the person is told. Approving again would refuse
@@ -126,6 +150,52 @@ FINAL: tuple[tuple[str, str, str], ...] = (
         "isn't a draft", "not_a_draft",
         "The invoice isn't a draft any more in the ERP, so nothing was filled and the card is closed.",
     ),
+    # A history fill's (oe_connector's fill_history).
+    (
+        "Fills from a supplier's last bills are off on this site", "history_off_erp",
+        "Filling invoices from a supplier's last bills is off in the ERP, so nothing was filled and the card "
+        "is closed. Fill the draft in the ERP.",
+    ),
+    (
+        "fills from a Purchase Order or a Purchase Receipt only", "history_not_offered",
+        "The ERP doesn't fill invoices from a supplier's last bills yet, so nothing was filled and the card "
+        "is closed. Fill the draft in the ERP.",
+    ),
+    (
+        "is no longer an enabled", "coding_gone",
+        "The account or cost center the supplier's last bills used isn't an enabled one of the company any "
+        "more, so nothing was filled and the card is closed. A person fills the draft.",
+    ),
+    (
+        "own rules would set a tax", "tax_would_be_set",
+        "The ERP's own rules would set a tax on this invoice, and the tax is a person's to set, so nothing "
+        "was filled and the card is closed. A person fills the draft.",
+    ),
+    (
+        "set a tax on the saved draft", "tax_would_be_set",
+        "The ERP set a tax on the draft as it saved it, and the tax is a person's to set, so nothing was "
+        "filled and the card is closed. A person fills the draft.",
+    ),
+    (
+        "already carries a tax", "already_taxed",
+        "The draft already carries a tax in the ERP, so nothing was filled and the card is closed. A "
+        "person fills it.",
+    ),
+    (
+        "above this site's cap", "over_site_cap",
+        "The invoice's total is above the ERP's limit for a draft invoice, so nothing was filled and the "
+        "card is closed. A person fills it.",
+    ),
+    (
+        "own invoice number isn't", "pdf_changed",
+        "The supplier's PDF no longer shows this card's invoice number, so nothing was filled and the card "
+        "is closed.",
+    ),
+    (
+        "Nothing is filled", "history_no_longer_fits",
+        "The supplier's last bills, or its PDF, no longer fit a fill from history in the ERP, so nothing "
+        "was filled and the card is closed. The next run reads them as they are now.",
+    ),
 )
 CHANGED_TEXT = (
     "The draft, its mail, the supplier or the order or receipt changed in the ERP since the card was left, so "
@@ -142,6 +212,19 @@ def switch_on() -> bool:
     from openexecutive.config import get_settings
 
     return bool(get_settings().erpnext_invoice_fill)
+
+
+def history_on() -> bool:
+    """``ERPNEXT_INVOICE_FILL_HISTORY``: this server's switch for fills from
+    a supplier's last bills (a bill with no order or receipt)."""
+    from openexecutive.config import get_settings
+
+    return bool(get_settings().erpnext_invoice_fill_history)
+
+
+def is_history(fields: Any) -> bool:
+    """Whether a fill card's fields are the history shape."""
+    return isinstance(fields, Mapping) and HISTORY in fields
 
 
 async def pinned() -> bool:
@@ -271,10 +354,13 @@ def _day(value: Any) -> str | None:
 def fill_fields(fields: Any, name: Any) -> dict[str, Any] | str:
     """A fill card's fields as they are checked, stored and sent:
     ``{source: {doctype, name}, lower: [], bill_no, bill_date}`` for the
-    draft ``name``, or why not. In v1 no row is lowered: a total that
-    differs from the PDF's leaves no card."""
+    draft ``name``, or the history shape (``history_fields``), or why not.
+    In v1 no row is lowered: a total that differs from the PDF's leaves no
+    card."""
     if _doc_name(name) is None:
         return "A fill card names the draft it fills."
+    if is_history(fields):
+        return history_fields(fields)
     if not isinstance(fields, dict) or set(fields) != _FIELDS:
         return "A fill card's fields are {source, lower, bill_no, bill_date}."
     source = fields.get("source")
@@ -292,6 +378,32 @@ def fill_fields(fields: Any, name: Any) -> dict[str, Any] | str:
         return "bill_date is YYYY-MM-DD."
     return {"source": {"doctype": str(doctype), "name": source_name}, "lower": [], "bill_no": bill_no,
             "bill_date": bill_date}
+
+
+def history_fields(fields: Any) -> dict[str, Any] | str:
+    """A history fill's fields, ``{history, amount, bill_no, bill_date}``
+    (oe_connector's ``fill_history._shape``): 3 to 12 bills, each once; the
+    amount before tax, above 0 and to the cent; or why not."""
+    if not isinstance(fields, dict) or set(fields) != _HISTORY_FIELDS:
+        return "A history fill card's fields are {history, amount, bill_no, bill_date}."
+    history = fields.get("history")
+    if (
+        not isinstance(history, list) or not HISTORY_MIN <= len(history) <= HISTORY_MAX
+        or any(_doc_name(n) is None for n in history) or len(set(history)) != len(history)
+    ):
+        return "history names 3 to 12 of the supplier's bills, each once."
+    amount = fields.get("amount")
+    if (
+        isinstance(amount, bool) or not isinstance(amount, int | float) or not math.isfinite(amount)
+        or not 0 < amount <= AMOUNT_MAX or round(float(amount), 2) != amount
+    ):
+        return "amount is the bill's amount before tax, above 0, to the cent."
+    bill_no, bill_date = fields.get("bill_no"), fields.get("bill_date")
+    if not isinstance(bill_no, str) or not BILL_NO_RE.fullmatch(bill_no):
+        return "bill_no is the supplier's invoice number."
+    if not isinstance(bill_date, str) or _day(bill_date) != bill_date:
+        return "bill_date is YYYY-MM-DD."
+    return {"history": list(history), "amount": float(amount), "bill_no": bill_no, "bill_date": bill_date}
 
 
 # --------------------------------------------------------------------------- #
@@ -339,8 +451,12 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
     """The part of a fill check's summary the card keeps for approval,
     cleaned and capped, or None when the summary can't be read whole: a key
     the rules rely on missing ("can't tell"), a value of the wrong kind, more
-    than a hundred rows or twenty people."""
-    if not isinstance(summary, dict) or any(k not in summary for k in _SUMMARY_KEYS):
+    than a hundred rows or twenty people. A history fill's: ``history_slice``."""
+    if isinstance(summary, dict) and summary.get("shape") == HISTORY:
+        return history_slice(summary)
+    if not isinstance(summary, dict) or summary.get("shape", "source") != "source" or any(
+        k not in summary for k in _SUMMARY_KEYS
+    ):
         return None
     company, source, supplier = _doc_name(summary.get("company")), summary.get("source"), summary.get("supplier")
     if company is None or not isinstance(source, dict) or not isinstance(supplier, dict):
@@ -364,9 +480,40 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
     collides = summary.get("bill_no_collides")
     if collides is not None and _doc_name(collides) is None:
         return None
+    people = _people_slice(summary)
+    sender = _sender_slice(summary)
+    if people is None or sender is None:
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or _amount(row.get("qty")) is None or _amount(row.get("rate")) is None:
+            return None
+    return {
+        "company": company,
+        "source": {"doctype": str(source_doctype), "name": source_name},
+        "supplier": supplier_name,
+        **sender,
+        "currency": currency,
+        "rows": len(rows),
+        "net_total": net,
+        "grand_total": grand,
+        "bill_no": bill_no,
+        "bill_date": bill_date,
+        "bill_no_collides": collides,
+        **people,
+    }
+
+
+def _people_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """Who ERPNext names: the creators the approver mustn't be, the draft's
+    assignees, and whether the reviewer may write it."""
     creators, assigned = _emails(summary.get("creators")), _emails(summary.get("assigned_to"))
     if creators is None or assigned is None or not isinstance(summary.get("can_write"), bool):
         return None
+    return {"creators": creators, "assigned_to": assigned, "can_write": summary["can_write"]}
+
+
+def _sender_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """The mail's sender facts the sender gate reads, cleaned."""
     policy = summary.get("sender_policy")
     if policy not in POLICIES:
         return None
@@ -381,28 +528,101 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
         or ((checked == DEMO_SIMULATED) != (policy == SIMULATED_POLICY))
     ):
         return None
-    for row in rows:
-        if not isinstance(row, dict) or _amount(row.get("qty")) is None or _amount(row.get("rate")) is None:
-            return None
     return {
-        "company": company,
-        "source": {"doctype": str(source_doctype), "name": source_name},
-        "supplier": supplier_name,
         "sender_from": _email(sender_from) if sender_from is not None else None,
         "authserv_id": _text(authserv) if authserv is not None else None,
         "sender_checked": checked,
         "sender_policy": policy,
         "sender_policy_domain": _text(summary.get("sender_policy_domain"), 253),
+    }
+
+
+_HISTORY_SUMMARY_KEYS = (
+    "company", "supplier", "sender_from", "sender_from_reason", "authserv_id", "sender_checked", "sender_policy",
+    "sender_policy_domain", "currency", "credit_to", "history", "history_filled_here", "line", "amount",
+    "bill_tax", "bill_total", "usual_tax_template", "tax", "against_usual", "totals", "bill_no", "bill_date",
+    "bill_no_collides", "creators", "assigned_to", "can_write",
+)
+_LINE_KEYS = ("item_code", "uom", "expense_account", "cost_center")
+
+
+def history_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
+    """A history fill's check (oe_connector's ``fill_history.summary``),
+    cleaned and capped as the card keeps it for approval, or None when it
+    can't be read whole: the bills followed, the line's coding and amount,
+    the bill's tax and total, the draft's totals (no tax), and who ERPNext
+    names."""
+    if any(k not in summary for k in _HISTORY_SUMMARY_KEYS):
+        return None
+    company, supplier = _doc_name(summary.get("company")), summary.get("supplier")
+    supplier_name = _doc_name(supplier.get("name")) if isinstance(supplier, dict) else None
+    currency, history, line = summary.get("currency"), summary.get("history"), summary.get("line")
+    amount, totals, against = summary.get("amount"), summary.get("totals"), summary.get("against_usual")
+    if (
+        company is None or supplier_name is None or not isinstance(currency, str)
+        or not _CURRENCY_RE.fullmatch(currency) or not isinstance(history, list)
+        or not HISTORY_MIN <= len(history) <= HISTORY_MAX or not isinstance(line, dict)
+        or not isinstance(amount, dict) or not isinstance(totals, dict) or not isinstance(against, dict)
+        or summary.get("tax") != TAX_LEFT
+    ):
+        return None
+    names = [_doc_name(b.get("name")) if isinstance(b, dict) else None for b in history]
+    if any(n is None for n in names) or len(set(names)) != len(names) or any(
+        _day(b.get("posting_date")) is None or _amount(b.get("amount_before_tax")) is None
+        for b in history if isinstance(b, dict)
+    ):
+        return None
+    coding = {k: line.get(k) for k in _LINE_KEYS}
+    if coding["item_code"] is not None and _doc_name(coding["item_code"]) is None:
+        return None
+    if any(_doc_name(coding[k]) is None for k in ("uom", "expense_account", "cost_center")):
+        return None
+    value, rate = _amount(amount.get("value")), _amount(line.get("rate"))
+    bill_total, bill_tax = _amount(summary.get("bill_total")), summary.get("bill_tax")
+    net, grand = _amount(totals.get("net_total")), _amount(totals.get("grand_total"))
+    if (
+        value is None or rate is None or _cents(value) != _cents(rate) or _amount(line.get("qty")) != 1
+        or amount.get("from") not in AMOUNT_FROM or bill_total is None or net is None or grand is None
+        or (bill_tax is not None and _amount(bill_tax) is None)
+    ):
+        return None
+    template = summary.get("usual_tax_template")
+    if template is not None and _doc_name(template) is None:
+        return None
+    filled_here = summary.get("history_filled_here")
+    if isinstance(filled_here, bool) or not isinstance(filled_here, int) or not 0 <= filled_here <= len(names):
+        return None
+    pct, named, average = against.get("difference_pct"), against.get("named"), _amount(against.get("average"))
+    if isinstance(pct, bool) or not isinstance(pct, int) or not isinstance(named, bool) or average is None:
+        return None
+    bill_no, bill_date = summary.get("bill_no"), _day(summary.get("bill_date"))
+    if not isinstance(bill_no, str) or not BILL_NO_RE.fullmatch(bill_no) or bill_date is None:
+        return None
+    collides = summary.get("bill_no_collides")
+    if collides is not None and _doc_name(collides) is None:
+        return None
+    people, sender = _people_slice(summary), _sender_slice(summary)
+    if people is None or sender is None:
+        return None
+    return {
+        "shape": HISTORY,
+        "company": company,
+        "history": names,
+        "supplier": supplier_name,
+        **sender,
         "currency": currency,
-        "rows": len(rows),
+        "coding": coding,
+        "amount": value,
+        "amount_from": amount["from"],
+        "bill_tax": _amount(bill_tax) if bill_tax is not None else None,
+        "bill_total": bill_total,
+        "usual_tax_template": template,
         "net_total": net,
         "grand_total": grand,
         "bill_no": bill_no,
         "bill_date": bill_date,
         "bill_no_collides": collides,
-        "creators": creators,
-        "assigned_to": assigned,
-        "can_write": summary["can_write"],
+        **people,
     }
 
 
@@ -415,10 +635,16 @@ def slice_refusal(kept: dict[str, Any], fields: Any) -> str | None:
     None: the source, bill number and date the card's own; the owner's
     sender gate; no other invoice with that bill number; a whole fill the
     approver may save."""
-    if not isinstance(fields, dict) or (
-        kept["source"] != fields.get("source") or kept["bill_no"] != fields.get("bill_no")
-        or kept["bill_date"] != fields.get("bill_date")
+    history = kept.get("shape") == HISTORY
+    if not isinstance(fields, dict) or history != is_history(fields) or (
+        kept["bill_no"] != fields.get("bill_no") or kept["bill_date"] != fields.get("bill_date")
     ):
+        return "check_mismatch"
+    if history:
+        amount = _amount(fields.get("amount"))
+        if kept["history"] != fields.get("history") or amount is None or _cents(amount) != _cents(kept["amount"]):
+            return "check_mismatch"
+    elif kept["source"] != fields.get("source"):
         return "check_mismatch"
     if not fill_allowed(kept):
         return "check_fill_sender"
@@ -426,6 +652,19 @@ def slice_refusal(kept: dict[str, Any], fields: Any) -> str | None:
         return "check_fill_collides"
     if _cents(kept["grand_total"]) <= 0:
         return "check_fill_total"
+    if history:
+        # No tax on the filled draft: its total is the line's amount, and it
+        # is the bill's total before tax.
+        if _cents(kept["grand_total"]) != _cents(kept["net_total"]):
+            return "check_fill_tax"
+        if _cents(kept["net_total"]) != _cents(kept["amount"]):
+            return "check_fill_total"
+        # The bill's total, which the day's cap counts, is never below the
+        # amount before tax, and its tax is never negative.
+        if _cents(kept["bill_total"]) < _cents(kept["amount"]) or (
+            kept["bill_tax"] is not None and _cents(kept["bill_tax"]) < 0
+        ):
+            return "check_fill_total"
     if not kept["can_write"]:
         return "check_permission"
     return None
@@ -468,7 +707,18 @@ def echo_refusal(
     if kept["currency"] != expect.get("company_currency"):
         return "check_fill_currency"
     total = _amount(expect.get("pdf_total"))
-    if total is None or _cents(total) != _cents(kept["grand_total"]):
+    if kept.get("shape") == HISTORY:
+        # What the job read itself: the bills it followed, their coding, the
+        # amount and where on the PDF it came from, and the PDF's total.
+        if (
+            kept["history"] != expect.get("history") or kept["coding"] != expect.get("coding")
+            or kept["amount_from"] != expect.get("amount_from")
+            or kept["usual_tax_template"] != expect.get("usual_tax_template")
+        ):
+            return "check_mismatch"
+        if total is None or _cents(total) != _cents(kept["bill_total"]):
+            return "check_fill_total"
+    elif total is None or _cents(total) != _cents(kept["grand_total"]):
         return "check_fill_total"
     if not is_assignee(kept, reviewer_email):
         return "check_fill_assignee"
@@ -477,11 +727,18 @@ def echo_refusal(
     return None
 
 
+def capped(kept: dict[str, Any]) -> float:
+    """What a fill counts against the day's cap: its grand total; a history
+    fill's, the bill's total, tax included (a tax a person adds later is then
+    inside the cap)."""
+    return float(kept["bill_total"] if kept.get("shape") == HISTORY else kept["grand_total"])
+
+
 def card_amount(checked: dict[str, Any]) -> float | None:
-    """What a checked fill counts against the day's cap: its grand total, in
+    """What a checked fill counts against the day's cap (``capped``), in
     the company's currency (a fill in another currency leaves no card)."""
     kept = slice_of(checked.get("summary"))
-    return kept["grand_total"] if kept is not None else None
+    return capped(kept) if kept is not None else None
 
 
 # --------------------------------------------------------------------------- #
@@ -495,6 +752,8 @@ def card_view(summary: Any) -> dict[str, Any]:
     from openexecutive.integrations.erpnext_drafts import _one_line, _shown
 
     got: dict[str, Any] = summary if isinstance(summary, dict) else {}
+    if got.get("shape") == HISTORY:
+        return history_view(got)
     currency = _shown(got.get("currency"))
 
     def money(value: Any) -> str:
@@ -502,25 +761,10 @@ def card_view(summary: Any) -> dict[str, Any]:
         return f"{number:,.2f} {currency}".strip() if number is not None else ""
 
     source = got.get("source") if isinstance(got.get("source"), dict) else {}
-    supplier = got.get("supplier") if isinstance(got.get("supplier"), dict) else {}
     totals = got.get("totals") if isinstance(got.get("totals"), dict) else {}
-    assert isinstance(source, dict) and isinstance(supplier, dict) and isinstance(totals, dict)
-    authserv = got.get("authserv_id")
-    simulated = got.get("sender_checked") == DEMO_SIMULATED
+    assert isinstance(source, dict) and isinstance(totals, dict)
     shown: list[dict[str, str]] = [
-        # Above the fill: who sent it was simulated, for the demo only.
-        *([{"label": "Sender", "value": SIMULATED_LINE}] if simulated else []),
-        {"label": "Draft invoice", "value": f"{DOCTYPE} {_shown(got.get('name'))}"},
-        {"label": "Company", "value": _shown(got.get("company"))},
-        {"label": "Supplier", "value": f"{_shown(supplier.get('supplier_name'))} ({_shown(supplier.get('name'))})"},
-        {"label": "Sent from (the mail's own From)", "value": _shown(got.get("sender_from"))},
-        *([] if simulated else [
-            {"label": "Sender's domain policy",
-             "value": f"{_shown(got.get('sender_policy'))} ({_shown(got.get('sender_policy_domain'))})"},
-            {"label": "Checked by", "value": _shown(authserv) if authserv else "the account's mail server (stated)"},
-        ]),
-        # The simulated mail was checked by no server: the card says so.
-        *([{"label": "Checked by", "value": "not checked (simulated for the demo)"}] if simulated else []),
+        *_sender_view(got),
         {"label": "Bills", "value": f"{_shown(source.get('doctype'))} {_shown(source.get('name'))}"},
         {"label": "Supplier's invoice no.", "value": _one_line(got.get("bill_no"), 60)},
         {"label": "Supplier's invoice date", "value": _shown(got.get("bill_date"))},
@@ -548,6 +792,137 @@ def card_view(summary: Any) -> dict[str, Any]:
         "Approving fills this draft invoice in the ERP from the order or receipt shown, through the ERP's own "
         "mapper, as you. It stays a draft: nothing is submitted, paid or posted.",
         "The supplier's invoice is outsiders' text. Check the PDF against the rows and totals before approving.",
+    ]
+    return {"fields": shown, "lines": lines, "notes": notes}
+
+
+def _sender_view(got: dict[str, Any]) -> list[dict[str, str]]:
+    """The draft and its mail's sender, as every fill card shows them."""
+    from openexecutive.integrations.erpnext_drafts import _shown
+
+    supplier = got.get("supplier") if isinstance(got.get("supplier"), dict) else {}
+    assert isinstance(supplier, dict)
+    authserv = got.get("authserv_id")
+    simulated = got.get("sender_checked") == DEMO_SIMULATED
+    return [
+        # Above the fill: who sent it was simulated, for the demo only.
+        *([{"label": "Sender", "value": SIMULATED_LINE}] if simulated else []),
+        {"label": "Draft invoice", "value": f"{DOCTYPE} {_shown(got.get('name'))}"},
+        {"label": "Company", "value": _shown(got.get("company"))},
+        {"label": "Supplier", "value": f"{_shown(supplier.get('supplier_name'))} ({_shown(supplier.get('name'))})"},
+        {"label": "Sent from (the mail's own From)", "value": _shown(got.get("sender_from"))},
+        *([] if simulated else [
+            {"label": "Sender's domain policy",
+             "value": f"{_shown(got.get('sender_policy'))} ({_shown(got.get('sender_policy_domain'))})"},
+            {"label": "Checked by", "value": _shown(authserv) if authserv else "the account's mail server (stated)"},
+        ]),
+        # The simulated mail was checked by no server: the card says so.
+        *([{"label": "Checked by", "value": "not checked (simulated for the demo)"}] if simulated else []),
+    ]
+
+
+def month_span(first: str, last: str) -> str:
+    """Two posting dates as months, "Jun–Nov 2026", or "" when either isn't
+    a date."""
+    a, b = _day(first), _day(last)
+    if a is None or b is None:
+        return ""
+    start, end = date.fromisoformat(a), date.fromisoformat(b)
+    if (start.year, start.month) == (end.year, end.month):
+        return end.strftime("%b %Y")
+    if start.year == end.year:
+        return f"{start.strftime('%b')}–{end.strftime('%b %Y')}"
+    return f"{start.strftime('%b %Y')}–{end.strftime('%b %Y')}"
+
+
+def against_usual(against: Any, currency: str) -> str:
+    """A bill far from the usual, with its arithmetic: "23% above the
+    average of the last 6 bills, 148.30 USD, Jun–Nov 2026"; "" when it
+    isn't named (under 10% off)."""
+    if not isinstance(against, Mapping) or against.get("named") is not True:
+        return ""
+    pct, average, bills = against.get("difference_pct"), _amount(against.get("average")), against.get("bills")
+    if isinstance(pct, bool) or not isinstance(pct, int) or average is None or not isinstance(bills, int):
+        return ""
+    way = "above" if pct > 0 else "below"
+    span = month_span(str(against.get("from")), str(against.get("to")))
+    return (
+        f"{abs(pct)}% {way} the average of the last {bills} bills, {average:,.2f} {currency}".strip()
+        + (f", {span}" if span else "")
+    )
+
+
+def history_view(got: dict[str, Any]) -> dict[str, Any]:
+    """A history fill's card, from ERPNext's check: each value labelled with
+    its source (the mail, the bill's PDF, or the supplier's last bills), the
+    tax shown and left for a person, and the bill against the usual."""
+    from openexecutive.integrations.erpnext_drafts import _one_line, _shown
+
+    currency = _shown(got.get("currency"))
+
+    def money(value: Any) -> str:
+        number = _amount(value)
+        return f"{number:,.2f} {currency}".strip() if number is not None else ""
+
+    def part(key: str) -> dict[str, Any]:
+        value = got.get(key)
+        return value if isinstance(value, dict) else {}
+
+    supplier, line, amount, totals = part("supplier"), part("line"), part("amount"), part("totals")
+    history = [b for b in got.get("history") or [] if isinstance(b, dict)] if isinstance(got.get("history"), list) else []
+    n = len(history)
+    who = _shown(supplier.get("supplier_name")) or _shown(supplier.get("name"))
+    usual = f"as on the last {n} bills from {who}"
+    page = amount.get("page")
+    where = f"PDF, page {page}" if isinstance(page, int) and not isinstance(page, bool) else "PDF"
+    whence = "the bill's subtotal" if amount.get("from") == "subtotal" else "the bill's total"
+    item = _shown(line.get("item_code"))
+    template = _shown(got.get("usual_tax_template"))
+    bill_tax = _amount(got.get("bill_tax"))
+    tax = (
+        f"Not filled: you set it. The bill shows {money(bill_tax)} of tax." if bill_tax is not None
+        else "Not filled: you set it. The bill shows no tax."
+    ) + (
+        f" The last {n} bills used '{template}'." if template else f" The last {n} bills used no tax template."
+    )
+    filled_here = got.get("history_filled_here")
+    followed = "; ".join(
+        f"{_shown(b.get('name'))}, {_shown(b.get('posting_date'))}, {money(b.get('amount_before_tax'))} before tax"
+        for b in history
+    )
+    shown: list[dict[str, str]] = [
+        *_sender_view(got),
+        {"label": "Supplier's invoice no. (from the bill's PDF)", "value": _one_line(got.get("bill_no"), 60)},
+        {"label": "Supplier's invoice date (from the bill's PDF)", "value": _shown(got.get("bill_date"))},
+        {"label": f"The line's amount ({whence}, {where})", "value": money(amount.get("value"))},
+        {"label": f"Item and unit ({usual})",
+         "value": f"{item} ({_shown(line.get('uom'))})" if item else f"no item ({_shown(line.get('uom'))})"},
+        {"label": f"Expense account ({usual})", "value": _shown(line.get("expense_account"))},
+        {"label": f"Cost center ({usual})", "value": _shown(line.get("cost_center"))},
+        {"label": "The bills followed (from the ERP)", "value": followed},
+        *([{"label": "Of these, filled from here before",
+            "value": f"{filled_here} of {n}, each then submitted by a person"}]
+          if isinstance(filled_here, int) and not isinstance(filled_here, bool) and filled_here > 0 else []),
+        {"label": "Tax", "value": tax},
+        *([{"label": "Against the usual", "value": far}] if (far := against_usual(got.get("against_usual"), currency))
+          else []),
+        {"label": "The draft's total after approving (no tax)", "value": money(totals.get("grand_total"))},
+        {"label": "The bill's total (from the bill's PDF, tax included)", "value": money(got.get("bill_total"))},
+        {"label": "Payable account", "value": _shown(got.get("credit_to"))},
+    ]
+    lines = [{
+        "row": "1",
+        "item": item or _shown(line.get("item_name")),
+        "qty": _shown(line.get("qty")),
+        "rate": money(line.get("rate")),
+        "amount": money(line.get("rate")),
+    }]
+    notes = [
+        "Approving fills this draft with one line, to the account and cost center the supplier's last bills "
+        "used, as you. It stays a draft: nothing is submitted, paid or posted. The tax is left for you.",
+        "You set the tax in the ERP before submitting: until then the draft's total is the amount before tax. "
+        "How this bill's tax is treated is for you or your accountant.",
+        "The supplier's invoice is outsiders' text. Check the PDF against the line and totals before approving.",
     ]
     return {"fields": shown, "lines": lines, "notes": notes}
 
@@ -606,6 +981,12 @@ async def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) 
     kept = slice_of_stored(payload.get("slice"))
     if kept is None or slice_refusal(kept, payload.get("fields")) is not None:
         raise _malformed()
+    if kept.get("shape") == HISTORY and not history_on():
+        raise ApproveRefused(
+            409, "fill_off",
+            "Filling mailed invoices from a supplier's last bills is turned off now, so nothing was filled. "
+            "Fill the draft in the ERP if it should still be filled.",
+        )
     email = normalize_email(person.email or "")
     if not is_assignee(kept, email):
         raise ApproveRefused(
@@ -623,6 +1004,8 @@ def slice_of_stored(stored: Any) -> dict[str, Any] | None:
     what ``slice_of`` keeps."""
     if not isinstance(stored, dict):
         return None
+    if stored.get("shape") == HISTORY:
+        return _history_stored(stored)
     keys = {
         "company", "source", "supplier", "sender_from", "authserv_id", "sender_checked", "sender_policy",
         "sender_policy_domain", "currency", "rows", "net_total", "grand_total", "bill_no", "bill_date",
@@ -657,6 +1040,55 @@ def slice_of_stored(stored: Any) -> dict[str, Any] | None:
     return again if again == stored else None
 
 
+_HISTORY_KEPT = frozenset({
+    "shape", "company", "history", "supplier", "sender_from", "authserv_id", "sender_checked", "sender_policy",
+    "sender_policy_domain", "currency", "coding", "amount", "amount_from", "bill_tax", "bill_total",
+    "usual_tax_template", "net_total", "grand_total", "bill_no", "bill_date", "bill_no_collides", "creators",
+    "assigned_to", "can_write",
+})
+
+
+def _history_stored(stored: dict[str, Any]) -> dict[str, Any] | None:
+    """A history fill's stored slice read back, or None when it isn't
+    exactly what ``history_slice`` keeps."""
+    names, coding = stored.get("history"), stored.get("coding")
+    if set(stored) != _HISTORY_KEPT or not isinstance(names, list) or not isinstance(coding, dict):
+        return None
+    summary = {
+        "shape": HISTORY,
+        "company": stored.get("company"),
+        "supplier": {"name": stored.get("supplier")},
+        "sender_from": stored.get("sender_from"),
+        "sender_from_reason": "",
+        "authserv_id": stored.get("authserv_id"),
+        "sender_checked": stored.get("sender_checked"),
+        "sender_policy": stored.get("sender_policy"),
+        "sender_policy_domain": stored.get("sender_policy_domain"),
+        "currency": stored.get("currency"),
+        "credit_to": "",
+        "history": [{"name": n, "posting_date": "2000-01-01", "amount_before_tax": 0, "modified": ""}
+                    for n in names[:HISTORY_MAX + 1]],
+        "history_filled_here": 0,
+        "line": {**coding, "item_name": "", "qty": 1, "rate": stored.get("amount")},
+        "amount": {"value": stored.get("amount"), "from": stored.get("amount_from"), "page": None},
+        "bill_tax": stored.get("bill_tax"),
+        "bill_total": stored.get("bill_total"),
+        "usual_tax_template": stored.get("usual_tax_template"),
+        "tax": TAX_LEFT,
+        "against_usual": {"average": 0, "bills": len(names), "from": "", "to": "", "difference_pct": 0,
+                          "named": False},
+        "totals": {"net_total": stored.get("net_total"), "grand_total": stored.get("grand_total")},
+        "bill_no": stored.get("bill_no"),
+        "bill_date": stored.get("bill_date"),
+        "bill_no_collides": stored.get("bill_no_collides"),
+        "creators": stored.get("creators"),
+        "assigned_to": stored.get("assigned_to"),
+        "can_write": stored.get("can_write"),
+    }
+    again = history_slice(summary)
+    return again if again == stored else None
+
+
 def take_approved(payload: dict[str, Any], decision_id: int, person_id: int) -> bool:
     """Count this card against what was approved of the job's cards today
     (the company's day), by anyone, within the job's ``amount_cap_day``, in
@@ -673,7 +1105,7 @@ def take_approved(payload: dict[str, Any], decision_id: int, person_id: int) -> 
         if not isinstance(cap, int) or isinstance(cap, bool):
             return False
         return take_approved_amount(
-            job.id, company_today().isoformat(), person_id, decision_id, float(kept["grand_total"]),
+            job.id, company_today().isoformat(), person_id, decision_id, capped(kept),
             float(min(cap, AMOUNT_CAP_MAX)),
         )
     except Exception:

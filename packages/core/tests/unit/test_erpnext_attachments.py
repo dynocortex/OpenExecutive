@@ -496,9 +496,8 @@ def test_its_pin_pair_has_landed() -> None:
 
     # The pin is oe_connector's definition for people, so the gate is open.
     assert TOOL_DIGESTS["read_attachment"] == "faf6009c3b1615e9e3e4ea40e027bcdf128af46c26b297223d7e2517847b8c60"
-    assert erpnext_tool_pin.tools_digest(TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST == (
-        "b8b79e686bb761828cdbdd8187fad00a41ba678a2677a7244b91bc2837e12dbc"
-    )
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
     assert EVIDENCE_TOOL not in cs.ERPNEXT_EVIDENCE_AWAITING_PIN
     assert not mcp_gateway._evidence_awaiting_pin()
 

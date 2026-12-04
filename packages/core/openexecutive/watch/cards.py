@@ -91,7 +91,7 @@ CHECK_CODES = frozenset({
     "job-check-reviewer", "job-check-cap",
     "check_currency", "check_not_whole", "check_reviewer_sod", "check_amount_cap",
     "check_fill_currency", "check_fill_total", "check_fill_sod", "check_fill_assignee", "check_fill_collides",
-    "check_fill_sender", "check_already_open",
+    "check_fill_sender", "check_fill_tax", "check_already_open",
 })
 # What a run's notice says of the findings no card was left for, by code,
 # when the code says more than "ERPNext didn't accept them" (``{n}`` how
@@ -119,6 +119,9 @@ CHECK_LINES: dict[str, str] = {
     ),
     "check_fill_collides": "{n} {noun} weren't prepared: the supplier already has an invoice with that number.",
     "check_fill_sender": "{n} {noun} weren't prepared: the ERP can't trust the mail's sender to fill an invoice.",
+    "check_fill_tax": (
+        "{n} {noun} weren't prepared: the ERP would put a tax on the filled draft, and the tax is a person's to set."
+    ),
     "check_already_open": "{n} {noun} weren't prepared: a task for each is already open in the ERP.",
 }
 

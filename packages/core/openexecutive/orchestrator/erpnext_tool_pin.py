@@ -43,10 +43,10 @@ TOOL_DIGESTS: dict[str, str] = {
     "describe_doctype": "857eb11de056c01ca1a85be1552e22e04068b63bf37ccdf7de15edfc99cc13a3",
     "describe_report": "702e1c25ef62f819c2efe0421270b83779f882ae709067cc2189696e32ff4f7c",
     "draft_block_invoice": "b113e010bf1f00ad219163c09ba9c5a8dfff10c94acb10998642998048c5d8cf",
-    "draft_check": "fde08f9ff1b065267e3eb6abeb8066ea997d5f02c2e7999e4e2a498541de5d9f",
+    "draft_check": "ce9e6a8bf930742f1b08a5fbb6d671310361554ae6f2fa5515f22bba76f7a5bd",
     "draft_comment": "7990cbcbade4a1aee9d8e8afab2a91df82d9d700fcbf109389758053af5b43b5",
     "draft_dunning": "e02463385959089f32f6d145348e87b69b1e67e4e72b1eaf4f30e689e005c45c",
-    "draft_fill_purchase_invoice": "b325fa0df7bfbc1fc099bf91573c0012e29f2b8e1a3aa9c607fbac01a537ede9",
+    "draft_fill_purchase_invoice": "cf8f9f10e1c780e1a13f7672f21aab1b671f22ea3842200e34ff1b6ddc2544c5",
     "draft_match_bank_line": "4657fa557418a13578a68fc6237eea550dc61adb0c7451cb6b8f500bc0a838e5",
     "draft_material_request": "4397bbc6bef11249ee0943c62cb354f536cef005e4438597c5742a405538ca4d",
     "draft_purchase_order": "e184ec2763b3c2de7bda7851ec656519943f9162bfa181769e1c440e9043b53e",
@@ -68,7 +68,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "b8b79e686bb761828cdbdd8187fad00a41ba678a2677a7244b91bc2837e12dbc"
+TOOLS_DIGEST = "5fb37092cf7b136a6bdc477bf40de5b31f359b8522ba934fa7ddf4fbcea3fe02"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from

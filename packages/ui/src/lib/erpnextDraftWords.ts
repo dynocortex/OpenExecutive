@@ -57,10 +57,11 @@ export function draftMadeLine(doctype: string, name: string | null, alreadyCreat
 /** The line an approved change, comment, hold, bank match or invoice fill shows. */
 export function changeMadeLine(operation: string, doctype: string, name: string, already: boolean): string {
   if (operation === "fill") {
-    // ERPNext's own mapper filled the mailed draft: still a draft, nothing submitted.
+    // Filled from its order or receipt, or as the supplier's last bills with
+    // the tax left for a person: still a draft, nothing submitted.
     return already
       ? `Invoice ${name} was already filled in the ERP.`
-      : `Invoice ${name} is filled in the ERP from its order or receipt, still a draft. Review and submit it there.`;
+      : `Invoice ${name} is filled in the ERP, still a draft. Check its tax, then review and submit it there.`;
   }
   if (operation === "match") {
     // ERPNext's own bank reconciliation: the line matched, its vouchers cleared.
