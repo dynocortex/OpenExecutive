@@ -7,10 +7,37 @@
 // it, and read `\` as `/`. Anything that isn't one string (a repeated
 // `?callbackUrl=`) goes to "/" too.
 //
+// Beyond upstream: the path is resolved the way a browser resolves it, and
+// what comes back is that resolved path. Dot segments (`/.//host`,
+// `/x/..//host`, `/%2e//host`) resolve to `//host`, which the next
+// `new URL(path, origin)` would read as another site, so they go to "/".
+//
 // No imports, so `npm test` can exercise this.
+
+const BASE = "https://callback.invalid";
+
 export function safeCallbackUrl(raw: unknown): string {
   if (typeof raw !== "string" || !raw) return "/";
   if (!raw.startsWith("/") || raw.startsWith("//")) return "/";
   if (/[\u0000-\u001f\u007f\\]/.test(raw)) return "/";
-  return raw;
+  let url: URL;
+  try {
+    url = new URL(raw, BASE);
+  } catch {
+    return "/";
+  }
+  if (url.origin !== BASE) return "/";
+  const path = url.pathname + url.search + url.hash;
+  if (!path.startsWith("/") || path.startsWith("//") || /%2f|%5c/i.test(url.pathname.slice(0, 4))) return "/";
+  return path;
+}
+
+// Whether `path`, read against this page's origin, stays on it: for the
+// client-side hops after sign-in (EmbedSignIn), which resolve the path again.
+export function staysOnOrigin(path: string, origin: string): boolean {
+  try {
+    return new URL(path, origin).origin === origin;
+  } catch {
+    return false;
+  }
 }
