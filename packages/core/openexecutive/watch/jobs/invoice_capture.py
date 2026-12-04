@@ -53,7 +53,7 @@ reaches a model**, and the job has no reason step.
   these", with the reason.
 - **No row is lowered** in v1: ERPNext's check must bill exactly the PDF's
   total, or there is no card.
-- **A bill with neither** (the owner's answers of Nov 30, 2026): the
+- **A bill with neither**: the
   supplier's newest 6 bills, at least 3, must all agree on the item, unit,
   expense account, cost center, currency (the company's) and tax template,
   and none may bill goods (``choose_history``, held to oe_connector's
@@ -563,7 +563,7 @@ HISTORY_SHAPE: Mapping[str, Any] = {
     "limit": "$int",
 }
 HISTORY_LIMIT = 100
-# The owner's answers (Nov 30, 2026, each as recommended), the same as
+# The same as
 # oe_connector's fill_history and the shared vector's "constants": the
 # newest 6 bills of the last 13 months, at least 3, all alike; a difference
 # from their average named from 10%, and no card from 3 times it.
@@ -1130,6 +1130,8 @@ def _month_notices(settings: Settings, today: date) -> Sequence[CardSpec]:
 JOB: WatchJob = WatchJob(
     id=JOB_ID,
     title="Invoice capture",
+    # A supplier's mailed invoice makes its draft: fill it within minutes.
+    wakes=frozenset({("Purchase Invoice", "insert")}),
     reads=(
         WatchRead("mail_invoices_to_fill", MAIL_SHAPE, _mail_args, "the mailed invoices to fill"),
         WatchRead("read_attachment", ATTACHMENT_SHAPE, _pdf_args, "the mailed invoices' PDFs", repeat=MAX_PDFS,

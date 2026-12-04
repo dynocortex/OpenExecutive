@@ -89,9 +89,11 @@ Pushing a `vX.Y.Z` tag by hand still works (`git tag v0.3.0 && git push
 origin v0.3.0`) but bypasses the version bump and changelog, so the release
 PR is the normal path.
 
-The image workflow runs on the tag push and publishes the versioned tags. It
-does not check CI: it publishes whatever commit the tag points at, and the
-`main` tag is published in parallel with CI on every push, so the release PR
+The image workflow runs on the tag push and publishes the versioned tags. A
+push to `main` builds no images (there is no rolling `main` tag); for the
+images of one exact commit, dispatch Publish images with `ref` set to its
+full SHA, which publishes only `sha-<full SHA>`. It does not check CI: it
+publishes whatever commit the tag or dispatch names, so the release PR
 should only be merged once its CI is green. The two images are separate jobs,
 so a release is not atomic — if one fails, check the package pages and re-run
 the failed job from the Actions UI.
@@ -144,6 +146,7 @@ One volume, mounted at `/data`:
 - `/data/company/tokens` — Bearer tokens for URL MCP servers, one `name=token` per line (the ERPNext service user's key and secret), if any is configured. It sits next to `mcp_servers.json` because the gateway reads it from there
 - `/data/google_credentials/` — Google Workspace OAuth token, if that integration is enabled
 - `/data/ms365_credentials/` — Microsoft 365 MSAL token cache (+ its `.cache-key`), if that integration is enabled
+- `/data/company/erp_files/` — each person's own files of ERP rows, kept 7 days (`ERPNEXT_FILES`); leave it out of backups by name
 
 Nothing hardcodes those paths. Each is an env var, and the defaults are
 repo-relative so a local checkout works with no configuration:
@@ -829,6 +832,66 @@ listed:
 OPENEXECUTIVE_EXTENSIONS=openexecutive.integrations.erpnext_extension   # the API's environment
 ```
 
+**Meetings to prepare.** Home can list a person's own meetings with someone
+outside the company, the rest of today's and tomorrow's, each opening a page
+with who is outside. It reads their own calendar through Act as me, so it
+needs per-person access (above), and each person needs Act as me and Read my
+calendar on, signed in as themselves (a teammate by signed sign-in only, never
+local login). Demo people never see it. It is off until set:
+
+```bash
+MEETING_BRIEF=principal   # the API's environment: `principal` alone, or `all` for teammates with Act as me too
+```
+
+The list is read in the background after Home loads, at most every 15
+minutes per person, and held in memory without attendees; neither it nor the
+meeting's page calls ERPNext, and the scheduler never reads it. Its links are
+keyed with a random key the API makes once and keeps in its own database, so
+they stay the same across restarts and mean nothing on another install. Once a day per
+person a `meeting_brief_offered` audit row records how many were listed, and
+nothing else. Unset it and restart the API to stop it: the block leaves Home
+and the meeting pages answer 404.
+
+On a meeting's page the person picks the customer or supplier (typing part
+of its name searches ERPNext as them) and presses **Prepare**: one
+`party_brief` call to oe_connector as their own ERPNext user makes a
+one-page brief, saved as a new conversation of theirs, private to them and
+counted as having read ERPNext. It never sends ERPNext the meeting's title or
+who is coming, only the party, its type and, when chosen, the company.
+Above the brief, one model call (`DEFAULT_MODEL`, no tools, at most 300
+tokens out) writes three or four sentences on what is open and what changed.
+It is given the ERP's answer, the meeting's day and time, whether the
+party is a customer or a supplier and, when the answer has a credit section,
+who decides on credit (the names and roles People holds for it, or "your
+credit controller"), never the meeting's title, place or who is coming. What
+it writes passes the same content check as the ERP's answer before it is
+kept. It runs under the cost caps and counts in `GET /audit/usage?erpnext=1`
+under the `meeting_brief` kind: about $0.01 a brief at Sonnet 5.5's prices
+(about 4,000 tokens in, at most 300 out). The answer check's code holds its
+figures to the ERP's answer and takes out any it can't place. If the call
+fails, runs out of time or hits a cost cap, or the check can't hold it
+(`ERPNEXT_ANSWER_CHECK=off` included), the brief is saved without it: the
+one-pager stands alone. Before
+a brief is saved, the ERP's answer goes through the same content check as
+every other ERP read; if it is flagged or can't be checked, no brief is made.
+Each brief writes a `meeting_brief_prepared` audit row (the tool and the party
+type only, private to the person) and a `meeting_briefs` row kept two days. A
+person can press Prepare 10 times a day, one at a time (a press the ERP
+answered counts even when it made no brief), and search 30 times an hour,
+from a meeting's page they opened that day. Nothing runs unattended, and
+neither route is on the host list. These caps, the one-press-at-a-time
+lock and the record of which meeting pages a person opened are kept in the
+API process: with more than one worker each keeps its own, so the caps
+multiply and a search can miss the page opened on another worker. Run one
+API worker, or move them to shared storage first.
+
+The two tools, `party_brief` and `find_parties`, are oe_connector's
+(`oe_connector_party_brief: 1` in its site config) and come with their own
+pin pair (`orchestrator/erpnext_tool_pin.py`, from `bench
+oe-connector-tool-digests`). Until this install pins them, Prepare answers
+that the ERP doesn't share briefs here yet and calls nothing; with them off on
+the site, it says the ERP doesn't share briefs.
+
 **ERPNext alerts (phase 3).** oe_connector can raise alerts on the
 principal's board: a receivable overdue past a threshold, stock below its
 reorder level on a best-selling item (both checked daily, as the service
@@ -853,6 +916,25 @@ and last week's gross margin well below the weeks before it (weekly, by Gross
 Profit). Each stays off until its own key is set in `oe_connector_alerts`
 (`budget_variance`, `weekly_margin`; the options are in oe_connector's
 `alerts.py`). OpenExecutive accepts both kinds from this release on.
+
+**Alerts to the people who own the work.** An alert can also go to the
+people whose work it is: a credit hold to the order's owner and the credit
+authority, an overdue invoice to the credit controller, low stock to the
+Stock Manager, and so on. oe_connector checks, as each of them, which of the
+alert's records they may read, and sends each group with the same records
+an alert of its own, holding only those records; where someone's access is
+narrowed, its totals read "a total that includes records you can't see".
+Each reader sees their group's copy on their own Home, under Needs you, and
+gets a message in their own private chat. Dismissing or snoozing it changes
+only their own copy. The principal still sees every alert, as one card per
+situation, and a reader's copy never reaches the principal, a team room or
+anyone's brief.
+
+A kind names readers only when both sides list it: `oe_connector_alert_readers`
+on the site, and `ERPNEXT_NAMED_KINDS` here (comma-separated, default
+`credit_hold`; `none` names no one). Turn on one kind at a time, by
+setting both together, and check that each reader sees
+only their records.
 
 **ERPNext drafts (phase 4).** The owner can ask the Executive to prepare a
 ToDo (a follow-up assigned to someone) or a Material Request (a restock) in
@@ -935,6 +1017,49 @@ it, and asking again shows the letter as it is now. Submitting a Dunning
 sends nothing: the letter reaches the customer only when someone prints or
 emails it.
 
+A customer's dispute, and a credit note or a return against it, are three
+more kinds, each off until listed on both sides **and** until this install
+pins their oe_connector tools (`draft_dispute`, `draft_credit_note`,
+`draft_return_delivery`): until that release, listing them changes nothing.
+
+- **OE Dispute** records what a customer disputes on one submitted invoice:
+  its rows, a reason from a fixed list and a short plain note: the person's
+  account of what the customer says. Anyone who may read the invoice in
+  ERPNext reads the dispute, note included. It
+  decides nothing about who is right; while it is open, ERPNext refuses a
+  Dunning for that invoice, the collections job leaves it out of the morning's
+  chase (the customer's row names it with how long it has been open), a
+  reminder card for it closes when approved, and the reminder cards already
+  waiting for it say so. The card shows the records behind the invoice as
+  ERPNext reads them for the person: what was delivered and invoiced, the
+  prices and any inspection.
+- **Sales Invoice** is only ever a credit note against an invoice with an
+  open dispute, for the rows it names. It settles against that invoice and
+  the delivery stays billed; the card shows its lines, taxes and totals and
+  says so.
+- **Delivery Note** is only ever a return of goods behind an open dispute;
+  the card names the warehouse they come back into.
+
+```bash
+ERPNEXT_DRAFT_DOCTYPES=ToDo,Material Request,Dunning,OE Dispute,Sales Invoice,Delivery Note
+```
+
+```bash
+bench --site <site> set-config -p oe_connector_disputes 1
+bench --site <site> set-config -p oe_connector_draft_doctypes '["ToDo", "Material Request", "Dunning", "OE Dispute", "Sales Invoice", "Delivery Note"]'
+bench --site <site> set-config -p oe_connector_draft_max_value '{"Sales Invoice": 2000, "Delivery Note": 2000}'
+```
+
+Set the caps first: they are on the credit's or the return's size, and
+ERPNext's own approval limits don't apply to a credit note. A person submits
+a credit note or a return in ERPNext. A demo account is refused all three,
+and a teammate approves a card of these kinds only signed in as themselves
+(signed sign-ins on). The nightly demo reset closes the demo company's
+waiting cards of the three kinds. To stop: take them off
+`ERPNEXT_DRAFT_DOCTYPES`, which stops their waiting cards too; with
+`oe_connector_disputes` off on the site, collections chase disputed invoices
+again and the records stay.
+
 Two more kinds of card change what is already in ERPNext, each off until
 listed on both sides. An update changes listed fields of an unsubmitted
 Purchase Invoice the person owns or was assigned (an open ToDo they were
@@ -1014,6 +1139,166 @@ credit authority role in ERPNext as well, within the site's cap. Keep
 `ERPNEXT_DRAFT_SOD` the same as the site's `oe_connector_draft_sod`: on there
 and off here, ERPNext refuses the approval and the card closes; on here and
 off there, only the owner approves raises. Demo people never approve one.
+
+**Party links** (`ERPNEXT_PARTY_LINKS`, off by default; `principal`, or `all`
+for every team member with Act as me) label a person's own correspondents
+with the ERPNext customer or supplier whose web domain they write from, from
+that person's own list read as them (oe_connector's `party_domains`, its
+site's `oe_connector_party_domains: 1`). It needs per-person access (above)
+and does nothing until `party_domains` is pinned. The list is kept for at
+most 7 days and read again at most once a day; the
+company's own domains, teammates' and free-mail ones never match. Turning
+it off stops every read and label; the links stay unused, and a person can
+still delete theirs.
+
+**Promises from customers and suppliers.** A person can record what a
+customer promised to pay on a Sales Invoice, or what a supplier promised to
+deliver on a Purchase Order, and have it checked against that document. The
+promise is theirs alone: nobody else lists, checks or closes it, the
+principal included. Recording reads the document in ERPNext as that person,
+and keeps it only when it is submitted, belongs to the party, still has
+something to pay or receive, and the date is from 30 days ago to 60 days
+ahead. Checks also read as that person, only on their own request (at most
+three reads a request, each promise at most once a minute), and close a
+promise as kept, kept late, credited, canceled or gone. One still unkept a
+working day after its date shows as missed. Nothing is ever written to
+ERPNext, and no message is sent. Off by default:
+
+```bash
+ERPNEXT_PROMISES=principal       # or "all" for verified teammates too
+ERPNEXT_PROMISE_GRACE_DAYS=1     # working days before an unkept one is missed
+```
+
+It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`) and a request the
+API can verify as the person (signed sign-ins, or local login for the
+principal); a teammate always needs signed sign-ins. Demo people never get
+one, and a promise shows only while its owner keeps the People email it was
+recorded under. At most 20 record attempts a day count per person. Unset again, nothing is
+recorded or checked, and people can still list and forget their own. An
+open promise ends 30 days after its date, a quote is dropped 30 days after
+its promise closes, and a closed promise is deleted after 12 months. The
+nightly demo reset closes the demo company's open promises.
+
+In chat, someone can say what a customer or supplier promised, and a card
+under the reply shows what would be kept; nothing is recorded until they tap
+Record. Their own reminder (Dunning) and late-delivery cards, and the
+principal's overdue-invoice alerts, offer **Record a promise**, show
+**Customer promised** or **Supplier promised** once one is recorded, and offer **Prepare follow-up** (a ToDo draft
+card) once it is missed. The chat tools come with the ERPNext extension, so
+`OPENEXECUTIVE_EXTENSIONS` must list `openexecutive.integrations.erpnext_extension`;
+Prepare follow-up needs ERPNext drafts on (`ERPNEXT_DRAFTS_ENABLED`, with ToDo
+listed), and for teammates `ERPNEXT_DRAFTS_TEAMMATES`.
+
+A promise can also come from the person's own mail, again only as a card
+they tap, never recorded on its own:
+
+```bash
+ERPNEXT_PROMISES_MAIL=turn       # or "scan" to have the inbox watcher look too
+```
+
+Under `turn`, when someone's chat reads an email (Act as me) in which a
+customer promises to pay or a supplier to deliver, a card can be proposed
+from it. The email is read again from their mailbox, and a card is left only
+when its sender isn't them, their mail service authenticated the sender, the
+sender's web domain links to one of their customers or suppliers
+(party links, above), a customer promises to pay or a
+supplier to deliver, the quoted words are the sender's own (not earlier mail
+quoted below or a signature), the email or the person's own words name the
+invoice or order, and the safety check finds nothing in them trying to steer
+an assistant. Otherwise, when neither names an invoice or order, it leaves
+no card. A card shows an amount only when the sentence it quotes from the
+email states that figure; otherwise it shows **Everything outstanding**, and
+recording it keeps the invoice's whole outstanding (the person taps
+**Dismiss** if only part was promised). Never on the ERP's panel, in the desk's
+Conversations or another AI app's turn. Under `scan`, the inbox watcher also
+looks at each email it handles for someone whose **Draft replies to my
+inbox** is on: from an authenticated, linked sender, an email that mentions
+paying, transferring, shipping or delivering with a date gets one small
+model call with no tools and no memory (the classifier's model,
+`DELEGATION_CLASSIFIER_MODEL`), and code keeps what it finds only on the
+same checks. At most 5 cards from mail a day per person, 10 waiting, and one
+per email. A card the watcher leaves is listed on the Promises page under
+**Waiting for you**, not on Home. The audit and the process log keep counts
+and codes only, never
+the email's words, an address or a party's name.
+
+Home lists each person's own missed promises, and those past their date and
+not checked since, and counts them in its Needs you; the rest are counted.
+**Work → Promises** (`/promises`) lists their open promises and those closed
+in the last 12 months, and records, checks, closes, reopens and forgets them;
+it shows in the navigation only for someone the switch covers. Opening Home
+with a promise past its date, or the Promises page, checks it against
+ERPNext as that person (at most three reads each time). `GET /today` and
+`GET /badges` read only the app's own rows; the check is a separate call Home
+makes when it shows a promise past its date (at most three reads).
+
+With [change notices](#change-notices-from-erpnext-optional) on as well, a
+payment, credit note, receipt or a change to the invoice or order flags the
+promises it may have moved. Opening the Promises page checks up to three
+of its owner's promises: the flagged ones first, then those past their date
+and not checked in six hours. The web app's Home runs the same check when it
+shows a promise past its date (the ERP's Home doesn't), and **Check now**
+checks the one promise it's pressed on. So a paid invoice closes as kept on
+the next of these rather than once its date has passed. A flag is all a
+notice does: nothing reads ERPNext, calls a model or sends a message until
+the owner checks, and the check still reads as them. Without notices, a
+promise is checked on **Check now**, and once its date has passed. At most
+100 promises close by a check in an hour across the install; past that the
+rest stay open and flagged for a later check.
+
+After restoring ERPNext from an older backup, its change notices number
+from where that backup left off, so a promise flagged since then stays
+unflagged by new notices until the numbers pass the old ones. After such a
+restore, clear both numbers in the `erpnext_promises` table of the app's
+database:
+
+```bash
+docker compose exec api sqlite3 /data/episodic_memory.db "UPDATE erpnext_promises SET flag_seq = 0, checked_seq = 0"
+```
+
+Checks from the Promises page and **Check now** work either way.
+
+**Documents linked to ERP records.** A company document uploaded on the
+Knowledge page can be linked (tagged) to one ERP record: a customer,
+supplier, sales or purchase order, delivery note, purchase receipt,
+invoice, journal entry,
+asset, project or contract. A linked document leaves the company's general
+search: no chat or panel turn, specialist, Knowledge page search or
+scheduled run finds it. It is listed, opened, deleted and uploaded over only
+for people who may read that record in ERPNext, checked as them
+(`list_records` as their own ERPNext user, so their read permission and user
+permissions decide; cached 10 minutes), and found in their own private
+conversation by `documents_about`, never on the panel, a desk page's
+conversation, a demo person's or an email turn. Only the person who uploaded
+a document, or the principal, links it or removes its link, verified as
+themselves: the principal as for Home, a teammate only by their own signed
+sign-in. Off by default:
+
+```bash
+ERPNEXT_RECORD_TAGS=true
+```
+
+It needs per-person access (`ERPNEXT_CALLER_PRIVATE_KEY`); teammates need
+signed sign-ins. The links live in the `document_records` table of the app's
+database, so a client slot carries them, and the nightly demo reset clears
+the links of the documents it loads. Nothing is written to ERPNext. Each
+link and unlink writes one audit row, the person's own, with the file's name
+and the record's kind, never the record's name; a check ERPNext's gateway
+refuses writes only its `integration_outbound_blocked` row.
+
+*Going live:* deploy with it unset, add the use of linked documents to the
+record of processing, then set it and restart the API, ideally at a quiet
+hour. Check: as the principal, link a document on the Knowledge page; it
+leaves the Knowledge page's **Query test** results and the chat's answers,
+it is listed for someone who can see the record in the desk and not for
+someone who can't, and it is back in everyone's search once its link is
+removed.
+
+*Turning it off:* unset it and restart. Nothing is linked or looked up any
+more, and linked documents stay hidden from every search and list (off fails
+closed) until it is on again, or until the principal removes their links
+with **Remove their links** on the Knowledge page (`POST
+/documents/records/release`), which works while it is off.
 
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
@@ -1096,6 +1381,17 @@ user sees several. Every `erpnext__*` call is in the audit log as a
 write some of ERPNext's text. The design is in the oe_connector app's
 own documentation.
 
+### Watch jobs with cards: orders at risk
+
+The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 it reads oe_connector's Orders at Risk report and leaves a notice of customer orders whose promised date the stock and supply won't meet, a ToDo card per order for the sales desk to check the date with the buyer and then tell the customer, a ToDo card per Work Order short of a late component for a planner, and on Mondays a list of customers waiting on back orders. It never gives a customer a date. Each step is an operator's, one per nightly reset:
+
+- **On the ERPNext site:**
+  - `oe-connector-setup-reader` again, so "OE Reader" reads Stock Reservation Entry and runs Orders at Risk;
+  - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` exactly as `listing()` gives it, with `"as_job_user": true` and `"configured_by"`;
+  - ToDo in `oe_connector_draft_doctypes`, as late deliveries already needs.
+- **On OpenExecutive:** the job on in Settings → Watch jobs, with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
+- **Stopping it:** the job off stops the notices and cards; `ERPNEXT_WATCH_JOBS_ENABLED` off stops every job; its entry out of `oe_connector_watch_jobs` makes ERPNext refuse its reads.
+
 ### Watch jobs with cards: bank matching
 
 A watch job runs unattended on a schedule and leaves cards a person approves. Each one needs settings on both sides, and refuses everything until both agree.
@@ -1143,12 +1439,341 @@ The fill card for a supplier's mailed invoice. It needs everything bank matching
   - its reviewer.
 - **What gets a card:** only mail whose own From was checked (`sender_checked` "dmarc-enforced", `sender_from` set) from a domain asking `reject`, or `quarantine` when the authserv-id check passed. Every other mail gets a "can't be filled from here" notice.
 
-**Bills with no order or receipt, from the supplier's last bills** (optional, each switch on the owner's words):
+**Bills with no order or receipt, from the supplier's last bills** (optional, each switch off until turned on):
 
 - **On OpenExecutive:** `ERPNEXT_INVOICE_FILL_HISTORY=true`, beside `ERPNEXT_INVOICE_FILL`. Off, the job reads no history and such bills are "a person fills these", as before; turned off later, waiting cards are refused at approval.
 - **On the ERPNext site:** `oe_connector_fill_history: 1`, and the job's sixth read, the `list_records` on Purchase Invoice with `"supplier": "$party"`, in `oe_connector_watch_jobs["invoice-capture"]` exactly as `listing()` gives it, as one change. The job's user needs no new role.
 - **What gets a card:** the supplier's newest 6 bills of the last 13 months, at least 3, all agree on the item, unit, expense account, cost center, currency and tax template, and none bills goods. The line is the bill's amount before tax, and the bill is under 3 times their average. **The fill never sets a tax:** the card shows the bill's tax and the template the last bills used, and a person sets it in ERPNext before submitting. The day's cap counts the bill's total, tax included. Nobody who made, changed or submitted a followed bill, or approved an earlier fill of one, approves the card.
 - **Stopping it:** set either switch off. oe_connector's stop runbook names oe_connector's.
+
+### Attachments read as evidence (optional)
+
+A person can ask about a document attached to a record in the ERP (a proof
+of delivery on a Delivery Note, say), and the Executive lists the record's
+attachments and reads one's text, as that person's own ERPNext user. It is
+off by default: `ERPNEXT_ATTACHMENT_READS=false` keeps
+`erpnext__read_attachment` withheld from every turn, as before. The
+invoice-capture job's own read of the same tool is unchanged either way.
+
+**Where it reads:** only in a conversation private to the person asking, the
+principal's included: the web chat (a teammate only under signed sign-ins),
+or a Slack, Discord or Telegram DM. Never on ERPNext's panel, a host page's
+turn, a shared chat, an email turn, another AI app's turn, a demo person's,
+a queued or unattended run, or from a script; there the model is told to
+point the person to their own conversation. Each call is signed with
+`purpose: "evidence"`, which oe_connector requires.
+
+**What holds it:** at most 5 files a turn (listings aren't counted), 15,000
+characters each. The text reaches the model labelled as an outsider's,
+after the content check, and only in the shape the contract sets: an answer
+from the ERP in any other shape reaches it only as "The ERP's answer for
+this attachment couldn't be read." At Careful and Balanced the rest of that turn
+sends, writes, messages and invites nothing, and leaves no draft card or
+script; the person's next message does. Hands-off on the principal's own
+turn holds nothing, as for every read. Nothing of the text is kept: the
+audit log keeps one row per read, the reader's own (the DocType, the record,
+the file's id, each only when it has the ERP's own shape, pages and
+characters, and whether the check flagged it), and the process log shows
+`<private>`.
+
+**On the ERPNext site:**
+
+- **`oe_connector_read_attachment: 1`.**
+- **`oe_connector_evidence_doctypes`:** the DocTypes people may read
+  attachments from, of Delivery Note, Purchase Receipt, Sales Order and
+  Purchase Order. Unset, nobody reads one. Purchase Invoice is never a
+  person's; it stays the job's.
+- **The caller key** (`oe_connector_caller_public_keys`), as for every
+  per-person read.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves the tool for people. Until this install
+  pins that definition, a person's read is refused ("has not pinned") and
+  the job's goes on.
+- `ERPNEXT_ATTACHMENT_READS=true`, then restart the API.
+
+**Going live:** OpenExecutive's release first, with the switch off, then
+oe_connector's in the same window, since they change the pin together.
+Invoice capture skips its reads while the two pins differ and catches up at
+its next slot. Before the switch goes on, add attachment reads to the record
+of processing (what is read, why, who sees it, what is kept). Turn on
+`oe_connector_evidence_doctypes` and `ERPNEXT_ATTACHMENT_READS` together.
+Then check:
+
+- attach a one-page text PDF to a Delivery Note (with Delivery Note in
+  `oe_connector_evidence_doctypes`), then, as the principal in a private
+  conversation, ask what is attached to that Delivery Note and what the
+  document says: the reply names the file and quotes it;
+- the same question on the panel reads no attachment, and a demo user gets
+  none;
+- neither the audit log nor the process log holds any of the document's text.
+
+### A customer's or supplier's story (optional)
+
+A person can ask what is going on with one customer or supplier ("What's
+going on with Metro before my call?"). Two reads answer it, each as the
+person asking: the ERP's `party_activity` (that party's open orders,
+deliveries, unpaid invoices, payments, reminders, quotations, projects,
+issues, feedback and contracts in one company), and `my_dealings_with`, their
+own mail and meetings with the party's people through their party links. It
+is off by default: with `ERPNEXT_PARTY_STORY` unset, neither tool is offered
+or run, and `erpnext__party_activity` stays withheld from every turn.
+
+**Where it's answered:** only in a conversation private to the person asking, in
+the web app's own Conversations (in the desk, "Open in full view"), the
+principal's included. Never on the ERP's panel, the desk's own Conversations
+screen (its turns are a host page's), a Slack, Discord, Telegram or Google
+Chat conversation (also when one is continued in the web app), a conversation
+someone else owns, a chat others read (the principal's too), a demo
+account, by email, another AI app's turn, or a queued or unattended run.
+Elsewhere, the model says where to ask instead. Each `party_activity` call is
+signed with `purpose: "story"`, which oe_connector requires.
+
+**What holds it:** two stories a turn (two calls of each tool). The mail half
+is one search of the person's own mailbox, from or to the party's linked web
+domains over the last 90 days, at most 10 threads, keeping only those whose
+newest message is theirs, a teammate's or from a sender the mail service
+verified on a linked domain (theirs and a teammate's only with someone on a
+linked domain on that message). On Outlook each thread's newest message is
+read first, counted against the turn's twenty thread reads. A linked domain
+too long to search reads nothing. With Read my calendar on, their meetings
+with the party's people in the last 30 days and the next 14 that they organized or
+accepted, at most 10; for the principal, up to 5 of their People contacts
+there. It counts as three of the turn's ten mailbox searches, marks the turn
+as every mailbox read does, and opens no thread itself. Nothing new is kept,
+and the process log carries counts only, never a party, an address or a
+subject. The usage report counts a turn that called `party_activity` as
+`party_story`.
+
+**How it's told:** the ERP's side first, on its own, then the person's own
+side; the model opens at most the three newest threads that bear on the
+question, and answers in the conversation in three parts: what the ERP shows
+(with its company, currency and period), what their own mail and meetings
+show, with dates, and what is open now. It describes and doesn't advise, and
+says nothing about credit. The answer check holds the reply's figures and
+names to the ERP's answer, as on any turn that read the ERP. With the switch
+and per-person access on, the cached system prompt carries one more constant paragraph saying so,
+so turning it on (or off) misses the prompt cache once.
+
+**On the ERPNext site:** `oe_connector_party_activity: 1`, and the caller key
+(`oe_connector_caller_public_keys`), as for every per-person read.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves the tool. Until this install pins it, the
+  tool is refused ("has not pinned").
+- For the mail half, Act as me on for the person and `ERPNEXT_PARTY_LINKS`
+  covering them. Without links, the answer says none are linked and how to
+  link them.
+- `ERPNEXT_PARTY_STORY=true`, then restart the API.
+
+**Going live:** party links first, then oe_connector's release and this one
+with every switch off. Before the switch goes on, add this purpose (account
+questions in the person's own turn) to the party links' entry in the record
+of processing. Then, as the principal in the web app's Conversations, ask what
+is going on with one customer: one `party_activity` call, then one
+`my_dealings_with`, in that order, in their private audit rows; the desk's
+Conversations screen, the panel and a demo user's chat get neither tool.
+
+### A person's own file of ERP rows (optional)
+
+A person can ask for a file of their ERP data, past what one read returns
+("every sales invoice line for last year, as a file"). The `erp_file` tool
+exports what they may export from one DocType or report into a CSV, read
+once as them through oe_connector's `export_rows`, and keeps it on their own
+Documents page, under **ERP files**, to download. It is off by default: with
+`ERPNEXT_FILES` unset, the tool is offered nowhere and `erpnext__export_rows`
+stays withheld from every turn.
+
+**Where it's made:** only in a conversation private to the person asking,
+on their own turn: the principal (`ERPNEXT_FILES=principal`), or every
+verified teammate too, each for themselves (`ERPNEXT_FILES=all`; in the web
+app only with signed sign-ins). Never on the ERP's panel, the desk's own
+Conversations screen, a chat app's shared space, a demo account, by email,
+another AI app's turn, or a queued or unattended run, and never while the
+mail lockdown holds. Each `export_rows` call is signed with `purpose:
+"export"`, which oe_connector requires, and only the tool's own code makes
+them: the model gets the file's label (what it holds, its rows and the time
+it was read), never its rows.
+
+**What it holds and how long:** only what the person may export in the ERP
+(the ERP's own Export right, as the desk's Export button checks it), from the
+fixed list of DocTypes and reports oe_connector serves, with account numbers,
+email addresses and phone numbers masked cell by cell. A file stops at
+50,000 rows or 20 MB and then says so. Every chunk's SHA-256 and then the whole file's is checked
+before anything is kept. A file is kept 7 days from when it was read, never
+longer however often it is used, then deleted by the store's hourly sweep;
+it is deleted at once when its owner deletes it on Documents, when they are
+archived or suspended, and when a client slot is switched. At most 10 files
+and 100 MB a person, and 500 MB for the install.
+
+**Who sees it:** only its owner, verified as themselves (`GET /erp-files`,
+`GET /erp-files/{id}/download`, `DELETE /erp-files/{id}`): never the
+principal for a teammate's, the local operator acting for a teammate, or a
+host origin's page. Anyone else's answers 404. Audit rows are private to the
+owner. The one for a file made carries its handle, the DocType or report it
+came from, the column field names, its grain, row and byte counts, its
+SHA-256 and its dates; the rows for a download, a deletion or a refusal carry
+the handle and a code. None carries a row, a filter value or the company. The
+process log carries codes and counts only.
+
+**Using a file:** only a Python job takes one (`run_python_job` with its
+`erp:` handle, the principal's own turns), and a document may list it by
+reference (`draft_artifact`'s `files`). Every other file tool refuses an
+`erp:` handle, so mail and Drive never take one. A job on a file:
+
+- runs in this server's own sandbox only, never on `PYTHON_JOB_RUNNER_URL`'s
+  runner, and is refused where the sandbox isn't installed, so the rows never
+  leave the host;
+- never runs beside a mail attachment or a file made from mail;
+- gives the model at most 4,000 characters of what it printed, as the ERP's
+  content (file names included: a job may have made them from a row), after
+  a line in code's words naming each file's source and when it was read, and
+  runs at most 3 times a turn; the turn is held as after an ERP read;
+- keeps what it makes as the person's own ERP files, deleted with the file
+  they came from, never as download links or files mail could attach;
+- leaves a tool row with none of what it printed.
+
+A document drafted in a conversation that ran such a job, one listing files,
+or a revision of either is never emailed as a file (the person downloads it
+from Documents and sends it themselves), never indexed for search and never
+previewed in a listing. Nothing is kept as a Custom tool in a conversation
+that ran such a job.
+
+**At rest:** the bytes are under `/data/company/erp_files/` (one folder per
+file, readable by the API's user alone). The name `erp_files` is used for
+nothing else: leave that folder out of every backup by name, at any depth, so
+a file never outlives its 7 days in one. A disk snapshot still holds it until
+the snapshot expires; say so in the instructions for use and the record of
+processing before the switch goes on.
+
+**On the ERPNext site:** `oe_connector_export_rows: 1`, and the caller key
+(`oe_connector_caller_public_keys`), as for every per-person read. The
+person's ERPNext roles need the Export right on what they export.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves the tool. Until this install pins it, the
+  tool is offered nowhere and `export_rows` is refused ("has not pinned").
+- `ERPNEXT_FILES=principal` (or `all`), then restart the API.
+
+**Going live:** oe_connector's release, then this one, with both switches
+off; the record of processing and the instructions for use gain the 7 days
+at rest; then the site's switch, then `ERPNEXT_FILES=principal`, then, later,
+`all`. After each, as the person in the web app's Conversations, ask for one
+file: the start and one call per chunk in their private audit rows, the file
+on their Documents page only, gone 7 days after it was read, and none in the
+night's backup.
+
+### Approval limits from plain words (optional)
+
+A person can state an approval limit in a sentence ("purchase orders over
+$5,000 need the Accounts Manager's approval"). It becomes one ERP
+Authorization Rule: from an amount up, one kind of document (sales or
+purchase order, quotation, delivery note, sales or purchase invoice, purchase
+receipt) can be submitted only by someone with one role. It is based on the
+grand total only; discount limits stay with the ERP's own Authorization Rule
+screen. It is off by default: with `ERPNEXT_APPROVAL_RULES` unset,
+`propose_erpnext_rule` is neither offered nor run, and `rule_check` stays
+withheld from every turn.
+
+**How it goes:**
+
+1. The model fills fixed fields (company, document, amount, role, optional
+   currency and its own one-line "why"); it asks when the sentence doesn't
+   say which document, the amount or the role, and a person's name is never
+   a role.
+2. OpenExecutive's code asks the ERP's `rule_check` as the person asking. It
+   checks the role, the same rule already there or asked for, the company's
+   daily room for proposals and the currency, and returns who approves at
+   each amount before and after the rule, and how many of the last 90 days'
+   documents the person may read it would have reached. Nothing is written.
+3. A card is left for that person alone, in this app's chat and on Today,
+   with every line in fixed words built from that check: the rule, the
+   bands, the preview, what the rule can't stop (Administrator, the role's
+   own submits, split documents), and that another System Manager turns it on.
+   One a turn, three waiting, three days.
+4. Their tap, in this app's own page or frame (never the desk's page, never
+   a chat app's buttons), makes one `propose_rule` call exactly as stored,
+   signed as them with `purpose: "rule"` and the check's fingerprint. If
+   another rule, the role or the setting moved since, the ERP proposes
+   nothing and the card closes with that reason.
+5. A System Manager other than the asker enables it in the desk. From then
+   on the ERP checks it at every submit of that document for that company.
+
+**Who may ask:** the principal, or a verified teammate who is a System
+Manager in the ERP, in their own chat in this app or a private message.
+Never in the desk's Conversations, the ERP's panel, a chat app's shared
+space, by email, on a demo account, from another AI app, in a queued or
+unattended run, or in a turn that read mail (a turn that read only the ERP
+may still ask).
+
+**What is kept:** the card holds the rule and the proposal's seal
+(`row_hash`, `chain_index`), and a private audit row records the seal by
+ids only. `openexecutive draft-seals` lists it under the proposal's own key,
+`rule:<name>:propose`, so `oe-connector-verify-drafts --expect` can excuse
+the desk's later rows on it. Logs and audit rows carry codes, never the
+rule's values or the ERP's words. Home's "Needs you" shows the waiting
+proposal to a principal who is a System Manager, saying when they asked for
+it themselves (another System Manager decides).
+
+**On the ERPNext site:** "Authorization Rule" in the company's
+`oe_connector_rule_proposals` kinds (then clear the cache and restart web and
+workers), the caller key (`oe_connector_caller_public_keys`), and a System
+Manager other than the asker to enable it.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves `rule_check` and the person's kind of
+  `propose_rule`. Until this install pins both, nothing reaches the ERP
+  ("has not pinned").
+- `ERPNEXT_APPROVAL_RULES=true`, then restart the API.
+
+**Going live:** oe_connector's release and this one with the kind unlisted
+and the switch off; then both on together. Ask for a
+rule whose role someone may use, approve the card, enable the proposal as
+another System Manager, and check `verify-drafts --expect` with a fresh
+`draft-seals`.
+
+### Change notices from ERPNext (optional)
+
+With change notices on, a mailed supplier invoice, a submitted one, an
+imported bank line or a purchase order's new dates wake the watch job that
+handles it within a minute or so, instead of at its next slot. A notice only
+says that a document changed. The job then makes its usual listed reads,
+under its own caps: at most 12 woken runs a job a day, 10 minutes apart.
+
+- **On OpenExecutive:** `ERPNEXT_CHANGE_NOTICES=true`, with
+  `ERPNEXT_PANEL_PUBLIC_KEYS` set (the notices are signed with the panel's
+  site key). Restart the API. Off, `POST /webhook/erpnext/changes` answers
+  503 and the site keeps its notices until it is on.
+- **On the ERPNext site:** `oe_connector_change_notices` lists the DocTypes to
+  notify (oe_connector's own documentation). Turn them on one at a time:
+  Purchase Invoice first, then Bank Transaction, then Purchase Order.
+- **For promises** (`ERPNEXT_PROMISES` on): the site must also send Sales
+  Invoice (submit, cancel, status), Payment Entry and Journal Entry (submit,
+  cancel), Purchase Order (cancel, update_after_submit, status), Purchase
+  Receipt (submit, cancel) and Purchase Invoice (submit). A notice only flags
+  the promises it may have moved: those on the invoice or order it names, or,
+  for a payment, journal, credit note or receipt, which doesn't say what it
+  settles, every open promise in its company. Opening the Promises page
+  checks the flagged ones first, as that person, and so does the web app's
+  Home when it shows a promise past its date. Without a DocType, its promises are checked only on
+  Check now and once past their date.
+- **Checking it:** a woken run shows in Settings → Watch jobs as "after a
+  change in ERPNext". The audit has one `integration_inbound` row (kind
+  `erpnext_changes`) a batch, with counts only, and one
+  `watch_job_run_notice` row for each run a notice started. Refused wakes are
+  counted, by reason, on the batch's row.
+
+Notices never start a job that is off, paused or already running, nor one
+inside `ERPNEXT_WATCH_QUIET_HOURS` or with `SCHEDULER_ENABLED=false`. A wake that is refused isn't queued: the
+job's next slot catches up.
 
 ### Inside ERPNext's desk (the single UI)
 
@@ -1231,7 +1856,7 @@ the account's limit stops the principal too, while the total cap stops only
 demo people and tells the principal. Stop it by setting `ERPNEXT_HOST_PAGE_TURNS=false` and restarting the
 API, or with `oe_connector_panel_via_chat: 0` on the site.
 
-**The trade the owner accepted (Nov 2, 2026).** A panel conversation is saved as
+**The trade accepted by design.** A panel conversation is saved as
 the person's, as a native Chats one is. Any script on ERPNext's origin can read
 it with the person's Open Executive session, through the host list's
 `/sessions` reads, as it can read native Chats today. F1 adds no endpoint or
@@ -1274,7 +1899,9 @@ Only the owner sees it; anyone else gets 403. The kinds:
 
 | Kind | One unit is |
 |---|---|
-| `question` | a chat turn that called an `erpnext__*` tool |
+| `watch_run_woken` | a watch job's run that a change in ERPNext started early (counted even with no model call) |
+| `party_story` | a chat turn that called `erpnext__party_activity`: a customer's or supplier's story |
+| `question` | any other chat turn that called an `erpnext__*` tool |
 | `panel_question` | a turn of ERPNext's "Ask the Dynocortex" panel |
 | `draft` | a turn that left an ERPNext draft card |
 | `morning_brief` | one morning brief (its narrative and grounding) |
@@ -1337,6 +1964,52 @@ Each setting below is read at start, so restart the API after changing it.
 - **No Open Executive in the desk:** remove ERPNext's origin from
   `OE_HOST_ORIGINS` and restart the UI ([Inside ERPNext's desk](#inside-erpnexts-desk-the-single-ui),
   "Stopping it"). Both apps go on working on their own.
+- **No ERPNext alert to anyone but the principal:** `ERPNEXT_NAMED_KINDS=none`.
+  Every reader is dropped from new alerts, and a reader group's alert is
+  dropped whole, never given to the principal instead. Copies already sent
+  stay on their readers' Home until they dismiss them or they expire.
+- **No early runs from ERPNext's change notices:** `ERPNEXT_CHANGE_NOTICES=false`.
+  The route answers 503, the site keeps its notices, and every watch job
+  keeps its schedule. Promises are no longer flagged, so each is checked on
+  Check now and once past its date.
+- **No documents linked to ERP records:** unset `ERPNEXT_RECORD_TAGS`.
+  Nothing is linked, checked or looked up, and documents already linked
+  stay hidden from every search and list until it is on again or the
+  principal removes their links (Knowledge page, **Remove their links**),
+  which works while it is off.
+- **No attachments read in conversations:** `ERPNEXT_ATTACHMENT_READS=false`.
+  The tool is withheld from every turn again, as before; the invoice-capture
+  job's own reads go on. On the site, unsetting
+  `oe_connector_evidence_doctypes` refuses every person's read, and
+  `oe_connector_read_attachment` not 1 refuses every read, the job's
+  included.
+- **No approval limits asked for here:** unset `ERPNEXT_APPROVAL_RULES`. The
+  tool is neither offered nor run, and a waiting card refuses to approve
+  (`rules_off`). Rules already enabled stay in the ERP until withdrawn there.
+- **No approval limits proposed in the ERP:** take "Authorization Rule" out
+  of the company's `oe_connector_rule_proposals` kinds, then clear the cache
+  and restart web and workers. Checking, proposing and enabling stop for it.
+- **No customer's or supplier's story:** unset `ERPNEXT_PARTY_STORY`.
+  Neither `party_activity` nor `my_dealings_with` is offered or run;
+  conversations answer from the ERP's other reads, as before.
+- **No story from ERPNext:** unset `oe_connector_party_activity` in the site
+  config. The tool refuses, and conversations answer from the six pinned
+  reads, as before.
+- **No new files of ERP rows:** unset `ERPNEXT_FILES`. `erp_file` is
+  offered nowhere; files already made stay downloadable by their owners on
+  Documents until their 7 days end.
+- **No files from ERPNext:** unset `oe_connector_export_rows` in the site
+  config. `export_rows` refuses; files already made stay to their 7 days.
+- **No files of ERP rows at all, now:** `openexecutive erp-files --delete-all`
+  from the API's container deletes every person's files at once, with one
+  audit row of counts.
+- **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
+  the meeting pages answer 404; nothing reads a calendar for them, and
+  nobody can prepare a brief. Briefs already made stay in their owners'
+  Conversations.
+- **No meeting briefs from ERPNext:** unset `oe_connector_party_brief` in
+  the site config. Both tools refuse, and Prepare says the ERP doesn't share
+  briefs; the meetings list stays.
 - **No unattended ERP calls:** leave `ERPNEXT_BRIEF_COMPANY` unset. The
   brief drops its ERP block and scheduled metrics send nothing, so neither
   calls ERPNext. Conversations still can.
@@ -1345,7 +2018,7 @@ Each setting below is read at start, so restart the API after changing it.
   - `ERPNEXT_CALLER_PRIVATE_KEY` (who is asking): add the new public half
     to the site's `oe_connector_caller_public_keys` beside the old one, set
     the new private key here, then remove the old public key there.
-  - `ERPNEXT_PANEL_PUBLIC_KEYS` (the panel and alert events): add the new
+  - `ERPNEXT_PANEL_PUBLIC_KEYS` (the panel, alert events and change notices): add the new
     public half here beside the old one (it takes several), set the new
     private key in ERPNext, then remove the old public key here.
 

@@ -300,6 +300,50 @@ def _ledger(db: Path) -> dict[str, tuple[str, str | None]]:
     return {r[0]: (r[1], r[2]) for r in rows}
 
 
+# ── promises from mail ───────────────────────────────────────────────────────
+
+
+def test_each_message_it_records_is_offered_to_the_promise_pass(
+    owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.integrations import erpnext_promise_mail
+
+    seen: list[str] = []
+
+    async def promise_pass(person: Any, message: Any, *, now: Any = None) -> bool:
+        seen.append(message.id)
+        return True
+
+    monkeypatch.setattr(erpnext_promise_mail, "watcher_pass", promise_pass)
+    mailbox = FakeInbox()
+    mailbox.add(_msg("m1", "t1"))
+    result = _scan(owner, mailbox)
+    # A card from the pass, and the reply drafted as before.
+    assert (result.promises, result.drafted, seen) == (1, 1, ["m1"])
+
+
+def test_the_promise_pass_failing_never_stops_the_reply(
+    owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.integrations import erpnext_promise_mail
+
+    async def broken(person: Any, message: Any, *, now: Any = None) -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(erpnext_promise_mail, "watcher_pass", broken)
+    mailbox = FakeInbox()
+    mailbox.add(_msg("m1", "t1"))
+    result = _scan(owner, mailbox)
+    assert (result.promises, result.drafted) == (0, 1)
+
+
+def test_the_promise_pass_is_off_by_default(owner: Any, models: dict[str, Any]) -> None:
+    mailbox = FakeInbox()
+    mailbox.add(_msg("m1", "t1", text="Hi Olivia, we will pay invoice 107 in full by Friday, December 4."))
+    result = _scan(owner, mailbox)
+    assert result.promises == 0
+
+
 # ── the switch ────────────────────────────────────────────────────────────────
 
 

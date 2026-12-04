@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — pytest fixtures imported from other test modules share their names with the test parameters.
 """A mailed bill with no order or receipt, filled from the supplier's last
-bills (the owner's answers of Nov 30, 2026): the job's rule held to
+bills: the job's rule held to
 oe_connector's by the shared vector (watch/jobs/invoice_capture.py), the
 history read, the card's fields, slice and view, and its approval
 (integrations/erpnext_fill.py, integrations/erpnext_drafts.py)."""
@@ -566,3 +566,15 @@ def test_a_refused_history_read_is_that_bills_alone(
     outcome = _run(history_on)
     assert outcome.status == "done" and outcome.draft_cards == 0
     assert invoice_capture.WHY["history_unread"] in " ".join(a.body for a in _alerts())
+
+
+def test_the_history_fill_is_pinned_at_oe_connectors_definition() -> None:
+    from openexecutive.orchestrator import erpnext_tool_pin as pin
+
+    assert pin.TOOL_DIGESTS["draft_fill_purchase_invoice"] == (
+        "cf8f9f10e1c780e1a13f7672f21aab1b671f22ea3842200e34ff1b6ddc2544c5"
+    )
+    assert pin.TOOL_DIGESTS["draft_check"] == "ce9e6a8bf930742f1b08a5fbb6d671310361554ae6f2fa5515f22bba76f7a5bd"
+    assert pin.tools_digest(pin.TOOL_DIGESTS) == pin.TOOLS_DIGEST == (
+        "5fb37092cf7b136a6bdc477bf40de5b31f359b8522ba934fa7ddf4fbcea3fe02"
+    )

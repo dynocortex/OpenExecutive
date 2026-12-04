@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import AnswerSourcesFooter from "@/components/AnswerSourcesFooter";
 import BrandMark from "@/components/BrandMark";
+import { shownUserText } from "@/lib/handoffText";
 import type { AnswerSources } from "@/lib/answerSources";
 import type { ActionTaken } from "@/lib/api";
 import { dropReplaced, groupActions, opensDetails, type ChipGroup } from "@/lib/actionChips";
@@ -16,6 +17,8 @@ import { initials } from "@/lib/initials";
 import FeatureName from "@/components/FeatureName";
 import { ChatActionCards } from "@/components/ActionCards";
 import { ChatErpnextDraftCards, useDraftOutcomes } from "@/components/ErpnextDraftCards";
+import { ChatPromiseCard } from "@/components/PromiseCards";
+import { ChatRuleCards } from "@/components/RuleCards";
 import { chipSummary } from "@/lib/erpnextDraftWords";
 import ChatDraftCard from "@/components/ChatDraftCard";
 import { useExecutiveName } from "@/components/executive/ExecutiveStatusContext";
@@ -296,7 +299,7 @@ export default function Message({
   const cardIds = useMemo(
     () =>
       (actions ?? [])
-        .filter((a) => a.tool !== "propose_erpnext_draft")
+        .filter((a) => a.tool !== "propose_erpnext_draft" && a.tool !== "propose_promise" && a.tool !== "propose_erpnext_rule")
         .map((a) => a.decision_id)
         .filter((id): id is number => typeof id === "number"),
     [actions],
@@ -305,6 +308,24 @@ export default function Message({
     () =>
       (actions ?? [])
         .filter((a) => a.tool === "propose_erpnext_draft")
+        .map((a) => a.decision_id)
+        .filter((id): id is number => typeof id === "number"),
+    [actions],
+  );
+  // Approval limits to propose (RuleCards), by the chip that left each.
+  const ruleIds = useMemo(
+    () =>
+      (actions ?? [])
+        .filter((a) => a.tool === "propose_erpnext_rule")
+        .map((a) => a.decision_id)
+        .filter((id): id is number => typeof id === "number"),
+    [actions],
+  );
+  // Promises to record (PromiseCards), by the chip that left each.
+  const promiseIds = useMemo(
+    () =>
+      (actions ?? [])
+        .filter((a) => a.tool === "propose_promise")
         .map((a) => a.decision_id)
         .filter((id): id is number => typeof id === "number"),
     [actions],
@@ -326,6 +347,7 @@ export default function Message({
         <div className="min-w-0">
           <div className="mb-1 text-xs font-medium text-fg-muted">{author.name}</div>
           <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tl-sm bg-surface-elevated border border-line text-fg text-sm leading-relaxed">
+            {/* Someone else's words in a shared chat show whole: never cut. */}
             <p className="whitespace-pre-wrap">{content}</p>
           </div>
         </div>
@@ -337,7 +359,7 @@ export default function Message({
     return (
       <div className="flex flex-col items-end mb-6">
         <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-sm bg-surface-overlay text-fg text-sm leading-relaxed">
-          <p className="whitespace-pre-wrap">{content}</p>
+          <p className="whitespace-pre-wrap">{shownUserText(content)}</p>
         </div>
         {onEdit && (
           <button type="button" onClick={onEdit} className={`${TOOL_BUTTON} mt-1`}>
@@ -400,6 +422,10 @@ export default function Message({
         {cardIds.length > 0 && <ChatActionCards ids={cardIds} />}
 
         {draftIds.length > 0 && <ChatErpnextDraftCards ids={draftIds} />}
+
+        {ruleIds.length > 0 && <ChatRuleCards ids={ruleIds} />}
+
+        {promiseIds.map((id) => <ChatPromiseCard key={id} id={id} />)}
 
         {!isStreaming && chatDrafts.map((d) => <ChatDraftCard key={d.row} draft={d} />)}
 

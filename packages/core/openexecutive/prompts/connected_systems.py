@@ -133,8 +133,22 @@ ERPNEXT_DISCOVERY_QUERIES: dict[str, str] = {
     "erpnext__confirm_figure": "A headline figure's total from its standard ERPNext report, for the answer check",
     "erpnext__describe_doctype": "Fields, child tables and status meaning of an ERPNext DocType",
     "erpnext__describe_report": "The filters an ERPNext report takes",
+    # A person's own export of ERP rows into a file, called only by the
+    # erp_file tool's code under its marker (erpnext_caller.export_run):
+    # withheld everywhere else, and tool search hides it everywhere.
+    "erpnext__export_rows": "A person's own export of ERP rows into a file, read once as them and fetched in chunks",
     "erpnext__get_record": "One ERPNext document with its child tables",
     "erpnext__list_records": "Filtered rows of one DocType, or totals with group_by and aggregates",
+    # A customer's or supplier's story, discovered only on a person's own turn
+    # in the web app's Conversations (erpnext_caller.story_turn): withheld
+    # everywhere else, and tool search hides it there.
+    "erpnext__party_activity": (
+        "What is going on with one customer or supplier: open orders, deliveries, unpaid invoices, "
+        "payments, reminders, quotations, projects, issues, feedback and contracts"
+    ),
+    # Discovered only on a person's own turn (erpnext_caller.evidence_turn):
+    # it is withheld everywhere else, and tool search hides it there.
+    "erpnext__read_attachment": "The attachments of one ERPNext record, or one attachment's text and tables",
     "erpnext__run_report": "Run an ERPNext report and get its rows",
     "erpnext__search_catalog": "Map a business question to the ERPNext reports and DocTypes that answer it",
     "erpnext__show_in_erpnext": (
@@ -148,12 +162,28 @@ ERPNEXT_DISCOVERY_QUERIES: dict[str, str] = {
 ERPNEXT_DRAFT_TOOLS: frozenset[str] = frozenset({
     "erpnext__draft_check",
     "erpnext__draft_comment",
+    "erpnext__draft_credit_note",
+    "erpnext__draft_dispute",
     "erpnext__draft_dunning",
     "erpnext__draft_material_request",
     "erpnext__draft_purchase_order",
     "erpnext__draft_quotation",
+    "erpnext__draft_return_delivery",
     "erpnext__draft_todo",
     "erpnext__draft_update",
+})
+
+# Draft kinds whose oe_connector tool this install hasn't pinned yet: a
+# customer's dispute, a credit note against its invoice and a return of its
+# delivery (integrations.erpnext_drafts.DISPUTE_KINDS). Each stays off,
+# whatever ERPNEXT_DRAFT_DOCTYPES lists (erpnext_draft_doctypes), until its
+# pin pair pins the tool and removes it from here (a test holds the two
+# apart). Until then the gateway drops the unpinned definition too, so
+# nothing reaches it either way.
+ERPNEXT_DRAFT_KINDS_AWAITING_PIN: frozenset[str] = frozenset({
+    "erpnext__draft_credit_note",
+    "erpnext__draft_dispute",
+    "erpnext__draft_return_delivery",
 })
 
 # oe_connector's oversight tool: what became of the drafts made here. Never
@@ -184,19 +214,79 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # exactly that tool bound, or, for propose_rule, its proposal marker
 # (erpnext_caller.proposal_for_job). The proposed rules waiting for a System
 # Manager (proposed_rules) belong to Home's "Needs you", read by code as the
-# principal's own caller, never by a turn. Tool search never shows them, and
-# the model is never offered one.
+# principal's own caller, never by a turn, and a meeting's one-pager
+# (party_brief) and the search for its party (find_parties) to a person's
+# own press on the meeting's page, read by code as that person's own caller
+# (erpnext_caller.party_brief_as), and a person's own list of their
+# customers' and suppliers' web domains (party_domains) to party links,
+# read by code as that person's own caller (erpnext_caller.party_domains_as).
+# A person's approval limit is checked (rule_check) and proposed
+# (propose_rule, its Authorization Rule kind) only by code, under its own
+# markers (erpnext_caller.rule_check_run, rule_card_run), never by a turn
+# (integrations.erpnext_rules).
+# Which of a watch job's documents each of its configured readers may read
+# (check_readers) belongs to a job that leaves readers beyond its
+# reviewer a notice of their own rows; no job does, so no job is given it.
+# Tool search never shows them, and the model is never offered one, with two
+# exceptions: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
+# attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),
+# where the gateway lets it through and tool search shows it
+# (orchestrator.erpnext_attachments); and with ERPNEXT_PARTY_STORY on, a
+# person reads a customer's or supplier's story (party_activity) on their own
+# private turn in the web app's Conversations (erpnext_caller.story_turn,
+# orchestrator.party_story). A person's own export of ERP rows into a file
+# (export_rows) is called only by the erp_file tool's code, as that person,
+# under its own marker (erpnext_caller.export_run, orchestrator.erp_files);
+# no model is ever offered it.
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
+    "erpnext__check_readers",
     "erpnext__customer_payment_record",
+    "erpnext__export_rows",
+    "erpnext__find_parties",
     "erpnext__mail_invoices_to_fill",
+    "erpnext__party_activity",
+    "erpnext__party_brief",
+    "erpnext__party_domains",
     "erpnext__propose_rule",
     "erpnext__proposed_rules",
     "erpnext__read_attachment",
+    "erpnext__rule_check",
     "erpnext__supplier_bank_changed",
 })
+
+# Withheld tools not pinned yet: each waits for its own pin pair, which
+# removes it from here (a test holds the two apart). Until then the gateway
+# refuses it as unpinned too, even under its own marker, so nothing reaches
+# it either way.
+ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
+    "erpnext__export_rows",
+    "erpnext__find_parties",
+    "erpnext__party_activity",
+    "erpnext__party_brief",
+    "erpnext__party_domains",
+    "erpnext__rule_check",
+})
+
+# A withheld tool whose pinned definition is still the one before a person's
+# approval-limit card could reach it: propose_rule, pinned here at its
+# bank-rules job's definition alone. Until its pin pair lands (rule_check
+# pinned, this digest gone from the pin), nothing of an approval limit reaches
+# the ERP (erpnext_caller.rule_cards_awaiting_pin); the job's own proposals are
+# unchanged. The pin pair removes the entry here and rule_check from
+# ERPNEXT_WITHHELD_AWAITING_PIN together (a test holds both to the pin).
+ERPNEXT_RULE_CARD_AWAITING_PIN: Mapping[str, str] = MappingProxyType({
+    "erpnext__propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
+})
+
+# Withheld tools a person may read on their own turn (read_attachment, as
+# evidence: erpnext_caller.evidence_turn) that still wait for oe_connector's
+# description for that use: an entry is the digest of the pin for the job's
+# path alone, and while the pin is still that digest the gateway refuses the
+# person's path. read_attachment's pin pair has landed, so none waits.
+ERPNEXT_EVIDENCE_AWAITING_PIN: Mapping[str, str] = MappingProxyType({})
 
 # The one job each withheld tool opens to (watch.registry refuses a job that
 # lists a withheld tool it doesn't own, so the two stay in step).
@@ -209,7 +299,9 @@ JOB_WITHHELD_EXCEPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
     # vouchers for one: the bank-matching job's alone.
     "bank-matching": frozenset({"erpnext__bank_line_candidates", "erpnext__bank_lines_to_match"}),
     # The drafts a supplier's mail made, and each one's PDF: the
-    # invoice-capture job's alone (oe_connector refuses both to anyone else).
+    # invoice-capture job's (oe_connector holds the job to Purchase Invoices).
+    # A person's own read of a record's attachment is a path of its own,
+    # signed with purpose "evidence" (erpnext_caller.evidence_turn).
     "invoice-capture": frozenset({"erpnext__mail_invoices_to_fill", "erpnext__read_attachment"}),
     # The bank rules a company's reconciled lines support (counts only), and
     # the one write a watch job makes, an inert proposal of one: the
@@ -430,7 +522,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "d0c3a6f00787e73867f45c28d90ade79c471540834714551874ad2a20bf5965d"
+ERPNEXT_ARGS_WRITTEN_FOR = "5fb37092cf7b136a6bdc477bf40de5b31f359b8522ba934fa7ddf4fbcea3fe02"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
@@ -470,12 +562,27 @@ _ERPNEXT_AS_CALLER = (
 # for the DocTypes this install drafts (erpnext_draft_doctypes).
 # Process-constant, like the lines above.
 _ERPNEXT_DRAFT_KINDS = {
+    "Delivery Note": "a return Delivery Note (goods coming back, only against an open dispute)",
     "Dunning": "a Dunning (a payment reminder letter for one overdue Sales Invoice; nothing reaches the customer until someone prints or emails it)",
     "Material Request": "a Material Request (a restock)",
+    "OE Dispute": "an OE Dispute (a customer's dispute of one invoice, recorded as they tell it)",
     "Purchase Order": "a Purchase Order (an order to a supplier, from lines or from a submitted Material Request or Supplier Quotation)",
     "Quotation": "a Quotation (a quote for a customer)",
+    "Sales Invoice": "a credit note (a return Sales Invoice, only against an open dispute)",
     "ToDo": "a ToDo (a follow-up assigned to someone)",
 }
+# A customer's dispute and what may follow it (integrations.erpnext_drafts
+# DISPUTE_KINDS), while any of the three is drafted here.
+_ERPNEXT_DISPUTE_DRAFTS = (
+    "A dispute records what the customer says, never a finding; its note is the person's short "
+    "account of what the customer says, in plain text, read by anyone who may read the invoice. Read the "
+    "invoice first and give its rows, give the records with their company and currency, say "
+    "who decides (from People), and never say who is right or that a credit is due. Recording "
+    "one stops reminders for that invoice. Prepare a credit note or a return only when they "
+    "ask for one, against the invoice's open dispute (named in its history). A dispute that "
+    "turns legal (a claim, a threat to sue) goes to a lawyer. A demo account records no "
+    "dispute, credit note or return. "
+)
 # Phase 4b's drafts, which ERPNext prices and which face a customer or
 # commit money once submitted.
 _ERPNEXT_PRICED_DRAFTS = (
@@ -507,6 +614,7 @@ def _erpnext_drafts(doctypes: Sequence[str], *, teammates: bool = False) -> str:
         "draft, as their own ERPNext user, that they review and submit in ERPNext "
         "themselves. "
         + (_ERPNEXT_PRICED_DRAFTS if {"Quotation", "Purchase Order"} & set(doctypes) else "")
+        + (_ERPNEXT_DISPUTE_DRAFTS if {"OE Dispute", "Sales Invoice", "Delivery Note"} & set(doctypes) else "")
         + "Say the card is waiting; never say the draft exists before "
         "they approve it. You never submit, cancel, amend, delete, send or pay "
         "anything in ERPNext, and no other document type can be drafted. Never "
@@ -531,6 +639,50 @@ _ERPNEXT_METRICS = (
     "computed from ERPNext's own reports and sent to their own channel, "
     "like the morning brief."
 )
+
+# A customer's or supplier's story (orchestrator.party_story): how a turn
+# tells it, while ERPNEXT_PARTY_STORY and per-person access are on
+# (party_story_prompt_on). A constant, offered on that switch alone (or on an
+# eval's own turn, whose stand-in is bound), never per turn or speaker, so block 0 is byte-identical while it is off and changes
+# once when it is switched. The order works inside the Act as me lockdown,
+# which refuses ERPNext's reads once a round has read mail; the answer check
+# holds the reply's figures to party_activity's result (answer_check).
+_ERPNEXT_STORY = (
+    "  A customer's or supplier's story (\"what's going on with Metro before my "
+    "call?\", \"how are things with our supplier?\"), only in the person's own "
+    "private conversation in the web app's Conversations: first, with `call_tool`, "
+    "call `erpnext__party_activity` {party_type: \"Customer\" or \"Supplier\", party: "
+    "its name in ERPNext, company?} alone, with no other call in that round. Then, in a "
+    "later round and only when it is among your tools, call `my_dealings_with` "
+    "{party_type, party: the name party_activity returned}: once their mail is read, "
+    "ERPNext's reads are refused for the rest of the turn. Open at most the three "
+    "newest threads it lists that bear on the question, with `read_my_email`. "
+    "Answer in the conversation, in three parts: what the ERP shows (with the "
+    "company, currency and period it covers), what their own mail and meetings show "
+    "(with dates), and what is open now. Say how many threads were left out and "
+    "why, as the result counts them. Without `my_dealings_with`, say their own mail "
+    "wasn't read and that Act as me (Delegate → Act as me) reads it. Where a part is "
+    "not shown or withheld, say so as the result does. Describe, don't advise: a "
+    "routine next step is fine, a verdict on the customer or supplier is not. The "
+    "story says nothing about credit: to a credit question give the figures and "
+    "say the person who holds credit decisions decides. When the call is refused "
+    "here, say in a sentence where to ask."
+)
+
+
+def party_story_prompt_on(settings: Settings) -> bool:
+    """Whether block 0 tells how a customer's or supplier's story is told:
+    ``ERPNEXT_PARTY_STORY`` on with per-person access (both fixed per
+    process), or an eval's stand-in bound for its own turn
+    (``party_story.eval_story``). Never raises."""
+    try:
+        if settings.erpnext_party_story is True and (settings.erpnext_caller_private_key or "").strip():
+            return True
+        from openexecutive.orchestrator.party_story import eval_story
+
+        return eval_story.get() is not None
+    except Exception:
+        return False
 
 
 def google_tool_manifest(settings: Settings) -> dict[str, tuple[str, ...]]:
@@ -576,7 +728,15 @@ def erpnext_draft_doctypes(settings: Settings) -> tuple[str, ...]:
     from openexecutive.integrations.erpnext_drafts import DRAFT_TOOLS
 
     listed = set(settings.erpnext_draft_doctypes)
-    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed)
+    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed and not draft_kind_awaiting_pin(DRAFT_TOOLS[d]))
+
+
+def draft_kind_awaiting_pin(tool: str) -> bool:
+    """Whether a draft kind's tool still waits for its pin pair
+    (``ERPNEXT_DRAFT_KINDS_AWAITING_PIN`` and not pinned): its kind is off."""
+    from openexecutive.orchestrator.erpnext_tool_pin import ERPNEXT_PREFIX, TOOL_DIGESTS
+
+    return tool in ERPNEXT_DRAFT_KINDS_AWAITING_PIN and tool[len(ERPNEXT_PREFIX):] not in TOOL_DIGESTS
 
 
 def erpnext_drafts_on(settings: Settings) -> bool:
@@ -856,6 +1016,8 @@ def render_connected_systems(
             lines.append(_erpnext_drafts(
                 erpnext_draft_doctypes(settings), teammates=bool(settings.erpnext_drafts_teammates),
             ))
+        if party_story_prompt_on(settings):
+            lines.append(_ERPNEXT_STORY)
 
     if others:
         lines.append(

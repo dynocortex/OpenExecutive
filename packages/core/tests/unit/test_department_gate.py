@@ -326,6 +326,39 @@ def test_a_connected_send_is_held_and_a_read_is_not(team: dict[str, Person]) -> 
     assert "error" in bad
 
 
+@pytest.mark.parametrize("level", [AuthorityLevel.PROPOSE_ONLY, AuthorityLevel.ESCALATE, None])
+def test_a_teammates_party_story_read_runs_and_is_never_held_on_a_card(
+    team: dict[str, Person], level: AuthorityLevel | None,
+) -> None:
+    """A customer's or supplier's story (``erpnext__party_activity``) is a
+    read the gateway allows on the speaker's own turn alone: held, it would
+    put the party's name on an approver's card. In a propose-only or
+    escalating department, or in none, it runs as the read it is."""
+    from openexecutive.orchestrator.erpnext_caller import STORY_TOOL
+
+    if level is None:
+        person = _reload(people_store.get_person(  # type: ignore[arg-type]
+            people_store.upsert_person(full_name="Nia New", email="nia@co.example")
+        ))
+        assert not person.department_slugs
+    else:
+        _level("marketing", level)
+        person = team["sam"]
+    calls: list[Any] = []
+
+    async def call_tool(tool_input: dict[str, Any]) -> str:
+        calls.append(tool_input)
+        return "the story"
+
+    gated = gate.gated_call_tool(call_tool, person)
+    args = {"party_type": "Customer", "party": "Metro Transit Works", "company": "Aurora Components"}
+    for name in (STORY_TOOL, "erpnext__party-activity"):
+        assert asyncio.run(gated({"name": name, "arguments": dict(args)})) == "the story"
+    assert len(calls) == 2
+    with episodic._get_conn(episodic.DB_PATH) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM decision_instances").fetchone()[0] == 0
+
+
 def test_a_gate_that_cant_be_read_holds(team: dict[str, Person], monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*a: Any, **k: Any) -> Any:
         raise RuntimeError("db gone")

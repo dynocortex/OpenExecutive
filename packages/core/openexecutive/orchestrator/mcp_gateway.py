@@ -916,7 +916,8 @@ def _check_erpnext_draft(
             return _refuse_erpnext_call(tool_name, "job-check-in-turn", refusal), None
         if erpnext_caller.watch_call() is not None or erpnext_caller.in_brief_run() or (
             erpnext_caller.in_oversight_run() or erpnext_caller.in_answer_check_run()
-            or erpnext_caller.in_supplier_run()
+            or erpnext_caller.in_supplier_run() or erpnext_caller.record_check() is not None
+            or erpnext_caller.rule_call() is not None or erpnext_caller.export_call() is not None
         ):
             return _refuse_erpnext_call(tool_name, "job-check-with-other-marker", refusal), None
         if normalized != erpnext_caller.DRAFT_CHECK_TOOL:
@@ -994,9 +995,157 @@ def _job_reads_withheld(normalized: str) -> bool:
     )
 
 
+def _person_reads_evidence(normalized: str) -> bool:
+    """Whether this withheld tool is a person's own read of a record's
+    attachment (``erpnext_caller.EVIDENCE_TOOL``): on their own turn
+    (``erpnext_caller.evidence_turn``), outside any watch read. The
+    invoice-capture job's read of the same tool is ``_job_reads_withheld``'s,
+    unchanged."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return (
+        normalized == erpnext_caller.EVIDENCE_TOOL
+        and erpnext_caller.watch_call() is None
+        and erpnext_caller.evidence_turn(current_session.get())
+    )
+
+
+def parse_call_arguments(arguments: Any) -> Any:
+    """A ``call_tool`` input's ``arguments`` as the gateway reads them: a
+    JSON string is parsed, and one that isn't valid JSON is an empty dict.
+    Anything else comes back as it is."""
+    if isinstance(arguments, str):
+        try:
+            return json.loads(arguments)
+        except (json.JSONDecodeError, RecursionError):
+            logger.warning("call_tool: arguments was a string but not valid JSON — using empty dict")
+            return {}
+    return arguments
+
+
+def _evidence_awaiting_pin() -> bool:
+    """Whether the pin of ``read_attachment`` is still the one for the job's
+    path alone (``connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN``): until
+    oe_connector's description for a person's read lands with its pin pair,
+    a person's path is refused. A pin with no digest for it at all keeps the
+    gate shut too: a missing key is no pin pair."""
+    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+    from openexecutive.prompts.connected_systems import ERPNEXT_EVIDENCE_AWAITING_PIN
+
+    pinned = TOOL_DIGESTS.get(erpnext_caller.EVIDENCE_TOOL[len(_ERPNEXT_PREFIX):])
+    if pinned is None:
+        return True
+    waiting = ERPNEXT_EVIDENCE_AWAITING_PIN.get(erpnext_caller.EVIDENCE_TOOL)
+    return waiting is not None and pinned == waiting
+
+
+def _check_evidence_read(
+    tool_name: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a person's read of a record's attachment runs as: the turn's own
+    ``user`` caller, signed with ``purpose: "evidence"`` (by
+    ``_erpnext_downstream``), only on their own turn
+    (``erpnext_caller.evidence_turn``, checked again here), never inside a
+    script, once the pin pair has landed, with the contract's arguments
+    (``erpnext_attachments.arguments_refusal``) and one of the turn's file reads
+    left (``erpnext_attachments.take_read_slot``, taken here, before the call's
+    first await)."""
+    from openexecutive.orchestrator import erpnext_attachments
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    session = current_session.get()
+    if not erpnext_caller.evidence_turn(session):
+        reason, words = erpnext_attachments.not_here(session)
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    if _evidence_awaiting_pin():
+        return _refuse_erpnext_call(
+            tool_name, "awaiting-pin",
+            "this install has not pinned ERPNext's definition of it for a person's own reads yet, "
+            "so it is not used. Do not retry.",
+        ), None
+    why = erpnext_attachments.arguments_refusal(plain)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, "evidence-arguments", why), None
+    blocked, caller = _check_erpnext_caller(tool_name)
+    if blocked is not None:
+        return blocked, None
+    if caller is None or caller.kind != "user":
+        reason, words = erpnext_attachments.not_here(session)
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    if not erpnext_attachments.take_read_slot(plain):
+        return _refuse_erpnext_call(tool_name, "evidence-cap", erpnext_attachments.CAP_REFUSAL), None
+    return None, caller
+
+
+def _person_reads_story(normalized: str) -> bool:
+    """Whether this withheld tool is a person's own read of a customer's or
+    supplier's story (``erpnext_caller.STORY_TOOL``) on their own turn
+    (``erpnext_caller.story_turn``), outside any watch read."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return (
+        normalized == erpnext_caller.STORY_TOOL
+        and erpnext_caller.watch_call() is None
+        and erpnext_caller.story_turn(current_session.get())
+    )
+
+
+def _story_not_here() -> tuple[str, str]:
+    """The reason code and the words for a turn that may not read a story:
+    its surface's (``party_story.surface_refusal``), or, on a person's own
+    turn this install can't sign for, the own-conversation words."""
+    from openexecutive.orchestrator import party_story
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    why = party_story.surface_refusal(current_session.get())
+    return why if why is not None else ("story-not-own-turn", party_story.words("story-not-own-turn"))
+
+
+def _story_awaiting_pin() -> bool:
+    """Whether ``party_activity`` still waits for its pin pair: no digest for
+    it in ``TOOL_DIGESTS``. Until it lands the tool is refused, its own turn
+    included (``ERPNEXT_WITHHELD_AWAITING_PIN``)."""
+    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+
+    return erpnext_caller.STORY_TOOL[len(_ERPNEXT_PREFIX):] not in TOOL_DIGESTS
+
+
+def _check_story_read(
+    tool_name: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a person's read of a customer's or supplier's story runs as: the
+    turn's own ``user`` caller, signed with ``purpose: "story"`` (by
+    ``_erpnext_downstream``), only on their own turn
+    (``erpnext_caller.story_turn``, checked again here), with the contract's
+    arguments (``party_story.arguments_refusal``) and one of the turn's
+    ``party_story.CALLS_PER_TURN`` calls left (taken here, before the call's
+    first await)."""
+    from openexecutive.orchestrator import party_story
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    if not erpnext_caller.story_turn(current_session.get()):
+        reason, words = _story_not_here()
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    why = party_story.arguments_refusal(plain)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, "story-arguments", why), None
+    blocked, caller = _check_erpnext_caller(tool_name)
+    if blocked is not None:
+        return blocked, None
+    if caller is None or caller.kind != "user":
+        reason, words = _story_not_here()
+        return _refuse_erpnext_call(tool_name, reason, words), None
+    if not party_story.take_story_slot():
+        return _refuse_erpnext_call(tool_name, "story-cap", party_story.CAP_REFUSAL), None
+    return None, caller
+
+
 def _only_proposal_marker() -> bool:
     """Whether a job's proposal marker is set and no other marker is (no
-    watch read, brief, oversight, answer check, supplier or draft)."""
+    watch read, brief, oversight, answer check, supplier, draft, approval
+    limit or person's export)."""
     return (
         erpnext_caller.proposal_call() is not None
         and erpnext_caller.watch_call() is None
@@ -1006,47 +1155,69 @@ def _only_proposal_marker() -> bool:
         and not erpnext_caller.in_supplier_run()
         and not erpnext_caller.draft_marker_set()
         and erpnext_caller.home_read() is None
+        and erpnext_caller.promise_read() is None
+        and erpnext_caller.record_check() is None
+        and erpnext_caller.rule_call() is None
+        and erpnext_caller.export_call() is None
     )
 
 
-def _home_reads(normalized: str) -> bool:
-    """Whether this withheld tool is Home's own read of it
-    (``erpnext_caller.proposed_rules_as``): exactly this tool bound, with no
-    turn and no other marker. Its arguments are checked by
-    ``_check_home_read``."""
-    from openexecutive.orchestrator.schedule_tools import current_session
-
-    reading = erpnext_caller.home_read()
+def _rule_marked(normalized: str) -> bool:
+    """Whether this withheld tool is the one call an approval limit's marker
+    is bound to (``erpnext_caller.rule_check_run`` or ``rule_card_run``),
+    with no other marker and no watch read. Its arguments, its turn and its
+    person are checked by ``_check_rule_call``."""
+    marker = erpnext_caller.rule_call()
     return (
-        reading is not None
-        and reading.tool == normalized
-        and current_session.get() is None
-        and erpnext_caller.proposal_call() is None
+        marker is not None
+        and marker.tool == normalized
         and erpnext_caller.watch_call() is None
-        and not erpnext_caller.in_brief_run()
-        and not erpnext_caller.in_oversight_run()
-        and not erpnext_caller.in_answer_check_run()
-        and not erpnext_caller.in_supplier_run()
-        and not erpnext_caller.draft_marker_set()
+        and not erpnext_caller.bound_besides_rule_call()
     )
 
 
-def _check_home_read(
+_RULE_OUTSIDE_CARD = (
+    "this checks or proposes an approval limit in the ERP, and only the approval-limit "
+    "tool's own code and its card ask it. Do not retry."
+)
+
+
+def _check_rule_call(
     tool_name: str, normalized: str, arguments: dict[str, Any]
 ) -> tuple[str | None, ErpnextCaller | None]:
-    """Who Home's read runs as: only inside its marker for exactly this tool
-    and these arguments, as the person the marker names. Every turn, job and
-    other path is refused."""
+    """Who an approval limit's call runs as, signed with ``purpose: "rule"``
+    (by ``_erpnext_downstream``): only inside its own marker for exactly
+    this tool and these arguments, with no other marker. ``rule_check`` only
+    on the person's own turn, as the turn's own caller, the one the marker
+    names; ``propose_rule`` only from the card's executor, with no turn, as
+    the person the card is for, their request verified again. Never before
+    the pin pair, with the switch off or without per-person access, and one
+    call under each marker. Every other path (a turn's own call, the panel,
+    a script, a job) is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
-    marker = erpnext_caller.home_read_for(normalized, plain)
-    refusal = "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
-    if marker is None or not _home_reads(normalized):
-        return _refuse_erpnext_call(tool_name, "home-read-outside-home", refusal), None
+    marker = erpnext_caller.rule_call_for(normalized, plain)
+    if marker is None or not _rule_marked(normalized):
+        return _refuse_erpnext_call(tool_name, "rule-outside-card", _RULE_OUTSIDE_CARD), None
+    if erpnext_caller.rule_arguments_refusal(normalized, plain) is not None:
+        return _refuse_erpnext_call(tool_name, "rule-arguments", _RULE_OUTSIDE_CARD), None
+    turn = current_session.get() is not None
+    if marker.in_turn != turn or (normalized == erpnext_caller.RULE_CHECK_TOOL) != marker.in_turn:
+        return _refuse_erpnext_call(
+            tool_name, "rule-check-no-turn" if marker.in_turn else "rule-card-in-turn", _RULE_OUTSIDE_CARD,
+        ), None
+    if erpnext_caller.rule_cards_awaiting_pin():
+        return _refuse_erpnext_call(
+            tool_name, "awaiting-pin",
+            "this install has not pinned ERPNext's definition of it for approval limits yet, so it is not "
+            "used. Do not retry.",
+        ), None
     setting = erpnext_caller.signing_setting()
     if not setting:
         return _refuse_erpnext_call(
-            tool_name, "home-read-needs-keys",
-            "ERPNext's proposed rules need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+            tool_name, "rule-needs-keys",
+            "Approval limits need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
         ), None
     try:
         load_private_key(setting)
@@ -1057,6 +1228,264 @@ def _check_home_read(
             "ERPNext's caller key is misconfigured on this install. Tell the "
             "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
         ), None
+    why = erpnext_caller.rule_call_refusal(marker)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, why, _RULE_OUTSIDE_CARD), None
+    if marker.in_turn:
+        # The turn's own caller, worked out again from the session: the
+        # person the marker names, and nobody else.
+        blocked, caller = _check_erpnext_caller(tool_name)
+        if blocked is not None:
+            return blocked, None
+        if caller != marker.caller:
+            return _refuse_erpnext_call(tool_name, "rule-not-the-asker", _RULE_OUTSIDE_CARD), None
+    if not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "rule-spent", _RULE_OUTSIDE_CARD), None
+    return None, marker.caller
+
+
+def _home_reads(normalized: str) -> bool:
+    """Whether this withheld tool is Home's own read of it
+    (``erpnext_caller.proposed_rules_as`` or ``party_domains_as``) or a
+    person's own read for a meeting's brief (``party_brief_as``): exactly
+    this tool bound, with no turn and no other marker (a promise check's
+    and a record check's included). Its arguments are checked by
+    ``_check_home_read``."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    reading = erpnext_caller.home_read()
+    return (
+        reading is not None
+        and reading.tool == normalized
+        and current_session.get() is None
+        and erpnext_caller.promise_read() is None
+        and erpnext_caller.record_check() is None
+        and erpnext_caller.proposal_call() is None
+        and erpnext_caller.watch_call() is None
+        and not erpnext_caller.in_brief_run()
+        and not erpnext_caller.in_oversight_run()
+        and not erpnext_caller.in_answer_check_run()
+        and not erpnext_caller.in_supplier_run()
+        and not erpnext_caller.draft_marker_set()
+        and erpnext_caller.rule_call() is None
+        and erpnext_caller.export_call() is None
+    )
+
+
+def _check_home_read(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who Home's read runs as: only inside its marker for exactly this tool
+    and these arguments, as the person the marker names. Every turn, job and
+    other path is refused. A person's own read (``party_brief_as``) is
+    checked again here: the person read from People once more, and one call
+    signed under the marker, never a second."""
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.home_read_for(normalized, plain)
+    if normalized == erpnext_caller.PARTY_DOMAINS_TOOL:
+        refusal = (
+            "it lists the web domains of the customers and suppliers a person may read, and only code reads it "
+            "for them. Do not retry."
+        )
+    elif normalized in erpnext_caller.PERSON_READ_TOOLS:
+        refusal = "it reads for a person's own meeting brief, and only that code asks it. Do not retry."
+    else:
+        refusal = "it lists what waits for a person on their Home, and only Home reads it. Do not retry."
+    if marker is None or not _home_reads(normalized):
+        return _refuse_erpnext_call(tool_name, "home-read-outside-home", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "home-read-needs-keys",
+            "This ERPNext read needs per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.person_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    if marker.once is not None and not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "home-read-spent", refusal), None
+    return None, marker.caller
+
+
+def _check_promise_read(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a promise's read runs as: only inside its marker
+    (``erpnext_caller.promise_check_as``) for exactly this tool and these
+    arguments, once, with no turn and no other marker, as the owner it
+    names, checked again in People now. Every other path is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.promise_read_for(normalized, plain)
+    refusal = "it reads one promise's document for its owner, and only that check makes it. Do not retry."
+    if (
+        marker is None
+        or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        or plain.get("doctype") not in erpnext_caller.PROMISE_DOCTYPES
+        or current_session.get() is not None
+        or erpnext_caller.bound_besides_promise_read()
+    ):
+        return _refuse_erpnext_call(tool_name, "promise-read-outside-check", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "promise-read-needs-keys",
+            "Promises are checked only with per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.promise_read_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    # One call per marker: a second one under it is refused.
+    if not marker.take():
+        return _refuse_erpnext_call(tool_name, "promise-read-spent", refusal), None
+    return None, marker.caller
+
+
+def _check_record_check(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a record check's read runs as: only inside its marker
+    (``erpnext_caller.record_check_as``) for exactly this tool and these
+    arguments, which must still be a check's or a search's as
+    ``record_check`` builds them, once, with no turn and no other marker,
+    as the person it names, read again from People, with the request's
+    caller verified again and the switch on. Every other path is
+    refused."""
+    from openexecutive.knowledge.record_check import arguments_fit
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.record_check_for(normalized, plain)
+    refusal = "it checks a person's own access to one record for the Knowledge page, and only that code asks it. Do not retry."
+    if (
+        marker is None
+        or normalized != erpnext_caller.RECORD_CHECK_TOOL
+        or not arguments_fit(plain)
+        or current_session.get() is not None
+        or erpnext_caller.bound_besides_record_check()
+    ):
+        return _refuse_erpnext_call(tool_name, "record-check-outside-check", refusal), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "record-check-needs-keys",
+            "Records are checked only with per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    refused = erpnext_caller.record_check_refusal(marker)
+    if refused is not None:
+        return _refuse_erpnext_call(tool_name, refused, refusal), None
+    if not marker.once.take():
+        return _refuse_erpnext_call(tool_name, "record-check-spent", refusal), None
+    return None, marker.caller
+
+
+def _person_exports(normalized: str) -> bool:
+    """Whether this withheld tool is a person's own export of ERP rows
+    (``erpnext_caller.EXPORT_TOOL``) under the marker ``erp_file``'s code
+    set (``erpnext_caller.export_run``), with no other marker and no watch
+    read. Its arguments, its turn and its person are checked by
+    ``_check_export_call``."""
+    return (
+        normalized == erpnext_caller.EXPORT_TOOL
+        and erpnext_caller.export_call() is not None
+        and erpnext_caller.watch_call() is None
+        and not erpnext_caller.bound_besides_export()
+    )
+
+
+_EXPORT_OUTSIDE_FILE = (
+    "it exports a person's ERP rows into a file, and only the erp_file tool's own code asks it. Do not retry."
+)
+
+
+def _check_export_call(
+    tool_name: str, normalized: str, arguments: dict[str, Any]
+) -> tuple[str | None, ErpnextCaller | None]:
+    """Who a person's export call runs as, signed with ``purpose: "export"``
+    (by ``_erpnext_downstream``): only inside its own marker
+    (``erpnext_caller.export_run``) with no other marker, on the attended
+    turn it was set on, as the turn's own caller, the person the marker
+    names, read again from People. The start only with exactly the marked
+    arguments (twice at most), and then each chunk of the export its code
+    bound, once. Never before the pin pair, with the switch off or without
+    per-person access. Every other path (a model's call, the panel, a
+    script, a job) is refused."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marker = erpnext_caller.export_call()
+    if marker is None or not _person_exports(normalized):
+        return _refuse_erpnext_call(tool_name, "export-outside-file", _EXPORT_OUTSIDE_FILE), None
+    if not (erpnext_caller.export_start_fits(plain) or erpnext_caller.export_chunk_fits(plain)):
+        return _refuse_erpnext_call(tool_name, "export-arguments", _EXPORT_OUTSIDE_FILE), None
+    session = current_session.get()
+    if session is None or getattr(session, "unattended", False) is not False:
+        return _refuse_erpnext_call(tool_name, "export-no-turn", _EXPORT_OUTSIDE_FILE), None
+    if erpnext_caller.route_turn_kind() or erpnext_caller.in_script_call() or erpnext_caller.in_workflow_call():
+        return _refuse_erpnext_call(tool_name, "export-route", _EXPORT_OUTSIDE_FILE), None
+    if erpnext_caller.export_awaiting_pin():
+        return _refuse_erpnext_call(
+            tool_name, "awaiting-pin",
+            "this install has not pinned ERPNext's definition of it yet, so it is not used. Do not retry.",
+        ), None
+    setting = erpnext_caller.signing_setting()
+    if not setting:
+        return _refuse_erpnext_call(
+            tool_name, "export-needs-keys", "Files of ERP rows need per-person access (ERPNEXT_CALLER_PRIVATE_KEY).",
+        ), None
+    try:
+        load_private_key(setting)
+    except ValueError:
+        logger.error("ERPNEXT_CALLER_PRIVATE_KEY is malformed; refusing every ERPNext call")
+        return _refuse_erpnext_call(
+            tool_name, "key-malformed",
+            "ERPNext's caller key is misconfigured on this install. Tell the "
+            "user an operator needs to fix ERPNEXT_CALLER_PRIVATE_KEY.",
+        ), None
+    why = erpnext_caller.export_call_refusal(marker)
+    if why is not None:
+        return _refuse_erpnext_call(tool_name, why, _EXPORT_OUTSIDE_FILE), None
+    if not erpnext_caller.export_turn(session):
+        return _refuse_erpnext_call(tool_name, "export-not-own-turn", _EXPORT_OUTSIDE_FILE), None
+    # The turn's own caller, worked out again from the session: the person
+    # the marker names, and nobody else.
+    blocked, caller = _check_erpnext_caller(tool_name)
+    if blocked is not None:
+        return blocked, None
+    if caller != marker.caller:
+        return _refuse_erpnext_call(tool_name, "export-not-the-asker", _EXPORT_OUTSIDE_FILE), None
+    # Last, before the call's first await: this start or this chunk, once.
+    taken = erpnext_caller.export_take(marker, plain)
+    if taken is not None:
+        return _refuse_erpnext_call(tool_name, taken, _EXPORT_OUTSIDE_FILE), None
     return None, marker.caller
 
 
@@ -1081,15 +1510,19 @@ def _job_proposes(normalized: str) -> bool:
 
 def _marked_write(normalized: str, plain: dict[str, Any]) -> bool:
     """Whether code marked exactly this write: a draft's marker, or a job's
-    proposal marker, for this tool and these arguments."""
+    proposal marker or an approval-limit card's, for this tool and these
+    arguments."""
     if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
-        return erpnext_caller.proposal_call_for(normalized, plain) is not None
+        return (
+            erpnext_caller.proposal_call_for(normalized, plain) is not None
+            or erpnext_caller.rule_call_for(normalized, plain) is not None
+        )
     return erpnext_caller.draft_call_for(normalized, plain) is not None
 
 
 _PROPOSAL_OUTSIDE_JOB = (
     "this proposes a rule in ERPNext for a person to enable; only a watch "
-    "job's own run leaves one. Do not retry."
+    "job's own run or a person's approval-limit card leaves one. Do not retry."
 )
 
 
@@ -1099,12 +1532,21 @@ def _check_erpnext_proposal(
     """Who a proposal tool's call runs as, as ``_check_erpnext_caller``:
     only inside ``erpnext_caller.proposal_for_job`` for exactly this tool and
     these arguments (the digest taken after the gateway's coercion), with no
-    turn and no other marker, signed as that job's ``watch`` caller. Every
-    turn, script, workflow, card executor and watch read is refused."""
+    turn and no other marker, signed as that job's ``watch`` caller; or,
+    beside it, inside an approval-limit card's own marker
+    (``erpnext_caller.rule_card_run``) for exactly this call, the
+    Authorization Rule kind only, with no turn and no other marker, as the
+    ``user`` the card is for (``_check_rule_call``). Every turn, script,
+    workflow, draft card's executor and watch read is refused."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
     marker = erpnext_caller.proposal_call_for(normalized, plain)
+    if marker is None and erpnext_caller.proposal_call() is None and erpnext_caller.rule_call() is not None:
+        card = erpnext_caller.rule_call_for(normalized, plain)
+        if card is None or card.in_turn or plain.get("kind") != erpnext_caller.RULE_KIND:
+            return _refuse_erpnext_call(tool_name, "proposal-outside-job", _PROPOSAL_OUTSIDE_JOB), None
+        return _check_rule_call(tool_name, normalized, arguments)
     if marker is None:
         return _refuse_erpnext_call(tool_name, "proposal-outside-job", _PROPOSAL_OUTSIDE_JOB), None
     if current_session.get() is not None:
@@ -1989,6 +2431,19 @@ async def _expand_artifact_entries(
     for artifact_id, as_ in wanted:
         try:
             rec = await asyncio.to_thread(load_artifact, artifact_id, viewer=viewer)
+        except (MalformedArtifactId, ArtifactNotFound) as exc:
+            return _refuse_attachment(tool, arguments, str(exc))
+        # A document drafted after a job on the person's ERP files, or one
+        # listing them, never leaves as a file (orchestrator.erp_files).
+        from openexecutive.orchestrator.erp_files import artifact_marked
+
+        if await asyncio.to_thread(artifact_marked, rec.id):
+            return _refuse_attachment(tool, arguments, (
+                f"{rec.id} stands on the person's own ERP files, so it is never emailed as a file. Tell the "
+                "person they can download it from their Documents page and send it themselves; don't paste "
+                "it into the email instead"
+            ))
+        try:
             file = await asyncio.to_thread(render_artifact_file, rec, as_)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
             return _refuse_attachment(tool, arguments, str(exc))
@@ -3419,8 +3874,8 @@ async def _check_google_file_write(
             if domains is None:
                 domains = _company_domains_with(exec_address)
             # Owned by the company and shared with no one outside it: a file
-            # open to named outsiders is not written into (the owner, Nov 8,
-            # 2026, keeping the fork's rule over SenteLabsAI/OpenExecutive#686).
+            # open to named outsiders is not written into (the fork's rule,
+            # kept over SenteLabsAI/OpenExecutive#686).
             if _company_item(item, exec_address, domains):
                 continue
         return _refuse(
@@ -4013,12 +4468,29 @@ def _erpnext_mismatches(text: object) -> dict[str, str]:
     return found
 
 
+def _evidence_listed(normalized: str) -> bool:
+    """Whether tool search shows a record's attachment tool here: on a
+    person's own turn (``_person_reads_evidence``), once its pin pair has
+    landed. Everywhere else it stays dropped, as every withheld tool is."""
+    return _person_reads_evidence(normalized) and not _evidence_awaiting_pin()
+
+
+def _story_listed(normalized: str) -> bool:
+    """Whether tool search shows a customer's or supplier's story here: on a
+    person's own turn (``_person_reads_story``), once its pin pair has
+    landed. Everywhere it is refused (the panel, a host page, a chat app, a
+    shared or demo turn, a run nobody watches, the switch off) it stays
+    dropped, as every withheld tool is."""
+    return _person_reads_story(normalized) and not _story_awaiting_pin()
+
+
 def _drop_blocked_tools(text: object) -> Any:
     """``search_tools`` output without the tools `call_tool` always refuses
     here (the Microsoft 365 account tools; ERPNext's show tool off its panel;
     ERPNext's oversight tool, which runs only for the export; its supplier
     tools, which run only for a supplier's agent; its answer check's tools,
-    which only that check's code calls; any ERPNext tool whose definition
+    which only that check's code calls; its withheld tools, but a record's
+    attachment or a party's story on a person's own turn; any ERPNext tool whose definition
     doesn't match its pin), so the model is never offered them.
     Output naming none of them comes back unchanged."""
     from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
@@ -4041,7 +4513,12 @@ def _drop_blocked_tools(text: object) -> Any:
             or normalized == ERPNEXT_AUDIT_TOOL
             or normalized in ERPNEXT_SUPPLIER_TOOLS
             or normalized in ERPNEXT_CODE_ONLY_TOOLS
-            or normalized in ERPNEXT_WITHHELD_TOOLS
+            # A record's attachment, and a party's story, are shown on a
+            # person's own turn alone.
+            or (
+                normalized in ERPNEXT_WITHHELD_TOOLS
+                and not (_evidence_listed(normalized) or _story_listed(normalized))
+            )
             # A write no card here uses yet (a job's block or bank match, outside
             # its job card; a job's proposal; any new one until its card exists):
             # the call is refused anyway, so the model needn't read it.
@@ -4634,7 +5111,7 @@ class MCPGateway:
         own_check = (
             called in ERPNEXT_CODE_ONLY_TOOLS and erpnext_caller.in_answer_check_run()
         ) or (
-            # The draft card's own draft_check on ERPNext's desk (114.a):
+            # The draft card's own draft_check on ERPNext's desk:
             # code marks exactly this call (erpnext_caller.draft_check_run);
             # no model sets the marker, and _check_erpnext_draft still holds it.
             # Likewise a job's proposal (proposal_for_job, _check_erpnext_proposal).
@@ -4642,9 +5119,22 @@ class MCPGateway:
             and isinstance(raw_args, dict)
             and _marked_write(called, {k: v for k, v in raw_args.items() if k != erpnext_caller.ASSERTION_ARG})
         )
+        # A customer's or supplier's story (orchestrator.party_story) is told
+        # only on a person's own private turn in the web app's Conversations:
+        # anywhere else (the panel, a host page, a chat app, a shared or demo
+        # turn, a run nobody watches) it is refused here, in its own words,
+        # before any other gate.
+        if called == erpnext_caller.STORY_TOOL:
+            from openexecutive.orchestrator import party_story
+
+            story_refused = party_story.surface_refusal(turn_session)
+            if story_refused is not None:
+                return _refuse_erpnext_call(
+                    str(tool_input.get("name") or called)[:200], story_refused[0], story_refused[1]
+                )
         # A demo person's turn reads and answers only: any other gateway call
         # is refused outright, at every level and never as an Approve card
-        # (people.demo, the owner, Nov 8, 2026).
+        # (people.demo).
         from openexecutive.orchestrator.outside_content import outside_allows_mcp_call
         from openexecutive.people.demo import demo_refusal, demo_turn
 
@@ -4666,13 +5156,7 @@ class MCPGateway:
                 acting=mcp_client_acting(turn_session),
             )
         session = self._require_session()
-        arguments = tool_input.get("arguments", {})
-        if isinstance(arguments, str):
-            try:
-                arguments = json.loads(arguments)
-            except (json.JSONDecodeError, RecursionError):
-                logger.warning("call_tool: arguments was a string but not valid JSON — using empty dict")
-                arguments = {}
+        arguments = parse_call_arguments(tool_input.get("arguments", {}))
         tool_name = tool_input.get("name", "")
         normalized = _normalize_tool_name(tool_name)
         # A supplier's agent (integrations.erpnext_a2a) reaches its own
@@ -4713,6 +5197,35 @@ class MCPGateway:
                 str(tool_name)[:200], "outside-home-read",
                 "Home's read makes only the one call its code set up. Do not retry.",
             )
+        # And an approval limit's: its one call and nothing else.
+        ruling = erpnext_caller.rule_call()
+        if ruling is not None and normalized != ruling.tool:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-rule-call",
+                "an approval limit makes only the one call its code set up. Do not retry.",
+            )
+        # And a record check: its one ERPNext read and nothing else.
+        checking = erpnext_caller.record_check()
+        if checking is not None and normalized != checking.tool:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-record-check",
+                "a record check makes only the one read its code set up. Do not retry.",
+            )
+        # And a promise's read: its one ERPNext read and nothing else.
+        promise = erpnext_caller.promise_read()
+        if promise is not None and (
+            normalized != promise.tool or normalized not in erpnext_caller.PROMISE_READ_TOOLS
+        ):
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-promise-read",
+                "a promise's check makes only the one read its code set up. Do not retry.",
+            )
+        # And a person's export: export_rows and nothing else.
+        if erpnext_caller.export_call() is not None and normalized != erpnext_caller.EXPORT_TOOL:
+            return _refuse_erpnext_call(
+                str(tool_name)[:200], "outside-export",
+                "a file's export makes only the calls its code set up. Do not retry.",
+            )
         # Files saved from someone's own mail are theirs alone, and their
         # folder is no model's to name (see `_saved_files_hidden`). The save's
         # own code-built calls are the one exception.
@@ -4742,21 +5255,42 @@ class MCPGateway:
             )
             if watch_refused is not None:
                 return watch_refused
+            from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
             from openexecutive.prompts.connected_systems import (
                 ERPNEXT_AUDIT_TOOL,
                 ERPNEXT_CODE_ONLY_TOOLS,
+                ERPNEXT_WITHHELD_AWAITING_PIN,
                 ERPNEXT_WITHHELD_TOOLS,
             )
 
             # Pinned but withheld (connected_systems.ERPNEXT_WITHHELD_TOOLS):
             # refused on every path but its own job's read
-            # (_job_reads_withheld).
+            # (_job_reads_withheld), Home's (_home_reads) or, for a record's
+            # attachment, a person's own turn (_person_reads_evidence).
             if normalized in ERPNEXT_WITHHELD_TOOLS and not (
                 _job_reads_withheld(normalized) or _job_proposes(normalized) or _home_reads(normalized)
+                or _person_reads_evidence(normalized) or _person_reads_story(normalized)
+                or _person_exports(normalized)
+                or _rule_marked(normalized)
             ):
+                if normalized == erpnext_caller.STORY_TOOL:
+                    reason, words = _story_not_here()
+                    return _refuse_erpnext_call(tool_name, reason, words)
+                if normalized == erpnext_caller.EVIDENCE_TOOL and erpnext_caller.attachment_reads_on():
+                    from openexecutive.orchestrator.erpnext_attachments import not_here
+
+                    reason, words = not_here(current_session.get())
+                    return _refuse_erpnext_call(tool_name, reason, words)
                 return _refuse_erpnext_call(
                     tool_name, "withheld",
                     "OpenExecutive doesn't use this ERPNext tool yet. Do not retry.",
+                )
+            # A withheld tool still waiting for its pin pair is refused even
+            # under its own marker, before anything reaches ERPNext.
+            if normalized in ERPNEXT_WITHHELD_AWAITING_PIN and normalized[len(_ERPNEXT_PREFIX):] not in TOOL_DIGESTS:
+                return _refuse_erpnext_call(
+                    tool_name, "awaiting-pin",
+                    "this install has not pinned ERPNext's definition of it yet, so it is not used. Do not retry.",
                 )
             # The oversight tool runs only inside the export's own marker, and
             # that marker runs nothing else.
@@ -4785,10 +5319,39 @@ class MCPGateway:
                     "it opens a place in ERPNext beside ERPNext's own panel, and "
                     "only a turn from that panel has one. Do not retry.",
                 )
-            if normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
+            if normalized == erpnext_caller.EXPORT_TOOL:
+                # A person's own export: a branch and purpose of its own,
+                # under its own marker alone.
+                blocked, erp_caller = _check_export_call(tool_name, normalized, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_EXPORT
+            elif erpnext_caller.record_check() is not None:
+                blocked, erp_caller = _check_record_check(tool_name, normalized, arguments)
+            elif erpnext_caller.promise_read() is not None:
+                blocked, erp_caller = _check_promise_read(tool_name, normalized, arguments)
+            elif normalized == erpnext_caller.RULE_CHECK_TOOL:
+                # An approval limit's check: a branch and purpose of its own,
+                # under its own marker alone.
+                blocked, erp_caller = _check_rule_call(tool_name, normalized, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_RULE
+            elif normalized in erpnext_caller.ERPNEXT_PROPOSAL_TOOLS:
                 blocked, erp_caller = _check_erpnext_proposal(tool_name, normalized, arguments)
-            elif normalized == erpnext_caller.PROPOSED_RULES_TOOL:
+                if erp_caller is not None and erp_caller.kind == "user":
+                    # An approval-limit card's proposal: only a person's,
+                    # never a job's, carries the rule purpose.
+                    erp_purpose = erpnext_caller.PURPOSE_RULE
+            elif normalized in erpnext_caller.HOME_READ_TOOLS:
                 blocked, erp_caller = _check_home_read(tool_name, normalized, arguments)
+            elif normalized == erpnext_caller.EVIDENCE_TOOL and erpnext_caller.watch_call() is None:
+                # A person's own read of a record's attachment: a branch and
+                # purpose of its own. The job's read (a watch call) takes the
+                # last branch, as before.
+                blocked, erp_caller = _check_evidence_read(tool_name, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_EVIDENCE
+            elif normalized == erpnext_caller.STORY_TOOL:
+                # A customer's or supplier's story: a branch and purpose of
+                # its own, on a person's own turn alone.
+                blocked, erp_caller = _check_story_read(tool_name, arguments)
+                erp_purpose = erpnext_caller.PURPOSE_STORY
             elif erpnext_caller.is_erpnext_write(normalized):
                 blocked, erp_caller = _check_erpnext_draft(tool_name, normalized, arguments)
                 erp_purpose = erpnext_caller.PURPOSE_DRAFT
@@ -5055,7 +5618,20 @@ class MCPGateway:
                     "recipients": _audit_recipients(tool_name, arguments),
                 },
             )
+        if erpnext_call and erp_purpose == erpnext_caller.PURPOSE_EXPORT:
+            # A file's manifest or chunk goes back to erp_file's code as it
+            # came: no model reads it, so neither the panel's nor the answer
+            # check's notes take it, nor the asker's-words rewrite, which
+            # would change a chunk's bytes. The turn still counts as having
+            # read ERPNext (above).
+            return result_text
         if erpnext_call:
+            if erp_purpose == erpnext_caller.PURPOSE_EVIDENCE:
+                # Held to the contract's caps, with none of its never-keys,
+                # before anything below (or the model) reads it.
+                from openexecutive.orchestrator.erpnext_attachments import shape_result
+
+                result_text = shape_result(result_text)
             # A refusal of what the person asking can't see, in words about
             # them, not about "this ERPNext user" (erpnext_caller.in_askers_words).
             result_text = erpnext_caller.in_askers_words(result_text, erp_caller)

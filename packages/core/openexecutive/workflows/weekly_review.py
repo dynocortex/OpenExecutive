@@ -490,7 +490,9 @@ def _render_sections(
     lines += ["", "## How did these turn out?", ""]
     if revisit:
         lines += [
-            f"- [decision {d.id}] decided {str(d.timestamp)[:10]} — {_one_line(d.summary, 200)}"
+            # Named by what was decided, never by its number: the outcome
+            # tool finds it by its id from its own list (decision_tools).
+            f"- Decided {str(d.timestamp)[:10]}: {_one_line(d.summary, 200)}"
             for d in revisit
         ]
         lines += ["", "Tell me how any of these turned out and I'll record it against the decision."]

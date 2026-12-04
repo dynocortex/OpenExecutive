@@ -21,6 +21,14 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     dynamic_store.initialize_dynamic_workflows_db(db_path)
     # The store resolves DB_PATH from its own module global at call time.
     monkeypatch.setattr(dynamic_store, "DB_PATH", db_path)
+    # An empty roster: an install with no principal yet, where replacing a
+    # saved workflow from chat is never refused for want of one.
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(people_store, "DB_PATH", db_path)
+    people_store.initialize_db(db_path)
+    people_registry.invalidate()
     return db_path
 
 

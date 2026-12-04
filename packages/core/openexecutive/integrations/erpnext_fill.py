@@ -15,7 +15,7 @@ builds the fill as the job's reviewer, and the card is left by code
 (``erpnext_drafts.leave_job_card``). No chat turn or ERPNext panel can
 propose one: ``erpnext_changes.enabled("fill")`` lists nothing.
 
-**The sender gate** (``fill_allowed``, the owner's choice, Nov 11, 2026): a
+**The sender gate** (``fill_allowed``): a
 card only when the mail's own From address was confirmed as it arrived
 (``sender_from``), the account's server is stated to enforce DMARC
 (``sender_checked``), and the From domain asks it to reject failing mail,
@@ -55,8 +55,7 @@ expected_fingerprint}``, a fixed set with no ``doctype``. oe_connector
 rebuilds the fill under lock and refuses any difference from its
 fingerprint, then applies its own gate, separation of duties and caps.
 
-**A bill with no order or receipt** (the history shape, the owner's
-answers of Nov 30, 2026): the job follows the supplier's newest bills
+**A bill with no order or receipt** (the history shape): the job follows the supplier's newest bills
 (``invoice_capture.choose_history``), and the card's fields are
 ``{history, amount, bill_no, bill_date}`` instead: the bills followed, the
 line's amount before tax (the PDF's subtotal, or its total when it shows no
@@ -288,7 +287,7 @@ def demo_simulated(facts: Mapping[str, Any]) -> bool:
 
 
 def fill_allowed(facts: Mapping[str, Any]) -> bool:
-    """The owner's gate (Nov 11, 2026), the one rule both the card and its
+    """The sender gate, the one rule both the card and its
     approval use: the account's server enforces DMARC and the mail's own
     From was confirmed, and the From domain asks it to reject failing mail,
     or to quarantine it with the account's authserv-id check passed. A
@@ -963,7 +962,7 @@ async def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) 
     """A fill card at approval, before anything is claimed: raises
     ``ApproveRefused`` unless it is the invoice-capture job's card,
     ``ERPNEXT_INVOICE_FILL`` and the pin hold now, and the slice stored with
-    it still passes the owner's gate, with the approver the draft's assignee.
+    it still passes the sender gate, with the approver the draft's assignee.
     A slice naming the approver as a creator of the source closes the card
     (separation of duties)."""
     from openexecutive.delegation.gmail import normalize_email

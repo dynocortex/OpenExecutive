@@ -500,6 +500,15 @@ def _render_reflection_context(
     return "\n".join(parts)
 
 
+def _reflection_session(seen: set[tuple[str, str]], mode: Any, role: Any) -> Any:
+    """The session the pass binds: no web chat's, no chat app's, nobody's
+    turn, so the gateway refuses it everything only a person's own turn may
+    read (``party_story.surface_refusal``, ``erpnext_caller.evidence_turn``)."""
+    from openexecutive.orchestrator.session import Session
+
+    return Session(seen_channel_refs=seen, turn_workspace_mode=mode, turn_principal_role=role)
+
+
 def _with_lead_tools(
     tools: list[dict[str, Any]], handlers: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any], bool]:
@@ -520,7 +529,16 @@ def _with_lead_tools(
         return tools, handlers, False
     if gateway is None:
         return tools, handlers, True
+    from openexecutive.orchestrator import erpnext_caller
     from openexecutive.orchestrator.teammate_mail import guard_in_turn
+
+    async def _call(tool_input: dict[str, Any]) -> Any:
+        # Marked as a workflow step's calls are: what this pass reads goes
+        # into what it does unattended, so a person's own-turn reads (a
+        # record's attachment, a party's story) are never made from it,
+        # whatever session it binds.
+        with erpnext_caller.workflow_calls():
+            return await gateway.call_tool(tool_input)
 
     extra = [t for t in MCP_TOOLS if t["name"] in ("search_tools", "call_tool")]
     tools = sorted([*tools, *extra], key=lambda t: t["name"])
@@ -529,7 +547,7 @@ def _with_lead_tools(
         "search_tools": gateway.search_tools,
         # Run from a chat turn, the pass reaches the mailbox the way the chat
         # does (orchestrator.teammate_mail).
-        "call_tool": guard_in_turn(take_the_lead.gated_call_tool(gateway.call_tool, source="reflection")),
+        "call_tool": guard_in_turn(take_the_lead.gated_call_tool(_call, source="reflection")),
     }
     return tools, handlers, True
 
@@ -758,7 +776,6 @@ class ExecutiveReflectionWorkflow(Workflow):
             filter_tools_for_configured_channels,
             unattended_toolkit,
         )
-        from openexecutive.orchestrator.session import Session
         from openexecutive.people.store import list_people
         from openexecutive.providers import get_provider
         from openexecutive.workflows.executive_research import _render_team_roster
@@ -825,11 +842,7 @@ class ExecutiveReflectionWorkflow(Workflow):
         # Pin the run's mode so its tool handlers agree with its toolkit.
         # ...and its principal's role, so a specialist it consults (or a workflow
         # it starts) sees the role of the turn that started it, not a fresh read.
-        reflection_session = Session(
-            seen_channel_refs=seen,
-            turn_workspace_mode=mode,
-            turn_principal_role=effective_principal_role(outer_session),
-        )
+        reflection_session = _reflection_session(seen, mode, effective_principal_role(outer_session))
         ctx_token = current_session.set(reflection_session)
 
         # Sort tools by name for prompt-cache stability (same convention

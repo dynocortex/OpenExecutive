@@ -5,21 +5,14 @@ import { GOOGLE_SIGN_IN, LOCAL_LOGIN, OIDC, auth, sessionStillAllowed, signIn } 
 import { PRODUCT_NAME } from "@/lib/hostConfig";
 import { LOCAL_LOGIN_PROVIDER_ID } from "@/lib/localLogin";
 import { OIDC_PROVIDER_ID } from "@/lib/oidc";
+import { safeCallbackUrl } from "@/lib/callbackUrl";
 import { RETURN_COOKIE } from "@/lib/signinReturn";
 import { describeError } from "@/lib/signinError";
 import ProductMark from "@/components/ProductMark";
 import { brandIconUrl } from "@/lib/brandIcon.server";
 import EmbedSignIn, { EmbedProductName } from "@/components/embed/EmbedSignIn";
 
-type SearchParams = Promise<{ callbackUrl?: string; error?: string; reason?: string }>;
-
-// Only same-origin paths allowed — a leading `/` followed by anything other
-// than another `/` (which would be protocol-relative, e.g. `//evil.com`).
-function safeCallbackUrl(raw: string | undefined): string {
-  if (!raw) return "/";
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/";
-  return raw;
-}
+type SearchParams = Promise<{ callbackUrl?: string | string[]; error?: string; reason?: string }>;
 
 export default async function SignInPage({ searchParams }: { searchParams: SearchParams }) {
   const { callbackUrl, error, reason } = await searchParams;

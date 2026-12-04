@@ -45,7 +45,7 @@ def test_the_setting_turns_it_on(monkeypatch: pytest.MonkeyPatch, value: str) ->
                   " needs to be validated by a responsible person at your company or an external consultant."
                   " No actions will be taken unless they are approved by the responsible person."):
         assert words in first
-    assert "ask a qualified adviser" not in first  # the wording the owner replaced on Nov 8, 2026
+    assert "ask a qualified adviser" not in first  # the earlier wording, since replaced
     # A constant: the block is the same on every build.
     assert build_system_blocks()[0]["text"] == first
 
@@ -133,7 +133,7 @@ def test_it_wins_over_the_personas_recommendation_and_never_describes_itself() -
 
 
 def test_a_payment_order_by_a_stated_rule_is_the_one_exception() -> None:
-    # The owner's decision of Nov 28, 2026: a payment run may be put in order by the person's own
+    # By design: a payment run may be put in order by the person's own
     # stated rule, applied exactly, and that answer alone carries a line that
     # the order isn't a recommendation. Everything else stays without a verdict.
     for text in (advice_policy.EXECUTIVE_ADVICE_ADDENDUM, advice_policy.SPECIALIST_ADVICE_ADDENDUM):

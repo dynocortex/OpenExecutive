@@ -588,8 +588,10 @@ def _is_session_starter(
 def _is_channel_namespaced(session_id: str) -> bool:
     """Ids with a `prefix:` namespace (`slack:dm:…`, `telegram:…`) belong to
     the channel adapters, which create their rows server-side. Web chats get a
-    bare uuid."""
-    return ":" in session_id
+    bare uuid (``conversation_ids.channel_namespaced``)."""
+    from openexecutive.memory.conversation_ids import channel_namespaced
+
+    return channel_namespaced(session_id)
 
 
 def _mail_private(session_id: str) -> bool:
@@ -603,24 +605,13 @@ def _mail_private(session_id: str) -> bool:
         return True
 
 
-# Chat-app sessions held in a shared space (a channel, a group, a thread in
-# one), which others in it read anyway; the principal may open them as before.
-_SHARED_SESSION_PREFIXES = (
-    "slack:channel:", "slack:thread:",
-    "discord:channel:", "discord:thread:", "discord:msg:",
-    "telegram:-",
-)
-
-
 def _shared_space(session_id: str) -> bool:
     """Whether ``session_id`` is a chat-app channel or group conversation
-    rather than someone's own chat. A Slack DM's channel id starts with "D",
-    so a thread in a DM is still that person's own."""
-    if not session_id.startswith(_SHARED_SESSION_PREFIXES):
-        return False
-    if session_id.startswith(("slack:channel:", "slack:thread:")):
-        return not session_id.split(":", 3)[2].startswith("D")
-    return True
+    rather than someone's own chat (``conversation_ids.shared_space``), which
+    others in it read anyway; the principal may open them as before."""
+    from openexecutive.memory.conversation_ids import shared_space
+
+    return shared_space(session_id)
 
 
 def _teammates_own(owner: int | None) -> bool:
@@ -696,14 +687,18 @@ def _shared_member(session_id: str, caller_person_id: int | None) -> bool:
     Never a chat that read its owner's mail, nor a chat app's conversation.
     Only the turn and the read routes use this: renaming, pinning, sharing,
     rating and deleting stay with whoever may use the chat
-    (``_session_access``). Fails closed."""
+    (``_session_access``). Never a chat a demo person owns: they share
+    nothing (``sessions.put_session_shares``). Fails closed."""
     if caller_person_id is None or _is_channel_namespaced(session_id):
         return False
-    from openexecutive.memory.session_store import is_shared_with
+    from openexecutive.memory.session_store import get_session_owner, is_shared_with
+    from openexecutive.people.demo import demo_state
     from openexecutive.people.store import get_person
 
     try:
         shared = is_shared_with(session_id, caller_person_id)
+        if shared and demo_state(get_session_owner(session_id)[1]) is not False:
+            return False
         # Someone archived since (offboarded) is out of every chat at once.
         person = get_person(caller_person_id) if shared else None
     except Exception:
@@ -721,9 +716,12 @@ def chat_people(session_id: str, *, strict: bool = False) -> list[tuple[int, str
     the owner first, then whoever it is shared with in the order they were
     added. Empty when it is shared with nobody (or can't be read), so a chat
     of one stays as it was. People no longer on the roster are left out.
+    Empty too for a chat a demo person owns, which nobody else is in
+    (``_shared_member``), so no one's name comes back for it.
     ``strict`` raises when the list can't be read, for a caller that must
     not take that for "nobody else is in it"."""
     from openexecutive.memory.session_store import get_session_owner, shared_with
+    from openexecutive.people.demo import demo_state
     from openexecutive.people.store import get_person
 
     if _is_channel_namespaced(session_id):
@@ -733,6 +731,11 @@ def chat_people(session_id: str, *, strict: bool = False) -> list[tuple[int, str
         if not shares:
             return []
         _, owner = get_session_owner(session_id)
+        owner_demo = demo_state(owner)
+        if owner_demo is None:
+            raise RuntimeError("the owner's roster row can't be read")
+        if owner_demo:
+            return []
         ids = ([owner] if owner is not None else []) + [r["person_id"] for r in shares]
         out: list[tuple[int, str, bool]] = []
         for pid in ids:
@@ -1103,11 +1106,14 @@ def _beside_home(page: ErpnextPage | None) -> bool:
 
 
 def _host_card(card_id: int, caller_person_id: int | None) -> Any:
-    """The Home card ``card_id``, only if it is one this turn's own briefing
-    digest shows the caller (``briefing.context.render_and_trust``): live, on
-    the board, not a roster request, and never one private to the principal,
-    since a host turn is never the principal speaking. Anything else, missing
-    or hidden, answers the same 404, so a page can't tell which."""
+    """The Home card ``card_id``, only if it is one the caller's own Home
+    shows them: live, on the board, not a roster request, never one private
+    to the principal (a host turn is never the principal speaking), and one
+    that is theirs (``today._card_for_caller``: routed to them or to no one,
+    or, when it is backed by a decision, one they approve, were routed or
+    raised). The principal opens any card but a private one; a caller who
+    resolves to no one, none. Anything else, missing or hidden, answers the
+    same 404, so a page can't tell which."""
     from openexecutive.alerts.lifecycle import BOARD_LIMIT, list_live_alerts
     from openexecutive.alerts.models import is_private_alert
     from openexecutive.orchestrator.artifact_records import viewer_for_person
@@ -1118,9 +1124,28 @@ def _host_card(card_id: int, caller_person_id: int | None) -> Any:
     except Exception:
         logger.exception("chat.host_card_unreadable")
         raise HTTPException(status_code=503, detail="Cards can't be read just now. Try again in a moment.") from None
+    from openexecutive.api.routes.today import (
+        _card_for_caller,
+        _decision_instances,
+        _is_principal,
+        _parse_decision_instance_id,
+    )
+
+    # The principal's Home shows every card but the ones private to them
+    # (a host turn is never the principal speaking); nobody resolved has an
+    # empty Home.
+    principal = caller_person_id is not None and _is_principal(caller_person_id)
     for alert in live:
         if alert.id == card_id and alert.source != roster_source and not is_private_alert(alert):
-            return alert
+            if principal:
+                return alert
+            if caller_person_id is None:
+                break
+            instance_id = _parse_decision_instance_id(alert.topic_tags or [])
+            instances = _decision_instances([instance_id] if instance_id is not None else [])
+            if _card_for_caller(alert.routed_to_person_id, instance_id, caller_person_id, instances):
+                return alert
+            break
     raise HTTPException(status_code=404, detail=_CARD_NOT_FOUND)
 
 
@@ -1385,14 +1410,17 @@ async def _chat_turn(
     # whichever page asks now: the host's lines stay in what the model reads.
     # A conversation whose lines can't be read is held the same way.
     host_call = api_caller.from_host(request)
-    if host_call:
-        session.from_host = True
-    else:
+    host_lines = False
+    if not host_call:
         try:
-            session.from_host = await asyncio.to_thread(_host_wrote, session.session_id)
+            host_lines = await asyncio.to_thread(_host_wrote, session.session_id)
         except Exception:
             logger.exception("chat.host_lines_unreadable session_id=%s", session.session_id)
-            session.from_host = True
+            host_lines = True
+    # The route's own host mark (erpnext_caller.route_turn), from this
+    # request and the store, kept apart from the session's flag.
+    host_route = host_call or host_lines
+    session.from_host = host_route
     line_surface = "host" if host_call else None
     is_first_turn = len(session.conversation_history) == 0
 
@@ -1705,7 +1733,7 @@ async def _chat_turn(
     turn_views = TurnViews() if session.host_page else None
     # What this turn's figures may come from, for the answer check
     # (orchestrator.answer_check); bound for the stream like the views.
-    from openexecutive.orchestrator import answer_check
+    from openexecutive.orchestrator import answer_check, erpnext_caller
 
     check_turn = answer_check.AnswerCheckTurn()
 
@@ -1746,6 +1774,12 @@ async def _chat_turn(
             bind_turn_files(turn_files),
             collect_views(turn_views) if turn_views is not None else contextlib.nullcontext(),
             answer_check.collect(check_turn),
+            # A host origin's turn, marked by this route itself for the whole
+            # stream (erpnext_caller.route_turn) from the request's own host
+            # surface (api.caller.from_host) or the store's host lines, never
+            # from Session.from_host: mint refuses a person's evidence purpose
+            # under it, whatever the turn rule or the session's flag said.
+            erpnext_caller.route_turn(erpnext_caller.ROUTE_HOST) if host_route else contextlib.nullcontext(),
         ):
             async with contextlib.aclosing(_sse_body()) as body:
                 async for evt in body:
@@ -2112,7 +2146,7 @@ async def _chat_turn(
 
             # A stopped or timed-out reply never reached the Executive's own
             # check, and is saved as the person last saw it: checked and
-            # corrected here first (decided Nov 4, 2026). A disconnected one is
+            # corrected here first. A disconnected one is
             # saved as streamed: nobody is there to show the correction to.
             if (stopped or timed_out) and full_response.strip():
                 from openexecutive.audit import cost_caps

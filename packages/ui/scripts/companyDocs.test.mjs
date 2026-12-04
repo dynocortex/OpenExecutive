@@ -5,6 +5,8 @@ import {
   formatInterval,
   formatSize,
   mergeDocs,
+  recordLabel,
+  recordSearchText,
 } from "../src/lib/companyDocs.ts";
 
 const upload = (filename, secs, domain = "general") => ({
@@ -83,4 +85,34 @@ test("sizes and intervals read naturally", () => {
   assert.equal(formatInterval(60), "every hour");
   assert.equal(formatInterval(120), "every 2 hours");
   assert.equal(formatInterval(15), "every 15 min");
+});
+
+test("an upload linked to an ERP record carries its record and whether the viewer may change it", () => {
+  const record = { doctype: "Customer", name: "Metro Transit Works", company: "", tagged_at: "2026-11-30T14:02:11Z" };
+  const [linked, plain] = mergeDocs(
+    [
+      { ...upload("metro-supply.pdf", 2000), record, may_tag: true },
+      upload("plan.pdf", 1000),
+    ],
+    [],
+    [],
+  );
+  assert.deepEqual(linked.record, record);
+  assert.equal(linked.mayTag, true);
+  assert.equal(plain.record, null);
+  assert.equal(plain.mayTag, false);
+  assert.equal(recordLabel(record), "Linked to Customer Metro Transit Works");
+  assert.equal(
+    recordLabel({ ...record, doctype: "Sales Order", name: "SO-0001", company: "Acme" }),
+    "Linked to Sales Order SO-0001 (Acme)",
+  );
+  assert.equal(recordLabel(null), null);
+});
+
+test("the record search drops the ERP's wildcards and blank text", () => {
+  assert.equal(recordSearchText("  Metro  "), "Metro");
+  assert.equal(recordSearchText("Met%ro_"), "Metro");
+  assert.equal(recordSearchText("a\\b"), "ab");
+  assert.equal(recordSearchText(" %_ "), null);
+  assert.equal(recordSearchText("x".repeat(80))?.length, 60);
 });

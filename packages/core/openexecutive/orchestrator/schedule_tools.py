@@ -1905,6 +1905,9 @@ SOLO_UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # person's own request, never something stored text talks an unattended run
 # into (its handler refuses an unattended session too).
 UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    # A file of ERP rows (orchestrator.erp_file_tools): a person's own,
+    # made on their own attended turn only.
+    "erp_file",
     # Library work on files (workflows/python_job.py): the principal's own
     # turns only; research synthesis and reflection build from the full list.
     "run_python_job",
@@ -1996,6 +1999,8 @@ def unattended_withheld_error(tool_name: str) -> str:
 # included.
 PRIVATE_TURN_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "add_watchlist_entry",
+    # A file of ERP rows: never from an email (orchestrator.erp_file_tools).
+    "erp_file",
     "assign_open_loop",
     "cancel_calendar_event",
     "create_calendar_event",
@@ -2329,7 +2334,7 @@ def host_allows_erpnext_read(tool_name: object, session: Any = None) -> bool:
     (``connected_systems.PINNED_ERPNEXT_TOOLS``), and on a host page's turn
     (``host_page_turn``) ERPNext's show tool, which writes nothing and names
     a view oe_connector checks again as the desk user; never a draft or
-    supplier tool. The owner's choice (Oct 29, 2026): the desk's Chats answer
+    supplier tool. By design, the desk's Chats answer
     ERPNext questions, and ``erpnext_caller.caller_for`` signs each call as
     the person signed in to this app, from the session alone. A script on
     the page already runs as that ERPNext user and reads the same records.
@@ -3065,8 +3070,11 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.artifact_records import current_viewer
 
     existing = alert_store.get_alert(alert_id)
-    # Someone else's drafted document answers as if it did not exist.
-    if existing is None or not visible_alert(existing, current_viewer()):
+    # Someone else's drafted document answers as if it did not exist, and so
+    # does a reader group's copy (cleared on each reader's own copy, on Home).
+    from openexecutive.alerts.models import is_readers_only
+
+    if existing is None or not visible_alert(existing, current_viewer()) or is_readers_only(existing):
         return json.dumps({"error": f"alert {alert_id} not found"})
     # A team member clears only what is assigned to them; the rest of the
     # board is the owner's to clear, and a dismiss also lowers a watch's trust.
@@ -3116,8 +3124,12 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
         actor="executive",
         details={"alert_id": alert_id, "from_status": prior_status, "to_status": status},
     )
+    # The headline names the card wherever this is shown (its chip); the id
+    # is for tool calls only.
+    headline = getattr(existing, "headline", None)
     return json.dumps(
-        {"status": status, "alert_id": alert_id, "prior_status": prior_status}
+        {"status": status, "alert_id": alert_id, "prior_status": prior_status,
+         **({"headline": headline} if isinstance(headline, str) and headline else {})}
     )
 
 

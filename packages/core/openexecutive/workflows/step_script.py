@@ -731,6 +731,11 @@ async def run_script_tool(
             body["save_error"] = "saved tools are turned off"
         elif not may_save:
             body["save_error"] = "not saved: only the principal's own turns can save tools"
+        elif _holds_erp_output():
+            body["save_error"] = (
+                "not saved: this conversation worked on the person's ERP files, and a kept tool's description "
+                "reaches later turns; offer to keep it from a new conversation"
+            )
         elif is_error:
             body["save_error"] = "not saved: the script failed"
         else:
@@ -796,3 +801,14 @@ def available() -> bool:
     except ImportError:
         return False
     return True
+
+
+def _holds_erp_output() -> bool:
+    """Whether this conversation ran a job on ERP files or read what one made
+    (``erp_files.conversation_holds_erp_output``). Fails closed."""
+    try:
+        from openexecutive.orchestrator import erp_files
+
+        return erp_files.conversation_holds_erp_output()
+    except Exception:
+        return True

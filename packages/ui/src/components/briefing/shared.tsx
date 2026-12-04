@@ -1,5 +1,6 @@
 "use client";
 
+import { quotedCardText } from "@/lib/handoffText";
 import Link from "next/link";
 
 import type { ProposalItem } from "@/lib/api";
@@ -63,7 +64,7 @@ export function formatRelTime(iso: string): string {
 // carried (the bullet has none); acking stays on the proposal card.
 export function buildNarrativeSeed(text: string): string {
   return (
-    `Let's dig into this from today's briefing:\n\n"${text}"\n\n` +
+    `Let's dig into this from today's briefing:\n\n"${quotedCardText(text)}"\n\n` +
     `[Discuss mode] Walk me through what's going on, why it matters, and what ` +
     `you'd recommend. The full details are in your briefing context. Answer ` +
     `conversationally — don't take any action unless I explicitly ask.`
@@ -74,7 +75,7 @@ export function buildNarrativeSeed(text: string): string {
 // ProposalCard monitoring branch and the Monitoring panel so the two entry
 // points stay in sync (don't approve, just interpret the signal).
 export function buildMonitoringSeed(proposal: ProposalItem): string {
-  const body = proposal.body || proposal.headline;
+  const body = quotedCardText(proposal.body || proposal.headline);
   return (
     `Help me understand this signal we're monitoring:\n\n${body}\n\n` +
     `[Discuss mode — alert_id=${proposal.alert_id}] This is a passive ` +

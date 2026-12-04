@@ -457,9 +457,13 @@ async def _dispatch(
     # (orchestrator.teammate_mail): run from a chat turn, as that turn's
     # reader; scheduled, with no session, as nobody, so every teammate's own
     # mail stays out.
+    from openexecutive.orchestrator.erpnext_caller import workflow_calls
     from openexecutive.orchestrator.teammate_mail import guard_in_turn
 
-    return await guard_in_turn(gateway.call_tool)({"name": name, "arguments": arguments})
+    # Marked as a workflow's, so a person's own-turn reads (a record's
+    # attachment, a party's story) are never made from one.
+    with workflow_calls():
+        return await guard_in_turn(gateway.call_tool)({"name": name, "arguments": arguments})
 
 
 async def _call_tool(

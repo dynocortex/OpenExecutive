@@ -247,7 +247,7 @@ def test_a_may_fail_read_that_times_out_is_not_read(
 def test_a_run_whose_every_read_came_back_unread_is_the_jobs_failure_once(
     register: Any, erp: FakeErpnext, triage: list[Any], refusal: str, code: str, said: str,  # noqa: F811
 ) -> None:
-    """security_reviewer's L1 on ladislav-urban/OpenExecutive#312: with no
+    """security_reviewer's low finding on ladislav-urban/OpenExecutive#312: with no
     read returning anything (a revoked key, a removed role) the run fails
     with the job's own notice, not "0 of N clear"."""
     job = register(_calendar_job(may_fail=True, second_read=True, updates=True, both_may_fail=True))
@@ -489,7 +489,7 @@ def test_a_subject_pattern_that_takes_any_text_is_refused_at_registration(patter
     (r"Close of [éè]+", "set of characters"),
 ])
 def test_a_subject_pattern_that_passes_the_probes_but_takes_other_text_is_refused(pattern: str, why: str) -> None:
-    """security_reviewer's L2 on ladislav-urban/OpenExecutive#311: "Close of
+    """security_reviewer's low finding on ladislav-urban/OpenExecutive#311: "Close of
     .*" passes every probe, so the pattern's structure is checked too."""
     assert why in registry.subject_pattern_problem(pattern)
     with pytest.raises(ValueError, match="code's words and digits only"):

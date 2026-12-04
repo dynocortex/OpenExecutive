@@ -1,3 +1,4 @@
+import type { ArtifactErpFile, ErpFileList } from "@/lib/erpFiles";
 import type { AlertApproval } from "@/lib/approvals";
 import type { AnswerSources } from "@/lib/answerSources";
 import type { DirectoryListing, DirectoryOption } from "@/lib/chatDirectory";
@@ -704,11 +705,17 @@ export async function updateCompanyProfile(patch: Partial<CompanyProfile>): Prom
 
 export async function uploadDocument(
   file: File,
-  domain = "general"
+  domain = "general",
+  record: { doctype: string; name: string } | null = null
 ): Promise<{ filename: string; chunks_indexed: number; domain: string }> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("domain", domain);
+  if (record) {
+    // Linked to an ERP record as it is uploaded (only its uploader may).
+    formData.append("erp_doctype", record.doctype);
+    formData.append("erp_name", record.name);
+  }
 
   const res = await fetch(`${API_BASE}/documents`, {
     method: "POST",
@@ -736,13 +743,92 @@ export interface CompanyDoc {
   domain?: string | null;
   /** A standing rule: in every chat turn (front matter `always: true`). */
   standing?: boolean;
+  /** The ERP record it is linked to; listed only for people who may read it. */
+  record?: DocRecord | null;
+  /** Whether the viewer may link it to a record or remove its link. */
+  may_tag?: boolean;
+}
+
+/** The ERP record a document is linked to. */
+export interface DocRecord {
+  doctype: string;
+  name: string;
+  company: string;
+  tagged_at: string;
+  source?: string;
+}
+
+/** Whether documents can be linked to ERP records here, and to which kinds. */
+export interface RecordTagsInfo {
+  enabled: boolean;
+  doctypes: string[];
+  /** The owner only: linked documents they can't open (never their names). */
+  hidden?: number;
+}
+
+export interface CompanyDocList {
+  documents: CompanyDoc[];
+  record_tags: RecordTagsInfo;
 }
 
 export async function listDocuments(): Promise<CompanyDoc[]> {
+  return (await listDocumentsWithTags()).documents;
+}
+
+export async function listDocumentsWithTags(): Promise<CompanyDocList> {
   const res = await fetch(`${API_BASE}/documents`);
   if (!res.ok) throw new Error("Failed to list documents");
   const data = await res.json();
-  return data.documents;
+  return {
+    documents: data.documents ?? [],
+    record_tags: data.record_tags ?? { enabled: false, doctypes: [] },
+  };
+}
+
+async function docDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") return data.detail;
+  } catch {
+    // not JSON
+  }
+  return fallback;
+}
+
+/** Records of one kind whose names start with `text`, as the ERP shows them to the viewer. */
+export async function searchRecords(doctype: string, text: string): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/documents/records/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ doctype, text }),
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The ERP couldn't be searched just now."));
+  const data = await res.json();
+  return (data.records ?? []).map((r: { name: string }) => r.name);
+}
+
+export async function linkDocument(filename: string, doctype: string, name: string): Promise<DocRecord> {
+  const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}/record`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ doctype, name }),
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The document couldn't be linked."));
+  return (await res.json()).record;
+}
+
+export async function unlinkDocument(filename: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}/record`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The link couldn't be removed."));
+}
+
+/** The owner's: remove the links of every linked document they can't open. */
+export async function releaseHiddenLinks(): Promise<number> {
+  const res = await fetch(`${API_BASE}/documents/records/release`, { method: "POST" });
+  if (!res.ok) throw new Error(await docDetail(res, "The links couldn't be removed."));
+  return (await res.json()).released ?? 0;
 }
 
 export async function deleteDocument(filename: string): Promise<void> {
@@ -2042,6 +2128,9 @@ export interface WorkspaceSettings extends PrincipalRole {
   // Whether any department exists; the Departments tab shows only then.
   // Optional so an older API build reads as "yes" (the tab stays).
   has_departments?: boolean;
+  // Whether the Promises page answers you (your own promises, with the
+  // switch covering you); the navigation lists it only then.
+  promises_on?: boolean;
 }
 
 // Partial update: only the fields present change. `timezone: null` (or "")
@@ -3106,6 +3195,178 @@ export interface ErpnextDraftCard {
   // reason line for it, a model's words shown as "Why now".
   job_title?: string;
   why_now?: string;
+  // On your own collections Dunning or late-deliveries ToDo card: your open
+  // or missed promise on its invoice or order, else null. Display only.
+  promise?: ErpnextCardPromise | null;
+  // A dispute card's records as the ERP's check read them (delivered and
+  // invoiced, prices, inspections); [] or absent on every other card.
+  evidence?: EvidenceTable[];
+  // The ERP's own lines beside them: its text, shown labelled as the ERP's.
+  erp_notes?: string[];
+}
+
+// The promise on the document a card is about (GET /erpnext/drafts).
+export interface ErpnextCardPromise {
+  id: number;
+  kind: "pay" | "deliver";
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+}
+
+// ── Promises from customers and suppliers ───────────────────────────────────
+
+// A card that offers "Record a promise", with its form's prefill
+// (GET /promises/recordable): your own Dunning or late-deliveries card, or an
+// overdue alert. Only you see yours; [] when promises aren't on for you.
+export interface RecordablePromise {
+  decision_id: number | null;
+  alert_id: number | null;
+  doctype: "Sales Invoice" | "Purchase Order";
+  name: string;
+  maker: "customer" | "supplier";
+  amount: number | null;
+  currency: string | null;
+  by: string;
+}
+
+// One of your promises (GET /promises).
+export interface PromiseRow {
+  id: number;
+  maker: string;
+  party: string;
+  doctype: string;
+  name: string;
+  currency: string;
+  amount: number | null;
+  by: string;
+  state: string;
+  open: boolean;
+  note: string;
+  // Optional for older API builds.
+  reason?: string;
+  lines?: { item: string; qty: number }[];
+  made_on?: string;
+  quote?: string | null;
+  outcome_day?: string | null;
+  outcome_doc?: string | null;
+  held?: boolean;
+  checked_at?: string | null;
+  closed_at?: string | null;
+  replaced_by?: number | null;
+  // To pay: the invoice's outstanding at the last check; null until one.
+  outstanding?: number | null;
+}
+
+// The Promises page's list: whether you may record and check promises now,
+// and your open ones and those closed in the last 12 months.
+export interface PromisesPage {
+  enabled: boolean;
+  promises: PromiseRow[];
+  // Your promise cards still waiting for your tap, newest first (decision
+  // ids): one the inbox watcher left from an email sits under no chat reply.
+  waiting_cards?: number[];
+}
+
+export type PromiseCloseOutcome = "kept" | "not_needed" | "error" | "new_date";
+
+export async function getRecordablePromises(signal?: AbortSignal): Promise<RecordablePromise[]> {
+  const res = await fetch(`${API_BASE}/promises/recordable`, { signal });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { cards: RecordablePromise[] };
+  return body.cards;
+}
+
+export async function getPromises(signal?: AbortSignal): Promise<PromiseRow[]> {
+  const res = await fetch(`${API_BASE}/promises`, { signal });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { promises: PromiseRow[] };
+  return body.promises;
+}
+
+// The Promises page. Null when it doesn't answer you (404).
+export async function getPromisesPage(signal?: AbortSignal): Promise<PromisesPage | null> {
+  const res = await fetch(`${API_BASE}/promises`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be loaded.");
+  return (await res.json()) as PromisesPage;
+}
+
+// Check your promises against the ERP as you (a few reads at most), or the
+// one `id` names; the list as it stands after.
+export async function checkPromises(id?: number): Promise<PromisesPage & { reads: number }> {
+  const res = await fetch(`${API_BASE}/promises/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(id === undefined ? {} : { id }),
+  });
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be checked.");
+  return res.json();
+}
+
+// Close one by hand: kept, not needed, recorded in error, or a new date
+// (`by`, which records a new promise in its place).
+export async function closePromise(id: number, outcome: PromiseCloseOutcome, by?: string): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/${id}/close`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(by ? { outcome, by } : { outcome }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be closed.");
+  return res.json();
+}
+
+export async function reopenPromise(id: number): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/${id}/reopen`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be reopened.");
+  return res.json();
+}
+
+// Delete every promise of yours; the counts deleted.
+export async function forgetPromises(): Promise<{ promises: number; proposals: number }> {
+  const res = await fetch(`${API_BASE}/promises/forget`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be forgotten.");
+  return res.json();
+}
+
+// The Record a promise form's submit. `source` is a label only: the server
+// checks every term against the ERP as you. "speaker" when you typed the
+// terms yourself (the Promises page), else "card".
+export async function recordPromise(body: {
+  doctype: string;
+  name: string;
+  maker: string;
+  by: string;
+  amount?: number;
+  party?: string;
+  source?: "card" | "speaker";
+}): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/record`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "card", ...body }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
+  return (await res.json()) as PromiseRow;
+}
+
+// Record a promise a chat reply left on a card (decision class erpnext_promise).
+export async function recordPromiseCard(id: number): Promise<DecisionInstance> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: null }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
+  return res.json();
+}
+
+// Prepare follow-up on a missed promise: leaves the ToDo draft card to approve.
+export async function followUpPromise(id: number): Promise<{ decision_id: number; already_waiting: boolean }> {
+  const res = await fetch(`${API_BASE}/promises/${id}/follow-up`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "The follow-up couldn't be prepared.");
+  return res.json();
 }
 
 // What an approval made in ERPNext.
@@ -3170,6 +3431,8 @@ export async function getErpnextDraftCards(signal?: AbortSignal): Promise<Erpnex
 // (GET /erpnext/proposed-rules). `word` is bank-line text: shown as text only.
 export interface ProposedRule {
   name: string;
+  // "Bank Transaction Rule" (the bank-rules job's) or "Authorization Rule"
+  // (an approval limit a person's card proposed).
   kind: string;
   company: string;
   account: string;
@@ -3179,6 +3442,81 @@ export interface ProposedRule {
   misses: number;
   url: string;
   proposed: string;
+  // An approval limit's: its document, from what amount, the currency, the
+  // role that approves, and whether you asked for it (another System
+  // Manager decides).
+  transaction?: string;
+  at_or_above?: number | null;
+  currency?: string;
+  approving_role?: string;
+  asked_by_you?: boolean;
+}
+
+// An approval limit checked in the ERP for you, waiting for your tap
+// (GET /erpnext/rule-cards). Every line is this app's own fixed words, built
+// from the ERP's check: shown as text only.
+export interface RuleCardView {
+  rule: string;
+  company: string;
+  transaction: string;
+  amount: string;
+  role: string;
+  // The Executive's own line on what was asked.
+  why: string;
+  bands: { shown: boolean; before: string[]; after: string[]; flags: string[]; hidden: string };
+  preview: string;
+  exceptions: string[];
+  notes: string[];
+}
+
+export interface RuleCard {
+  decision_id: number;
+  created_at: string;
+  expires_at: string;
+  view: RuleCardView;
+  // Approvals tried that the ERP didn't answer; approving again is safe.
+  attempts: number;
+}
+
+// What approving a card proposed: the proposal's name in the ERP and its seal.
+export interface RuleProposed {
+  name: string;
+  row_hash: string;
+  chain_index: number;
+}
+
+export async function getRuleCards(signal?: AbortSignal): Promise<RuleCard[]> {
+  const res = await fetch(`${API_BASE}/erpnext/rule-cards`, { signal });
+  if (res.status === 403 || res.status === 404) return [];
+  if (!res.ok) throw await delegationError(res, "Couldn't load the approval limits waiting for you.");
+  const body = (await res.json()) as { cards: RuleCard[] };
+  return body.cards;
+}
+
+export async function approveRuleCard(id: number): Promise<RuleProposed | null> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: null }),
+  });
+  if (!res.ok) throw await delegationError(res, "Couldn't propose the rule.");
+  const body = (await res.json()) as { final_payload_json?: string | null };
+  try {
+    const payload = JSON.parse(body.final_payload_json ?? "{}") as { proposed?: RuleProposed };
+    return payload.proposed ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function dismissRuleCard(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: "" }),
+  });
+  if (res.status === 404 || res.status === 409) return; // already gone or handled
+  if (!res.ok) throw await delegationError(res, "Couldn't dismiss that card.");
 }
 
 // [] for anyone but the principal, a principal who isn't a System Manager,
@@ -3445,6 +3783,10 @@ export interface DynamicWorkflowDef {
   // Who created it (server-managed; echoing it back in a body has no effect).
   // Asked to approve the workflow's first write to a new target.
   owner_person_id?: number | null;
+  // Whether this caller may delete it, or change or switch it: its creator or
+  // the principal (server-managed, from GET /workflows/custom).
+  can_delete?: boolean;
+  can_change?: boolean;
 }
 
 // The specialists a dynamic step may consult (matches SPECIALIST_REGISTRY,
@@ -3902,6 +4244,9 @@ export interface ArtifactDetail extends ArtifactSummary {
   // Sanitized HTML for "html"; Markdown for every other format.
   body: string;
   rationale: string | null;
+  // Made from, or listing, the viewer's own ERP files (lib/erpFiles.ts).
+  from_erp_files?: boolean;
+  erp_files?: ArtifactErpFile[];
 }
 
 // Same-origin proxy URL, so a plain <a href> download carries the session.
@@ -3947,6 +4292,21 @@ export async function deleteArtifact(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("Failed to delete artifact");
+}
+
+// A person's own files of ERP rows (lib/erpFiles.ts): theirs alone, kept a
+// fixed number of days from when they were read.
+export async function listErpFiles(): Promise<ErpFileList> {
+  const res = await fetch(`${API_BASE}/erp-files`);
+  if (!res.ok) throw new Error("Failed to list ERP files");
+  return res.json();
+}
+
+export async function deleteErpFile(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/erp-files/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 404) throw new Error("Failed to delete the file");
 }
 
 // ---------------------------------------------------------------------------
@@ -6003,6 +6363,109 @@ export interface CalendarNextItem {
   all_day?: boolean;
 }
 
+// One of the viewer's own meetings to prepare (GET /today
+// `meetings_to_prepare`): today's still ahead or tomorrow's, with someone
+// outside the company. Times are ISO 8601 with the company's offset; `ref`
+// is opaque and `href` is the meeting's own page. `prepared` once the viewer
+// made its brief, and `brief_href` is that conversation (optional for older
+// API builds).
+export interface MeetingItem {
+  ref: string;
+  day: string;
+  start: string;
+  end: string;
+  title: string;
+  outside: number;
+  prepared: boolean;
+  href: string;
+  brief_href?: string | null;
+}
+
+export interface MeetingAttendee {
+  name: string;
+  email: string;
+}
+
+export interface MeetingParty {
+  party_type: string;
+  party: string;
+  title: string;
+}
+
+// GET /today/meetings/{ref}: the meeting and who is outside, for its page.
+export interface MeetingDetail {
+  meeting: MeetingItem;
+  attendees: MeetingAttendee[];
+  parties: MeetingParty[];
+}
+
+/** One meeting to prepare, or null when it isn't the caller's or is gone. */
+export async function getMeetingToPrepare(ref: string, signal?: AbortSignal): Promise<MeetingDetail | null> {
+  const res = await fetch(`${API_BASE}/today/meetings/${encodeURIComponent(ref)}`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (res.status === 503) throw new Error("Your calendar couldn't be read just now. Try again in a minute.");
+  if (!res.ok) throw new Error(`Failed to load the meeting: ${res.statusText}`);
+  return res.json();
+}
+
+export type PartyType = "Customer" | "Supplier";
+
+// A customer or supplier the ERP found for the picker: `party` is the ERP's
+// own name (what Prepare takes); `title` and `type` are shown as text.
+export interface PartyFound {
+  party_type: PartyType;
+  party: string;
+  title: string;
+  type: string;
+}
+
+export interface PartySearch {
+  parties: PartyFound[];
+  truncated: boolean;
+}
+
+// A brief made: its conversation (`href`), the company it is for, and the
+// others with this party's documents (each can be prepared for in turn).
+export interface PreparedBrief {
+  conversation_id: string;
+  href: string;
+  title: string;
+  company: string;
+  other_companies: string[];
+}
+
+// The server's own words for why a search or a press didn't go ahead.
+async function meetingError(res: Response, fallback: string): Promise<Error> {
+  if (res.status === 404) return new Error("That meeting isn't on your calendar any more.");
+  if (res.status === 422) return new Error(fallback);
+  return delegationError(res, fallback);
+}
+
+/** The ERP's customers and suppliers whose name holds `text`, as the viewer may read them. */
+export async function searchMeetingParties(ref: string, text: string, partyType?: PartyType): Promise<PartySearch> {
+  const res = await fetch(`${API_BASE}/today/meetings/parties`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(partyType ? { ref, text, party_type: partyType } : { ref, text }),
+  });
+  if (!res.ok) throw await meetingError(res, "Type 3 to 60 letters of the name.");
+  return res.json();
+}
+
+/** Prepare the meeting's brief for one party (and company): a new conversation of the viewer's. */
+export async function prepareMeetingBrief(
+  ref: string,
+  choice: { party_type: PartyType; party: string; company?: string },
+): Promise<PreparedBrief> {
+  const res = await fetch(`${API_BASE}/today/meetings/${encodeURIComponent(ref)}/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(choice),
+  });
+  if (!res.ok) throw await meetingError(res, "The brief couldn't be prepared. Try again in a moment.");
+  return res.json();
+}
+
 export interface Today {
   departments: DepartmentBriefItem[];
   people: PersonBriefItem[];
@@ -6038,6 +6501,8 @@ export interface Today {
   // ahead today.
   morning_brief?: MorningBriefItem | null;
   calendar_next?: CalendarNextItem[];
+  // The viewer's own meetings to prepare. Optional for older API builds.
+  meetings_to_prepare?: MeetingItem[];
   // The install's first week (the principal's Home only): the first-week
   // card shows instead of a quiet day. Optional for older API builds.
   first_week?: boolean;
@@ -6074,6 +6539,31 @@ export interface Today {
   quiet_banner?: boolean;
   handled_rows?: HandledRow[];
   snooze_choices?: SnoozeChoice[];
+  // Your own promises from customers and suppliers, never anyone else's:
+  // missed first, then due, then open by date, at most ten; the total counts
+  // every open one. Empty / 0 when promises aren't on for you. Optional for
+  // older API builds.
+  promises?: PromiseItem[];
+  promises_total?: number;
+}
+
+// One of your promises as Home shows it (GET /today `promises`). "due": past
+// its date and not checked since; "missed": a check found it unkept.
+export interface PromiseItem {
+  id: number;
+  state: "open" | "due" | "missed";
+  kind: "pay" | "deliver";
+  party: string;
+  doctype: "Sales Invoice" | "Purchase Order";
+  name: string;
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+  outstanding: number | null;
+  checked_at: string | null;
+  note: string | null;
+  href: string;
 }
 
 // The zone this browser shows times in, for the snooze times /today offers.
@@ -6204,7 +6694,8 @@ export async function ackAlert(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to ack alert ${alertId}: ${res.statusText}`);
+  // Shown on the card's own page: the card, never its number.
+  if (!res.ok) throw new Error(`Couldn't clear that card: ${res.statusText}`);
 }
 
 // Groom many alerts at once. The briefing sends explicit ids (it knows which
@@ -6233,7 +6724,7 @@ export async function snoozeAlert(alertId: number, until: string | Date | null):
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ until: until == null ? null : typeof until === "string" ? until : until.toISOString() }),
   });
-  if (!res.ok) throw new Error(`Failed to snooze alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't snooze that card: ${res.status} ${res.statusText}`);
 }
 
 // Run a failed scheduled run again (a check-in, a saved workflow on a
@@ -6252,7 +6743,7 @@ export async function rerunWorkflowRun(runId: string): Promise<void> {
 export async function reopenAlert(alertId: number): Promise<void> {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/reopen`, { method: "POST" });
   // 409 = already open (not an Undo target any more); callers treat it as done.
-  if (!res.ok) throw new Error(`Failed to reopen alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't reopen that card: ${res.status} ${res.statusText}`);
 }
 
 export interface AlertReviewSummary {

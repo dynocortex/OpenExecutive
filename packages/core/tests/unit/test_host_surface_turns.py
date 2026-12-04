@@ -172,7 +172,7 @@ def test_a_host_page_stops_and_adds_to_its_own_turns_only() -> None:
 
 
 
-# ── ERPNext reads on a host turn (the owner's choice, Oct 29, 2026) ─────────
+# ── ERPNext reads on a host turn ─────────
 
 ERP_READS = ("erpnext__list_records", "erpnext__run_report", "erpnext__describe_report", "erpnext__get_record")
 

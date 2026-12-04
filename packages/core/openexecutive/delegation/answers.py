@@ -205,9 +205,13 @@ def _company_doc_names() -> list[str]:
     try:
         from openexecutive.config import get_settings
         from openexecutive.knowledge.loader import list_company_docs
+        from openexecutive.knowledge.record_docs import tagged_names
 
         docs_dir = get_settings().company_profile_path.parent / "docs"
-        return [str(d["filename"]) for d in list_company_docs(docs_dir)]
+        # Never one tagged to an ERP record: it is shown only to people who
+        # may read that record (knowledge/record_docs.py).
+        tagged = tagged_names()
+        return [str(d["filename"]) for d in list_company_docs(docs_dir) if d["filename"] not in tagged]
     except Exception:
         logger.warning("delegation.answers: couldn't list the company documents", exc_info=True)
         return []

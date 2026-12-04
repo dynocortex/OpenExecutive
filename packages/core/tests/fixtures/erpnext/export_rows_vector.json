@@ -1,0 +1,294 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for export_rows: a person's own export of ERP rows into a file, read once as them and fetched in chunks. Both repos' tests read this file; a change here changes both. The first call (doctype or report_name) reads and builds the whole CSV as the caller, stages it for at most ttl_seconds under an export_id bound to that ERPNext user, and returns the manifest; each later call (export_id and chunk) returns one chunk. An export_id asked for by another user answers exactly as one that doesn't exist. The CSV is UTF-8 with one header row, exactly columns[].field in order; each cell is masked on its own, and a text cell starting with =, +, -, @, a tab or a carriage return gets a leading single quote (numbers stay numbers). chunk_sha256 is the SHA-256 of that chunk's decoded bytes; sha256 in the manifest is the whole file's, which OpenExecutive checks after joining the chunks in order. Chunk data is base64, standard alphabet with padding. chunk_bytes counts decoded bytes; chunk_sha256 is over a chunk's decoded bytes, and sha256 over all chunks' decoded bytes concatenated in order; a chunk may split a UTF-8 character, so the text is decoded only after concatenation. truncated says the file stopped at max_rows or max_bytes, at a row's end, and truncated_where says where in fixed words. grain is document (one row per document, grain_doctype null) or line (one row per row of the child table grain_doctype names; a parent's figure repeats on each of its lines, so it is never summed per line). Fields from two different child tables are refused. Dates are the site's local date; as_of is ISO 8601 with the site's UTC offset, and time_zone names the site's zone. A column's masked is true when any of its cells had something masked (an account number, email or phone). A refusal arrives as a tool error with exactly its words ({...} filled as plain text); words marked with_pin_pair come from the caller layer once the tool is served.",
+	"tool": "export_rows",
+	"caller": {
+		"kind": "user",
+		"purpose": "export",
+		"_note": "a person's own signed caller, from OpenExecutive's export code only; refused for phase 1, service, supplier and watch callers and a demo user"
+	},
+	"arguments": {
+		"oneOf": [
+			{
+				"type": "object",
+				"properties": {
+					"doctype": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"fields": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 140
+						},
+						"minItems": 1,
+						"maxItems": 30
+					},
+					"filters": {
+						"type": [
+							"object",
+							"array"
+						]
+					},
+					"order_by": {
+						"type": "string",
+						"maxLength": 140
+					}
+				},
+				"required": [
+					"doctype",
+					"fields"
+				],
+				"additionalProperties": false
+			},
+			{
+				"type": "object",
+				"properties": {
+					"report_name": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"filters": {
+						"type": "object"
+					},
+					"columns": {
+						"type": "array",
+						"items": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 140
+						},
+						"maxItems": 30
+					}
+				},
+				"required": [
+					"report_name",
+					"filters"
+				],
+				"additionalProperties": false
+			},
+			{
+				"type": "object",
+				"properties": {
+					"export_id": {
+						"type": "string",
+						"pattern": "^[A-Za-z0-9_-]{22,64}$"
+					},
+					"chunk": {
+						"type": "integer",
+						"minimum": 0
+					}
+				},
+				"required": [
+					"export_id",
+					"chunk"
+				],
+				"additionalProperties": false
+			}
+		]
+	},
+	"max_rows": 50000,
+	"max_bytes": 20971520,
+	"chunk_bytes": 1048576,
+	"ttl_seconds": 600,
+	"limits": {
+		"per_person_at_once": 1,
+		"per_site_at_once": 2,
+		"per_person_per_day": 20
+	},
+	"sources": {
+		"doctypes": [
+			"Sales Invoice",
+			"Purchase Invoice",
+			"Payment Entry",
+			"Payment Ledger Entry",
+			"Journal Entry",
+			"GL Entry",
+			"Stock Ledger Entry",
+			"Delivery Note",
+			"Purchase Receipt",
+			"Sales Order",
+			"Purchase Order",
+			"Quotation",
+			"Asset",
+			"Item",
+			"Customer",
+			"Supplier"
+		],
+		"reports": [
+			"General Ledger",
+			"Trial Balance",
+			"Accounts Receivable",
+			"Accounts Payable",
+			"Sales Register",
+			"Purchase Register",
+			"Item-wise Sales Register",
+			"Item-wise Purchase Register",
+			"Gross Profit",
+			"Stock Balance",
+			"Stock Ledger",
+			"Fixed Asset Register",
+			"Bank Reconciliation Statement"
+		]
+	},
+	"manifest": {
+		"export_id": "AbCdEfGhIjKlMnOpQrStUv",
+		"source": {
+			"kind": "doctype",
+			"name": "Sales Invoice"
+		},
+		"chunks": 3,
+		"rows": 12480,
+		"bytes": 2516582,
+		"sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+		"truncated": false,
+		"truncated_where": null,
+		"columns": [
+			{
+				"field": "name",
+				"label": "ID",
+				"type": "Data",
+				"masked": false
+			},
+			{
+				"field": "posting_date",
+				"label": "Date",
+				"type": "Date",
+				"masked": false
+			},
+			{
+				"field": "customer",
+				"label": "Customer",
+				"type": "Link",
+				"masked": false
+			},
+			{
+				"field": "base_net_total",
+				"label": "Net Total (Company Currency)",
+				"type": "Currency",
+				"masked": false
+			}
+		],
+		"grain": "document",
+		"grain_doctype": null,
+		"company": "Example Company",
+		"currency": "USD",
+		"period": {
+			"from": "2025-12-01",
+			"to": "2026-11-30"
+		},
+		"filters_applied": [
+			[
+				"company",
+				"=",
+				"Example Company"
+			],
+			[
+				"posting_date",
+				"between",
+				[
+					"2025-12-01",
+					"2026-11-30"
+				]
+			],
+			[
+				"docstatus",
+				"=",
+				1
+			]
+		],
+		"order": "posting_date asc, name asc",
+		"as_of": "2026-12-02T09:14:07-05:00",
+		"time_zone": "America/New_York",
+		"notes": [
+			"Only submitted documents (docstatus = 1); pass a docstatus filter to change that."
+		]
+	},
+	"truncated_where_example": "the first 50,000 rows in posting date order",
+	"chunk": {
+		"export_id": "AbCdEfGhIjKlMnOpQrStUv",
+		"chunk": 0,
+		"chunks": 3,
+		"data": "bmFtZSxwb3N0aW5nX2RhdGUs...",
+		"chunk_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+		"last": false
+	},
+	"refusals": [
+		{
+			"case": "off",
+			"words": "export_rows is off on this site (oe_connector_export_rows)."
+		},
+		{
+			"case": "not_a_source",
+			"words": "{source} isn't among the sources a file may hold."
+		},
+		{
+			"case": "no_export_right",
+			"words": "This ERPNext user may not export {doctype}; an ERPNext administrator grants Export in the Role Permission Manager."
+		},
+		{
+			"case": "company_needed",
+			"words": "export_rows: name the company in the filters; this ERPNext user can see several."
+		},
+		{
+			"case": "field_not_readable",
+			"words": "{field} isn't a field this ERPNext user may export from {doctype}."
+		},
+		{
+			"case": "busy_person",
+			"words": "One export at a time: finish or wait out the one under way."
+		},
+		{
+			"case": "busy_site",
+			"words": "Two exports are under way on this site; try again in a few minutes."
+		},
+		{
+			"case": "daily",
+			"words": "20 exports today is this ERPNext user's limit; try again tomorrow."
+		},
+		{
+			"case": "unknown_export",
+			"words": "No export {export_id} is waiting for this ERPNext user; it may have expired. Start it again."
+		},
+		{
+			"case": "bad_chunk",
+			"words": "chunk is a whole number from 0 to {last}."
+		},
+		{
+			"case": "two_tables",
+			"words": "A file's rows follow one child table at most; {first} and {second} are two."
+		},
+		{
+			"case": "not_a_person",
+			"words": "export_rows is a person's own export, from OpenExecutive's export code (purpose export).",
+			"with_pin_pair": true
+		}
+	],
+	"line_grain_example": {
+		"grain": "line",
+		"grain_doctype": "Sales Invoice Item",
+		"columns": [
+			{
+				"field": "name",
+				"label": "ID",
+				"type": "Data",
+				"masked": false
+			},
+			{
+				"field": "items.item_code",
+				"label": "Item Code (Sales Invoice Item)",
+				"type": "Link",
+				"masked": false
+			},
+			{
+				"field": "items.base_net_amount",
+				"label": "Net Amount (Company Currency) (Sales Invoice Item)",
+				"type": "Currency",
+				"masked": false
+			}
+		]
+	}
+}

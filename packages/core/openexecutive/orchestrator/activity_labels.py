@@ -131,6 +131,7 @@ _LABELS: dict[str, str] = {
     "search_my_email": "Searching your email…",
     "read_my_email": "Reading your email…",
     "read_my_email_attachment": "Reading an attachment…",
+    "my_dealings_with": "Reading your dealings with them…",
     "save_my_email_attachment": "Saving a file from your email…",
     "remind_me": "Setting a reminder…",
     "watch_for_email": "Watching for that email…",
@@ -146,6 +147,8 @@ _LABELS: dict[str, str] = {
     "recall_history": "Checking your notes…",
     # Earlier chats: the speaker's own
     "search_past_chats": "Checking our earlier chats…",
+    "documents_about": "Reading the documents tagged to a record…",
+    "erp_file": "Making a file of ERP rows…",
 
     # MCP gateway. `call_tool` is dynamic and handled in `_label_for`.
     "search_tools": "Looking for the right tool…",

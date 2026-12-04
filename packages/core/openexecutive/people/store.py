@@ -1145,7 +1145,8 @@ def archive_person(person_id: int, db_path: Path | None = None) -> bool:
 
 
 def _after_archive(person_id: int, db_path: Path | None) -> None:
-    """What archiving someone frees: their aliases, open loops, working style."""
+    """What archiving someone frees: their aliases, open loops, working
+    style, promises."""
     with _get_conn(db_path) as conn:
         # Free the aliases: the addresses are unique across the roster, and an
         # archived person must not keep someone else from using them.
@@ -1155,6 +1156,17 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+    # Their promises from customers and suppliers, and what was proposed to
+    # them: theirs alone, with no use once they're gone. After the archive's
+    # own transaction, since each proposal's card is closed first. A failure
+    # here never stops the archive: the promises' sweep deletes archived
+    # people's rows too.
+    try:
+        from openexecutive.integrations.erpnext_promises import forget_archived
+
+        forget_archived(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: deleting promises failed; the next sweep retries", exc_info=True)
     if db_path is None:
         # An archived person can no longer be chased, so their open loops
         # would otherwise sit in /today forever. Only on the live store: a
@@ -1177,6 +1189,17 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the contact note failed", exc_info=True)
+        try:
+            from openexecutive.people import party_links
+
+            party_links.forget(person_id)
+        except Exception:
+            logger.warning("archive_person: dropping the party links failed", exc_info=True)
+        # Their files of ERP rows (orchestrator.erp_files): deleted at once,
+        # as anyone who leaves keeps none. Never raises; the sweep retries.
+        from openexecutive.orchestrator.erp_files import delete_for_person
+
+        delete_for_person(person_id, "erp-file-owner-archived")
 
 
 
@@ -1314,7 +1337,15 @@ def suspend_person(
             " AND is_principal = 0",
             (by, now, now, person_id),
         )
-        return cursor.rowcount > 0
+        suspended = cursor.rowcount > 0
+    if suspended and db_path is None:
+        # Their files of ERP rows go at once (orchestrator.erp_files): a
+        # restore gives back their access, never a copy of the ERP's rows.
+        # Never raises; the sweep retries.
+        from openexecutive.orchestrator.erp_files import delete_for_person
+
+        delete_for_person(person_id, "erp-file-owner-suspended")
+    return suspended
 
 
 def restore_person(

@@ -975,7 +975,7 @@ async def check_your_gmail(snap: Snapshot) -> SetupCheck:
         summary = f"Connected to {owner.email}. " + (
             f"Act as me is on: {_product()} can draft replies as you, in your own mailbox."
             if on
-            else f"Turn Act as me on in Settings to let {_product()} draft replies as you."
+            else f"Turn Act as me on under Delegate to let {_product()} draft replies as you."
         )
         watch = await asyncio.to_thread(get_watch, owner.id) if on and owner.id is not None else None
         if watch is not None and watch.enabled:

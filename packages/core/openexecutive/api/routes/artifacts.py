@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
@@ -110,6 +110,11 @@ class ArtifactDetail(ArtifactSummary):
     # every other format (a spreadsheet arrives as Markdown tables).
     body: str
     rationale: str | None = None
+    # A document standing on its owner's ERP files (orchestrator.erp_files):
+    # drafted after a job on them, and the files it lists, each with its name
+    # and dates or `expired`. Never emailed as a file. Its owner's alone.
+    from_erp_files: bool = False
+    erp_files: list[dict[str, Any]] = []
 
 
 @router.get("/artifacts")
@@ -131,7 +136,17 @@ async def get_artifact(composite_id: str, request: Request) -> ArtifactDetail:
     rec = _load(composite_id, request)
     stored = rec.stored or ""
     body = stored if rec.format == "html" else get_format(rec.format).display(stored)
-    return ArtifactDetail(**_summary(rec).model_dump(), body=body, rationale=rec.rationale)
+    from openexecutive.orchestrator.erp_files import artifact_files
+
+    try:
+        from_job, listed = artifact_files(rec.id, _viewer(request).person_id)
+    except Exception:
+        logger.warning("artifacts: couldn't read %s's ERP files", composite_id)
+        from_job, listed = False, []
+    return ArtifactDetail(
+        **_summary(rec).model_dump(), body=body, rationale=rec.rationale,
+        from_erp_files=from_job or bool(listed), erp_files=listed,
+    )
 
 
 @router.get("/artifacts/{composite_id}/download")
@@ -179,7 +194,8 @@ async def archive_artifact(composite_id: str, request: Request) -> dict[str, str
 @router.post("/artifacts/{composite_id}/restore")
 async def restore_artifact(composite_id: str, request: Request) -> dict[str, str]:
     """Un-archive an artifact, returning it to the active list and, for a
-    drafted artifact, to the knowledge index."""
+    drafted artifact, to the knowledge index, unless it was made from the
+    person's ERP files (``artifact_tools.index_artifact`` skips those)."""
     viewer = _viewer(request)
     await _notify_collection(composite_id, request, "restored")
     rec = _mutate(lambda: set_artifact_archived(composite_id, archived=False, viewer=viewer))
@@ -210,10 +226,16 @@ async def delete_artifact(composite_id: str, request: Request) -> dict[str, str]
 
 
 def _viewer(request: Request) -> Viewer:
-    """The caller, as the artifact read model sees them."""
-    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    """The caller, as the artifact read model sees them. A workflow output
+    follows the rule GET /workflows/runs applies (``workflows._run_reader``):
+    the team's runs only for the principal and an active, non-demo teammate,
+    otherwise only the runs they started."""
+    from dataclasses import replace
 
-    return viewer_for_person(_resolve_caller_person_id(request))
+    from openexecutive.api.routes.workflows import _run_reader
+
+    caller, team = _run_reader(request)
+    return replace(viewer_for_person(caller), team_runs=team)
 
 
 def _load(composite_id: str, request: Request) -> ArtifactRecord:

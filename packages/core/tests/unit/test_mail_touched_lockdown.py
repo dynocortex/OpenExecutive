@@ -18,12 +18,15 @@ from openexecutive.audit.logger import AuditLogger, log_event
 from openexecutive.delegation import ghostwriter as gw
 from openexecutive.delegation import lockdown
 from openexecutive.delegation.settings import DelegationOverride, TurnDelegation
+from openexecutive.integrations.erpnext_promise_cards import LIST_TOOL, PROPOSE_TOOL
 from openexecutive.memory import episodic
 from openexecutive.orchestrator import executive as ex
 from openexecutive.orchestrator.chat_search_tools import CHAT_SEARCH_TOOLS
 from openexecutive.orchestrator.delegation_tools import DELEGATION_TOOLS
+from openexecutive.orchestrator.erp_file_tools import ERP_FILE_TOOLS
 from openexecutive.orchestrator.history_tools import HISTORY_TOOLS
 from openexecutive.orchestrator.mcp_gateway import MCP_TOOLS
+from openexecutive.orchestrator.record_doc_tools import RECORD_DOC_TOOLS
 from openexecutive.orchestrator.router import SPECIALIST_TOOLS
 from openexecutive.orchestrator.schedule_tools import PRIVATE_TURN_MCP_TOOLS, current_session
 from openexecutive.orchestrator.session import Session
@@ -155,7 +158,11 @@ def test_every_tool_is_classified_once() -> None:
         t["name"]
         for t in [
             *ex._ALL_SKILL_TOOLS, *SPECIALIST_TOOLS, *MCP_TOOLS, *DELEGATION_TOOLS, *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS,
+            *RECORD_DOC_TOOLS, *ERP_FILE_TOOLS,
             step_script.CHAT_TOOL_DEFINITION, step_script.LIST_SAVED_TOOLS_DEFINITION,
+            # Extension tools classified here rather than by after_mail_read:
+            # a card the person taps, and their own promises.
+            PROPOSE_TOOL, LIST_TOOL,
         ]
     }
     allowed, withheld = lockdown.MAIL_TOUCHED_ALLOWED_TOOLS, lockdown.MAIL_TOUCHED_WITHHELD_TOOLS
@@ -184,6 +191,8 @@ def test_only_links_scripts_workflows_posts_lasting_text_and_card_answers_are_wi
         "archive_person", "set_department_head", "resolve_roster_request",
         "schedule_followup", "create_goal", "update_department_goal",
         "record_decision_outcome", "answer_card",
+        # A file of ERP rows, while the lockdown holds, as the ERP's reads.
+        "erp_file",
     } == lockdown.MAIL_TOUCHED_WITHHELD_TOOLS
     for tool in ("message_person", "send_slack_dm", "create_calendar_event",
                  "remember_fact", "remind_me", "update_company_profile",

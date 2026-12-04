@@ -47,9 +47,14 @@ from openexecutive.orchestrator import (
     app_control_catalog,  # noqa: F401  (fills the app tools' catalog)
     claim_check,
     department_gate,
+    erp_file_tools,
+    erpnext_attachments,
+    erpnext_caller,
     extensions,
     levels,
     outside_content,
+    party_story,
+    record_doc_tools,
     take_the_lead,
     tool_groups,
     turn_progress,
@@ -120,6 +125,8 @@ from openexecutive.orchestrator.document_tools import (
     DOCUMENT_TOOL_HANDLERS,
     DOCUMENT_TOOLS,
 )
+from openexecutive.orchestrator.erpnext_attachments import WRAP_SOURCE as EVIDENCE_WRAP_SOURCE
+from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
 from openexecutive.orchestrator.fact_tools import (
     FACT_TOOL_HANDLERS,
     FACT_TOOLS,
@@ -254,6 +261,12 @@ def _kept_after_empty_rewrite(first: str) -> str:
 # The tools that read the speaker's own notes or earlier chats: private rows,
 # withheld from the process log, and checked like a mail read.
 _OWN_RECALL_TOOL_NAMES: frozenset[str] = HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_NAMES
+# documents_about reads documents only people who may read their ERP record
+# see: private rows, withheld from the process log.
+_RECORD_DOC_TOOL_NAMES: frozenset[str] = record_doc_tools.RECORD_DOC_TOOL_NAMES
+# erp_file's input names the ERP data asked for and its label carries the
+# ERP's text about it: private rows, withheld from the process log.
+_ERP_FILE_TOOL_NAMES: frozenset[str] = erp_file_tools.ERP_FILE_TOOL_NAMES
 
 
 def _private_to_principal(session: Any) -> bool:
@@ -322,6 +335,12 @@ def _is_erpnext_tool(name: object) -> bool:
     return isinstance(name, str) and name.strip().lower().replace("-", "_").startswith("erpnext__")
 
 
+def _speaker_id(session: Any) -> int | None:
+    """The turn's speaker (``Session.caller_person_id``), or None."""
+    pid = getattr(session, "caller_person_id", None)
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+
+
 def _loggable_tool(label: str) -> str:
     """``label`` for the process log. A call_tool's inner name is the model's
     own text: on a turn private to the principal, or one that read their
@@ -334,16 +353,30 @@ def _loggable_tool(label: str) -> str:
 def _log_value(tool_name: str, value: Any) -> str:
     """A tool's input or result for the process log, which is not private to
     anyone: withheld for the tools that read the speaker's own mailbox or
-    notes, and for every tool once the turn has read their mail (the private
-    audit row keeps it)."""
+    notes, for a record's attachment (``erpnext_attachments``: none of its text
+    is kept), for a party's story (``party_story``: it names the party), and for every tool once the turn has read their mail (the
+    private audit row keeps it)."""
     from openexecutive.delegation.settings import turn_touched_delegate_mail
+    from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
 
     if (
         tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
+        or tool_name in _RECORD_DOC_TOOL_NAMES
+        or tool_name in _ERP_FILE_TOOL_NAMES
+        or is_evidence_tool(tool_name)
+        or party_story.story_call("call_tool", {"name": tool_name}) is not None
         or turn_touched_delegate_mail()
     ):
         return "<private>"
     return _trunc(value)
+
+
+def _erp_job(tool_name: str, tool_input: Any) -> bool:
+    """Whether a tool use is a Python job on the person's own ERP files
+    (``erp:`` handles in its ``files``)."""
+    from openexecutive.orchestrator.file_refs import names_erp
+
+    return tool_name == "run_python_job" and isinstance(tool_input, dict) and names_erp(tool_input.get("files"))
 
 
 def _trunc(value: Any, limit: int = 200) -> str:
@@ -957,6 +990,8 @@ def _private_tool_row(tool_name: str) -> bool:
         tool_name in DELEGATION_TOOL_NAMES
         or tool_name in FACT_TOOL_HANDLERS
         or tool_name in _OWN_RECALL_TOOL_NAMES
+        or tool_name in _RECORD_DOC_TOOL_NAMES
+        or tool_name in _ERP_FILE_TOOL_NAMES
         # An installed extension's tool that quotes the speaker's own data
         # (orchestrator/extensions.py, private_row).
         or extensions.private_row(tool_name)
@@ -2846,6 +2881,11 @@ class Executive:
             and pinned_delegation is not None and pinned_delegation.offered
         )
         delegation_tools = DELEGATION_TOOLS if ghostwrite_offered else []
+        # A customer's or supplier's story (orchestrator.party_story):
+        # my_dealings_with is offered only while ERPNEXT_PARTY_STORY is on, a
+        # process-wide switch, so each prefix stays the same all turn.
+        if delegation_tools and not party_story.story_on():
+            delegation_tools = [t for t in delegation_tools if t["name"] != party_story.MY_DEALINGS_WITH]
         turn_handlers = (
             {**_ALL_SKILL_HANDLERS, **DELEGATION_TOOL_HANDLERS}
             if ghostwrite_offered
@@ -2870,6 +2910,20 @@ class Executive:
         if not mcp_client and not replaying and search_person(current_session.get()) is not None:
             delegation_tools = [*delegation_tools, *CHAT_SEARCH_TOOLS]
             turn_handlers = {**turn_handlers, **CHAT_SEARCH_TOOL_HANDLERS}
+        # Documents tagged to an ERP record: documents_about joins the same
+        # way, only on a person's own private turn with record tags on
+        # (record_doc_tools.offered: never the panel, a host page, an AI app,
+        # a demo person, an email turn or an unattended run).
+        if not mcp_client and not replaying and record_doc_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *record_doc_tools.RECORD_DOC_TOOLS]
+            turn_handlers = {**turn_handlers, **record_doc_tools.RECORD_DOC_TOOL_HANDLERS}
+        # A file of ERP rows: erp_file joins the same way, only on a person's
+        # own private turn with ERPNEXT_FILES on for them (erp_file_tools.offered:
+        # never the panel, a host page, an AI app, a demo person, an email
+        # turn, a turn private to the principal or an unattended run).
+        if not mcp_client and not replaying and erp_file_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *erp_file_tools.ERP_FILE_TOOLS]
+            turn_handlers = {**turn_handlers, **erp_file_tools.ERP_FILE_TOOL_HANDLERS}
         # Tools an installed extension adds (orchestrator/extensions.py): only
         # on a turn someone is in, never an unattended run or a turn private
         # to the principal, and only where each tool says it is offered.
@@ -2880,12 +2934,20 @@ class Executive:
             not unattended_withheld and not private_turn and not replaying
             and host_turn(current_session.get())
         ):
-            # ERPNext's desk (114.a): of the extension tools, only the draft
+            # ERPNext's desk: of the extension tools, only the draft
             # card, and only where erpnext_drafts.offered agrees (the person
             # signed in, on a private conversation). Approving stays in this
             # app; everything else a host turn can't do stays withheld.
+            from openexecutive.integrations.erpnext_promise_cards import (
+                TOOL_NAMES as PROMISE_TOOL_NAMES,
+            )
+
+            # And the promise tools, where erpnext_promise_cards.offered
+            # agrees: a card only the person's own tap records, and their
+            # own promises.
             extra_tools = [
-                t for t in extensions.offered_tools(current_session.get()) if t.name == erpnext_drafts.PROPOSE
+                t for t in extensions.offered_tools(current_session.get())
+                if t.name == erpnext_drafts.PROPOSE or t.name in PROMISE_TOOL_NAMES
             ]
         if extra_tools:
             delegation_tools = [*delegation_tools, *(t.definition for t in extra_tools)]
@@ -3359,6 +3421,17 @@ class Executive:
                     replayed = reading_budget.replay(tu)
                     if replayed is not None:
                         group_results[tu["id"]] = replayed
+            # A customer's or supplier's story (orchestrator.party_story):
+            # either of its tools on a turn that may not tell one (the panel,
+            # a host page, a chat app, a shared or demo turn, a run nobody
+            # watches) gets its refusal before any guard notices it, so it is
+            # never put on an Approve card. The gateway and the handler check
+            # again.
+            for tu in tool_uses:
+                if tu["id"] not in group_results:
+                    story_refused = party_story.loop_refusal(tu)
+                    if story_refused is not None:
+                        group_results[tu["id"]] = story_refused
             # ERPNext's panel: anything but its specialists and ERPNext's read
             # tools gets an error result before any guard or handler sees it.
             if panel_turn:
@@ -3623,6 +3696,9 @@ class Executive:
             yield self._THINKING
 
             results_by_id: dict[str, str] = dict(group_results)
+            # This round's reads of a record's attachment, as the gateway
+            # returned them, for the reader's own audit row.
+            attachment_results: dict[str, str] = {}
             # A cost cap a tool's own model call hit this round: the round
             # ends on it once its calls are done, and so does the turn.
             round_cap: cost_caps.CostCapReached | None = None
@@ -3838,17 +3914,32 @@ class Executive:
                                 "error": repr(raw)[:ERROR_DETAIL_LEN],
                             },
                             # Act as me reads the speaker's own mailbox; the
-                            # fact tools carry the principal's own words.
+                            # fact tools carry the principal's own words; a
+                            # job on ERP files is its speaker's alone.
                             private=_private_tool_row(tu["name"])
-                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                            private_to_person=_artifact_row_owner(tu["name"]),
+                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                            or (
+                                _erp_job(tu["name"], tu["input"])
+                                and _speaker_id(current_session.get()) is None
+                            ),
+                            private_to_person=(
+                                _speaker_id(current_session.get())
+                                if _erp_job(tu["name"], tu["input"])
+                                else _artifact_row_owner(tu["name"])
+                            ),
                         )
                         # Hand the model an error tool_result and move on. No
                         # chip: summarize_action must never see an exception.
                         results_by_id[tu["id"]] = _tool_error_result(tu["name"], raw)
                         continue
                     result = raw
-                    logger.info("← skill:%s  result=%s", tu["name"], _log_value(tu["name"], result))
+                    # A job on the person's own ERP files: its output never
+                    # reaches the process log or the tool row (python_job).
+                    erp_job = _erp_job(tu["name"], tu["input"])
+                    logger.info(
+                        "← skill:%s  result=%s", tu["name"],
+                        "<private>" if erp_job else _log_value(tu["name"], result),
+                    )
                     results_by_id[tu["id"]] = result
                     # Inline action chip for side-effecting tools. None
                     # when the tool is read-only (search_skills, load_skill,
@@ -3891,18 +3982,22 @@ class Executive:
                             "tool": tu["name"],
                             "kind": "skill",
                             "iteration": iteration,
-                            "result_preview": audit_tool_result(tu["name"], result),
+                            "result_preview": python_job.ERP_JOB_ROW if erp_job else audit_tool_result(tu["name"], result),
                         },
                         full={
                             "input": audit_tool_input_full(tu["name"], tu["input"]),
-                            "result": audit_tool_result_full(tu["name"], result),
+                            "result": python_job.ERP_JOB_ROW if erp_job else audit_tool_result_full(tu["name"], result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
                         # A document tool quotes the speaker's own
-                        # documents: the row is theirs alone.
+                        # documents: the row is theirs alone; so is a job on
+                        # their ERP files.
                         private=_private_tool_row(tu["name"])
-                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                        private_to_person=_artifact_row_owner(tu["name"]),
+                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                        or (erp_job and _speaker_id(current_session.get()) is None),
+                        private_to_person=(
+                            _speaker_id(current_session.get()) if erp_job else _artifact_row_owner(tu["name"])
+                        ),
                     )
 
             if mcp_tool_uses and self._mcp_gateway is not None:
@@ -3933,7 +4028,7 @@ class Executive:
                         logger.info(
                             "→ %s  args=%s",
                             tu["input"].get("name", "call_tool"),
-                            _log_value(tu["name"], tu["input"].get("arguments", "")),
+                            _log_value(str(tu["input"].get("name", tu["name"])), tu["input"].get("arguments", "")),
                         )
                     else:
                         logger.info("→ %s  input=%s", tu["name"], _log_value(tu["name"], tu["input"]))
@@ -3996,7 +4091,13 @@ class Executive:
                         results_by_id[tu["id"]] = _tool_error_result(tool_label, raw)
                         continue
                     result = raw
-                    if tu["name"] == "call_tool" and _is_erpnext_tool(tool_label):
+                    file_read = tu["name"] == "call_tool" and is_evidence_tool(tool_label)
+                    if file_read:
+                        # A document attached to a record: an outsider's
+                        # text, labelled as such (orchestrator.erpnext_attachments).
+                        result = wrap_untrusted(result, source=EVIDENCE_WRAP_SOURCE, author=tool_label)
+                        attachment_results[tu["id"]] = raw
+                    elif tu["name"] == "call_tool" and _is_erpnext_tool(tool_label):
                         # ERPNext free text (remarks, descriptions, names) is
                         # written by customers and suppliers too. Labelled here,
                         # on the way to the model only: a run_script program
@@ -4032,6 +4133,10 @@ class Executive:
                             "result": audit_tool_result_full(tool_label, result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
+                        # A record's attachment: the reader's alone, as its own
+                        # row (erpnext_attachments.audit_read) is.
+                        private=file_read,
+                        private_to_person=_speaker_id(current_session.get()) if file_read else None,
                     )
 
             if script_tool_uses and self._mcp_gateway is not None:
@@ -4139,7 +4244,10 @@ class Executive:
                         if own:
                             text = str(await _handlers[tool](arguments))
                         else:
-                            text = str(await _call({"name": tool, "arguments": arguments}))
+                            # Marked as a script's, so the gateway never reads a
+                            # record's attachment for it (erpnext_attachments).
+                            with erpnext_caller.script_calls():
+                                text = str(await _call({"name": tool, "arguments": arguments}))
                     except asyncio.CancelledError:
                         # Stopped mid-call (the script's clock, or the turn):
                         # it may have run, and the drain below won't see it.
@@ -4410,6 +4518,14 @@ class Executive:
                     )
                     if notice:
                         results_by_id[tu["id"]] = _with_notice(results_by_id.get(tu["id"], ""), notice)
+                    if tu["id"] in attachment_results and erpnext_caller.evidence_turn(current_session.get()):
+                        # The reader's own row: what was read, never its text.
+                        erpnext_attachments.audit_read(
+                            current_session.get(),
+                            tu["input"].get("arguments") if isinstance(tu["input"], dict) else None,
+                            attachment_results[tu["id"]],
+                            flagged=bool(notice) and notice.startswith(outside_content.FLAG_NOTICE[:40]),
+                        )
             # The owner's own mail this round read is checked the same way,
             # and decides how much of the Act as me lockdown holds from the
             # next round on (delegation.lockdown.mail_lock_holds).

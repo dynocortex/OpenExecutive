@@ -17,6 +17,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -42,7 +43,6 @@ from openexecutive.workflows.dynamic_store import (
     list_definitions,
     save_if_unchanged,
     set_active,
-    upsert_definition,
 )
 from openexecutive.workflows.gate import checkpoint_gate
 from openexecutive.workflows.persistence import (
@@ -76,14 +76,18 @@ async def list_workflow_runs(
     request: Request, workflow: str | None = None, limit: int = 100
 ) -> dict[str, Any]:
     """Recent runs across all workflows (or filtered by workflow name) that
-    the caller may see (``persistence.run_visible_to``): the team's, and
-    their own."""
+    the caller may see (``_run_reader``): for the principal and an active,
+    non-demo teammate the team's and their own (``persistence.run_visible_to``);
+    for anyone else only the runs they started."""
     initialize_runs_db()
-    return {
-        "runs": list_runs(
-            workflow_name=workflow, limit=limit, visible_to=_caller_person_id(request)
-        )
-    }
+    caller, team = _run_reader(request)
+    if team:
+        runs = list_runs(workflow_name=workflow, limit=limit, visible_to=caller)
+    elif caller is None:
+        runs = []
+    else:
+        runs = list_runs(workflow_name=workflow, limit=limit, visible_to=caller, started_by=caller)
+    return {"runs": runs}
 
 
 def _caller_person_id(request: Request) -> int | None:
@@ -92,12 +96,33 @@ def _caller_person_id(request: Request) -> int | None:
     return _resolve_caller_person_id(request)
 
 
-def _visible_run(run_id: str, request: Request) -> dict[str, Any]:
+def _run_reader(request: Request) -> tuple[int | None, bool]:
+    """``(caller, team)``: the caller's People id, and whether they read the
+    team's runs: the principal and an active, non-demo People entry do. A
+    demo person, a suspended or archived entry, a signed-in email on no
+    entry, a service call or a roster that can't be read does not
+    (``today._audience_for``, which fails closed)."""
+    from openexecutive.api.routes.today import _audience_for
+
+    caller = _caller_person_id(request)
+    audience = _audience_for(caller)
+    return caller, audience is None or not audience.demo
+
+
+def _visible_run(run_id: str, request: Request, *, awaited_may_see: bool = False) -> dict[str, Any]:
     """The run, or 404 — also for someone else's, so its existence is not
-    revealed either."""
+    revealed either. A caller who doesn't read the team's runs
+    (``_run_reader``) sees only the runs they started; ``awaited_may_see``
+    also lets them see the one waiting on them (to answer it)."""
     run = get_run(run_id)
-    if run is None or not run_visible_to(run, _caller_person_id(request)):
+    caller, team = _run_reader(request)
+    if run is None or not run_visible_to(run, caller):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    if not team:
+        mine = caller is not None and run.get("owner_person_id") == caller
+        awaited = awaited_may_see and caller is not None and run.get("awaiting_person_id") == caller
+        if not (mine or awaited):
+            raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return run
 
 
@@ -209,7 +234,7 @@ async def decide_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     decision = body.get("decision") if isinstance(body, dict) else None
     if decision not in _WEB_DECISIONS:
         raise HTTPException(status_code=422, detail="decision must be 'approve' or 'reject'")
-    run = _visible_run(run_id, request)
+    run = _visible_run(run_id, request, awaited_may_see=True)
     if run.get("status") != "awaiting_human":
         raise HTTPException(status_code=409, detail="This run isn't waiting for an answer.")
     try:
@@ -307,11 +332,66 @@ def _refuse_unless_creator(
         raise HTTPException(status_code=403, detail=refused)
 
 
+def _delete_rule(request: Request) -> Callable[[int | None], bool]:
+    """Who may delete, change or switch a custom workflow, with the caller
+    looked up once: given a workflow's creator, whether the caller may. The
+    person who created it may, and so may the principal. One with no recorded
+    creator is the principal's, and an install with no principal yet is never
+    locked out (``chat._caller_is_principal_or_unclaimed``). A saved
+    workflow's steps run as its creator (``workflows.action_step``), so one
+    teammate doesn't delete, rewrite or switch another's. Running stays
+    shared: a run started by hand is the caller's own. Chat's changes keep the
+    same rule (``orchestrator.workflow_change.may_read``). Fails closed.
+
+    The delete half is ported from upstream OpenExecutive
+    (ForeactLabs/OpenExecutive#843, Apache-2.0); change and switch are ours."""
+    from openexecutive.api.routes.chat import (
+        _caller_is_principal_or_unclaimed,
+        _resolve_caller_person_id,
+    )
+
+    if _caller_is_principal_or_unclaimed(request):
+        return lambda _owner: True
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.exception("workflows: caller lookup failed, change refused")
+        caller = None
+    return lambda owner: caller is not None and owner is not None and caller == owner
+
+
+def _may_delete(name: str, request: Request) -> bool:
+    """Whether the caller may delete, change or switch the custom workflow
+    ``name`` (``_delete_rule``). Fails closed."""
+    rule = _delete_rule(request)
+    try:
+        return rule(get_owner(name))
+    except Exception:
+        logger.exception("workflows: creator lookup failed, change refused")
+        return False
+
+
+NOT_YOURS_DETAIL = "Only the person who created this workflow or the principal can change or delete it."
+
+
+def _refuse_unless_may_change(name: str, request: Request) -> None:
+    if not _may_delete(name, request):
+        raise HTTPException(status_code=403, detail=NOT_YOURS_DETAIL)
+
+
 # The workflow designer's definitions are not a demo person's to read.
 @router.get("/workflows/custom", dependencies=[Depends(refuse_demo_reader)])
-async def list_custom_workflows() -> dict[str, Any]:
-    """All dynamic definitions (active and inactive) for the builder UI."""
-    return {"definitions": [_with_owner(d) for d in list_definitions(active_only=False)]}
+async def list_custom_workflows(request: Request) -> dict[str, Any]:
+    """All dynamic definitions (active and inactive) for the builder UI, each
+    with ``can_delete`` and ``can_change`` for this caller (``_delete_rule``;
+    one rule, two names, so the UI can say which control it hides)."""
+    rule = _delete_rule(request)
+    definitions = []
+    for d in list_definitions(active_only=False):
+        row = _with_owner(d)
+        allowed = rule(row["owner_person_id"])
+        definitions.append({**row, "can_delete": allowed, "can_change": allowed})
+    return {"definitions": definitions}
 
 
 @router.post("/workflows/custom", status_code=201)
@@ -351,8 +431,13 @@ async def get_custom_workflow(name: str) -> dict[str, Any]:
 
 @router.put("/workflows/custom/{name}")
 async def update_custom_workflow(name: str, request: Request) -> dict[str, Any]:
-    if get_definition(name) is None:
+    # The row the caller is checked against is the row replaced: the write
+    # below lands only if it is still this one (a delete and a colleague's
+    # create of the same name during the awaits makes it a 409).
+    before = get_definition(name)
+    if before is None:
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
     defn = await _parse_definition(request)
     if defn.name != name:
         raise HTTPException(
@@ -364,25 +449,31 @@ async def update_custom_workflow(name: str, request: Request) -> dict[str, Any]:
     # Sending as its creator: only they may change it, keeping it or adding it.
     owner = get_owner(name)
     _refuse_unless_creator(defn, request, owner)
-    current = get_definition(name)
-    if current is not None:
-        _refuse_unless_creator(current, request, owner, stored=True)
-    stored = upsert_definition(defn)
+    _refuse_unless_creator(before, request, owner, stored=True)
+    stored = save_if_unchanged(defn, before)
+    if stored is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This workflow changed while saving, so nothing was changed. Open it again.",
+        )
     _sync_cadence(stored)
     return stored.model_dump()
 
 
 @router.delete("/workflows/custom/{name}")
-async def delete_custom_workflow(name: str) -> dict[str, str]:
+async def delete_custom_workflow(name: str, request: Request) -> dict[str, str]:
     from openexecutive.workflows.dynamic_cadence import cancel_cadence_rows
 
+    if get_definition(name) is None:
+        raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
     cancel_cadence_rows(name)
     if not delete_definition(name):
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
     return {"status": "deleted", "name": name}
 
 
-@router.get("/workflows/custom/{name}/targets")
+@router.get("/workflows/custom/{name}/targets", dependencies=[Depends(refuse_demo_reader)])
 async def list_approved_targets(name: str) -> dict[str, Any]:
     """Where this workflow's tool steps may write without asking again."""
     from openexecutive.workflows.approved_targets import list_targets
@@ -393,9 +484,14 @@ async def list_approved_targets(name: str) -> dict[str, Any]:
 
 
 @router.delete("/workflows/custom/{name}/targets")
-async def forget_approved_target(name: str, value: str) -> dict[str, str]:
-    """Forget one approved target; the next write there asks again."""
+async def forget_approved_target(name: str, value: str, request: Request) -> dict[str, str]:
+    """Forget one approved target; the next write there asks again. Its
+    creator's or the principal's, like every other change (``_delete_rule``)."""
     from openexecutive.workflows.approved_targets import forget
+
+    if get_definition(name) is None:
+        raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
 
     if not forget(name, value):
         raise HTTPException(status_code=404, detail="That target isn't approved for this workflow")
@@ -439,6 +535,11 @@ async def save_designer_edit(name: str, request: Request) -> dict[str, Any]:
     session_id = body.get("session_id") if isinstance(body, dict) else None
     if not isinstance(session_id, str) or not session_id:
         raise HTTPException(status_code=422, detail="session_id is required")
+    if get_definition(name) is None:
+        raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    # Saving a designer edit changes the workflow: its creator's or the
+    # principal's, as PUT is (``_delete_rule``).
+    _refuse_unless_may_change(name, request)
     session = designer_routes._get_session(session_id)
     with designer_routes._one_turn(session):
         original = session.original
@@ -560,6 +661,7 @@ async def activate_custom_workflow(name: str, request: Request) -> dict[str, Any
     current = get_definition(name)
     if current is None:
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
     if is_active:
         reviewed = body.get("definition")
         needs_review = any(isinstance(s, ActionStepSpec) for s in current.steps)
