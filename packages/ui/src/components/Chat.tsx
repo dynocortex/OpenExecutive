@@ -1329,8 +1329,11 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   sources={msg.role === "assistant" ? msg.sources : undefined}
                   feedback={msg.role === "assistant" && !member ? msg.feedback : undefined}
                   author={
-                    shared && msg.role === "user" && msg.sender_name
-                      ? { name: msg.sender_name, mine: msg.sender_person_id === you }
+                    // Someone else's words, named or not (one who has left the
+                    // chat has no name here), never render as the viewer's own.
+                    shared && msg.role === "user" &&
+                    (msg.sender_name || (msg.sender_person_id != null && msg.sender_person_id !== you))
+                      ? { name: msg.sender_name || "Someone who left this chat", mine: msg.sender_person_id === you }
                       : undefined
                   }
                   onFeedback={

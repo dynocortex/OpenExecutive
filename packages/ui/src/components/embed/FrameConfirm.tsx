@@ -161,7 +161,11 @@ export default function FrameConfirm({
         <p className="mt-2 text-sm text-fg">{action.what}</p>
         {unnamed && supported && (
           <p className="mt-2 text-xs text-fg-subtle">
-            This card couldn&rsquo;t be read just now, so answer it on {productName}&rsquo;s own page.
+            {/* A People request is always answered on its own page; any other
+                card only when its words couldn't be read just now. */}
+            {action.about?.kind === "request"
+              ? `Open this request on ${productName}'s own page to answer it.`
+              : `This card couldn't be read just now, so answer it on ${productName}'s own page.`}
           </p>
         )}
         {!supported && (

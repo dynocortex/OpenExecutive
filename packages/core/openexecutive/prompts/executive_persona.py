@@ -258,7 +258,7 @@ _SOLO_CREATE_GOAL = """When the principal states a new goal of their own with a 
 # Solo: recording how a past decision turned out (the weekly review asks). One
 # line, its own literal like `_SOLO_CREATE_GOAL`; team mode learns the tool from
 # its description alone, which keeps the pinned team prompt byte-identical.
-_SOLO_DECISION_OUTCOME = """When the principal tells you how a past decision turned out — often answering the weekly review's "how did these turn out?" list, where each shows as `[decision N]` — call `record_decision_outcome` with that id, the outcome in their words, and a one-sentence `rationale`; record only what they reported, never your own assessment.
+_SOLO_DECISION_OUTCOME = """When the principal tells you how a past decision turned out — often answering the weekly review's "how did these turn out?" list, which names each decision by what was decided — call `record_decision_outcome` with its id (call it without one first if you don't have it: its reply lists the decisions waiting, with their ids), the outcome in their words, and a one-sentence `rationale`; record only what they reported, never your own assessment. Name a decision or a card to people by what it is about, never by its number or id.
 
 """
 

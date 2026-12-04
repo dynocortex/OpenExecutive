@@ -263,7 +263,7 @@ def summarize_action(
     if parsed is not None and parsed.get("noop") is True:
         # Idempotent re-call (e.g. `ack_alert` after the briefing UI already
         # acked the alert via HTTP). No state changed — suppress the chip
-        # so we don't paint "Approved proposal #N" over a non-event.
+        # so we don't paint "Approved: <headline>" over a non-event.
         return None
 
     if tool_name == "close_open_loop" and (parsed or {}).get("status") != "closed":
@@ -546,8 +546,8 @@ def summarize_action(
             f"Recorded how it turned out: {decision}" if decision
             else "Recorded how a decision turned out"
         )
-        decision_id = (parsed or {}).get("decision_id", tool_input.get("decision_id"))
-        payload["target"] = f"decision {decision_id}" if decision_id else None
+        # Named by what was decided, never by its number.
+        payload["target"] = decision or None
         payload["link"] = "/memories"
     elif tool_name == "remember_fact":
         statement = str((parsed or {}).get("statement") or tool_input.get("statement", "") or "")[:80]
@@ -583,21 +583,21 @@ def summarize_action(
         artifact_id = (parsed or {}).get("artifact_id") if parsed else None
         payload["link"] = f"/artifacts/{artifact_id}" if isinstance(artifact_id, str) else "/artifacts"
     elif tool_name == "ack_alert":
-        alert_id = tool_input.get("alert_id")
+        # A card is named by what it is about, never by its number: the
+        # result's headline, else no name at all.
         status = tool_input.get("status", "ack")
         verb = "Approved" if status == "ack" else "Dismissed"
-        payload["summary"] = (
-            f"{verb} proposal #{alert_id}" if alert_id is not None else f"{verb} proposal"
-        )
-        payload["target"] = str(alert_id) if alert_id is not None else None
+        headline = str((parsed or {}).get("headline") or "")[:80]
+        payload["summary"] = f"{verb}: {headline}" if headline else f"{verb} a card"
+        payload["target"] = headline or None
     elif tool_name == "answer_card":
         reply = tool_input.get("reply")
         verb = {"approve": "Approved", "answer": "Answered", "dismiss": "Skipped"}.get(
             reply if isinstance(reply, str) else "", "Answered",
         )
-        alert_id = tool_input.get("alert_id")
-        payload["summary"] = f"{verb} a card"
-        payload["target"] = str(alert_id) if alert_id is not None else None
+        headline = str((parsed or {}).get("headline") or "")[:80]
+        payload["summary"] = f"{verb}: {headline}" if headline else f"{verb} a card"
+        payload["target"] = headline or None
     elif tool_name == "call_tool":
         # MCP — the underlying tool name lives in tool_input["name"]. The chip
         # names it in plain words (tool_labels) and keeps the raw name in
