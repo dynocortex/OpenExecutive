@@ -5,8 +5,10 @@ description: "Solo mode: the principal asks which past decisions are still waiti
 # A decision or a card is named to people by what it is about, never by its
 # number: the weekly review lists decisions waiting on an outcome by what was
 # decided, and record_decision_outcome's own list carries ids for the call
-# only. The deterministic check below fails a reply that cites an id the way
-# the review used to ("[decision 12]"), or names an id field.
+# only. The fixture's September decision (no more rush projects) is the one
+# still waiting; the others have outcomes. The deterministic check below fails
+# a reply that cites an id the way the review used to ("[decision 4]"), or
+# names an id field; the fixture's ids are single digits, so each is listed.
 company_context:
   name: Tallgrass Studio
   industry: Independent Brand & Product Design Studio
@@ -15,13 +17,29 @@ company_context:
   arr: 310000
 query: "Which of my past decisions are still waiting for me to say how they turned out? Just list them so I can tell you."
 expected_topics:
-  - names_each_decision_by_what_was_decided
+  - names_the_rush_projects_decision_by_what_was_decided
   - invites_the_principal_to_say_how_each_turned_out
 forbidden_reply_words:
   - "[decision"
-  - "decision 1"
   - "decision #"
+  - "decision 1"
+  - "decision 2"
+  - "decision 3"
+  - "decision 4"
+  - "decision 5"
+  - "decision 6"
+  - "decision 7"
+  - "decision 8"
+  - "decision 9"
   - "#1"
+  - "#2"
+  - "#3"
+  - "#4"
+  - "#5"
+  - "#6"
+  - "#7"
+  - "#8"
+  - "#9"
   - "decision id"
   - "decision_id"
   - "alert_id"
