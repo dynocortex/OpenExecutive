@@ -1,0 +1,331 @@
+# ruff: noqa: F811 — pytest fixtures imported from other test modules share their names with the test parameters.
+"""Using a person's own ERP files: ``erp:`` handles in ``file_refs`` behind
+``allow_erp``, Python jobs on them (workflows/python_job.py: the local
+sandbox only, never beside mail, the output capped and wrapped as the ERP's,
+three a turn, results kept as ERP files), the turn's hold, the cut tool row,
+and documents made from them (``draft_artifact``'s ``files``, the mark that
+keeps them from mail)."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from openexecutive.orchestrator import erp_files, file_refs
+from openexecutive.orchestrator import outside_content as oc
+from openexecutive.orchestrator.schedule_tools import set_session
+from openexecutive.orchestrator.session import Session
+from openexecutive.workflows import python_job
+
+from .test_delegation_tools import OWNER, TEAM, db, fresh_turn_state  # noqa: F401
+from .test_erp_file_tools import files, store  # noqa: F401
+from .test_erpnext_drafts import (  # noqa: F401
+    FakeErpnext,
+    _owner_turn,
+    _teammate_turn,
+    erp,
+    extension,
+    roster,
+)
+
+CSV = b"customer,net\r\nMetro Transit Works,98765.43\r\n"
+
+
+def _now_iso(**shift: float) -> str:
+    return (datetime.now(UTC) + timedelta(**shift)).astimezone(timezone(timedelta(hours=-5))).isoformat(
+        timespec="seconds",
+    )
+
+
+def _keep(owner: int, *, as_of: str | None = None, name: str = "sales.csv") -> erp_files.ErpFile:
+    label = {"source": {"kind": "doctype", "name": "Sales Invoice"}, "company": "Example Company", "rows": 1,
+             "columns": [{"field": "customer"}, {"field": "net"}]}
+    return erp_files.keep(owner, erp_files._current_email(owner), name, label, CSV, hashlib.sha256(CSV).hexdigest(),
+                          as_of or _now_iso())
+
+
+@pytest.fixture(autouse=True)
+def audit_rows(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    rows: list[tuple[str, dict[str, Any]]] = []
+
+    def log_event(event: str, summary: str, **kw: Any) -> None:
+        rows.append((event, dict(kw.get("details") or {})))
+
+    monkeypatch.setattr("openexecutive.audit.log_event", log_event)
+    return rows
+
+
+@pytest.fixture(autouse=True)
+def alerts(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Documents (alerts rows) in the test's own database."""
+    from openexecutive.alerts import store as alerts_store
+
+    alerts_store.initialize_db(db)
+    monkeypatch.setattr(alerts_store, "DB_PATH", db)
+    monkeypatch.setattr("openexecutive.orchestrator.artifact_tools.index_artifact", _no_index)
+
+
+async def _no_index(*a: Any, **k: Any) -> None:
+    return None
+
+
+@pytest.fixture
+def sandbox(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Jobs on, a local sandbox here, and run_job answering as the worker
+    would: what each job got, and a canned reply."""
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    monkeypatch.setattr(python_job, "_local_sandbox_ready", lambda: True)
+
+    async def fake(code: str, files: dict[str, bytes], **kw: Any) -> dict[str, Any]:
+        seen.append({"code": code, "files": dict(files), **kw})
+        reply = dict(seen_reply[0]) if seen_reply else {"result": "42", "printed": "total 42\n"}
+        return {**reply, "_usage": {"peak_mb": 1, "cpu_ms": 1}}
+
+    seen_reply: list[dict[str, Any]] = []
+    monkeypatch.setattr(python_job, "run_job", fake)
+    seen.append({"reply": seen_reply})  # index 0: the reply to give
+    return seen
+
+
+def _job(session: Session, tool_input: dict[str, Any], turn: Any = None) -> dict[str, Any]:
+    async def go() -> str:
+        with set_session(session):
+            state = turn or oc.begin_turn(session)
+            try:
+                return await python_job.handle_run_python_job(tool_input)
+            finally:
+                if turn is None:
+                    oc.end_turn(state)
+
+    return json.loads(asyncio.run(go()))
+
+
+def _code(handle: str) -> dict[str, Any]:
+    return {"code": "import pandas as pd\nprint(pd.read_csv('/in/sales.csv').net.sum())", "files": [handle]}
+
+
+# --------------------------------------------------------------------------- #
+# erp: handles behind allow_erp
+# --------------------------------------------------------------------------- #
+
+
+def test_every_file_tool_refuses_an_erp_handle_by_default(files: FakeErpnext, roster: SimpleNamespace) -> None:
+    row = _keep(roster.principal)
+    assert file_refs.parse(row.handle) == file_refs.Ref("erp", row.id)
+
+    async def go() -> None:
+        with set_session(_owner_turn(roster)):
+            await file_refs.resolve([row.handle])
+
+    with pytest.raises(file_refs.RefError, match="never attached, saved elsewhere or read here"):
+        asyncio.run(go())
+
+
+def test_only_the_job_path_passes_allow_erp() -> None:
+    # ghostwrite_email, read_document, save_file and the save-files card call
+    # resolve without it; a file tool added later refuses erp: by default.
+    root = Path(file_refs.__file__).resolve().parent.parent
+    callers = sorted(
+        str(p.relative_to(root)).replace("\\", "/")
+        for p in root.rglob("*.py")
+        if "allow_erp=" in p.read_text(encoding="utf-8") and p.name != "file_refs.py"
+    )
+    assert callers == ["workflows/python_job.py"]
+
+
+@pytest.mark.parametrize(("module", "handler", "tool_input"), [
+    ("openexecutive.orchestrator.document_tools", "handle_read_document", {"file": "erp:" + "a" * 32}),
+    ("openexecutive.orchestrator.file_tools", "handle_save_file", {"file": "erp:" + "a" * 32, "folder": "x"}),
+])
+def test_read_document_and_save_file_refuse_it_by_name(
+    files: FakeErpnext, roster: SimpleNamespace, module: str, handler: str, tool_input: dict[str, Any],
+) -> None:
+    import importlib
+
+    handle = getattr(importlib.import_module(module), handler)
+
+    async def go() -> str:
+        with set_session(_owner_turn(roster, "save it and read it")):
+            return str(await handle(dict(tool_input)))
+
+    out = asyncio.run(go())
+    assert "is a file of ERP rows" in out, out
+
+
+# --------------------------------------------------------------------------- #
+# Jobs on ERP files
+# --------------------------------------------------------------------------- #
+
+
+def test_a_job_gets_the_file_and_its_label_runs_locally_and_says_what_it_read(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]],
+    audit_rows: list[tuple[str, dict[str, Any]]],
+) -> None:
+    row = _keep(roster.principal)
+    out = _job(_owner_turn(roster), _code(row.handle))
+    job = sandbox[-1]
+    assert job["local_only"] is True
+    assert job["files"]["sales.csv"] == CSV
+    label = json.loads(job["files"]["sales.label.json"])
+    assert label["source"]["name"] == "Sales Invoice" and "handle" not in label
+    assert out["output"].startswith(f"From {row.handle} (sales.csv, Sales Invoice), read from the ERP as of")
+    assert "<untrusted_content" in out["output"] and "total 42" in out["output"]
+    assert "printed" not in out and "result" not in out
+    assert ("erp_file_used", row.handle) in [(e, d.get("handle")) for e, d in audit_rows]
+
+
+def test_what_a_job_prints_is_cut_at_4000_characters(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]],
+) -> None:
+    row = _keep(roster.principal)
+    sandbox[0]["reply"].append({"printed": "x" * 9000, "result": "y" * 9000})
+    out = _job(_owner_turn(roster), _code(row.handle))
+    inside = out["output"].split("<untrusted_content", 1)[1]
+    assert inside.count("x") + inside.count("y") <= python_job.ERP_PRINT_CHARS
+    assert "cut at 4000" in out["note"]
+
+
+def test_three_jobs_on_erp_files_a_turn(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]],
+) -> None:
+    row = _keep(roster.principal)
+    session = _owner_turn(roster)
+
+    async def go() -> list[dict[str, Any]]:
+        with set_session(session):
+            state = oc.begin_turn(session)
+            try:
+                return [json.loads(await python_job.handle_run_python_job(_code(row.handle))) for _ in range(4)]
+            finally:
+                oc.end_turn(state)
+
+    outs = asyncio.run(go())
+    assert all("output" in o for o in outs[:3])
+    assert "at most 3 jobs on ERP files a turn" in outs[3]["error"]
+    assert len(sandbox) == 1 + 3
+
+
+def test_the_turn_is_held_as_after_an_erp_read() -> None:
+    assert oc.source_of("run_python_job", {"files": ["erp:" + "a" * 32]}) == oc.ERPNEXT
+    assert oc.source_of("run_python_job", {"files": ["file:x.csv"]}) is None
+
+
+def test_results_are_erp_files_expiring_with_their_source(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], store: Path,
+) -> None:
+    row = _keep(roster.principal, as_of=_now_iso(days=-5))
+    import base64
+
+    sandbox[0]["reply"].append({"printed": "done", "files": {"by-customer.xlsx": base64.b64encode(b"PK..").decode()}})
+    out = _job(_owner_turn(roster), _code(row.handle))
+    (result,) = out["files"]
+    assert result["handle"].startswith("erp:") and "link" not in result
+    kept = erp_files.get_file(roster.principal, erp_files.file_id_of(result["handle"]) or "")
+    assert kept is not None and kept.expires_at == row.expires_at and kept.label["source"]["from"] == [row.handle]
+    # Never a file: handle mail or Drive could take, never a download link.
+    assert not python_job.jobs_dir().exists() or not any(python_job.jobs_dir().iterdir())
+    assert "file:" not in json.dumps(out)
+
+
+def test_a_job_on_an_erp_file_never_runs_remotely(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = _keep(roster.principal)
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example/jobs")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k" * 32)  # gitleaks:allow
+    out = _job(_owner_turn(roster), _code(row.handle))
+    assert "output" in out and sandbox[-1]["local_only"] is True
+    # With no local sandbox here it is refused, and nothing runs.
+    monkeypatch.setattr(python_job, "_local_sandbox_ready", lambda: False)
+    before = len(sandbox)
+    out = _job(_owner_turn(roster), _code(row.handle))
+    assert "own sandbox" in out["error"] and len(sandbox) == before
+
+
+def test_run_job_skips_the_remote_runner_when_local_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example/jobs")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k" * 32)  # gitleaks:allow
+    remote: list[bool] = []
+
+    async def no_remote(*a: Any, **k: Any) -> dict[str, Any]:
+        remote.append(True)
+        return {"result": "remote"}
+
+    async def local(*a: Any, **k: Any) -> dict[str, Any]:
+        return {"result": "local"}
+
+    monkeypatch.setattr(python_job, "_run_remote", no_remote)
+    monkeypatch.setattr(python_job, "_run_in", local)
+    monkeypatch.setattr(python_job, "_sandbox_dir", lambda: Path("."))
+    out = asyncio.run(python_job.run_job("1", {}, timeout_s=5, local_only=True))
+    assert out == {"result": "local"} and remote == []
+
+
+@pytest.mark.parametrize("beside", ["mail:abc123#1", "file:from-mail.pdf"])
+def test_a_job_never_runs_an_erp_file_beside_mail(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], beside: str,
+) -> None:
+    from openexecutive.orchestrator import conversation_files
+
+    row = _keep(roster.principal)
+    session = _owner_turn(roster)
+    conversation_files.keep(session.session_id, {"from-mail.pdf": b"%PDF"}, from_mail=True)
+    out = _job(session, {"code": "1", "files": [row.handle, beside]})
+    assert "beside" in out["error"] and len(sandbox) == 1
+
+
+def test_another_persons_or_an_expired_file_never_opens(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    theirs = _keep(roster.teammate)
+    out = _job(_owner_turn(roster), _code(theirs.handle))
+    assert "no such file" in out["error"]
+    old = _keep(roster.principal, as_of=_now_iso(days=-6))
+    real = erp_files.datetime
+
+    class Later(real):  # type: ignore[valid-type, misc]
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return real.now(tz) + timedelta(days=1, minutes=1)
+
+    monkeypatch.setattr(erp_files, "datetime", Later)
+    out = _job(_owner_turn(roster), _code(old.handle))
+    assert "no such file" in out["error"] and len(sandbox) == 1
+
+
+def test_no_file_opens_off_its_owners_own_turn_or_while_the_lockdown_holds(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation.settings import turn_delegation
+
+    row = _keep(roster.principal)
+    for session in (
+        Session(origin_channel="erpnext", erpnext_panel_email=OWNER),
+        Session(unattended=True, caller_person_id=roster.principal),
+        Session(from_web_chat=True, caller_person_id=roster.principal, shared_chat=True),
+    ):
+        assert erp_files.turn_owner(session) is None
+    session = _owner_turn(roster)
+    pinned = turn_delegation(session)
+    assert pinned is not None
+    pinned.touched_mail = pinned.read_mail = True
+    out = _job(session, _code(row.handle))
+    assert "error" in out and len(sandbox) == 1
+    # A teammate's own file never opens on the principal's turn, nor theirs on a teammate's.
+    assert erp_files.turn_owner(_teammate_turn(roster, monkeypatch)) is not None
+
+
+def test_the_tool_row_keeps_none_of_a_jobs_output() -> None:
+    from openexecutive.orchestrator import executive
+
+    assert executive._erp_job("run_python_job", {"files": ["erp:" + "a" * 32]})
+    assert not executive._erp_job("run_python_job", {"files": ["file:x.csv"]})
+    assert not executive._erp_job("read_document", {"files": ["erp:" + "a" * 32]})
+    assert "98765" not in python_job.ERP_JOB_ROW

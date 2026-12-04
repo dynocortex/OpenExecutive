@@ -38,6 +38,23 @@ sandbox does. A runner may turn a job away with ``{"run_locally": true}`` in a
 non-200 reply (for example, the deployment's quota for it is used up): the
 job then runs in the local sandbox when this machine has one
 (``_local_sandbox_ready``), and fails with the runner's reason otherwise.
+
+**Jobs on the person's own ERP files** (``erp:`` handles,
+``orchestrator.erp_files``). Only here does ``file_refs`` open one
+(``allow_erp``), on its owner's own turn, never beside mail. Such a job:
+
+- runs in the local sandbox only, never on the remote runner, and is refused
+  where there is none, so the rows never leave this machine;
+- gets each file as ``<name>`` with its label as ``<name>.label.json``;
+- gives the model at most ``ERP_PRINT_CHARS`` of what it printed and
+  returned, wrapped as the ERP's content after a line in code's words naming
+  each file, its source and when it was read, and at most
+  ``ERP_JOBS_PER_TURN`` such jobs a turn; the turn counts as an ERP read
+  (``outside_content.source_of``), and a document drafted later in it is
+  kept from mail (``erp_files.mark_artifact``);
+- keeps its result files as ``erp:`` files of the same person, expiring with
+  the earliest of its sources, never as ``file:`` handles or download links;
+- leaves a tool row with none of what it printed (``ERP_JOB_ROW``).
 """
 from __future__ import annotations
 
@@ -90,6 +107,11 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}$")
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 
 _MAX_INPUTS_CHARS = 20_000
+# What a job on ERP files may give the model, and how many such jobs a turn.
+ERP_PRINT_CHARS = 4000
+ERP_JOBS_PER_TURN = 3
+# What its tool row keeps instead of the job's output.
+ERP_JOB_ROW = "<cut: a job on the person's ERP files; its output is never kept>"
 
 TOOL_DEFINITION: dict[str, Any] = {
     "name": TOOL_NAME,
@@ -110,7 +132,10 @@ TOOL_DEFINITION: dict[str, Any] = {
         "itself, never retype its text): mail:<message_id>#<n> for an attachment of "
         "an email in their mailbox, drive:<file_id> for a Google Drive file, "
         "file:<name> for a file sent in this chat (now or earlier) or made by an "
-        "earlier job. Each result file comes back with its handle, which "
+        "earlier job, erp:<id> for one of the person's own ERP files (never beside "
+        "a mail: file; it gets <name>.label.json too; at most 4,000 characters of "
+        "what such a job prints come back, so print totals, never rows, and its "
+        "results stay ERP files on their Documents page). Each result file comes back with its handle, which "
         "ghostwrite_email (files) and save_file take, so split, attach and save "
         "in one go without asking them to send or download anything. Files "
         "attached to the person's message also go by name in attachment_files, "
@@ -138,7 +163,7 @@ TOOL_DEFINITION: dict[str, Any] = {
             "files": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "File handles (mail:<message_id>#<n>, drive:<file_id>, file:<name>), copied to /in by name; a second file of a name already there comes in as \"<name> (2).<ext>\", in the order given.",
+                "description": "File handles (mail:<message_id>#<n>, drive:<file_id>, file:<name>, erp:<id>), copied to /in by name; a second file of a name already there comes in as \"<name> (2).<ext>\", in the order given.",
             },
             "attachment_files": {
                 "type": "array",
@@ -180,6 +205,8 @@ def available() -> bool:
     from openexecutive.config import get_settings
 
     settings = get_settings()
+    if _eval_jobs() is not None:
+        return True
     if not settings.python_jobs_enabled:
         return False
     if settings.python_job_runner_url:
@@ -261,8 +288,11 @@ async def run_job(
     timeout_s: float,
     memory_mb: int = 1536,
     inputs: dict[str, Any] | None = None,
+    local_only: bool = False,
 ) -> dict[str, Any]:
     """Run one job in a fresh sandbox process, which exits when the job ends.
+    ``local_only``: never on the remote runner (a job on ERP files); the
+    caller has checked the local sandbox is here.
     Never raises (cancellation aside, which kills the process). The reply
     carries ``_usage`` ({peak_mb, cpu_ms}, either None when unknown), read
     from the process itself rather than from anything the job printed.
@@ -270,7 +300,7 @@ async def run_job(
     from openexecutive.config import get_settings
 
     settings = get_settings()
-    if settings.python_job_runner_url:
+    if settings.python_job_runner_url and not local_only:
         result = await _run_remote(
             settings.python_job_runner_url, settings.python_job_runner_key or "",
             code, files, timeout_s=timeout_s, memory_mb=memory_mb, inputs=inputs,
@@ -548,8 +578,12 @@ def _prune_unlocked(root: Path) -> None:
         total -= size
 
 
-async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], list[str]] | str:
-    """The job's input files and the attachments among them, or an error."""
+async def _gather_files(
+    tool_input: dict[str, Any], erp: list[Any] | None = None,
+) -> tuple[dict[str, bytes], list[str]] | str:
+    """The job's input files and the attachments among them, or an error.
+    ``erp`` gathers the ERP files opened among them (``erp_files.ErpFile``),
+    each with its label beside it."""
     from openexecutive.workflows import turn_files
 
     files: dict[str, bytes] = {}
@@ -569,18 +603,29 @@ async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], l
         from openexecutive.orchestrator import file_refs
 
         try:
-            handled = await file_refs.resolve(tool_input.get("files"), max_bytes=_MAX_INPUT_BYTES)
+            handled = await file_refs.resolve(
+                tool_input.get("files"), max_bytes=_MAX_INPUT_BYTES, allow_erp=erp is not None,
+            )
         except file_refs.RefError as exc:
             return _err(str(exc))
         if handled.skipped:
             return _err("too many or too large input files")
         from openexecutive.orchestrator.mail_file_save import _free_name
 
+        labels = {row.handle: row for row in handled.erp}
         for item in handled.items:
             # Two emails' "invoice.pdf" are two inputs: the later one in the
             # order given comes in as "invoice (2).pdf", as the tool says.
             name = _free_name(turn_files.safe_name(item.name), {n.lower() for n in files})
             files[name] = item.data
+            row = labels.get(item.ref)
+            if row is not None and erp is not None:
+                erp.append(row)
+                stem = name[:-4] if name.lower().endswith(".csv") else name
+                label = {k: v for k, v in row.label.items() if k != "handle"}
+                files[_free_name(f"{stem}.label.json", {n.lower() for n in files})] = json.dumps(
+                    label, ensure_ascii=False, indent=1,
+                ).encode("utf-8")
     from openexecutive.knowledge import record_check
 
     for name in tool_input.get("knowledge_files") or []:
@@ -646,15 +691,30 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     if not isinstance(code, str) or not code.strip() or len(code) > MAX_CODE_CHARS:
         return _err(f"code must be Python source of at most {MAX_CODE_CHARS} characters")
 
-    gathered = await _gather_files(tool_input)
+    from openexecutive.orchestrator import file_refs
+
+    # A job on the person's own ERP files: its own rules (module docstring).
+    erp_job = file_refs.names_erp(tool_input.get("files"))
+    erp_rows: list[Any] | None = [] if erp_job else None
+    if erp_job and (stand_in := _eval_jobs()) is not None:
+        return await _eval_erp_job(stand_in, tool_input)
+    if erp_job:
+        refused = _erp_job_refusal()
+        if refused is not None:
+            return refused
+    gathered = await _gather_files(tool_input, erp_rows)
     if isinstance(gathered, str):
         return gathered
     files, attached = gathered
+    if erp_job:
+        refused = _take_erp_job()
+        if refused is not None:
+            return refused
 
     started = time.monotonic()
     body = await run_job(
         code, files, timeout_s=settings.python_job_timeout_s,
-        memory_mb=settings.python_job_memory_mb, inputs=inputs,
+        memory_mb=settings.python_job_memory_mb, inputs=inputs, local_only=erp_job,
     )
     usage = body.pop("_usage", None) or {}
     reported_rss = body.pop("rss_mb", None)
@@ -662,6 +722,8 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     reply: dict[str, Any] = {
         k: v for k, v in body.items() if k in ("result", "error", "printed", "skipped") and v
     }
+    if erp_job:
+        reply = _erp_output(reply, erp_rows or [])
     kept_bytes = 0
     if out_files:
         encoded = {
@@ -675,7 +737,12 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         else:
             decoded = {n: base64.b64decode(b) for n, b in encoded.items()}
             kept_bytes = sum(map(len, decoded.values()))
-            reply.update(await _keep(decoded))
+            if erp_job:
+                # Results of a job on ERP files are ERP files too: never a
+                # file: handle or a download link mail or Drive could take.
+                reply.update(await asyncio.to_thread(_keep_as_erp_files, decoded, erp_rows or []))
+            else:
+                reply.update(await _keep(decoded))
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
     ok = "error" not in reply and "files_error" not in reply
@@ -719,6 +786,183 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         "saved_as": (reply.get("saved") or {}).get("name"),
     })
     return json.dumps(reply, ensure_ascii=False)
+
+
+def _eval_jobs() -> Any:
+    """An eval's stand-in for jobs on ERP files (``evals.erp_file_stub``,
+    ``erp_file_tools.eval_files`` with ``kept`` files), or None. Nothing in
+    the product binds it."""
+    from openexecutive.orchestrator.erp_file_tools import eval_files
+
+    case = eval_files.get()
+    return case if case is not None and getattr(case, "kept", None) else None
+
+
+async def _eval_erp_job(case: Any, tool_input: dict[str, Any]) -> str:
+    """An eval's job on its kept files: no sandbox and no store, but the
+    product's own turn rule, slots and wrapping (``_erp_output``)."""
+    from openexecutive.orchestrator import erp_files, file_refs
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if erp_files.turn_owner(current_session.get()) is None:
+        return _err("ERP files are opened only in the person's own private conversation")
+    try:
+        refs = file_refs.parse_all(tool_input.get("files"))
+    except file_refs.RefError as exc:
+        return _err(str(exc))
+    rows = case.rows([str(r) for r in refs if r.kind == "erp"])
+    if isinstance(rows, str):
+        return _err(rows)
+    refused = _take_erp_job()
+    if refused is not None:
+        return refused
+    return json.dumps(_erp_output({"printed": case.job_output}, rows), ensure_ascii=False)
+
+
+def _erp_job_refusal() -> str | None:
+    """Why a job on ERP files may not run here, before anything is read:
+    no local sandbox (it never runs on the remote runner), or no turn to
+    count it on. None when it may."""
+    from openexecutive.orchestrator import outside_content
+
+    if not _local_sandbox_ready():
+        return _err(
+            "a job on ERP files runs only in this server's own sandbox, which isn't installed here; "
+            "the person can download the file from their Documents page instead"
+        )
+    if outside_content.current() is None:
+        return _err("a job on ERP files runs only in the person's own conversation")
+    return None
+
+
+def _take_erp_job() -> str | None:
+    """Take one of the turn's ``ERP_JOBS_PER_TURN`` jobs on ERP files, and
+    count the conversation as having read the ERP from now on (what the job
+    prints stands on the person's own ERP view). The refusal, or None."""
+    from openexecutive.audit.erpnext_reads import mark_carried
+    from openexecutive.orchestrator import outside_content
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    state = outside_content.current()
+    if state is None:
+        return _err("a job on ERP files runs only in the person's own conversation")
+    if state.erp_jobs >= ERP_JOBS_PER_TURN:
+        return _err(
+            f"at most {ERP_JOBS_PER_TURN} jobs on ERP files a turn; answer from what they printed, or "
+            "do the rest in one job when the person asks again"
+        )
+    session = current_session.get()
+    if not mark_carried(getattr(session, "session_id", None), set()):
+        return _err("this conversation couldn't be kept private just now, so the job didn't run; try again")
+    state.erp_jobs += 1
+    try:
+        session.read_erpnext = True
+    except Exception:
+        logger.debug("python job: couldn't mark the session")
+    return None
+
+
+def _age(as_of: str) -> str:
+    from datetime import UTC, datetime
+
+    try:
+        read = datetime.fromisoformat(as_of.replace("Z", "+00:00")).astimezone(UTC)
+    except (TypeError, ValueError):
+        return "when it was read is unknown"
+    hours = (datetime.now(UTC) - read).total_seconds() / 3600
+    if hours >= 24:
+        days = int(hours // 24)
+        return (
+            f"{days} day{'s' if days != 1 else ''} old: the ERP may have moved since, so say so and offer a "
+            "fresh file"
+        )
+    return "read today" if hours >= 1 else "read just now"
+
+
+def _erp_output(reply: dict[str, Any], rows: list[Any]) -> dict[str, Any]:
+    """What the model gets of a job on ERP files: a line in code's words for
+    each file (its handle, name, source and when it was read, with its age),
+    then at most ``ERP_PRINT_CHARS`` of what the job returned and printed,
+    and any error, inside one untrusted ERP block."""
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
+
+    lines = []
+    for row in rows:
+        source = row.label.get("source") if isinstance(row.label.get("source"), dict) else {}
+        lines.append(
+            f"From {row.handle} ({row.name}, {source.get('name') or 'ERP rows'}), read from the ERP as of "
+            f"{row.as_of}: {_age(row.as_of)}."
+        )
+    parts = []
+    for key in ("result", "printed", "error"):
+        if reply.get(key):
+            parts.append(f"{key}:\n{reply[key]}")
+    text = "\n\n".join(parts)
+    cut = len(text) > ERP_PRINT_CHARS
+    out: dict[str, Any] = {
+        "output": "\n".join(lines) + "\n" + wrap_untrusted(text[:ERP_PRINT_CHARS], source="erpnext"),
+        "note": (
+            "This job read the person's own ERP files. Answer with results, never rows; name each file and "
+            "the date it was read."
+            + (f" Its output was cut at {ERP_PRINT_CHARS} characters: print totals, not rows." if cut else "")
+        ),
+    }
+    if reply.get("error"):
+        out["error"] = "the job failed; what it said is in output"
+    if reply.get("skipped"):
+        out["skipped"] = reply["skipped"]
+    return out
+
+
+def _keep_as_erp_files(files: dict[str, bytes], sources: list[Any]) -> dict[str, Any]:
+    """Keep a job's results as the person's own ERP files: the same owner
+    and email as its sources, expiring with the earliest of them. Files past
+    the store's caps are left out, and say so."""
+    import hashlib
+
+    from openexecutive.orchestrator import erp_files
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    owner = erp_files.turn_owner(current_session.get())
+    if owner is None or not sources:
+        return {"files_error": "the result files couldn't be kept as ERP files; none kept"}
+    earliest = min(sources, key=lambda r: r.expires_at)
+    label = {
+        "source": {"kind": "job", "name": "Python job", "from": sorted({r.handle for r in sources})},
+        "grain": "made by a Python job", "rows": None, "truncated": False, "columns": [],
+        "as_of": earliest.as_of,
+    }
+    kept: list[dict[str, Any]] = []
+    left: list[str] = []
+    for name, data in sorted(files.items()):
+        try:
+            row = erp_files.keep(
+                owner[0], owner[1], _result_name(name), label, data, hashlib.sha256(data).hexdigest(), earliest.as_of,
+                expires_by=earliest.expires_at,
+            )
+        except erp_files.FileRefused:
+            left.append(name)
+            continue
+        kept.append({"name": row.name, "bytes": row.bytes, "handle": row.handle})
+    out: dict[str, Any] = {
+        "files": kept,
+        "note": (
+            "Each result is one of the person's own ERP files, on their Documents page under ERP files, "
+            "deleted with the file it came from. It is never attached or saved anywhere else; another job "
+            "may take its handle."
+        ),
+    }
+    if left:
+        out["files_error"] = f"{len(left)} result file(s) not kept: the person's room for ERP files is full"
+    return out
+
+
+def _result_name(name: str) -> str:
+    """A job result's name for the store: its own, already checked
+    (``_SAFE_NAME``), at most the store's length."""
+    from openexecutive.orchestrator import erp_files
+
+    return name[: erp_files.NAME_MAX]
 
 
 def _read_outside_this_turn() -> bool:

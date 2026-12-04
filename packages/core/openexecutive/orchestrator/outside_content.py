@@ -301,6 +301,10 @@ class TurnOutside:
     # Customers' and suppliers' stories read from the ERP this turn
     # (``party_story.take_story_slot``).
     story_reads: int = 0
+    # Python jobs this turn on the person's own ERP files
+    # (``python_job._take_erp_job``): at most ``ERP_JOBS_PER_TURN``, and a
+    # document drafted after one is kept from mail (``erp_files.mark_artifact``).
+    erp_jobs: int = 0
 
     @property
     def read(self) -> bool:
@@ -1508,6 +1512,13 @@ def source_of(tool_name: str, tool_input: Any) -> str | None:
         # A file of ERP rows: its label carries the ERP's text, as any of the
         # ERP's reads does.
         return ERPNEXT
+    if tool_name == "run_python_job" and isinstance(tool_input, dict):
+        # A job on the person's own ERP files: what it prints is the ERP's
+        # rows worked over, so the turn is held as after an ERP read.
+        from openexecutive.orchestrator.file_refs import names_erp
+
+        if names_erp(tool_input.get("files")):
+            return ERPNEXT
     if tool_name == "documents_about":
         # A document tagged to a customer, a supplier or a contract is an
         # outsider's words (a contract the other party drafted): read as a

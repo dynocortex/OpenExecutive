@@ -57,7 +57,10 @@ logger = logging.getLogger(__name__)
 # it must stay exactly this and name nothing else.
 ERP_FILES_DIR = "erp_files"
 TABLE = "erp_files"
-TABLES: tuple[str, ...] = (TABLE,)
+# Documents drafted on a turn that ran a job on ERP files, and the files a
+# document lists by reference (``mark_artifact``): never mailed as files.
+ARTIFACT_TABLE = "erp_file_artifacts"
+TABLES: tuple[str, ...] = (TABLE, ARTIFACT_TABLE)
 HANDLE_PREFIX = "erp:"
 FILE_ID = re.compile(r"[0-9a-f]{32}")
 HANDLE = re.compile(r"erp:([0-9a-f]{32})")
@@ -193,6 +196,11 @@ def _create(conn: sqlite3.Connection) -> None:
         "created_at TEXT NOT NULL)"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_owner ON {TABLE} (owner_person_id)")
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {ARTIFACT_TABLE} ("
+        "artifact_id TEXT PRIMARY KEY, owner_person_id INTEGER NOT NULL, from_job INTEGER NOT NULL, "
+        "handles TEXT NOT NULL)"
+    )
 
 
 @contextmanager
@@ -338,13 +346,17 @@ def safe_name(name: object, fallback: str) -> str:
 
 
 def keep(person_id: int, owner_email: str, name: str, label: dict[str, Any], data: bytes, sha256: str,
-         as_of: str, *, now: datetime | None = None) -> ErpFile:
+         as_of: str, *, now: datetime | None = None, expires_by: str | None = None) -> ErpFile:
     """Keep one file for ``person_id``: its bytes on disk, its label in the
     table, and an ``erp_file_made`` row. Raises ``FileRefused`` past a cap or
     for an ``as_of`` that names no instant, and on a write that fails (with
     nothing left behind)."""
     moment = now or datetime.now(UTC)
     ends = expires_for(as_of, moment)
+    if ends is not None and expires_by is not None:
+        # A job's result goes when the earliest of its sources does.
+        cap = _utc(expires_by)
+        ends = min(ends, cap) if cap is not None else None
     if ends is None or ends <= moment.astimezone(UTC):
         raise FileRefused("erp-file-as-of")
     email = owner_email.strip().lower()
@@ -658,3 +670,134 @@ def maybe_sweep(now: datetime) -> dict[str, int]:
     except Exception:
         logger.warning("erp_files: sweep failed", exc_info=True)
         return {}
+
+
+# --------------------------------------------------------------------------- #
+# Opening one in a turn
+# --------------------------------------------------------------------------- #
+
+
+def turn_owner(session: Any) -> tuple[int, str] | None:
+    """Who may open their own files on this turn: the turn's own speaker
+    (People id and email), where they may make one (``export_turn``: their
+    own attended turn in a conversation private to them, with the switch on
+    for them), and while the mail lockdown doesn't hold. None anywhere else:
+    a workflow, a follow-up, a brief, a watch job, the panel or a host page
+    never opens one, whatever text carries the handle. Never raises."""
+    try:
+        from openexecutive.delegation.lockdown import mail_lock_holds
+        from openexecutive.delegation.settings import turn_delegation
+        from openexecutive.orchestrator import erpnext_caller
+
+        if not erpnext_caller.export_turn(session):
+            return None
+        if mail_lock_holds(turn_delegation(session)):
+            return None
+        person = erpnext_caller.turn_speaker(session)
+        email = getattr(person, "email", None)
+        pid = getattr(person, "id", None)
+        if not isinstance(pid, int) or not isinstance(email, str) or "@" not in email:
+            return None
+        return pid, email.strip().lower()
+    except Exception:
+        return None
+
+
+def open_for_turn(file_id: str, session: Any) -> tuple[ErpFile, bytes]:
+    """The turn's speaker's own file ``file_id`` and its bytes, or
+    ``FileRefused`` (``erp-file-not-here`` off their own turn or while the
+    lockdown holds, ``erp-file-missing`` for anyone else's, an expired or a
+    missing one alike). Writes an ``erp_file_used`` row."""
+    owner = turn_owner(session)
+    if owner is None:
+        raise FileRefused("erp-file-not-here")
+    pid, email = owner
+    row = get_file(pid, file_id, email=email)
+    if row is None:
+        raise FileRefused("erp-file-missing")
+    try:
+        data = data_path(row).read_bytes()
+    except OSError:
+        raise FileRefused("erp-file-missing") from None
+    _audit("erp_file_used", "Used an ERP file", pid, {"handle": row.handle})
+    return row, data
+
+
+def owned_handle(handle: str, session: Any) -> ErpFile:
+    """The turn's speaker's own unexpired file named by ``handle``, without
+    reading it (a document listing it by reference), or ``FileRefused``."""
+    file_id = file_id_of(handle)
+    if file_id is None:
+        raise FileRefused("erp-file-missing")
+    owner = turn_owner(session)
+    if owner is None:
+        raise FileRefused("erp-file-not-here")
+    row = get_file(owner[0], file_id, email=owner[1])
+    if row is None:
+        raise FileRefused("erp-file-missing")
+    return row
+
+
+# --------------------------------------------------------------------------- #
+# Documents made from them
+# --------------------------------------------------------------------------- #
+
+
+def mark_artifact(artifact_id: str, owner_person_id: int, *, from_job: bool, handles: list[str]) -> None:
+    """Record that a document was drafted on a turn whose jobs opened ERP
+    files (``from_job``), or lists ERP files by reference (``handles``): mail
+    refuses to attach it (``artifact_marked``). Raises on a write that fails,
+    so the caller can refuse the document rather than leave it unmarked."""
+    with _connect() as conn:
+        conn.execute(
+            f"INSERT OR REPLACE INTO {ARTIFACT_TABLE} (artifact_id, owner_person_id, from_job, handles) "
+            "VALUES (?, ?, ?, ?)",
+            (artifact_id, owner_person_id, 1 if from_job else 0, json.dumps(sorted(set(handles)))),
+        )
+
+
+def artifact_marked(artifact_id: str) -> bool:
+    """Whether a document was made from ERP files or lists them. Fails
+    closed: a table that can't be read says yes."""
+    try:
+        if not _db().exists():
+            return False
+        with _connect() as conn:
+            return conn.execute(
+                f"SELECT 1 FROM {ARTIFACT_TABLE} WHERE artifact_id = ?", (artifact_id,),
+            ).fetchone() is not None
+    except Exception:
+        logger.warning("erp_files: couldn't read the documents' marks; refusing")
+        return True
+
+
+def artifact_files(artifact_id: str, viewer_person_id: int | None) -> tuple[bool, list[dict[str, Any]]]:
+    """Whether a document was made from ERP files, and the files it lists,
+    each with its name and dates, or ``expired`` once it is gone: for its
+    owner alone (``viewer_person_id``); anyone else gets nothing."""
+    if not _db().exists():
+        return False, []
+    with _connect() as conn:
+        found = conn.execute(
+            f"SELECT owner_person_id, from_job, handles FROM {ARTIFACT_TABLE} WHERE artifact_id = ?",
+            (artifact_id,),
+        ).fetchone()
+    if found is None:
+        return False, []
+    owner, from_job, raw = int(found[0]), bool(found[1]), found[2]
+    if viewer_person_id is None or viewer_person_id != owner:
+        return False, []
+    try:
+        handles = [h for h in json.loads(raw) if isinstance(h, str)]
+    except (TypeError, ValueError):
+        handles = []
+    rows = {r.handle: r for r in list_files(owner)}
+    listed: list[dict[str, Any]] = []
+    for handle in handles:
+        row = rows.get(handle)
+        if row is None:
+            listed.append({"handle": handle, "expired": True})
+        else:
+            listed.append({"handle": handle, "name": row.name, "as_of": row.as_of,
+                           "expires_at": row.expires_at, "expired": False})
+    return from_job, listed

@@ -127,10 +127,13 @@ def download_erp_file(file_id: str, request: Request) -> FileResponse:
     if row is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     erp_files.note_downloaded(row)
+    import mimetypes
+
     return FileResponse(
         erp_files.data_path(row),
         filename=row.name,
-        media_type="text/csv",
+        # A CSV export, or a job's result made from one (a workbook, a chart).
+        media_type=mimetypes.guess_type(row.name)[0] or "application/octet-stream",
         # no-store: the person's own ERP rows; keep them out of the browser's
         # disk cache, as job results and confidential downloads are.
         headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff",
