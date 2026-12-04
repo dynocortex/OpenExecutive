@@ -226,7 +226,7 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # (integrations.erpnext_rules).
 # Which of a watch job's documents each of its configured readers may read
 # (check_readers) belongs to a job that leaves readers beyond its
-# reviewer a notice of their own rows; no job does yet, so no job is given it.
+# reviewer a notice of their own rows; no job does, so no job is given it.
 # Tool search never shows them, and the model is never offered one, with two
 # exceptions: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
 # attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),

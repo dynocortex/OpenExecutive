@@ -12256,7 +12256,7 @@ integrations:
     in oe_connector_alert_readers and its reviewer), never from the caller,
     and no document's content is returned. Only a watch caller whose reads
     run as the job's user may call it. It is in ERPNEXT_WITHHELD_TOOLS with
-    no job's exception yet, so the gateway refuses it on every path until a
+    no job's exception, so the gateway refuses it on every path until a
     job that names readers beyond its reviewer is given it.
     POST /audit/log refuses the watch_* rows
     (CODE_ONLY_EVENT_TYPES): only the app writes them.

@@ -1,4 +1,4 @@
-"""L6, pin pair 1: oe_connector's check_readers is pinned at its own
+"""Pin pair 1: oe_connector's check_readers is pinned at its own
 definition digest and withheld. It tells, as oe_connector's own config
 names them, which of a watch job's documents each reader may read. No
 turn may call it, and no job is given it until one names readers beyond
