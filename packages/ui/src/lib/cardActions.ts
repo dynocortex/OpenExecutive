@@ -19,10 +19,20 @@
 //
 // No imports, so `npm test` can exercise this.
 
+// Which card a card action is on, for the confirm dialog to name it by what it
+// is about (FrameConfirm reads its words; never shown as a number).
+export type CardRef =
+  | { kind: "decision"; id: number }
+  | { kind: "alert"; id: number }
+  | { kind: "run"; id: string }
+  | { kind: "request"; id: number };
+
 export type CardAction = {
   verb: "approve" | "reject" | "cancel" | "change";
-  // The card's decision id, when it has one (its details are shown too).
+  // The card's decision id, when it has one (for the seen gate and its page).
   decisionId: number | null;
+  // The card this acts on, when it is one (null for any other change).
+  about?: CardRef | null;
   // What will happen, in a sentence.
   what: string;
   // A card action always asks. Any other change asks only when it follows
@@ -95,13 +105,14 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
         : verb === "reject"
           ? "Dismiss this card: nothing on it will happen."
           : "Cancel this card: what it started stops, and nothing more on it will happen.";
-    return { verb, decisionId: id, what, card: true, page: `/cards/${id}` };
+    return { verb, decisionId: id, about: { kind: "decision", id }, what, card: true, page: `/cards/${id}` };
   }
   m = /^\/alerts\/(\d+)\/approve$/.exec(path);
   if (m) {
     return {
       verb: "approve",
       decisionId: null,
+      about: { kind: "alert", id: Number(m[1]) },
       what: "Approve this proposal: what it proposes is carried out now, as you.",
       card: true,
       page: `/cards/alert/${m[1]}`,
@@ -113,6 +124,7 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
     return {
       verb,
       decisionId: null,
+      about: { kind: "run", id: decodeURIComponent(m[1]) },
       what:
         verb === "approve"
           ? "Sign off this workflow run: it carries on with what it was waiting to do."
@@ -124,8 +136,8 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
   m = /^\/people\/requests\/(\d+)\/(approve|decline)$/.exec(path);
   if (m) {
     return m[2] === "approve"
-      ? { verb: "approve", decisionId: null, what: "Add the person in this request to People, as you answered it.", card: true, page: null }
-      : { verb: "reject", decisionId: null, what: "Decline this request: they are not added to People.", card: true, page: null };
+      ? { verb: "approve", decisionId: null, about: { kind: "request", id: Number(m[1]) }, what: "Add the person in this request to People, as you answered it.", card: true, page: null }
+      : { verb: "reject", decisionId: null, about: { kind: "request", id: Number(m[1]) }, what: "Decline this request: they are not added to People.", card: true, page: null };
   }
   return null;
 }
@@ -232,4 +244,45 @@ export class CardActionNotConfirmed extends Error {
     super("Not confirmed, so nothing was done.");
     this.name = "CardActionNotConfirmed";
   }
+}
+
+// A card's own words, from what a decision proposed (its JSON payload): the
+// first of the fields a card shows as its headline. Null when there is none.
+const TITLE_KEYS = ["why", "headline", "title", "summary", "card", "rule", "subject"] as const;
+
+export function titleFromPayload(payloadJson: string | null | undefined): string | null {
+  if (!payloadJson) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(payloadJson);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  for (const key of TITLE_KEYS) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return cleanTitle(value);
+  }
+  return null;
+}
+
+/** One line, cut to a length a dialog shows whole. */
+export function cleanTitle(text: string, max = 200): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+const QUESTION: Record<CardAction["verb"], string> = {
+  approve: "Approve",
+  reject: "Dismiss",
+  cancel: "Cancel",
+  change: "Go ahead with",
+};
+
+/** The confirm dialog's question, naming the card by its own words: "Approve:
+ * Match bank line … with …?". A host page laid over the frame can't swap
+ * what is approved without the words changing. */
+export function confirmQuestion(verb: CardAction["verb"], title: string): string {
+  return `${QUESTION[verb]}: ${title}?`;
 }

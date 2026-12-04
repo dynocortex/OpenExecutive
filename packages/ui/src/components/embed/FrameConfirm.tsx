@@ -4,7 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import ArmingState, { READY_RING } from "@/components/embed/ArmingState";
 import { buttonClass } from "@/components/ui/Button";
-import { ownPageFor, type CardAction } from "@/lib/cardActions";
+import { getAlertCard, getDecision, getWorkflowRun } from "@/lib/api";
+import {
+  cleanTitle,
+  confirmQuestion,
+  ownPageFor,
+  titleFromPayload,
+  type CardAction,
+  type CardRef,
+} from "@/lib/cardActions";
 import { hostReturn, withReturn } from "@/lib/signinReturn";
 import { SeenGate, tracksVisibility, watchPanel, type Watch } from "@/lib/seen";
 
@@ -19,6 +27,29 @@ import { SeenGate, tracksVisibility, watchPanel, type Watch } from "@/lib/seen";
 // back to the host's own page for it (lib/signinReturn.ts, hostReturn).
 // The panel keeps this app's own colours and face (`.consent`, globals.css),
 // whatever the host's theme. Cancel is No.
+//
+// A card action names the card by its own words ("Approve: Match bank line
+// … with …?"), read from this app, never from the page around the frame: a
+// card the host laid over the real one can't be approved without the words
+// showing it. Never by its number. A card whose words can't be read offers
+// only its own page.
+
+/** The card's own words, read from this app; null when they can't be read. */
+async function cardTitle(about: CardRef, signal: AbortSignal): Promise<string | null> {
+  if (about.kind === "decision") {
+    const instance = await getDecision(about.id, signal);
+    return titleFromPayload(instance.proposed_payload_json);
+  }
+  if (about.kind === "alert") {
+    const card = await getAlertCard(about.id, signal);
+    return card?.proposal.headline ? cleanTitle(card.proposal.headline) : null;
+  }
+  if (about.kind === "run") {
+    const run = await getWorkflowRun(about.id);
+    return run.title ? cleanTitle(run.title) : null;
+  }
+  return null;
+}
 
 // What one click on Yes does, for "Ready: one click …" (ArmingState).
 const DOES: Record<CardAction["verb"], string> = {
@@ -61,6 +92,8 @@ export default function FrameConfirm({
     const page = ownPageFor(action, window.location.pathname, window.location.search);
     return withReturn(page, hostReturn(returnBase, page, hostOrigins));
   });
+  // The card's own words: undefined while read, null when they can't be.
+  const [title, setTitle] = useState<string | null | undefined>(action.about ? undefined : null);
   const [ready, setReady] = useState(false);
   // How far along arming is, for the bar only (ArmingState).
   const [progress, setProgress] = useState(0);
@@ -73,6 +106,18 @@ export default function FrameConfirm({
     },
     [onAnswer],
   );
+
+  useEffect(() => {
+    if (!action.about) return;
+    const controller = new AbortController();
+    cardTitle(action.about, controller.signal)
+      .then((found) => setTitle(found))
+      .catch(() => setTitle(null));
+    return () => controller.abort();
+  }, [action.about]);
+
+  // A card whose words can't be read is answered on its own page instead.
+  const unnamed = Boolean(action.about) && title === null;
 
   useEffect(() => {
     const check = () => {
@@ -109,10 +154,16 @@ export default function FrameConfirm({
         aria-labelledby="frame-confirm-title"
         className="consent w-full max-w-md rounded-2xl border border-line bg-surface-elevated p-5 shadow-xl"
       >
-        <h2 id="frame-confirm-title" className="text-base font-semibold text-fg">
-          Are you sure?
+        <h2 id="frame-confirm-title" className="text-base font-semibold text-fg break-words">
+          {/* Plain text: the card's own words, never markup. */}
+          {title ? confirmQuestion(action.verb, title) : "Are you sure?"}
         </h2>
         <p className="mt-2 text-sm text-fg">{action.what}</p>
+        {unnamed && supported && (
+          <p className="mt-2 text-xs text-fg-subtle">
+            This card couldn&rsquo;t be read just now, so answer it on {productName}&rsquo;s own page.
+          </p>
+        )}
         {!supported && (
           <p className="mt-2 text-xs text-fg-subtle">
             This page is shown inside another one, and this browser can&rsquo;t tell whether this question is really
@@ -123,7 +174,7 @@ export default function FrameConfirm({
           <button type="button" onClick={() => finish(false)} className={buttonClass("secondary", "sm")}>
             Cancel
           </button>
-          {!supported ? (
+          {!supported || unnamed ? (
             <a href={ownPage} target="_top" rel="noopener" className={buttonClass("primary", "sm")}>
               Open it here
             </a>
@@ -132,7 +183,7 @@ export default function FrameConfirm({
               ref={yes}
               type="button"
               onClick={(event) => void onYes(event)}
-              disabled={!ready}
+              disabled={!ready || (Boolean(action.about) && title === undefined)}
               className={`${buttonClass(danger ? "danger" : "primary", "sm")} ${ready ? READY_RING : ""}`}
             >
               {YES[action.verb]}
