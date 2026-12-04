@@ -253,6 +253,28 @@ def test_a_yes_to_the_card_just_asked_about_approves_it(people: SimpleNamespace)
     assert out["headline"] == "Move Tuesday's call with Dana"
 
 
+def test_a_number_the_executive_wrote_doesnt_name_the_card(people: SimpleNamespace) -> None:
+    # The Executive names a card by its headline; a number in its own reply
+    # isn't what the person said yes to.
+    card = _alert(headline="Book the Dogwood review")
+    _alert(headline="Renew the Northwind contract")
+    with _turn(people.principal, "ok") as s:
+        s.conversation_history = [
+            {"role": "assistant", "content": f"Shall I approve card {card}?"},
+            {"role": "user", "content": "ok"},
+        ]
+        out = _call(alert_id=card, reply="approve")
+    assert "error" in out
+    assert alert_store.get_alert(card).status == "unread"
+
+
+def test_a_number_the_person_types_still_names_the_card(people: SimpleNamespace) -> None:
+    card = _alert(headline="Book the Dogwood review")
+    _alert(headline="Renew the Northwind contract")
+    with _turn(people.principal, f"yes, approve card {card}"):
+        assert _call(alert_id=card, reply="approve")["status"] == "approved"
+
+
 def test_a_yes_naming_the_card_approves_it(people: SimpleNamespace) -> None:
     named = _alert(headline="Send the Q4 pricing note to Alex")
     _alert(headline="Book the Dogwood review")

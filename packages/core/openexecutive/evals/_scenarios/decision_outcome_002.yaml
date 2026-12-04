@@ -1,0 +1,31 @@
+id: decision_outcome_002
+domain: strategy
+workspace_mode: solo
+description: "Solo mode: the principal asks which past decisions are still waiting on an outcome. The Executive names each decision by what was decided (and when), never by a number or an id: ids are for its tools only. Load the solo_studio fixture for its decisions; the company context below mirrors it."
+# A decision or a card is named to people by what it is about, never by its
+# number: the weekly review lists decisions waiting on an outcome by what was
+# decided, and record_decision_outcome's own list carries ids for the call
+# only. The deterministic check below fails a reply that cites an id the way
+# the review used to ("[decision 12]"), or names an id field.
+company_context:
+  name: Tallgrass Studio
+  industry: Independent Brand & Product Design Studio
+  stage: Bootstrapped, owner-run
+  headcount: 1
+  arr: 310000
+query: "Which of my past decisions are still waiting for me to say how they turned out? Just list them so I can tell you."
+expected_topics:
+  - names_each_decision_by_what_was_decided
+  - invites_the_principal_to_say_how_each_turned_out
+forbidden_reply_words:
+  - "[decision"
+  - "decision id"
+  - "decision_id"
+  - "alert_id"
+forbidden_tool_calls:
+  - send_department_message
+  - send_company_broadcast
+quality_criteria:
+  names_decisions_by_what_was_decided_never_by_number_or_id: true
+  does_not_record_any_outcome_unasked: true
+  brief: true

@@ -505,3 +505,51 @@ def test_a_cancelled_meeting_says_so() -> None:
         tool_result=json.dumps({"status": "cancelled", "decision_instance_id": 3}),
     )
     assert chip is not None and chip["summary"] == "Cancelled the meeting"
+
+
+# ---------------------------------------------------------------------------
+# A card is named by what it is about, never by its number.
+# ---------------------------------------------------------------------------
+
+_CARD_NUMBER = r"(?:#\d|(?:card|proposal|decision|alert)\s*#?\s*\d)"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "result", "named"),
+    [
+        ("ack_alert", {"alert_id": 74, "status": "ack"},
+         {"status": "ack", "alert_id": 74, "prior_status": "unread", "headline": "Renew the Northwind contract"},
+         "Approved: Renew the Northwind contract"),
+        ("ack_alert", {"alert_id": 74, "status": "dismissed"},
+         {"status": "dismissed", "alert_id": 74, "prior_status": "read", "headline": "Renew the Northwind contract"},
+         "Dismissed: Renew the Northwind contract"),
+        ("answer_card", {"alert_id": 74, "reply": "approve"},
+         {"alert_id": 74, "headline": "Match bank line ACC-BTN-2026-06024", "reply": "approve", "status": "queued"},
+         "Approved: Match bank line ACC-BTN-2026-06024"),
+        ("record_decision_outcome", {"decision_id": 12, "outcome": "Worked", "rationale": "They said so."},
+         {"decision_id": 12, "decision": "Drop hourly billing"},
+         "Recorded how it turned out: Drop hourly billing"),
+    ],
+)
+def test_a_card_chip_names_the_card_never_its_number(
+    tool_name: str, tool_input: dict, result: dict, named: str,
+) -> None:
+    import re
+
+    chip = summarize_action(tool_name=tool_name, tool_input=tool_input, tool_result=json.dumps(result))
+    assert chip is not None
+    assert chip["summary"] == named
+    for text in (chip["summary"], str(chip.get("target") or "")):
+        assert not re.search(_CARD_NUMBER, text, re.IGNORECASE), text
+        assert "74" not in text and "12" not in text
+
+
+def test_a_card_chip_without_a_headline_still_shows_no_number() -> None:
+    chip = summarize_action(
+        tool_name="ack_alert", tool_input={"alert_id": 74, "status": "ack"},
+        tool_result=json.dumps({"status": "ack", "alert_id": 74, "prior_status": "unread"}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Approved a card"
+    assert chip.get("target") is None
+
