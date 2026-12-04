@@ -17,6 +17,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -332,11 +333,66 @@ def _refuse_unless_creator(
         raise HTTPException(status_code=403, detail=refused)
 
 
+def _delete_rule(request: Request) -> Callable[[int | None], bool]:
+    """Who may delete, change or switch a custom workflow, with the caller
+    looked up once: given a workflow's creator, whether the caller may. The
+    person who created it may, and so may the principal. One with no recorded
+    creator is the principal's, and an install with no principal yet is never
+    locked out (``chat._caller_is_principal_or_unclaimed``). A saved
+    workflow's steps run as its creator (``workflows.action_step``), so one
+    teammate doesn't delete, rewrite or switch another's. Running stays
+    shared: a run started by hand is the caller's own. Chat's changes keep the
+    same rule (``orchestrator.workflow_change.may_read``). Fails closed.
+
+    The delete half is ported from upstream OpenExecutive
+    (ForeactLabs/OpenExecutive#843, Apache-2.0); change and switch are ours."""
+    from openexecutive.api.routes.chat import (
+        _caller_is_principal_or_unclaimed,
+        _resolve_caller_person_id,
+    )
+
+    if _caller_is_principal_or_unclaimed(request):
+        return lambda _owner: True
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.exception("workflows: caller lookup failed, change refused")
+        caller = None
+    return lambda owner: caller is not None and owner is not None and caller == owner
+
+
+def _may_delete(name: str, request: Request) -> bool:
+    """Whether the caller may delete, change or switch the custom workflow
+    ``name`` (``_delete_rule``). Fails closed."""
+    rule = _delete_rule(request)
+    try:
+        return rule(get_owner(name))
+    except Exception:
+        logger.exception("workflows: creator lookup failed, change refused")
+        return False
+
+
+NOT_YOURS_DETAIL = "Only the person who created this workflow or the principal can change or delete it."
+
+
+def _refuse_unless_may_change(name: str, request: Request) -> None:
+    if not _may_delete(name, request):
+        raise HTTPException(status_code=403, detail=NOT_YOURS_DETAIL)
+
+
 # The workflow designer's definitions are not a demo person's to read.
 @router.get("/workflows/custom", dependencies=[Depends(refuse_demo_reader)])
-async def list_custom_workflows() -> dict[str, Any]:
-    """All dynamic definitions (active and inactive) for the builder UI."""
-    return {"definitions": [_with_owner(d) for d in list_definitions(active_only=False)]}
+async def list_custom_workflows(request: Request) -> dict[str, Any]:
+    """All dynamic definitions (active and inactive) for the builder UI, each
+    with ``can_delete`` and ``can_change`` for this caller (``_delete_rule``;
+    one rule, two names, so the UI can say which control it hides)."""
+    rule = _delete_rule(request)
+    definitions = []
+    for d in list_definitions(active_only=False):
+        row = _with_owner(d)
+        allowed = rule(row["owner_person_id"])
+        definitions.append({**row, "can_delete": allowed, "can_change": allowed})
+    return {"definitions": definitions}
 
 
 @router.post("/workflows/custom", status_code=201)
@@ -378,6 +434,7 @@ async def get_custom_workflow(name: str) -> dict[str, Any]:
 async def update_custom_workflow(name: str, request: Request) -> dict[str, Any]:
     if get_definition(name) is None:
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
     defn = await _parse_definition(request)
     if defn.name != name:
         raise HTTPException(
@@ -398,9 +455,12 @@ async def update_custom_workflow(name: str, request: Request) -> dict[str, Any]:
 
 
 @router.delete("/workflows/custom/{name}")
-async def delete_custom_workflow(name: str) -> dict[str, str]:
+async def delete_custom_workflow(name: str, request: Request) -> dict[str, str]:
     from openexecutive.workflows.dynamic_cadence import cancel_cadence_rows
 
+    if get_definition(name) is None:
+        raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
     cancel_cadence_rows(name)
     if not delete_definition(name):
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
@@ -585,6 +645,7 @@ async def activate_custom_workflow(name: str, request: Request) -> dict[str, Any
     current = get_definition(name)
     if current is None:
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
+    _refuse_unless_may_change(name, request)
     if is_active:
         reviewed = body.get("definition")
         needs_review = any(isinstance(s, ActionStepSpec) for s in current.steps)

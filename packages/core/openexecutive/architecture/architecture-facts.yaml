@@ -7802,6 +7802,13 @@ workflows:
     rejected, so the saved workflow is exactly what the user saw). Both tool
     schemas are fixed, so the cached tool list stays stable. The step-by-step
     advanced editor drives the `/workflows/custom` CRUD endpoints directly.
+    Deleting, changing (PUT) and switching (activate) a custom workflow is
+    its creator's or the principal's (api.routes.workflows._delete_rule; one
+    with no recorded creator is the principal's, an unclaimed install is never
+    locked out), because its steps run as its creator; running stays shared.
+    GET /workflows/custom gives can_delete and can_change per definition.
+    Ported from upstream ForeactLabs/OpenExecutive#843 (delete); change and
+    switch are this fork's.
     A definition with action (tool) steps saved from chat is stored
     is_active=False (applied after the token check), its cadence is not
     scheduled, and
