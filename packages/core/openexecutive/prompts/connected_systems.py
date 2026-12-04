@@ -204,6 +204,10 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # (erpnext_caller.party_brief_as), and a person's own list of their
 # customers' and suppliers' web domains (party_domains) to party links,
 # read by code as that person's own caller (erpnext_caller.party_domains_as).
+# A person's approval limit is checked (rule_check) and proposed
+# (propose_rule, its Authorization Rule kind) only by code, under its own
+# markers (erpnext_caller.rule_check_run, rule_card_run), never by a turn
+# (integrations.erpnext_rules).
 # Tool search never shows them, and the model is never offered one, with two
 # exceptions: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
 # attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),
@@ -229,6 +233,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__propose_rule",
     "erpnext__proposed_rules",
     "erpnext__read_attachment",
+    "erpnext__rule_check",
     "erpnext__supplier_bank_changed",
 })
 
@@ -242,6 +247,18 @@ ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
     "erpnext__party_activity",
     "erpnext__party_brief",
     "erpnext__party_domains",
+    "erpnext__rule_check",
+})
+
+# A withheld tool whose pinned definition is still the one before a person's
+# approval-limit card could reach it: propose_rule, pinned here at its
+# bank-rules job's definition alone. Until its pin pair lands (rule_check
+# pinned, this digest gone from the pin), nothing of an approval limit reaches
+# the ERP (erpnext_caller.rule_cards_awaiting_pin); the job's own proposals are
+# unchanged. The pin pair removes the entry here and rule_check from
+# ERPNEXT_WITHHELD_AWAITING_PIN together (a test holds both to the pin).
+ERPNEXT_RULE_CARD_AWAITING_PIN: Mapping[str, str] = MappingProxyType({
+    "erpnext__propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
 })
 
 # Withheld tools a person may read on their own turn (read_attachment, as

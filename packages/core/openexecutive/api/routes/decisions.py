@@ -135,6 +135,8 @@ def _served(instance: DecisionInstance, request: Request | None = None) -> Decis
     the stored row."""
     if instance.decision_class == "erpnext_promise":
         return _served_promise(instance, request)
+    if instance.decision_class == "erpnext_rule":
+        return _served_rule(instance, request)
     if instance.decision_class not in _HELD_CLASSES:
         return instance
     update: dict[str, Any] = {}
@@ -165,6 +167,24 @@ def _served_promise(instance: DecisionInstance, request: Request | None) -> Deci
     if not isinstance(payload, dict) or view is None:
         return instance
     return instance.model_copy(update={"proposed_payload_json": json.dumps({**payload, "view": view})})
+
+
+def _served_rule(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
+    """An approval-limit card as these routes serve it: whole only to a
+    request verified as its person on this app's own page
+    (``erpnext_rules.card_owner_verified``: never a host origin's page, a
+    teammate only under signed sign-ins), as GET /erpnext/rule-cards; anyone
+    else gets it without the rule, its view and its call."""
+    from openexecutive.integrations.erpnext_rules import card_owner_verified, served_payload
+
+    if request is not None and card_owner_verified(instance, api_caller.caller(request)):
+        return instance
+    return instance.model_copy(update={
+        "proposed_payload_json": served_payload(instance.proposed_payload_json),
+        "final_payload_json": (
+            served_payload(instance.final_payload_json) if instance.final_payload_json else instance.final_payload_json
+        ),
+    })
 
 
 def _payload_diff(original: dict[str, Any], final: dict[str, Any]) -> bool:
@@ -1142,11 +1162,63 @@ _ERPNEXT_PROMISE = DecisionClassSpec(
     pre_reject=_promise_card_owner,
 )
 
+async def _propose_erpnext_rule(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Propose an approval-limit card's rule in the ERP, exactly as stored,
+    on its person's tap in this app's own page or frame
+    (``integrations.erpnext_rules.approve``, which checks the caller and
+    claims the card first). Nothing on the card is edited here."""
+    from openexecutive.integrations.erpnext_rules import ApproveRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "An approval-limit card is approved as it is; ask again to change it."},
+        )
+    try:
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except ApproveRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+def _rule_card_owner(instance: DecisionInstance, request: Request) -> bool:
+    """Whether the request is verified as the approval-limit card's person on
+    this app's own page (``erpnext_rules.card_owner_verified``), asked before
+    a Dismiss as before an approval."""
+    from openexecutive.integrations.erpnext_rules import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
+async def _erpnext_rule_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.integrations.erpnext_rules import dismissed
+
+    await dismissed(instance)
+
+
+# An approval limit the Executive checked in the ERP for someone
+# (integrations.erpnext_rules): theirs alone, never an alert, never a chat
+# app's card. Approving it proposes the rule in the ERP; another System
+# Manager turns it on there.
+_ERPNEXT_RULE = DecisionClassSpec(
+    name="erpnext_rule",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_propose_erpnext_rule,
+    after_reject=_erpnext_rule_dismissed,
+    pre_reject=_rule_card_owner,
+)
+
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
     spec.name: spec
     for spec in (
         _MEETING_BOOKING, _DELEGATED_REPLY, _TAKE_THE_LEAD, _DELEGATED_ACTIONS, _DEPARTMENT_ACTION,
-        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE,
+        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE, _ERPNEXT_RULE,
     )
 }
 

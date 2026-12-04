@@ -44,6 +44,20 @@ test("a file says what it holds in one line", () => {
 test("it names the day it was read, as the ERP, never by the ERP's product name", () => {
   assert.equal(erpFileReadOn(file()), "Read from the ERP Nov 30, 2026");
   assert.equal(erpFileReadOn(file({ as_of: "not a date" })), "");
+});
+
+test("it names the day in the ERP's own time zone, never UTC's", () => {
+  // 21:30 in New York on Nov 30 is already Dec 1 in UTC.
+  const late = { as_of: "2026-11-30T21:30:00-05:00" };
+  assert.equal(erpFileReadOn(file(late)), "Read from the ERP Nov 30, 2026");
+  assert.equal(erpFileReadOn(file({ as_of: "2026-12-01T02:30:00Z" })), "Read from the ERP Nov 30, 2026");
+  assert.equal(
+    erpFileReadOn(file({ as_of: "2026-11-30T23:30:00Z", time_zone: "Asia/Tokyo" })),
+    "Read from the ERP Dec 1, 2026",
+  );
+  // Without a zone this browser knows: the day as_of is written with.
+  assert.equal(erpFileReadOn(file({ ...late, time_zone: null })), "Read from the ERP Nov 30, 2026");
+  assert.equal(erpFileReadOn(file({ ...late, time_zone: "Not/A_Zone" })), "Read from the ERP Nov 30, 2026");
   for (const text of [erpFileReadOn(file()), erpFileSubtitle(file()), erpFileKeptFor(file())]) {
     assert.ok(!text.includes("ERPNext"), text);
   }
@@ -53,7 +67,9 @@ test("it counts down to its deletion, which use never moves", () => {
   const now = new Date("2026-12-01T17:14:07Z");
   assert.equal(erpFileKeptFor(file(), now), "Deleted in 6 days");
   assert.equal(erpFileKeptFor(file(), new Date("2026-12-06T17:14:06Z")), "Deleted in 1 day");
-  assert.equal(erpFileKeptFor(file(), new Date("2026-12-07T10:00:00Z")), "Deleted today");
+  assert.equal(erpFileKeptFor(file(), new Date("2026-12-07T10:00:00Z")), "Deleted within a day");
+  // Under 24 hours left, even when that ends tomorrow.
+  assert.equal(erpFileKeptFor(file(), new Date("2026-12-06T17:14:08Z")), "Deleted within a day");
   assert.equal(erpFileKeptFor(file(), new Date("2026-12-07T17:14:07Z")), "Deleted");
 });
 

@@ -2528,9 +2528,11 @@ async def dismissed(instance: Any) -> None:
 
 def recorded_seals() -> dict[str, dict[str, Any]]:
     """Every draft made from a card, as oe_connector's "OE Draft" log should
-    hold it: {card key: {"row_hash", "chain_index"}}. The JSON
-    ``oe-connector-verify-drafts --expect`` compares with the log, so rows
-    removed or rewritten there show (``scripts/erpnext-draft-seals.py``)."""
+    hold it: {card key: {"row_hash", "chain_index"}}, and every rule a
+    person's approval-limit card proposed, keyed as oe_connector keys it
+    (``rule:<name>:propose``). The JSON ``oe-connector-verify-drafts
+    --expect`` compares with the log, so rows removed or rewritten there show
+    (``scripts/erpnext-draft-seals.py``)."""
     from openexecutive.memory.decision_ledger import list_instances
 
     seals: dict[str, dict[str, Any]] = {}
@@ -2542,4 +2544,11 @@ def recorded_seals() -> dict[str, dict[str, Any]]:
         seal, place = created.get("row_hash"), created.get("chain_index")
         if isinstance(seal, str) and _FINGERPRINT_RE.fullmatch(seal) and isinstance(card.idempotency_key, str):
             seals[card.idempotency_key] = {"row_hash": seal, "chain_index": place if isinstance(place, int) else 0}
+    # The rules a person's approval-limit card proposed, under the
+    # proposal's own key, rule:<name>:propose (integrations.erpnext_rules):
+    # what lets --expect excuse the desk's decision rows on it.
+    from openexecutive.integrations.erpnext_rules import recorded_seals as rule_seals
+
+    for key, sealed in rule_seals().items():
+        seals.setdefault(key, sealed)
     return seals

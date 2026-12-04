@@ -45,10 +45,27 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function day(iso: string): string {
+const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
+
+/**
+ * The day `iso` falls on in the ERP's own time zone (`timeZone`, the
+ * summary's `time_zone`), as the ERP dates its rows. Without a zone this
+ * browser knows, the date `iso` is written with: the ERP writes `as_of`
+ * with its site's UTC offset, so that is the site's own day too.
+ */
+function day(iso: string, timeZone: string | null): string {
   const when = new Date(iso);
   if (!Number.isFinite(when.getTime())) return "";
-  return when.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  if (timeZone) {
+    try {
+      return when.toLocaleDateString("en-US", { ...DAY_FORMAT, timeZone });
+    } catch {
+      // Not a zone this browser knows: the written date below.
+    }
+  }
+  const written = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  const local = written ? new Date(Date.UTC(Number(written[1]), Number(written[2]) - 1, Number(written[3]))) : when;
+  return local.toLocaleDateString("en-US", { ...DAY_FORMAT, timeZone: "UTC" });
 }
 
 /** What the file holds: its source, rows, period and company, in one line. */
@@ -61,20 +78,20 @@ export function erpFileSubtitle(f: ErpFileSummary): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-/** When it was read from the ERP: "Read from the ERP Dec 2, 2026". */
+/** When it was read from the ERP, on the ERP's own day: "Read from the ERP Dec 2, 2026". */
 export function erpFileReadOn(f: ErpFileSummary): string {
-  const on = day(f.as_of);
+  const on = day(f.as_of, f.time_zone);
   return on ? `Read from the ERP ${on}` : "";
 }
 
-/** How long it stays: "Deleted in 6 days", "Deleted today", "Deleted". */
+/** How long it stays: "Deleted in 6 days", "Deleted within a day", "Deleted". */
 export function erpFileKeptFor(f: ErpFileSummary, now: Date = new Date()): string {
   const ends = new Date(f.expires_at).getTime();
   if (!Number.isFinite(ends)) return "";
   const left = ends - now.getTime();
   if (left <= 0) return "Deleted";
   const days = Math.floor(left / 86_400_000);
-  if (days === 0) return "Deleted today";
+  if (days === 0) return "Deleted within a day";
   return `Deleted in ${days} ${days === 1 ? "day" : "days"}`;
 }
 

@@ -16,6 +16,7 @@ import {
   dismissInviteCard,
   dismissReplyCard,
   dismissRightNowRow,
+  dismissRuleCard,
   getAlertApproval,
   getDelegation,
   getToday,
@@ -50,6 +51,7 @@ import InfoTip from "./InfoTip";
 import { ACTION_CARDS_TIP, ActionCardItem, useActionCards } from "./ActionCards";
 import { ErpnextDraftCardItem, useErpnextDraftCards, useErpnextDraftsTip } from "./ErpnextDraftCards";
 import { ProposedRuleItem, useProposedRules } from "./ProposedRules";
+import { RuleCardItem, useRuleCards } from "./RuleCards";
 import { INVITE_CARDS_TIP, InviteCardItem, useInviteCards } from "./InviteCards";
 import { REPLIES_WAITING_TIP, ReplyCardItem, useReplyCards } from "./RepliesWaiting";
 import Icon from "./Icon";
@@ -453,6 +455,8 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Bank rules the bank-rules job proposed, waiting for a System Manager in
   // the desk (the principal's own, read as them). Empty for everyone else.
   const proposedRules = useProposedRules();
+  // Approval limits checked in the ERP at the caller's request, to propose.
+  const ruleCards = useRuleCards();
   // Meeting invites from people the caller knows, to accept or decline (Act as me).
   const inviteCards = useInviteCards();
   // Solo's own sections load on their own, so their tiles can count them.
@@ -659,6 +663,20 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       },
       render: (emphasized: boolean) => (
         <ErpnextDraftCardItem card={card} onGone={draftCards.gone} emphasized={emphasized} />
+      ),
+    })),
+    ...ruleCards.cards.map((card) => ({
+      key: `rule-card-${card.decision_id}`,
+      at: card.created_at,
+      // Answered on its own card, by its own asker: never folded or cleared
+      // with the rest.
+      keep: true,
+      clear: async () => {
+        await dismissRuleCard(card.decision_id);
+        ruleCards.gone(card.decision_id);
+      },
+      render: (emphasized: boolean) => (
+        <RuleCardItem card={card} onGone={ruleCards.gone} emphasized={emphasized} />
       ),
     })),
     ...proposedRules.map((rule) => ({
