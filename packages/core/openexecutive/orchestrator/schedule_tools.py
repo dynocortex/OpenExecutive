@@ -3126,9 +3126,10 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
     )
     # The headline names the card wherever this is shown (its chip); the id
     # is for tool calls only.
+    headline = getattr(existing, "headline", None)
     return json.dumps(
         {"status": status, "alert_id": alert_id, "prior_status": prior_status,
-         "headline": existing.headline}
+         **({"headline": headline} if isinstance(headline, str) and headline else {})}
     )
 
 
