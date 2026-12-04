@@ -224,6 +224,9 @@ ERPNEXT_CODE_ONLY_TOOLS: frozenset[str] = frozenset({ERPNEXT_ANSWER_CHECK_TOOL, 
 # (propose_rule, its Authorization Rule kind) only by code, under its own
 # markers (erpnext_caller.rule_check_run, rule_card_run), never by a turn
 # (integrations.erpnext_rules).
+# Which of a watch job's documents each of its configured readers may read
+# (check_readers) belongs to a job that leaves readers beyond its
+# reviewer a notice of their own rows; no job does, so no job is given it.
 # Tool search never shows them, and the model is never offered one, with two
 # exceptions: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
 # attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),
@@ -239,6 +242,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
+    "erpnext__check_readers",
     "erpnext__customer_payment_record",
     "erpnext__export_rows",
     "erpnext__find_parties",
@@ -278,14 +282,11 @@ ERPNEXT_RULE_CARD_AWAITING_PIN: Mapping[str, str] = MappingProxyType({
 })
 
 # Withheld tools a person may read on their own turn (read_attachment, as
-# evidence: erpnext_caller.evidence_turn) once oe_connector's description for
-# that use lands with its pin pair. Until then the pin is still the one for
-# the job's path alone (this digest), and the gateway refuses the person's
-# path; the job's own read is unchanged. The pin pair removes the entry here
-# (a test holds the entry to the pin it names).
-ERPNEXT_EVIDENCE_AWAITING_PIN: Mapping[str, str] = MappingProxyType({
-    "erpnext__read_attachment": "e2890a5ed9875146b5af0ee563f24ba76c0b390cea1bee9481a40a762f14773d",
-})
+# evidence: erpnext_caller.evidence_turn) that still wait for oe_connector's
+# description for that use: an entry is the digest of the pin for the job's
+# path alone, and while the pin is still that digest the gateway refuses the
+# person's path. read_attachment's pin pair has landed, so none waits.
+ERPNEXT_EVIDENCE_AWAITING_PIN: Mapping[str, str] = MappingProxyType({})
 
 # The one job each withheld tool opens to (watch.registry refuses a job that
 # lists a withheld tool it doesn't own, so the two stay in step).
@@ -521,7 +522,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "d0c3a6f00787e73867f45c28d90ade79c471540834714551874ad2a20bf5965d"
+ERPNEXT_ARGS_WRITTEN_FOR = "b8b79e686bb761828cdbdd8187fad00a41ba678a2677a7244b91bc2837e12dbc"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "

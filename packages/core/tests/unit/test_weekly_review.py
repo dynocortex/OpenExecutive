@@ -286,7 +286,9 @@ def test_review_lists_due_quiet_week_and_revisit(
     assert "**Template kit launch** — no update in 12 days" in artifact
     assert "Fresh project" not in artifact and "Paused project" not in artifact
     assert "Raise the sprint price" in artifact
-    assert f"[decision {revisit_id}]" in artifact and "Drop hourly billing" in artifact
+    assert "Drop hourly billing" in artifact
+    # Named by what was decided, never by its number.
+    assert f"[decision {revisit_id}]" not in artifact and f"decision {revisit_id}" not in artifact
     result = next(e for e in events if e.type == "result").data
     assert result["quiet_projects"] == [quiet_id]
     assert result["revisit_decision_ids"] == [revisit_id]

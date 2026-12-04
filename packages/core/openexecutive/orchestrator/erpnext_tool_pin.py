@@ -37,6 +37,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "bank_line_candidates": "310b32757b2b53c3c2cd0603b16f7cbd719e01ed41f17d0c213bb033ccd42e74",
     "bank_lines_to_match": "f6d693c3f0bfc4bdd16e8ab2192aa1473ca02181cf98c94da09c5f65e3cbe609",
     "bank_rule_evidence": "6f4ad32a5c88e39e360cade4c848bc4ed180cb4b4f2f4b0e77c6d80c8377828b",
+    "check_readers": "7a70c76709317e4715843736fb7119e4baef690ad8ce16c648b13abdf7a1d7e6",
     "confirm_figure": "7e92126de1a33bced94e4b247220bac4fddaf8c26f0ec141fd612011cf34102b",
     "customer_payment_record": "fc960953b41f8a2cfc639e1d3277b38e348883a089bda0f5d60707ea18f7d4ea",
     "describe_doctype": "857eb11de056c01ca1a85be1552e22e04068b63bf37ccdf7de15edfc99cc13a3",
@@ -57,7 +58,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "mail_invoices_to_fill": "99c8085c2e698b8c927aa148155e99eb0a5dac03f1ecd0b3920c8dc5b00196f7",
     "propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
     "proposed_rules": "049ba1c46f1bc9bb431c4e7b1e66dc22daf34b55102a876fa6af7d4a2950373b",
-    "read_attachment": "e2890a5ed9875146b5af0ee563f24ba76c0b390cea1bee9481a40a762f14773d",
+    "read_attachment": "faf6009c3b1615e9e3e4ea40e027bcdf128af46c26b297223d7e2517847b8c60",
     "run_report": "b4d391a1a2c9a66de10c3ccaf494d6006a82c3fb4311b38a0585196675bba387",
     "search_catalog": "dbe9c1e72588824ebed3dcbfc01e0d90b39d4ad82ab0168d9cc6c0756b0f137c",
     "show_in_erpnext": "dff36d8d7403b07ceeef7e195ef117c5dee9f5adf8a42467418e5738a0d696d6",
@@ -67,7 +68,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "d0c3a6f00787e73867f45c28d90ade79c471540834714551874ad2a20bf5965d"
+TOOLS_DIGEST = "b8b79e686bb761828cdbdd8187fad00a41ba678a2677a7244b91bc2837e12dbc"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from
