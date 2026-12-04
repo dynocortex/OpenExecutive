@@ -67,6 +67,8 @@ import FirstWeekCard from "./briefing/FirstWeekCard";
 import PromisesBlock from "./briefing/PromisesBlock";
 import { RightNowItem } from "./briefing/RightNow";
 import ProposalCard from "./briefing/ProposalCard";
+import { DecidedHead } from "./cards/Decided";
+import { AUTO_RETURN_MS, type Decided } from "@/lib/cardDecided";
 import RequestGroupCard from "./briefing/RequestGroupCard";
 import { TONE_TEXT, type ContinueHandler } from "./briefing/shared";
 import {
@@ -197,6 +199,23 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // them from the rendered lists so the click feels instant; the canonical
   // state is picked up by the next /today fetch.
   const [actedAlertIds, setActedAlertIds] = useState<Set<number>>(new Set());
+  // Cards approved here, shown as decided ("Approved", or "Couldn't approve"
+  // with the reason) in place of the card: a success leaves Needs you after
+  // AUTO_RETURN_MS, a failure stays with the card under it to try again
+  // (lib/cardDecided.ts).
+  const [settled, setSettled] = useState<Record<number, { decided: Decided; line: string | null }>>({});
+  const settle = useCallback((alertId: number, decided: Decided, line: string | null) => {
+    setSettled((prev) => ({ ...prev, [alertId]: { decided, line } }));
+    if (decided === "failed") return;
+    window.setTimeout(() => {
+      setActedAlertIds((prev) => new Set(prev).add(alertId));
+      setSettled((prev) => {
+        const rest = { ...prev };
+        delete rest[alertId];
+        return rest;
+      });
+    }, AUTO_RETURN_MS);
+  }, []);
   // "Needs you" shows NEEDS_YOU_VISIBLE cards; the rest sit behind one toggle.
   const [showAllNeedsYou, setShowAllNeedsYou] = useState(false);
   // Cards untouched for a few days fold into one "Older (N)" line.
@@ -250,23 +269,21 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // the action it held or runs the work as a chat on the server; a row in
   // Done for you follows that work until it is done.
   const handleApprove = useCallback(async (proposal: ProposalItem) => {
-    const prev = actedAlertIds;
-    setActedAlertIds(new Set(prev).add(proposal.alert_id));
     try {
       if (proposal.decision_instance_id != null) {
         await approveDecision(proposal.decision_instance_id);
-        refreshToday();  // re-sync narrative + counts (no chat nav to trigger it)
-        return;
+      } else {
+        // Its progress shows in Done for you, read from the server.
+        await approveAlert(proposal.alert_id);
       }
-      // Its progress shows in Done for you, read from the server.
-      await approveAlert(proposal.alert_id);
-      refreshToday();
+      settle(proposal.alert_id, "approved", proposal.headline);
+      refreshToday();  // re-sync narrative + counts (no chat nav to trigger it)
     } catch (e) {
-      // Revert the optimistic removal on failure so the user can retry.
-      setActedAlertIds(prev);
+      // Stays, saying why, with the card under it to try again.
+      settle(proposal.alert_id, "failed", e instanceof Error ? e.message : "That didn't work. Try again.");
       console.error("Approve failed", e);
     }
-  }, [actedAlertIds, refreshToday]);
+  }, [settle, refreshToday]);
 
   // A card that asks something is answered on the card; the
   // server closes it and the Executive carries on in a new chat (its
@@ -410,16 +427,15 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // they wrote sent (no rephrasing). Same server-side approval as Approve,
   // with the edited text carried verbatim.
   const handleApproveWithEdits = useCallback(async (proposal: ProposalItem, editedBody: string) => {
-    const prev = actedAlertIds;
-    setActedAlertIds(new Set(prev).add(proposal.alert_id));
     try {
       await approveAlert(proposal.alert_id, editedBody);
+      settle(proposal.alert_id, "approved", proposal.headline);
       refreshToday();
     } catch (e) {
-      setActedAlertIds(prev);
+      settle(proposal.alert_id, "failed", e instanceof Error ? e.message : "That didn't work. Try again.");
       console.error("Approve-with-edits failed", e);
     }
-  }, [actedAlertIds, refreshToday]);
+  }, [settle, refreshToday]);
 
   // Try again on an approval that didn't work (Done for you): the server
   // lets a card whose last approval failed be approved again, with the same
@@ -715,21 +731,32 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
         // A roster request is answered on its card, never swept.
         keep: Boolean(p.roster_request),
         clear: () => clearProposal(p),
-        render: (emphasized: boolean) => (
-          <ProposalCard
-            proposal={p}
-            people={today?.people ?? []}
-            onContinue={onContinue}
-            onApprove={handleApprove}
-            onDismiss={handleDismiss}
-            onSnooze={handleSnooze}
-            onRerun={handleRerun}
-            onApproveWithEdits={handleApproveWithEdits}
-            onAnswer={handleAnswer}
-            defaultBodyExpanded={emphasized}
-            emphasized={emphasized}
-          />
-        ),
+        render: (emphasized: boolean) =>
+          settled[p.alert_id]?.decided === "approved" ? (
+            // Approved: said first, then the card leaves Needs you.
+            <article className="rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
+              <DecidedHead decided="approved" line={settled[p.alert_id].line} />
+            </article>
+          ) : (
+            <>
+              {settled[p.alert_id]?.decided === "failed" && (
+                <DecidedHead decided="failed" line={settled[p.alert_id].line} />
+              )}
+              <ProposalCard
+                proposal={p}
+                people={today?.people ?? []}
+                onContinue={onContinue}
+                onApprove={handleApprove}
+                onDismiss={handleDismiss}
+                onSnooze={handleSnooze}
+                onRerun={handleRerun}
+                onApproveWithEdits={handleApproveWithEdits}
+                onAnswer={handleAnswer}
+                defaultBodyExpanded={emphasized}
+                emphasized={emphasized}
+              />
+            </>
+          ),
       };
     }),
   ];

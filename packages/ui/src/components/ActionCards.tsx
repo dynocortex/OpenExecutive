@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { DecidedHead, Proposal, useDecided } from "@/components/cards/Decided";
 import Button from "@/components/ui/Button";
 import NextTimeTick from "@/components/NextTimeTick";
 import ChatAppActionCard from "@/components/ChatAppActionCard";
@@ -15,6 +16,7 @@ import {
   type ActionCard,
   type ActionCardResult,
 } from "@/lib/api";
+import { actionsOutcome, type Decided } from "@/lib/cardDecided";
 import { formatRelativeTime } from "@/lib/relativeTime";
 
 // Home: actions the Executive suggested from your email (Act as me) — a
@@ -69,14 +71,24 @@ function resultTone(status: string): string {
   return "text-fg-muted";
 }
 
+/** One line for what an approved card did: "Done: 2 · Left out: 1". */
+function resultsLine(results: ActionCardResult[]): string {
+  const counts = new Map<string, number>();
+  for (const r of results) counts.set(r.status, (counts.get(r.status) ?? 0) + 1);
+  return [...counts].map(([status, n]) => `${RESULT_LABEL[status] ?? status}: ${n}`).join(" · ");
+}
+
 export function ActionCardItem({
   card,
   onGone,
+  onDecided,
   emphasized = false,
 }: {
   card: ActionCard;
   emphasized?: boolean;
   onGone: (id: number) => void;
+  // On the card's own page: told once the card is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
 }) {
   const [ticked, setTicked] = useState<Set<number>>(() => new Set(card.actions.map((a) => a.index)));
   const [busy, setBusy] = useState<string | null>(null);
@@ -114,6 +126,7 @@ export function ActionCardItem({
     setError(null);
     try {
       await dismissActionCard(card.decision_id);
+      onDecided?.("declined");
       onGone(card.decision_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't dismiss that card.");
@@ -122,16 +135,21 @@ export function ActionCardItem({
   };
 
   const resultFor = (index: number) => results?.find((r) => r.index === index);
+  const decided: Decided | null = results ? actionsOutcome(results.map((r) => r.status)) : null;
+  useDecided(decided, onDecided, () => onGone(card.decision_id));
   return (
     <article
       className={`rounded-2xl border bg-surface-elevated p-4 sm:p-5 ${
         emphasized ? "border-accent/60 ring-1 ring-accent/25 shadow-sm" : "border-line"
       }`}
     >
+      {decided && results && <DecidedHead decided={decided} line={resultsLine(results)} />}
       <div className="mb-2 flex items-center gap-2">
-        <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
-          To approve
-        </span>
+        {!decided && (
+          <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
+            To approve
+          </span>
+        )}
         <FeatureName feature="act_as_me" className="text-[12px]" />
         {created && <span className="text-sm text-fg-subtle tabular-nums">{created}</span>}
       </div>
@@ -139,6 +157,7 @@ export function ActionCardItem({
         <div className="text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">{card.why}</div>
       )}
 
+      <Proposal decided={decided}>
       <ul className="mt-3 space-y-2">
         {card.actions.map((action) => {
           const result = resultFor(action.index);
@@ -179,17 +198,23 @@ export function ActionCardItem({
         })}
       </ul>
 
+      </Proposal>
+
       {results && allowed && (
         <p className="mt-3 text-sm text-fg-muted">
           From now on, the same kind with the same people happens on its own, without asking.
         </p>
       )}
       {results ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => onGone(card.decision_id)}>
-            Close
-          </Button>
-        </div>
+        // On its own page the page offers the way back; elsewhere a success
+        // leaves on its own and a failure keeps Close.
+        !onDecided && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => onGone(card.decision_id)}>
+              Close
+            </Button>
+          </div>
+        )
       ) : (
         <>
         {card.can_allow && (
@@ -224,7 +249,14 @@ export function ActionCardItem({
 // The chat: the cards a reply left (its propose_actions chips carry their
 // ids), shown under it while they wait. A card already approved, dismissed
 // or expired shows nothing here; its chip still links to Today.
-export function ChatActionCards({ ids }: { ids: number[] }) {
+export function ChatActionCards({
+  ids,
+  onDecided,
+}: {
+  ids: number[];
+  // On a card's own page: told once its card is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
+}) {
   const { cards, loaded, gone } = useActionCards();
   const shown = cards.filter((c) => ids.includes(c.decision_id));
   // Any other id is an approval of another kind (a meeting, something asked
@@ -235,13 +267,13 @@ export function ChatActionCards({ ids }: { ids: number[] }) {
   return (
     <div className="mt-3 space-y-3">
       {shown.map((card) => (
-        <ActionCardItem key={card.decision_id} card={card} onGone={gone} />
+        <ActionCardItem key={card.decision_id} card={card} onGone={gone} onDecided={onDecided} />
       ))}
       {others.map((id) => (
         <div key={id}>
-          <ChatMeetingCard id={id} />
-          <ChatAppActionCard id={id} />
-          <ChatHeldActionCard id={id} />
+          <ChatMeetingCard id={id} onDecided={onDecided} />
+          <ChatAppActionCard id={id} onDecided={onDecided} />
+          <ChatHeldActionCard id={id} onDecided={onDecided} />
         </div>
       ))}
     </div>

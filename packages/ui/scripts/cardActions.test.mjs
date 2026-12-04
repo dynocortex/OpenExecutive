@@ -4,7 +4,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { messageOf, cardActionFor, frameActionFor, ownPageFor } from "../src/lib/cardActions.ts";
+import {
+  messageOf,
+  cardActionFor,
+  confirmQuestion,
+  frameActionFor,
+  ownPageFor,
+  titleFromPayload,
+} from "../src/lib/cardActions.ts";
 
 const API = readFileSync(new URL("../src/lib/api.ts", import.meta.url), "utf8");
 const CALLS = JSON.parse(readFileSync(new URL("../src/lib/host-list.json", import.meta.url), "utf8")).calls;
@@ -33,7 +40,8 @@ test("what each card action says will happen", () => {
   assert.deepEqual(cardActionFor("POST", "/api/backend/decisions/7/approve"), {
     verb: "approve",
     decisionId: 7,
-    what: "Approve card 7: what it shows is carried out now, as you.",
+    about: { kind: "decision", id: 7 },
+    what: "Approve this card: what it shows is carried out now, as you.",
     card: true,
     page: "/cards/7",
   });
@@ -41,7 +49,7 @@ test("what each card action says will happen", () => {
   assert.equal(cardActionFor("POST", "http://this.app/api/backend/decisions/7/cancel").verb, "cancel");
   assert.equal(cardActionFor("POST", "/api/backend/alerts/3/approve").verb, "approve");
   assert.equal(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", '{"decision":"reject"}').verb, "reject");
-  assert.match(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", "{}").what, /run r 1/);
+  assert.match(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", "{}").what, /this workflow run/);
   assert.equal(cardActionFor("POST", "/api/backend/people/requests/4/decline").verb, "reject");
 });
 
@@ -126,3 +134,35 @@ test("without v2, each action is answered on this app's own page, top level", ()
   assert.equal(ownPageFor(send, "/chats/abc", "?embed=1"), "/chats/abc?standalone=1");
   assert.equal(ownPageFor(send, "//evil.example/x", ""), "/?standalone=1");
 });
+
+test("the confirm dialog names the card by its own words, never its number", () => {
+  const headline = "Match bank line ACC-BTN-2026-06024 with ACC-PAY-2026-30221";
+  const payload = JSON.stringify({ why: headline, doctype: "Bank Transaction" });
+  const question = confirmQuestion("approve", titleFromPayload(payload));
+  assert.equal(question, `Approve: ${headline}?`);
+  assert.ok(question.includes(headline));
+  assert.doesNotMatch(question, /#\d|card \d/i);
+  assert.equal(titleFromPayload("{}"), null);
+  assert.equal(titleFromPayload("not json"), null);
+  assert.equal(titleFromPayload(JSON.stringify({ headline: "  two\n lines " })), "two lines");
+
+  // Every card action says which card, for the dialog to read its words.
+  assert.deepEqual(cardActionFor("POST", "/api/backend/decisions/74/approve").about, { kind: "decision", id: 74 });
+  assert.deepEqual(cardActionFor("POST", "/api/backend/alerts/9/approve").about, { kind: "alert", id: 9 });
+  assert.deepEqual(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", "{}").about, { kind: "run", id: "r 1" });
+  assert.deepEqual(cardActionFor("POST", "/api/backend/people/requests/3/approve").about, { kind: "request", id: 3 });
+  for (const action of [
+    cardActionFor("POST", "/api/backend/decisions/74/approve"),
+    cardActionFor("POST", "/api/backend/alerts/9/approve"),
+    cardActionFor("POST", "/api/backend/people/requests/3/decline"),
+  ]) {
+    assert.doesNotMatch(action.what, /\d/);
+  }
+
+  // The dialog asks with those words, read from this app, and a card whose
+  // words can't be read is answered on its own page instead.
+  const dialog = read("../src/components/embed/FrameConfirm.tsx");
+  assert.match(dialog, /confirmQuestion\(action\.verb, title\)/);
+  assert.match(dialog, /!supported \|\| unnamed \?/);
+});
+

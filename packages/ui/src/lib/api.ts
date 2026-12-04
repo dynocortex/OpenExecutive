@@ -6694,7 +6694,8 @@ export async function ackAlert(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to ack alert ${alertId}: ${res.statusText}`);
+  // Shown on the card's own page: the card, never its number.
+  if (!res.ok) throw new Error(`Couldn't clear that card: ${res.statusText}`);
 }
 
 // Groom many alerts at once. The briefing sends explicit ids (it knows which
@@ -6723,7 +6724,7 @@ export async function snoozeAlert(alertId: number, until: string | Date | null):
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ until: until == null ? null : typeof until === "string" ? until : until.toISOString() }),
   });
-  if (!res.ok) throw new Error(`Failed to snooze alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't snooze that card: ${res.status} ${res.statusText}`);
 }
 
 // Run a failed scheduled run again (a check-in, a saved workflow on a
@@ -6742,7 +6743,7 @@ export async function rerunWorkflowRun(runId: string): Promise<void> {
 export async function reopenAlert(alertId: number): Promise<void> {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/reopen`, { method: "POST" });
   // 409 = already open (not an Undo target any more); callers treat it as done.
-  if (!res.ok) throw new Error(`Failed to reopen alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't reopen that card: ${res.status} ${res.statusText}`);
 }
 
 export interface AlertReviewSummary {
