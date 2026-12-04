@@ -3783,6 +3783,10 @@ export interface DynamicWorkflowDef {
   // Who created it (server-managed; echoing it back in a body has no effect).
   // Asked to approve the workflow's first write to a new target.
   owner_person_id?: number | null;
+  // Whether this caller may delete it, or change or switch it: its creator or
+  // the principal (server-managed, from GET /workflows/custom).
+  can_delete?: boolean;
+  can_change?: boolean;
 }
 
 // The specialists a dynamic step may consult (matches SPECIALIST_REGISTRY,
