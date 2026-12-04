@@ -412,7 +412,7 @@ def card_actions(
             key="nudge",
             label=f"Nudge {first_name or 'owner'}",
             prompt=(
-                f"Nudge {who} about this item — it has gone quiet: {proposal.headline}\n\n"
+                f"Nudge {who} about this item — it has gone quiet: {_card_text(proposal.headline)}\n\n"
                 "Send a short, friendly check-in via message_person and tell me what you sent."
             ),
             memory_text=memory_line(f"Nudge {who} about this item", proposal.headline),

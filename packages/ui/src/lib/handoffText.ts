@@ -10,10 +10,22 @@
 // and the cut is at the last one. Only the person's own bubbles are cut;
 // what someone else in a shared chat sent shows whole.
 //
+// Fail closed: the cut happens only when what follows the last marker is,
+// on one line to the end, one of the notes the hand-offs write (their
+// openings below). Anything else, typed or quoted, shows whole.
+//
 // No imports, so `npm test` can exercise this.
 
 const NOTE_MARK = /\[\s*discuss\s+mode/gi;
 const NOTE_START = /\n\s*\[Discuss mode\b/g;
+
+// The notes' openings, as briefing/home_rules.py and components/briefing/
+// shared.tsx write them; a note is one line, to the end of the message.
+const NOTE = new RegExp(
+  String.raw`^\[Discuss mode(?: — alert_id=\d+(?:, artifact id alert:\d+; to revise it, publish a new version with draft_artifact\(supersedes="alert:\d+"\))?)?\] ` +
+    String.raw`(?:This is a passive monitoring signal|This is a document for review|This booking is awaiting|` +
+    String.raw`This proposal is NOT YET approved|This is an ERP alert|Walk me through what's going on)[^\n]*$`,
+);
 
 /** Card text as a hand-off quotes it: never mistakable for its note. */
 export function quotedCardText(text: string): string {
@@ -25,5 +37,6 @@ export function quotedCardText(text: string): string {
 export function shownUserText(text: string): string {
   let last = -1;
   for (const m of text.matchAll(NOTE_START)) last = m.index ?? last;
-  return last < 0 ? text : text.slice(0, last).trimEnd();
+  if (last < 0 || !NOTE.test(text.slice(last).trimStart())) return text;
+  return text.slice(0, last).trimEnd();
 }
