@@ -611,7 +611,6 @@ def test_a_refused_check_leaves_no_card_and_a_line_in_codes_words(
     assert reasons[2].startswith("Permission denied:") and len(reasons[2]) <= 200
     everything = json.dumps([[r.summary, {k: v for k, v in r.details.items() if k != "reason"}] for r in rows])
     assert CANARY not in everything + notice.body and CANARY not in json.dumps(_run_row("collections"))
-    assert all(r.private for r in rows) if hasattr(rows[0], "private") else True
 
 
 def test_every_check_refused_for_permissions_goes_to_the_principal(

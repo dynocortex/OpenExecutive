@@ -14,9 +14,9 @@ import { acceptsEvent, isSignedInMessage } from "@/lib/embed";
 
 export const SIGN_IN_POPUP_PATH = `/signin?callbackUrl=${encodeURIComponent("/signin/done")}`;
 
-// The frame's next address: the destination as a path on this site, with
-// `embed=1`. Checked again here, where the browser resolves it: a path that
-// would leave this origin goes to "/" instead.
+// The frame's next address: the destination as an address on this site,
+// with `embed=1`. Checked again here, where the browser resolves it: a path
+// that would leave this origin goes to "/" instead.
 function withEmbed(path: string): string {
   const origin = window.location.origin;
   const safe = safeCallbackUrl(path);

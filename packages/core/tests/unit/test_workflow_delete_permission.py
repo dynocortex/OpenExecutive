@@ -2,9 +2,13 @@
 it or the principal.
 
 Ported from upstream OpenExecutive (ForeactLabs/OpenExecutive#843,
-Apache-2.0), which covers deleting. Here the same rule also covers changing
-(PUT) and switching on or off (activate), because a saved workflow's steps run
-as its creator. Running stays shared: a run started by hand is the caller's.
+Apache-2.0), which covers deleting. Here the same rule covers every path that
+changes one, because a saved workflow's steps run as its creator: DELETE and
+PUT /workflows/custom/{name}, POST .../save-edit, POST .../activate, DELETE
+.../targets and POST /workflows/designer/edit (here and in
+test_workflows_custom_routes.py), and from chat save_workflow replacing a
+saved one (test_workflow_authoring_tools.py). Both GETs say who may.
+Running stays shared: a run started by hand is the caller's.
 """
 from __future__ import annotations
 
@@ -135,6 +139,25 @@ def test_list_says_who_can_delete_and_change(team: Path) -> None:
         assert _flags(client, MATE, key) == {"sams_digest": True, "owners_review": False}
         assert _flags(client, OTHER, key) == {"sams_digest": False, "owners_review": False}
         assert _flags(client, OWNER, key) == {"sams_digest": True, "owners_review": True}
+
+
+def test_one_workflow_says_who_can_delete_and_change(team: Path) -> None:
+    client = _client()
+    _make(client, "sams_digest", MATE)
+    for email, allowed in ((MATE, True), (OTHER, False), (OWNER, True)):
+        body = client.get("/workflows/custom/sams_digest", headers=_as(email)).json()
+        assert (body["can_delete"], body["can_change"]) == (allowed, allowed), email
+
+
+def test_the_refusal_names_the_account_owner(team: Path) -> None:
+    client = _client()
+    _make(client, "sams_digest", MATE)
+    r = client.delete("/workflows/custom/sams_digest", headers=_as(OTHER))
+    assert r.status_code == 403
+    assert r.json()["detail"] == (
+        "Only the person who created this workflow or the account owner can change or delete it."
+    )
+    assert "principal" not in r.json()["detail"]
 
 
 def test_teammate_cannot_change_someone_elses(team: Path) -> None:
@@ -270,6 +293,32 @@ def test_chat_replaces_a_workflow_only_for_its_creator_or_the_principal(
         assert (wat._replace_refusal("sams_digest") is not None) is refused, email
     monkeypatch.setattr(wat, "_session_caller_id", lambda: None)
     assert wat._replace_refusal("sams_digest") == wat.REPLACE_NOT_YOURS
+
+
+def test_saving_from_chat_straight_away_refuses_someone_elses_workflow(
+    team: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import json
+
+    from openexecutive.orchestrator import workflow_authoring_tools as wat
+
+    client = _client()
+    _make(client, "sams_digest", MATE)
+    ids = {p.email: p.id for p in people_store.list_people(db_path=team)}
+    revised = _definition("sams_digest", title="Rewritten from chat")
+
+    def save_as(email: str) -> dict[str, Any]:
+        monkeypatch.setattr(wat, "_session_caller_id", lambda: ids[email])
+        drafted = json.loads(asyncio.run(wat.handle_draft_workflow({"definition": revised})))
+        payload = {"definition": revised, "confirm_token": drafted["confirm_token"], "overwrite": True}
+        return dict(json.loads(asyncio.run(wat.handle_save_workflow(payload))))
+
+    # A specialist-only workflow saves with no card: the refusal is the save's own.
+    assert save_as(OTHER) == {"error": wat.REPLACE_NOT_YOURS}
+    assert _title(client, "sams_digest") == "Sams Digest"
+    assert "error" not in save_as(MATE)
+    assert _title(client, "sams_digest") == "Rewritten from chat"
 
 
 def test_a_put_lands_only_on_the_row_it_was_checked_against(

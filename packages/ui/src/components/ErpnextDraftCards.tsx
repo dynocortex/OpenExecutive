@@ -26,6 +26,7 @@ import {
   draftsTip,
   jobCardKind,
   openDraftLabel,
+  shownNotes,
   whyNowLine,
 } from "@/lib/erpnextDraftWords";
 import type { Decided } from "@/lib/cardDecided";
@@ -335,7 +336,7 @@ export function ErpnextDraftCardItem({
             </table>
           </div>
         )}
-        {card.notes.map((note, i) => (
+        {shownNotes(card.notes, card.asked_in).map((note, i) => (
           <p key={i} className="mt-2 text-sm text-fg-muted break-words">{note}</p>
         ))}
       </div>

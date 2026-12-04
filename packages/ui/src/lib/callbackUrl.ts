@@ -33,7 +33,8 @@ export function safeCallbackUrl(raw: unknown): string {
 }
 
 // Whether `path`, read against this page's origin, stays on it: for the
-// client-side hops after sign-in (EmbedSignIn), which resolve the path again.
+// client-side hops after sign-in (EmbedSignIn and FrameSignIn), which resolve
+// the path again.
 export function staysOnOrigin(path: string, origin: string): boolean {
   try {
     return new URL(path, origin).origin === origin;

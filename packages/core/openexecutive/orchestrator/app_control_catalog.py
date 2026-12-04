@@ -422,10 +422,10 @@ async def _find_workflows(request: Any) -> list[Item]:
     ]
 
 
-async def _workflow_title(name: str) -> str:
+async def _workflow_title(request: Any, name: str) -> str:
     from openexecutive.api.routes import workflows
 
-    found = await workflows.get_custom_workflow(name)
+    found = await workflows.get_custom_workflow(name, request)
     return str(found.get("title") or name)
 
 
@@ -446,7 +446,7 @@ async def _change_workflow(request: Any, name: str, value: str) -> str:
 async def _delete_workflow(request: Any, name: str, value: str) -> str:
     from openexecutive.api.routes import workflows
 
-    title = await _workflow_title(name)
+    title = await _workflow_title(request, name)
     await workflows.delete_custom_workflow(name, request)
     return f"Deleted the workflow {_q(title)}"
 

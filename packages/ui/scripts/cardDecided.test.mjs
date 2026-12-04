@@ -107,5 +107,5 @@ test("both card pages go back on success only, never to a host on their own", ()
 });
 
 test("the host is told after the outcome has been seen, sooner than the page's own return", () => {
-  assert.ok(HOST_RETURN_MS >= 1000 && HOST_RETURN_MS <= AUTO_RETURN_MS);
+  assert.ok(HOST_RETURN_MS >= 1000 && HOST_RETURN_MS < AUTO_RETURN_MS);
 });

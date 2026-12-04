@@ -477,3 +477,14 @@ def test_a_search_with_a_quoted_bracket_never_reaches_the_mailbox(roster: Simple
         reply = _run(mailbox, SEARCH, query='"(" ) OR x', user_google_email=EXEC)
     assert mailbox.calls == []
     assert "keep brackets out of quoted text" in reply
+
+
+def test_a_search_with_a_look_alike_or_backslash_says_so_and_never_reaches_the_mailbox(
+    roster: SimpleNamespace,
+) -> None:
+    for query in ["x OR \uff08 y", 'x \\" ( y']:
+        mailbox = FakeMailbox({SEARCH: _listing(VENDOR)})
+        with _reader(roster.owner):
+            reply = _run(mailbox, SEARCH, query=query, user_google_email=EXEC)
+        assert mailbox.calls == [], query
+        assert "no look-alikes" in reply and "no backslash" in reply, query

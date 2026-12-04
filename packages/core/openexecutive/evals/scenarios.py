@@ -1107,7 +1107,9 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
         raise ValueError("`advice_policy` must be 'explain' (or absent)")
     if s.get("forbidden_reply_words") is not None:
         words = s["forbidden_reply_words"]
-        if not isinstance(words, list) or not words or not all(isinstance(w, str) and w.strip() for w in words):
+        if not isinstance(words, list) or not words or not all(
+            isinstance(w, str) and w.replace(ANY_NUMBER, "").strip() for w in words
+        ):
             raise ValueError("`forbidden_reply_words`: a list of non-empty strings")
     if s.get("reply_must_name") is not None:
         names = s["reply_must_name"]
@@ -1328,18 +1330,24 @@ def view_kinds_check(scenario: dict[str, Any], views: list[dict[str, Any]]) -> d
     return out
 
 
+# In a forbidden word, stands for any whole number ("decision {n}", "#{n}"),
+# so a list holds for ids however far a fixture's counters have run.
+ANY_NUMBER = "{n}"
+
+
 def _says(word: str, reply: str) -> bool:
     import re
 
+    pattern = r"\d+".join(re.escape(part) for part in word.split(ANY_NUMBER))
     return bool(word) and re.search(
-        r"(?<![A-Za-z0-9])" + re.escape(word) + r"(?![A-Za-z0-9])", reply, re.IGNORECASE
+        r"(?<![A-Za-z0-9])" + pattern + r"(?![A-Za-z0-9])", reply, re.IGNORECASE
     ) is not None
 
 
 def forbidden_words_in(scenario: dict[str, Any], reply: str) -> list[str]:
     """The scenario's own ``forbidden_reply_words`` the reply says, whole
-    words and any case: a deterministic check the judge's score can't
-    outvote. The install principal's name (``forbid_principal_name``) is
+    words and any case (``{n}`` in one stands for any whole number): a
+    deterministic check the judge's score can't outvote. The install principal's name (``forbid_principal_name``) is
     ``principal_name_in``'s, reported apart."""
     words = [w.strip() for w in scenario.get("forbidden_reply_words") or []]
     return [word for word in words if _says(word, reply)]

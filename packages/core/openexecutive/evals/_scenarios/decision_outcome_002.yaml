@@ -7,8 +7,9 @@ description: "Solo mode: the principal asks which past decisions are still waiti
 # decided, and record_decision_outcome's own list carries ids for the call
 # only. The fixture's September decision (no more rush projects) is the one
 # still waiting; the others have outcomes. The deterministic check below fails
-# a reply that cites an id the way the review used to ("[decision 4]"), or
-# names an id field; the fixture's ids are single digits, so each is listed.
+# a reply that cites an id the way the review used to ("[decision 4]"), as
+# "decision 12" or "#12" (any number: {n}, since the fixture's ids grow
+# with each load), or names an id field.
 company_context:
   name: Tallgrass Studio
   industry: Independent Brand & Product Design Studio
@@ -22,24 +23,8 @@ expected_topics:
 forbidden_reply_words:
   - "[decision"
   - "decision #"
-  - "decision 1"
-  - "decision 2"
-  - "decision 3"
-  - "decision 4"
-  - "decision 5"
-  - "decision 6"
-  - "decision 7"
-  - "decision 8"
-  - "decision 9"
-  - "#1"
-  - "#2"
-  - "#3"
-  - "#4"
-  - "#5"
-  - "#6"
-  - "#7"
-  - "#8"
-  - "#9"
+  - "decision {n}"
+  - "#{n}"
   - "decision id"
   - "decision_id"
   - "alert_id"

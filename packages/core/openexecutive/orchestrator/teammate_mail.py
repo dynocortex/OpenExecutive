@@ -123,7 +123,7 @@ RULE_NOTE = (
 )
 QUERY_NOTE = (
     "{tool} was not run: close every quote and bracket in the query, keep brackets out of quoted text, "
-    "and try again."
+    "use only plain quotes and brackets (no look-alikes) and no backslash, and try again."
 )
 OUTLOOK_THEIRS_NOTE = (
     "{tool} was not run: that email involves another teammate and is their "
