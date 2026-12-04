@@ -382,7 +382,17 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
     people = chat_people(session_id)
     names = {pid: name for pid, name, _ in people}
     owner_id = next((pid for pid, _, is_owner in people if is_owner), None)
-    messages = load_messages(session_id, with_senders=bool(names))
+    if owner_id is None:
+        from openexecutive.memory.session_store import get_session_owner
+
+        owner_id = get_session_owner(session_id)[1]
+    # Who wrote each line, shared now or not: someone who wrote here and is
+    # no longer in it is named (or "Someone no longer in this chat"), so the
+    # page never shows their words as the viewer's own.
+    messages = load_messages(session_id, with_senders=True)
+    from openexecutive.api.routes.chat import _writer_names
+
+    names = _writer_names(messages, names, owner_id)
     # A card's chip says what became of the card, not how it was when left:
     # only the caller's own cards, so someone the chat is shared with never
     # learns how its owner answered them.
@@ -727,8 +737,9 @@ async def rewind_session(session_id: str, body: RewindRequest, request: Request)
     if _is_channel_namespaced(session_id):
         raise HTTPException(status_code=409, detail="Only a chat started here can be redone.")
     # A message saved without a sender (before sharing) is the owner's.
-    if chat_people(session_id) and last_turn_sender(session_id) not in (None, owner):
-        # In a shared chat the last message may be someone else's words.
+    # Shared now or not: a chat unshared after a teammate wrote in it still
+    # holds their words, which must never be sent again as the owner's.
+    if last_turn_sender(session_id) not in (None, owner):
         raise HTTPException(status_code=409, detail="The last message is someone else's, so it can't be redone.")
     lock = await _acquire_session_turn(session_id, 0.5)
     if lock is None:
