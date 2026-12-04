@@ -362,7 +362,10 @@ def test_refused_on_the_erp_panel(files: FakeErpnext, roster: SimpleNamespace) -
     assert erpnext_panel_withholds(erp_file_tools.ERP_FILE, {})
 
 
-@pytest.mark.parametrize("session_id", ["slack:channel:C0123", "slack:thread:C0123:1700000000.1", "discord:channel:42"])
+@pytest.mark.parametrize(
+    "session_id",
+    ["slack:channel:C0123", "slack:thread:C0123:1700000000.1", "discord:channel:42", "telegram:-1001234567890"],
+)
 def test_refused_in_a_chat_apps_shared_space(files: FakeErpnext, roster: SimpleNamespace, session_id: str) -> None:
     shared = Session(session_id=session_id, origin_channel=session_id.split(":")[0], caller_person_id=roster.principal)
     _refused_turn(files, shared)
