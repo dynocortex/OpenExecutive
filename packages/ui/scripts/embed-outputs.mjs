@@ -7,7 +7,8 @@
 //                        and the pieces a host places on its own screens
 //                        (the inline Approve, /embed/approve/{alertId}, and
 //                        the one-pass sign-in, /signin/sso, and its
-//                        sign-out, /signout/sso)
+//                        sign-out, /signout/sso), every oe-embed/v1
+//                        message type, and the card pages' `card-decided`
 //   host-list.json       the calls a host origin's page may make
 //
 // The third, openapi.json, comes from the API (scripts/export-openapi.py).
@@ -18,7 +19,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDestinations, buildHubs } from "../src/components/shell/navConfig.ts";
-import { APP_ROUTES, EMBED_CONTRACT, EMBED_PROTOCOL, MAX_APPROVE_HEIGHT, THEME_TOKENS } from "../src/lib/embed.ts";
+import { HOST_RETURN_MS } from "../src/lib/cardDecided.ts";
+import {
+  APP_ROUTES,
+  EMBED_CONTRACT,
+  EMBED_PROTOCOL,
+  FRAME_TO_HOST_TYPES,
+  HOST_TO_FRAME_TYPES,
+  MAX_APPROVE_HEIGHT,
+  THEME_TOKENS,
+} from "../src/lib/embed.ts";
 import { GUIDE_SECTION_IDS } from "../src/lib/guideSections.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +49,16 @@ export function embedManifest() {
     routes: [...APP_ROUTES],
     navigation: { team: navigation("team"), solo: navigation("solo") },
     guideSections: [...GUIDE_SECTION_IDS],
+    messages: { frameToHost: [...FRAME_TO_HOST_TYPES], hostToFrame: [...HOST_TO_FRAME_TYPES] },
+    // A card's own page in the host's frame: once a decision is confirmed it
+    // shows the outcome for `afterMs`, then sends `card-decided` { outcome }
+    // to the origin that sent `init`. The host goes back to its list only on
+    // that message, from its frame's window and exactly this app's origin; a
+    // failure sends nothing and the page stays with the reason.
+    cardPages: {
+      paths: ["/cards/{decisionId}", "/cards/alert/{alertId}"],
+      decided: { message: "card-decided", outcomes: ["approved", "declined"], afterMs: HOST_RETURN_MS },
+    },
     // app/embed/*: placed in a host's own screen, never shown as a page.
     pieces: {
       approve: { path: "/embed/approve/{alertId}", query: "?embed=1", maxHeight: MAX_APPROVE_HEIGHT },

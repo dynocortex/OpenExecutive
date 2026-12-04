@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ChatActionCards } from "@/components/ActionCards";
-import { DecidedHead } from "@/components/cards/Decided";
+import { DecidedHead, useCardPageReturn } from "@/components/cards/Decided";
 import { ErpnextDraftCardItem, useErpnextDraftCards } from "@/components/ErpnextDraftCards";
 import { ChatPromiseCard } from "@/components/PromiseCards";
 import { RuleCardItem, useRuleCards } from "@/components/RuleCards";
@@ -13,7 +13,7 @@ import { ReplyCardItem, useReplyCards } from "@/components/RepliesWaiting";
 import { BackToHost, useCardReturn } from "@/components/shell/CardReturn";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
 import { getDecision, type DecisionInstance } from "@/lib/api";
-import { AUTO_RETURN_MS, BACK_TO_LIST, returnsOnItsOwn, type Decided } from "@/lib/cardDecided";
+import { BACK_TO_LIST, type Decided } from "@/lib/cardDecided";
 
 // One card on a page of its own, by its decision id: what a host's frame
 // opens to have a card approved (in a frame its Yes is asked in a window of its own,
@@ -24,15 +24,15 @@ import { AUTO_RETURN_MS, BACK_TO_LIST, returnsOnItsOwn, type Decided } from "@/l
 //
 // Once decided here, the card says so first ("Approved", "Declined",
 // "Couldn't approve"), with what was proposed folded away. On success the
-// page goes back to everything waiting after a short pause; on a failure it
-// stays so the reason can be read (lib/cardDecided.ts). Opened from a host's
-// page, the way back there is offered and never followed on its own
-// (shell/CardReturn.tsx). The card is named by what it is about, never by its
+// page goes back to everything waiting after a short pause, and in a host's
+// frame tells the host so it goes back to its own list; on a failure it
+// stays so the reason can be read (useCardPageReturn, lib/cardDecided.ts).
+// Opened from a host's page, the way back there is offered and never
+// followed on its own (shell/CardReturn.tsx). The card is named by what it is about, never by its
 // number.
 export default function CardPage() {
   const params = useParams<{ id: string }>();
   const id = /^\d+$/.test(params?.id ?? "") ? Number(params.id) : null;
-  const router = useRouter();
   const back = useCardReturn(usePathname() ?? "/");
   const [instance, setInstance] = useState<DecisionInstance | null | undefined>(undefined);
   const [decided, setDecided] = useState<Decided | null>(null);
@@ -47,13 +47,8 @@ export default function CardPage() {
   const ruleCard = rules.cards.find((c) => c.decision_id === id);
   usePageCrumb(draft?.why || ruleCard?.view.rule || "Card");
 
-  // Back to everything waiting once a success has been shown; a failure
-  // stays. Never to a host's page on its own.
-  useEffect(() => {
-    if (!returnsOnItsOwn(decided) || back) return;
-    const timer = window.setTimeout(() => router.push("/"), AUTO_RETURN_MS);
-    return () => window.clearTimeout(timer);
-  }, [decided, back, router]);
+  // Back to the list once a success has been shown; a failure stays.
+  useCardPageReturn(decided, back);
 
   useEffect(() => {
     if (id === null) return;

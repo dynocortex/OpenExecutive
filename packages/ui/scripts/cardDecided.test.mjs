@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   actionsOutcome,
   AUTO_RETURN_MS,
+  HOST_RETURN_MS,
   BACK_TO_LIST,
   DECIDED_HEADING,
   PROPOSAL_SUMMARY,
@@ -86,11 +87,23 @@ test("no card's number is rendered in the UI's own text", () => {
 test("both card pages go back on success only, never to a host on their own", () => {
   for (const page of ["app/cards/[id]/page.tsx", "app/cards/alert/[id]/page.tsx"]) {
     const text = readFileSync(join(SRC, page), "utf8");
-    assert.match(text, /returnsOnItsOwn\(/, page);
-    assert.match(text, /AUTO_RETURN_MS/, page);
-    // The way back to a host's page is offered, never followed on its own.
-    assert.match(text, /\|\| back\) return;/, page);
-    assert.match(text, /router\.push\("\/"\)/, page);
+    assert.match(text, /useCardPageReturn\(/, page);
+    assert.doesNotMatch(text, /router\.push\("\/"\)/, page);
     assert.doesNotMatch(text, /usePageCrumb\([^)]*Card \$\{/, page);
   }
+  const hook = readFileSync(join(SRC, "components/cards/Decided.tsx"), "utf8");
+  const body = hook.slice(hook.indexOf("export function useCardPageReturn"));
+  assert.match(body, /returnsOnItsOwn\(decided\)/);
+  // The way back to a host's page is offered, never followed on its own.
+  assert.match(body, /\|\| back\) return;/);
+  assert.match(body, /router\.push\("\/"\)/);
+  assert.match(body, /AUTO_RETURN_MS/);
+  // In a frame: told once, after the pause, to exactly the origin that sent init.
+  assert.match(body, /postMessage\(cardDecidedMessage\(outcome\), hostOrigin\)/);
+  assert.match(body, /HOST_RETURN_MS/);
+  assert.doesNotMatch(body, /postMessage\([^)]*"\*"/);
+});
+
+test("the host is told after the outcome has been seen, sooner than the page's own return", () => {
+  assert.ok(HOST_RETURN_MS >= 1000 && HOST_RETURN_MS <= AUTO_RETURN_MS);
 });

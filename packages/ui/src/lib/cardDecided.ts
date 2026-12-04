@@ -24,12 +24,17 @@ export const DECIDED_HEADING: Record<Decided, string> = {
 // How long the outcome stays on screen before the card goes back to the list.
 export const AUTO_RETURN_MS = 2000;
 
+// On a card's own page in a host's frame, how long the outcome stays on
+// screen before the page tells the host (`card-decided`, lib/embed.ts) so it
+// goes back to its own list.
+export const HOST_RETURN_MS = 1500;
+
 export const PROPOSAL_SUMMARY = "What was proposed";
 
 export const BACK_TO_LIST = "Back to everything waiting for you";
 
 /** Whether a decided card goes back to the list on its own. */
-export function returnsOnItsOwn(decided: Decided | null | undefined): boolean {
+export function returnsOnItsOwn(decided: Decided | null | undefined): decided is "approved" | "declined" {
   return decided === "approved" || decided === "declined";
 }
 

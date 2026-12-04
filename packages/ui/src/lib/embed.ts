@@ -17,6 +17,12 @@
 //   frame → host   card-done { alertId, outcome }       a card answered in it
 //                                                       (/embed/approve/<id>,
 //                                                       lib/hostApprove.ts)
+//   frame → host   card-decided { outcome }             a card decided on its own
+//                                                       page in the frame
+//                                                       (/cards/<id>,
+//                                                       /cards/alert/<id>):
+//                                                       the host goes back to
+//                                                       its list
 //
 // Each carries `protocol: "oe-embed/v1"` and `type`. None carries a secret, a
 // token or an identity anyone acts on: `userHint` is shown, never trusted.
@@ -332,6 +338,34 @@ export type CardOutcome = "approved" | "not_now";
 export function cardDoneMessage(alertId: number, outcome: CardOutcome) {
   return { protocol: EMBED_PROTOCOL, type: "card-done", alertId, outcome };
 }
+
+// A card decided on its own page in the frame: "approved" (its action was
+// done: approved, snoozed or run again) or "declined". Sent once, to the
+// origin that sent `init` only, after the server confirmed the decision and
+// the outcome has been on screen for HOST_RETURN_MS (lib/cardDecided.ts),
+// so the host can go back to its list. A failure sends nothing: the page
+// stays with the reason. It carries no card id or number. The host acts on
+// it only from its own frame's window and exactly this app's origin; a host
+// that doesn't leaves the page as it is, with its way back.
+export type DecidedOutcome = "approved" | "declined";
+
+export function cardDecidedMessage(outcome: DecidedOutcome) {
+  return { protocol: EMBED_PROTOCOL, type: "card-decided", outcome };
+}
+
+// Every message type, for the hosts' checks (scripts/embed-outputs.mjs).
+export const FRAME_TO_HOST_TYPES = [
+  "ready",
+  "route",
+  "open",
+  "badge",
+  "signed-in",
+  "approve-ready",
+  "size",
+  "card-done",
+  "card-decided",
+] as const;
+export const HOST_TO_FRAME_TYPES = ["init", "theme", "approve-ask"] as const;
 
 // The inline Approve's height is bounded, so a host can't be told to give
 // it the whole screen.
