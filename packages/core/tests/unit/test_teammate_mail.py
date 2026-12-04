@@ -454,3 +454,11 @@ def test_a_query_with_a_bracket_inside_quotes_is_refused() -> None:
         assert not tm._balanced(query), query
     for query in ['subject:"q3 plan" OR {from:a to:b}', "(invoice OR bill) -label:paid", ""]:
         assert tm._balanced(query), query
+
+
+def test_a_search_with_a_quoted_bracket_never_reaches_the_mailbox(roster: SimpleNamespace) -> None:
+    mailbox = FakeMailbox({SEARCH: _listing(VENDOR)})
+    with _reader(roster.owner):
+        reply = _run(mailbox, SEARCH, query='"(" ) OR x', user_google_email=EXEC)
+    assert mailbox.calls == []
+    assert "keep brackets out of quoted text" in reply
