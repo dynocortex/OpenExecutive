@@ -271,3 +271,28 @@ def test_chat_replaces_a_workflow_only_for_its_creator_or_the_principal(
     monkeypatch.setattr(wat, "_session_caller_id", lambda: None)
     assert wat._replace_refusal("sams_digest") == wat.REPLACE_NOT_YOURS
 
+
+def test_a_put_lands_only_on_the_row_it_was_checked_against(
+    team: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A delete and a colleague's create of the same name while a PUT
+    validates: the PUT is a 409, and the colleague's workflow is untouched."""
+    from openexecutive.api.routes import workflows as routes
+
+    client = _client()
+    _make(client, "shared_name", MATE)
+    real = routes.validate_definition_and_tools
+
+    async def swap_then_validate(defn: Any) -> Any:
+        assert client.delete("/workflows/custom/shared_name", headers=_as(MATE)).status_code == 200
+        _make(client, "shared_name", OTHER)
+        return await real(defn)
+
+    monkeypatch.setattr(routes, "validate_definition_and_tools", swap_then_validate)
+    r = client.put(
+        "/workflows/custom/shared_name", json=_definition("shared_name", title="By Sam"),
+        headers=_as(MATE),
+    )
+    assert r.status_code == 409, r.text
+    assert _title(client, "shared_name") == "Shared Name"
+

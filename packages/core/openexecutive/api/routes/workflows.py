@@ -43,7 +43,6 @@ from openexecutive.workflows.dynamic_store import (
     list_definitions,
     save_if_unchanged,
     set_active,
-    upsert_definition,
 )
 from openexecutive.workflows.gate import checkpoint_gate
 from openexecutive.workflows.persistence import (
@@ -432,7 +431,11 @@ async def get_custom_workflow(name: str) -> dict[str, Any]:
 
 @router.put("/workflows/custom/{name}")
 async def update_custom_workflow(name: str, request: Request) -> dict[str, Any]:
-    if get_definition(name) is None:
+    # The row the caller is checked against is the row replaced: the write
+    # below lands only if it is still this one (a delete and a colleague's
+    # create of the same name during the awaits makes it a 409).
+    before = get_definition(name)
+    if before is None:
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
     _refuse_unless_may_change(name, request)
     defn = await _parse_definition(request)
@@ -446,10 +449,13 @@ async def update_custom_workflow(name: str, request: Request) -> dict[str, Any]:
     # Sending as its creator: only they may change it, keeping it or adding it.
     owner = get_owner(name)
     _refuse_unless_creator(defn, request, owner)
-    current = get_definition(name)
-    if current is not None:
-        _refuse_unless_creator(current, request, owner, stored=True)
-    stored = upsert_definition(defn)
+    _refuse_unless_creator(before, request, owner, stored=True)
+    stored = save_if_unchanged(defn, before)
+    if stored is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This workflow changed while saving, so nothing was changed. Open it again.",
+        )
     _sync_cadence(stored)
     return stored.model_dump()
 
