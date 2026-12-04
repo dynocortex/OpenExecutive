@@ -456,6 +456,21 @@ def test_a_query_with_a_bracket_inside_quotes_is_refused() -> None:
         assert tm._balanced(query), query
 
 
+def test_a_query_with_a_look_alike_quote_bracket_or_backslash_is_refused() -> None:
+    # A search might read these as the ASCII quote, bracket or an escape.
+    for query in [
+        "from:bob OR {x \u201c}\u201d",
+        "x OR \uff08 y",
+        "x \uff5b y",
+        "\uff02(\uff02 ) OR x",
+        'x \\" ( y',
+        "x \ufe59 y",
+    ]:
+        assert not tm._balanced(query), query
+    for query in ["caf\u00e9 OR na\u00efve", "\u5951\u7d04 OR invoice"]:
+        assert tm._balanced(query), query
+
+
 def test_a_search_with_a_quoted_bracket_never_reaches_the_mailbox(roster: SimpleNamespace) -> None:
     mailbox = FakeMailbox({SEARCH: _listing(VENDOR)})
     with _reader(roster.owner):
