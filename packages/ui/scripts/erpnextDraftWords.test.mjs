@@ -114,3 +114,21 @@ test("a dispute is recorded, and a credit note or return is a draft to submit", 
   assert.equal(words.openDraftLabel("Delivery Note", false), "Open the return delivery");
   assert.equal(words.openDraftLabel("OE Dispute", false), "Open the dispute");
 });
+
+test("a card asked for in the ERP says so once: above its headline, not again in its notes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { ASKED_IN_NOTE_STARTS, askedInNote, shownNotes } = await import("../src/lib/erpnextDraftWords.ts");
+  // The server's own notes start as the UI expects (integrations/erpnext_drafts.py).
+  const py = readFileSync(new URL("../../core/openexecutive/integrations/erpnext_drafts.py", import.meta.url), "utf8");
+  for (const [name, start] of [["PANEL_NOTE", ASKED_IN_NOTE_STARTS[0]], ["DESK_NOTE", ASKED_IN_NOTE_STARTS[1]]]) {
+    const m = new RegExp(`^${name} = \\(\\s*"([^"]+)"`, "m").exec(py);
+    assert.ok(m && m[1].startsWith(start), name);
+  }
+  const panel = "Asked for in the ERP's panel. Approve it only if you asked for it there; otherwise dismiss it.";
+  const desk = "Asked for from the ERP's desk. Approve it only if you asked for it there; otherwise dismiss it.";
+  assert.deepEqual(shownNotes(["Price from the price list.", panel], "erpnext_panel"), ["Price from the price list."]);
+  assert.deepEqual(shownNotes([desk], "erpnext_desk"), []);
+  // Asked in this app's own chat: nothing is dropped, and no banner shows.
+  assert.deepEqual(shownNotes(["Price from the price list.", panel], ""), ["Price from the price list.", panel]);
+  assert.ok(askedInNote("erpnext_panel", false).startsWith("Asked for in the ERP's Ask panel."));
+});

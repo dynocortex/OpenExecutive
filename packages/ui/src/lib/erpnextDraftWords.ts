@@ -126,6 +126,18 @@ export function draftKind(doctype: string, _named: boolean): string {
   return `${doctype} draft`;
 }
 
+// The card's own note saying the same (PANEL_NOTE and DESK_NOTE in
+// integrations/erpnext_drafts.py, which other surfaces show), by how it
+// starts: on a card that shows askedInNote it would say it twice.
+export const ASKED_IN_NOTE_STARTS = ["Asked for in the ERP's panel.", "Asked for from the ERP's desk."] as const;
+
+/** The card's notes to show under it: all of them, less the one the
+ * asked-in warning above its headline already says. */
+export function shownNotes(notes: readonly string[], askedIn: string | null | undefined): string[] {
+  if (askedIn !== "erpnext_panel" && askedIn !== "erpnext_desk") return [...notes];
+  return notes.filter((note) => !ASKED_IN_NOTE_STARTS.some((start) => note.startsWith(start)));
+}
+
 /** The warning on a card asked for outside this app's own chat. */
 export function askedInNote(askedIn: "erpnext_panel" | "erpnext_desk", _named: boolean): string {
   if (askedIn === "erpnext_desk") {

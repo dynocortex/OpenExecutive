@@ -371,7 +371,7 @@ def _may_delete(name: str, request: Request) -> bool:
         return False
 
 
-NOT_YOURS_DETAIL = "Only the person who created this workflow or the principal can change or delete it."
+NOT_YOURS_DETAIL = "Only the person who created this workflow or the account owner can change or delete it."
 
 
 def _refuse_unless_may_change(name: str, request: Request) -> None:
@@ -422,11 +422,15 @@ async def create_custom_workflow(request: Request) -> dict[str, Any]:
 
 
 @router.get("/workflows/custom/{name}", dependencies=[Depends(refuse_demo_reader)])
-async def get_custom_workflow(name: str) -> dict[str, Any]:
+async def get_custom_workflow(name: str, request: Request) -> dict[str, Any]:
+    """One definition, with ``can_delete`` and ``can_change`` for this caller
+    as the list gives them, so a page never offers what the server refuses."""
     defn = get_definition(name)
     if defn is None:
         raise HTTPException(status_code=404, detail=f"Custom workflow {name!r} not found")
-    return _with_owner(defn)
+    row = _with_owner(defn)
+    allowed = _delete_rule(request)(row["owner_person_id"])
+    return {**row, "can_delete": allowed, "can_change": allowed}
 
 
 @router.put("/workflows/custom/{name}")

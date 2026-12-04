@@ -426,6 +426,36 @@ async def test_a_page_range_is_read_in_a_child_process(monkeypatch) -> None:
     assert await pdf_reader.page_range(data, 5, 6) == (5, None)
 
 
+async def test_the_model_reads_pages_sliced_in_a_child(monkeypatch) -> None:
+    """The provider-reading path slices through page_range, so a file
+    someone sent is never sliced in the API process on its way to the model."""
+    import base64
+    from types import SimpleNamespace
+
+    from pypdf import PdfReader
+
+    data = _blank_pages(5)
+    seen: list[str] = []
+    real = isolated._run_child
+
+    def _spy(func, args, timeout, reraise, file_limit=None, memory_limit=None, cpu_limit=None):  # type: ignore[no-untyped-def]
+        seen.append(func.__qualname__)
+        return real(func, args, timeout, reraise, file_limit, memory_limit, cpu_limit)
+
+    sent: list[bytes] = []
+
+    async def messages_create(**kwargs):  # type: ignore[no-untyped-def]
+        sent.append(base64.standard_b64decode(kwargs["messages"][0]["content"][0]["source"]["data"]))
+        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Page text")])
+
+    monkeypatch.setattr(isolated, "_run_child", _spy)
+    monkeypatch.setattr("openexecutive.audit.usage.log_model_usage", lambda *a, **k: None)
+    text, cut = await pdf_reader._model_slice(SimpleNamespace(messages_create=messages_create), "m", data, 1, 3)
+    assert (text, cut) == ("Page text", False)
+    assert seen == ["_page_range"]
+    assert len(sent) == 1 and len(PdfReader(io.BytesIO(sent[0])).pages) == 2
+
+
 def _blank_pages(pages: int = 5) -> bytes:
     from pypdf import PdfWriter
 

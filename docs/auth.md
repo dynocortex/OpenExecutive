@@ -828,7 +828,7 @@ parent window, and every `init` field is validated. In a frame:
   `card-done` (the card's id and `approved` or `not_now`). Nothing else crosses.
 - **A card decided on its own page in the host's frame sends the host back to its list.**
   On `/cards/<id>` or `/cards/alert/<id>` inside a host's frame, once the server has
-  confirmed the decision, the page shows the outcome ("Approved") for 1.5 s and then sends
+  confirmed the decision, the page shows the outcome ("Approved" or "Declined") for 1.5 s and then sends
   `card-decided` (`oe-embed/v1`, `{outcome}`: `approved` or `declined`, never the card's id
   or number) once, to exactly the origin that sent `init`. The host goes back to its own
   list on that message only, and only from its frame's window and exactly this app's
