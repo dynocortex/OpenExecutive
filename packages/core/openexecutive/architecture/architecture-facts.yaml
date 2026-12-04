@@ -12248,7 +12248,7 @@ integrations:
     voucher_no, currency, invoiced, outstanding), and a slim read still
     truncated goes to the grouped outlook read, never projected from partial
     rows. connected_systems.ERPNEXT_ARGS_WRITTEN_FOR follows the pin.
-    L6 moves the pin to TOOLS_DIGEST 62d35fca, 34 tools: check_readers
+    The pin then moves to TOOLS_DIGEST 62d35fca, 34 tools: check_readers
     (7a70c767), oe_connector's code-only read of which of a watch job's
     documents (at most ten, each readable by the job's own user) each of
     the job's configured readers may read, with whether their totals may be
