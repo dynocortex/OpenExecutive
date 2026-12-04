@@ -764,9 +764,10 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
             logger.warning("python job: run of %r not recorded", saved.name, exc_info=True)
         reply["saved_tool"] = {"name": saved.name, "version": saved.version}
     elif save_as is not None:
-        if erp_job:
+        if erp_job or _holds_erp_output():
             reply["save_error"] = (
-                "not saved: a job on the person's ERP files isn't kept as a Custom tool. The job itself ran."
+                "not saved: a job in a conversation that worked on the person's ERP files isn't kept as a Custom "
+                "tool. The job itself ran; offer to keep it from a new conversation."
             )
         elif _read_outside_this_turn():
             # A kept tool lasts and its description reaches later turns: not
@@ -1005,6 +1006,17 @@ def _result_name(name: str) -> str:
     from openexecutive.orchestrator import erp_files
 
     return name[: erp_files.NAME_MAX]
+
+
+def _holds_erp_output() -> bool:
+    """Whether this conversation ran a job on ERP files or read what one made
+    (``erp_files.conversation_holds_erp_output``). Fails closed."""
+    try:
+        from openexecutive.orchestrator import erp_files
+
+        return erp_files.conversation_holds_erp_output()
+    except Exception:
+        return True
 
 
 def _read_outside_this_turn() -> bool:

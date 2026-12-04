@@ -365,7 +365,10 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
     if prior_id:
         _retire_superseded(prior_id, viewer)
         await unindex_artifact(prior_id)
-    await index_artifact(artifact_id, title, fmt_name, built.stored, viewer.person_id)
+    if not (listed or from_job):
+        # A document made from ERP files is never indexed: retrieval would
+        # bring its content into another conversation with no mark carried.
+        await index_artifact(artifact_id, title, fmt_name, built.stored, viewer.person_id)
 
     _audit(
         audit_log,
@@ -419,7 +422,7 @@ async def handle_list_artifacts(tool_input: dict[str, Any]) -> str:
     for rec in records:
         preview = (
             get_format(rec.format).text(rec.stored)[:_LIST_PREVIEW_CHARS]
-            if rec.stored else ""
+            if rec.stored and not _erp_marked(rec.id) else ""
         )
         haystack = f"{rec.title} {rec.source_label} {preview}".lower()
         if words and not all(w in haystack for w in words):
@@ -601,8 +604,16 @@ def _carry_erp_mark(artifact_id: str) -> None:
     if not erp_files.artifact_marked(artifact_id):
         return
     session_id = getattr(current_session.get(), "session_id", None)
-    if session_id:
-        erp_files.note_job_conversation(str(session_id))
+    if not session_id:
+        raise RuntimeError("no conversation to record the read in")
+    erp_files.note_job_conversation(str(session_id))
+
+
+def _erp_marked(artifact_id: str) -> bool:
+    """Whether a document stands on ERP files (fails closed)."""
+    from openexecutive.orchestrator import erp_files
+
+    return erp_files.artifact_marked(artifact_id)
 
 
 def _turn_ran_erp_job() -> bool:
@@ -610,13 +621,9 @@ def _turn_ran_erp_job() -> bool:
     (``outside_content.TurnOutside.erp_jobs``) or in any earlier turn of
     this conversation (``erp_files.conversation_ran_job``): its output stays
     in the history a document can be written from."""
-    from openexecutive.orchestrator import erp_files, outside_content
-    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.orchestrator import erp_files
 
-    state = outside_content.current()
-    if state is not None and state.erp_jobs > 0:
-        return True
-    return erp_files.conversation_ran_job(getattr(current_session.get(), "session_id", None))
+    return erp_files.conversation_holds_erp_output()
 
 
 def _clamp_int(raw: Any, default: int, lo: int, hi: int) -> int:

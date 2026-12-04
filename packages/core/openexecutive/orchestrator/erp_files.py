@@ -760,6 +760,22 @@ def mark_artifact(artifact_id: str, owner_person_id: int, *, from_job: bool, han
         )
 
 
+def conversation_holds_erp_output() -> bool:
+    """Whether the turn in progress ran a job on ERP files, or its
+    conversation did in any turn (or read what one made). Fails closed: no
+    turn or an unreadable record says yes."""
+    from openexecutive.orchestrator import outside_content
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    state = outside_content.current()
+    if state is not None and state.erp_jobs > 0:
+        return True
+    session_id = getattr(current_session.get(), "session_id", None)
+    if not session_id:
+        return False
+    return conversation_ran_job(str(session_id))
+
+
 def note_job_conversation(session_id: str) -> None:
     """Record that a job on ERP files ran in this conversation. Raises on a
     write that fails, so the caller can refuse the job."""

@@ -534,6 +534,86 @@ def _person_of(pid: int) -> Any:
     return get_person(pid)
 
 
+def test_a_marked_document_is_never_indexed_or_previewed(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import artifact_tools
+
+    indexed: list[str] = []
+
+    async def index(artifact_id: str, *a: Any, **k: Any) -> None:
+        indexed.append(artifact_id)
+
+    monkeypatch.setattr(artifact_tools, "index_artifact", index)
+    row = _keep(roster.principal)
+    session = _owner_turn(roster)
+    marked = _draft(session, {"files": [row.handle], "document": "# Total overdue 98765.43"})["artifact_id"]
+    plain = _draft(_owner_turn(roster), {"document": "# Plain notes"})["artifact_id"]
+    assert indexed == [plain]
+
+    async def listing() -> dict[str, Any]:
+        with set_session(_owner_turn(roster)):
+            return json.loads(await artifact_tools.handle_list_artifacts({}))
+
+    previews = {i["id"]: i.get("preview", "") for i in asyncio.run(listing())["artifacts"]}
+    assert "98765" not in previews[marked] and "Plain notes" in previews[plain]
+
+
+def test_a_read_or_search_that_cant_be_recorded_is_refused(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import chat_search_tools
+    from openexecutive.orchestrator.artifact_tools import handle_get_artifact
+
+    row = _keep(roster.principal)
+    marked = _draft(_owner_turn(roster), {"files": [row.handle], "document": "# Secret 98765"})["artifact_id"]
+    erp_files.note_job_conversation("job-chat")
+
+    def fail(session_id: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(erp_files, "note_job_conversation", fail)
+
+    async def read() -> str:
+        with set_session(_owner_turn(roster)):
+            return await handle_get_artifact({"id": marked})
+
+    out = asyncio.run(read())
+    assert "error" in json.loads(out) and "98765" not in out
+    monkeypatch.setattr("openexecutive.memory.session_store.search_past_messages",
+                        lambda *a, **k: [{"session_id": "job-chat", "mail_private": False, "text": "98765",
+                                          "when": "w"}])
+    monkeypatch.setattr(chat_search_tools, "search_person", lambda s: _person_of(roster.principal))
+
+    async def search() -> str:
+        with set_session(_owner_turn(roster)):
+            return await chat_search_tools.handle_search_past_chats({"query": "margins"})
+
+    found = asyncio.run(search())
+    assert "error" in json.loads(found) and "98765" not in found
+
+
+def test_no_tool_is_kept_in_a_conversation_that_ran_a_job_on_erp_files(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.workflows import step_script
+
+    saved: list[str] = []
+    monkeypatch.setattr(python_job, "_save", lambda *a, **k: saved.append("x") or {"saved": {}})
+    row = _keep(roster.principal)
+    session = _owner_turn(roster)
+    _job(session, _code(row.handle))
+    # A later job in the conversation, naming no ERP file, still isn't kept.
+    out = _job(session, {"code": "print(1)", "save_as": "margins", "description": "d"})
+    assert "isn't kept as a Custom tool" in out["save_error"] and saved == []
+
+    async def holds() -> bool:
+        with set_session(session):
+            return step_script._holds_erp_output()
+
+    assert asyncio.run(holds())
+
+
 def test_mail_never_attaches_a_marked_document(files: FakeErpnext, roster: SimpleNamespace) -> None:
     from openexecutive.orchestrator import mcp_gateway
 

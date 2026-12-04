@@ -139,7 +139,9 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator import erp_files
 
     try:
-        if any(erp_files.conversation_ran_job(s) for s in hit_sessions if s) and getattr(session, "session_id", None):
+        if "" in hit_sessions or any(erp_files.conversation_ran_job(s) for s in hit_sessions):
+            if not getattr(session, "session_id", None):
+                raise RuntimeError("no conversation to record the hit in")
             erp_files.note_job_conversation(str(session.session_id))
     except Exception:
         return _error("I couldn't keep this conversation private, so I didn't search your chats. Try again.")
