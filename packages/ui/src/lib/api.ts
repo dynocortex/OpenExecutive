@@ -6739,7 +6739,7 @@ export async function rerunWorkflowRun(runId: string): Promise<void> {
 export async function reopenAlert(alertId: number): Promise<void> {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/reopen`, { method: "POST" });
   // 409 = already open (not an Undo target any more); callers treat it as done.
-  if (!res.ok) throw new Error(`Failed to reopen alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't reopen that card: ${res.status} ${res.statusText}`);
 }
 
 export interface AlertReviewSummary {

@@ -41,7 +41,7 @@ test("what each card action says will happen", () => {
   assert.equal(cardActionFor("POST", "http://this.app/api/backend/decisions/7/cancel").verb, "cancel");
   assert.equal(cardActionFor("POST", "/api/backend/alerts/3/approve").verb, "approve");
   assert.equal(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", '{"decision":"reject"}').verb, "reject");
-  assert.match(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", "{}").what, /run r 1/);
+  assert.match(cardActionFor("POST", "/api/backend/workflows/runs/r%201/decision", "{}").what, /this workflow run/);
   assert.equal(cardActionFor("POST", "/api/backend/people/requests/4/decline").verb, "reject");
 });
 

@@ -67,7 +67,9 @@ export function useDecided(
 ): void {
   const told = useRef(false);
   const leaveRef = useRef(leave);
-  leaveRef.current = leave;
+  useEffect(() => {
+    leaveRef.current = leave;
+  }, [leave]);
   useEffect(() => {
     if (!decided) return;
     if (onDecided) {
