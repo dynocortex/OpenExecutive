@@ -1563,7 +1563,7 @@ async def _chat_turn(
                 label_names: dict[Any, str] = _writer_names(history, names, owner_id)
                 if strangers:
                     label_names[None] = FORMER_MEMBER
-                if speaking_for_another and owner_id is not None:
+                if speaking_for_another and owner_id is not None and caller_person_id is not None:
                     owner_name = _writer_names([
                         {"role": "user", "sender_person_id": owner_id},
                     ], {}, None).get(owner_id, FORMER_MEMBER)
