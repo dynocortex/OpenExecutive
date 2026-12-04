@@ -419,10 +419,13 @@ async def handle_list_artifacts(tool_input: dict[str, Any]) -> str:
 
     words = query.split()
     items: list[dict[str, Any]] = []
+    from openexecutive.orchestrator import erp_files
+
+    marked = erp_files.marked_among([rec.id for rec in records])
     for rec in records:
         preview = (
             get_format(rec.format).text(rec.stored)[:_LIST_PREVIEW_CHARS]
-            if rec.stored and not _erp_marked(rec.id) else ""
+            if rec.stored and rec.id not in marked else ""
         )
         haystack = f"{rec.title} {rec.source_label} {preview}".lower()
         if words and not all(w in haystack for w in words):
@@ -451,7 +454,7 @@ async def handle_get_artifact(tool_input: dict[str, Any]) -> str:
         _carry_erp_mark(rec.id)
     except Exception:
         logger.warning("get_artifact: couldn't carry %s's ERP files mark; refusing", rec.id)
-        return _err("that document couldn't be read just now; try again")
+        return _err("that document stands on the person's ERP files and can't be read in this conversation")
 
     content = get_format(rec.format).display(rec.stored or "")
     truncated = len(content) > max_chars
@@ -493,8 +496,13 @@ async def index_artifact(
     artifact_id: str, title: str, fmt_name: str, stored: str, owner_person_id: int | None
 ) -> None:
     """Index an artifact's text so retrieval can surface it to its owner
-    (``owner_person_id``, None = the principal). Never raises."""
+    (``owner_person_id``, None = the principal). Never one made from ERP
+    files (``erp_files.artifact_marked``, failing closed): retrieval would
+    bring it into another conversation with no mark carried, whoever calls
+    this (a draft, a restore). Never raises."""
     try:
+        if _erp_marked(artifact_id):
+            return
         store = _knowledge_store()
         if store is None:
             return

@@ -762,8 +762,11 @@ def mark_artifact(artifact_id: str, owner_person_id: int, *, from_job: bool, han
 
 def conversation_holds_erp_output() -> bool:
     """Whether the turn in progress ran a job on ERP files, or its
-    conversation did in any turn (or read what one made). Fails closed: no
-    turn or an unreadable record says yes."""
+    conversation did in any turn (or read what one made). An unreadable
+    record says yes. With no turn and no conversation (a workflow) it says
+    no: that is safe because nothing brings a marked document's content into
+    such a run (it is never indexed, and every read or search that could
+    refuses without a conversation to record)."""
     from openexecutive.orchestrator import outside_content
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -819,6 +822,29 @@ def artifact_handles(artifact_id: str, owner_person_id: int | None) -> tuple[boo
     except (TypeError, ValueError):
         return True, []
     return bool(found[0]), handles
+
+
+def marked_among(artifact_ids: list[str]) -> set[str]:
+    """Which of these documents stand on ERP files, in one read. Fails
+    closed: an unreadable table says all of them."""
+    if not artifact_ids:
+        return set()
+    try:
+        if not _db().exists():
+            return set()
+        with _connect() as conn:
+            found: set[str] = set()
+            for start in range(0, len(artifact_ids), 500):
+                batch = artifact_ids[start:start + 500]
+                rows = conn.execute(
+                    f"SELECT artifact_id FROM {ARTIFACT_TABLE} WHERE artifact_id IN "
+                    f"({','.join('?' * len(batch))})", batch,
+                ).fetchall()
+                found.update(str(r[0]) for r in rows)
+            return found
+    except Exception:
+        logger.warning("erp_files: couldn't read the documents' marks; treating all as marked")
+        return set(artifact_ids)
 
 
 def artifact_marked(artifact_id: str) -> bool:

@@ -614,6 +614,78 @@ def test_no_tool_is_kept_in_a_conversation_that_ran_a_job_on_erp_files(
     assert asyncio.run(holds())
 
 
+def test_restoring_a_marked_document_never_indexes_it(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import artifact_tools
+
+    stored: list[str] = []
+    monkeypatch.setattr(artifact_tools, "_knowledge_store", lambda: object())
+    monkeypatch.setattr("openexecutive.knowledge.loader.ingest_text_sync",
+                        lambda *a, **k: stored.append(str(k.get("metadata") or a)))
+    row = _keep(roster.principal)
+    marked = _draft(_owner_turn(roster), {"files": [row.handle]})["artifact_id"]
+    asyncio.run(artifact_tools.index_artifact(marked, "t", "markdown", "# x", roster.principal))
+    assert stored == []
+    # The restore route's own call (api/routes/artifacts.py) goes through it.
+    from openexecutive.api.routes import artifacts as route
+
+    source = Path(route.__file__).read_text(encoding="utf-8")
+    assert "from openexecutive.orchestrator.artifact_tools import index_artifact" in source
+
+
+def test_a_marked_read_or_job_hit_with_no_conversation_is_refused(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import chat_search_tools
+    from openexecutive.orchestrator.artifact_tools import handle_get_artifact
+
+    row = _keep(roster.principal)
+    marked = _draft(_owner_turn(roster), {"files": [row.handle], "document": "# Secret 98765"})["artifact_id"]
+    no_id = _owner_turn(roster)
+    no_id.session_id = ""  # type: ignore[assignment]
+
+    async def read() -> str:
+        with set_session(no_id):
+            return await handle_get_artifact({"id": marked})
+
+    out = asyncio.run(read())
+    assert "error" in json.loads(out) and "98765" not in out
+    erp_files.note_job_conversation("job-chat")
+    monkeypatch.setattr(chat_search_tools, "search_person", lambda s: _person_of(roster.principal))
+    for hit_session in ("job-chat", ""):
+        monkeypatch.setattr("openexecutive.memory.session_store.search_past_messages",
+                            lambda *a, _s=hit_session, **k: [{"session_id": _s, "mail_private": False,
+                                                               "text": "98765", "when": "w"}])
+
+        async def search() -> str:
+            with set_session(no_id):
+                return await chat_search_tools.handle_search_past_chats({"query": "margins"})
+
+        found = asyncio.run(search())
+        assert "error" in json.loads(found) and "98765" not in found, hit_session
+
+
+def test_a_document_read_from_a_job_conversation_then_save_as_is_refused(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator.artifact_tools import handle_get_artifact
+
+    saved: list[str] = []
+    monkeypatch.setattr(python_job, "_save", lambda *a, **k: saved.append("x") or {"saved": {}})
+    row = _keep(roster.principal)
+    marked = _draft(_owner_turn(roster), {"files": [row.handle]})["artifact_id"]
+    reader = _owner_turn(roster)
+
+    async def read() -> str:
+        with set_session(reader):
+            return await handle_get_artifact({"id": marked})
+
+    asyncio.run(read())
+    out = _job(reader, {"code": "print(1)", "save_as": "margins", "description": "d"})
+    assert "isn't kept as a Custom tool" in out["save_error"] and saved == []
+
+
 def test_mail_never_attaches_a_marked_document(files: FakeErpnext, roster: SimpleNamespace) -> None:
     from openexecutive.orchestrator import mcp_gateway
 
