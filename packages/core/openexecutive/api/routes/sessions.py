@@ -393,6 +393,15 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
     from openexecutive.api.routes.chat import _writer_names
 
     names = _writer_names(messages, names, owner_id)
+    viewer = _resolve_caller_person_id(request)
+    ownerless = owner_id is None
+    if not people:
+        # Named relative to whoever is viewing: their own lines unnamed, the
+        # owner's named when the viewer is someone else continuing the chat.
+        if viewer is not None and owner_id is not None and viewer != owner_id:
+            names.update(_writer_names([{"role": "user", "sender_person_id": owner_id}], {}, None))
+        if viewer is not None:
+            names.pop(viewer, None)
     # A card's chip says what became of the card, not how it was when left:
     # only the caller's own cards, so someone the chat is shared with never
     # learns how its owner answered them.
@@ -406,6 +415,11 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
             sender = msg["sender_person_id"] = owner_id
         if sender in names:
             msg["sender_name"] = names[sender]
+        elif sender is None and ownerless and msg.get("role") == "user":
+            # An ownerless chat's sender-less line is no one on the roster's.
+            from openexecutive.api.routes.chat import FORMER_MEMBER
+
+            msg["sender_name"] = FORMER_MEMBER
         if member:
             # The owner's ratings are theirs.
             msg.pop("feedback", None)
@@ -739,7 +753,13 @@ async def rewind_session(session_id: str, body: RewindRequest, request: Request)
     # A message saved without a sender (before sharing) is the owner's.
     # Shared now or not: a chat unshared after a teammate wrote in it still
     # holds their words, which must never be sent again as the owner's.
-    if last_turn_sender(session_id) not in (None, owner):
+    from openexecutive.memory.session_store import get_session_owner
+
+    last_sender = last_turn_sender(session_id)
+    stored_owner = get_session_owner(session_id)[1]
+    # An ownerless chat's sender-less line is no one's: never the caller's
+    # to send again as their own.
+    if last_sender not in (None, owner) or (stored_owner is None and last_sender != owner):
         raise HTTPException(status_code=409, detail="The last message is someone else's, so it can't be redone.")
     lock = await _acquire_session_turn(session_id, 0.5)
     if lock is None:

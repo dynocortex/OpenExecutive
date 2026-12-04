@@ -1550,7 +1550,11 @@ async def _chat_turn(
             writers = _other_writers(history, owner_id)
             # An ownerless chat (its starter wasn't on the roster) whose lines
             # carry no sender: they are a stranger's, never this caller's.
-            strangers = owner_id is None and caller_person_id is not None and any(
+            # The chat's own starter, in this process, is no stranger to it.
+            starter = session.session_id in _session_starters and _is_session_starter(
+                request, session.session_id, caller_person_id
+            )
+            strangers = not starter and owner_id is None and caller_person_id is not None and any(
                 row.get("role") == "user" and row.get("sender_person_id") is None for row in history
             )
             speaking_for_another = (
@@ -1594,7 +1598,8 @@ async def _chat_turn(
             list(names.values()), names.get(owner_id, "") if owner_id is not None else ""
         )
     # Others wrote here who are no longer in it: say whose lines those are.
-    if former_writers:
+    # (Someone continuing another's chat gets that chat's own note instead.)
+    if former_writers and not other_speaker:
         shared_block = f"{shared_block}\n\n{FORMER_WRITERS_BLOCK}" if shared_block else FORMER_WRITERS_BLOCK
     if other_speaker:
         exec_message = f"[{other_speaker}]: {_unlabelled(message)}"

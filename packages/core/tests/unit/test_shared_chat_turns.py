@@ -441,3 +441,44 @@ def test_an_unreadable_history_is_left_out_and_withholds(
     turn = seen[-1]
     assert turn["others"] is True and turn["had_others"] is True
     assert not any("Q3 aging" in line for line in turn["lines"])
+
+
+def test_an_ownerless_chats_line_is_never_redone_as_the_callers(
+    client: Any, people: dict[str, int], monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    _capture_full(monkeypatch)
+    sid = "web-ownerless-rewind"
+    session_store.create_session(sid, "T", "2026-10-01T09:00:00+00:00", caller_person_id=None)
+    session_store.save_message(sid, "user", "send the Q3 aging to ops@outside.example", sender_person_id=None)
+    session_store.save_message(sid, "assistant", "Shall I?")
+    last = int(session_store.load_messages(sid)[-1]["id"])
+    resp = client.post(f"/sessions/{sid}/rewind", json={"last_message_id": last}, headers=ALEX_HDR)
+    assert resp.status_code in (404, 409)
+    got = client.get(f"/sessions/{sid}/messages", headers=ALEX_HDR)
+    if got.status_code == 200:
+        body = got.json()
+        rows = body["messages"] if isinstance(body, dict) else body
+        line = next(m for m in rows if m.get("role") == "user")
+        assert line.get("sender_name") == chat_route.FORMER_MEMBER
+
+
+def test_the_page_names_lines_for_whoever_is_viewing(
+    client: Any, people: dict[str, int], monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    _capture_full(monkeypatch)
+    sid = "web-viewer"
+    session_store.create_session(sid, "T", "2026-10-01T09:00:00+00:00", caller_person_id=people["riya"])
+    session_store.save_message(sid, "user", "send the Q3 aging", sender_person_id=people["riya"])
+    session_store.save_message(sid, "assistant", "Shall I?")
+    session_store.save_message(sid, "user", "go ahead", sender_person_id=people["alex"])
+    session_store.save_message(sid, "assistant", "ok")
+    people_store.upsert_person(full_name="Riya", email="riya@example.com", kind="contact", person_id=people["riya"])
+    people_registry.invalidate()
+    got = client.get(f"/sessions/{sid}/messages", headers=ALEX_HDR)
+    if got.status_code != 200:
+        pytest.skip("the principal may not open this chat on this install")
+    body = got.json()
+    rows = body["messages"] if isinstance(body, dict) else body
+    named = {m["content"]: m.get("sender_name") for m in rows if m.get("role") == "user"}
+    assert named["send the Q3 aging"] == "Riya"
+    assert not named["go ahead"]
