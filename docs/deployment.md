@@ -1588,8 +1588,10 @@ reference (`draft_artifact`'s `files`). Every other file tool refuses an
 - leaves a tool row with none of what it printed.
 
 A document drafted in a conversation that ran such a job, one listing files,
-or a revision of either is never emailed as a file: the person downloads it
-from Documents and sends it themselves.
+or a revision of either is never emailed as a file (the person downloads it
+from Documents and sends it themselves), never indexed for search and never
+previewed in a listing. Nothing is kept as a Custom tool in a conversation
+that ran such a job.
 
 **At rest:** the bytes are under `/data/company/erp_files/` (one folder per
 file, readable by the API's user alone). The name `erp_files` is used for
