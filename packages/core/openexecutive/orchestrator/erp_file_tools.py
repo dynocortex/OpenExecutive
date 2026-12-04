@@ -502,7 +502,7 @@ def render(row: erp_files.ErpFile) -> str:
     lines.append(wrap_untrusted(json.dumps(erp_text, ensure_ascii=False), source="erpnext"))
     lines.append(
         "Tell the person its name, how many rows and the date it was read, and that it is on their Documents "
-        "page. Name the file and that date whenever an answer stands on it."
+        "page. Whenever you say what the file holds, name the file and the date it was read."
     )
     return "\n".join(lines)
 
