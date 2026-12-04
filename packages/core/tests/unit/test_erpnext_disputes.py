@@ -38,6 +38,7 @@ from .test_erpnext_drafts import (  # noqa: F401
     FakeErpnext,
     _owner_turn,
     _propose,
+    client,
     erp,
     extension,
     roster,
@@ -272,6 +273,18 @@ def test_the_models_copy_has_no_evidence_or_erp_notes(
     assert card.notes.count(HOSTILE) == 1
     view = drafts._payload(_card(result))["view"]
     assert HOSTILE not in json.dumps(view)
+
+
+def test_the_card_list_carries_the_evidence_and_other_cards_none(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any], client: Any,
+) -> None:
+    _left(erp, _owner_turn(roster), "OE Dispute", DISPUTE_FIELDS)
+    _left(erp, _owner_turn(roster), "Sales Invoice", CREDIT_FIELDS)
+    listed = client.get("/erpnext/drafts", headers={"x-caller-email": OWNER}).json()["cards"]
+    by_kind = {c["doctype"]: c for c in listed}
+    assert by_kind["OE Dispute"]["evidence"] == KINDS["OE Dispute"]["evidence"]
+    assert by_kind["Sales Invoice"]["evidence"] == []
+    assert by_kind["OE Dispute"]["lines"][0]["row"] == "2"
 
 
 def test_evidence_not_in_the_shape_is_dropped_whole(

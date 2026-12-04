@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { useEmbed, useErpNamed } from "@/components/embed/EmbedProvider";
 import { RecordPromise, YourPromise } from "@/components/PromiseCards";
+import WhatMoved from "@/components/briefing/WhatMoved";
 import Button from "@/components/ui/Button";
 import {
   approveErpnextDraft,
@@ -306,6 +307,10 @@ export function ErpnextDraftCardItem({
           <p key={i} className="mt-2 text-sm text-fg-muted break-words">{note}</p>
         ))}
       </div>
+      {card.evidence && card.evidence.length > 0 && (
+        // A dispute card's records, as the ERP's check read them: plain text.
+        <WhatMoved tables={card.evidence} title="The records" />
+      )}
 
       {done ? (
         <div className="mt-4 space-y-2">
