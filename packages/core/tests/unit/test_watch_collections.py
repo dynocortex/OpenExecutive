@@ -1418,10 +1418,7 @@ def test_the_reason_step_may_mention_disputes_but_never_judge_them() -> None:
 def test_a_refusal_reason_on_the_audit_is_one_bounded_printable_line() -> None:
     from openexecutive.watch.cards import REFUSAL_REASON_MAX, _refusal_reason
 
-    said = "Nothing left
-to bill  " + "x" * 500
+    said = "Nothing left\nto bill\x00 " + "x" * 500
     kept = _refusal_reason(said)
-    assert "
-" not in kept and " " not in kept
+    assert "\n" not in kept and "\x00" not in kept
     assert kept.startswith("Nothing left to bill") and len(kept) <= REFUSAL_REASON_MAX
-
