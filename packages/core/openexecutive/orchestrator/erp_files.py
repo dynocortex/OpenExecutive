@@ -60,7 +60,10 @@ TABLE = "erp_files"
 # Documents drafted on a turn that ran a job on ERP files, and the files a
 # document lists by reference (``mark_artifact``): never mailed as files.
 ARTIFACT_TABLE = "erp_file_artifacts"
-TABLES: tuple[str, ...] = (TABLE, ARTIFACT_TABLE)
+# Conversations in which a job ran on ERP files: every document drafted in one
+# later is marked too, since the job's output stays in its history.
+JOB_CONVERSATIONS_TABLE = "erp_file_job_conversations"
+TABLES: tuple[str, ...] = (TABLE, ARTIFACT_TABLE, JOB_CONVERSATIONS_TABLE)
 HANDLE_PREFIX = "erp:"
 FILE_ID = re.compile(r"[0-9a-f]{32}")
 HANDLE = re.compile(r"erp:([0-9a-f]{32})")
@@ -201,6 +204,7 @@ def _create(conn: sqlite3.Connection) -> None:
         "artifact_id TEXT PRIMARY KEY, owner_person_id INTEGER NOT NULL, from_job INTEGER NOT NULL, "
         "handles TEXT NOT NULL)"
     )
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {JOB_CONVERSATIONS_TABLE} (session_id TEXT PRIMARY KEY)")
 
 
 @contextmanager
@@ -754,6 +758,48 @@ def mark_artifact(artifact_id: str, owner_person_id: int, *, from_job: bool, han
             "VALUES (?, ?, ?, ?)",
             (artifact_id, owner_person_id, 1 if from_job else 0, json.dumps(sorted(set(handles)))),
         )
+
+
+def note_job_conversation(session_id: str) -> None:
+    """Record that a job on ERP files ran in this conversation. Raises on a
+    write that fails, so the caller can refuse the job."""
+    with _connect() as conn:
+        conn.execute(f"INSERT OR IGNORE INTO {JOB_CONVERSATIONS_TABLE} (session_id) VALUES (?)", (session_id,))
+
+
+def conversation_ran_job(session_id: str | None) -> bool:
+    """Whether a job on ERP files ran in this conversation, in any turn.
+    Fails closed: unreadable says yes."""
+    if not session_id:
+        return False
+    try:
+        if not _db().exists():
+            return False
+        with _connect() as conn:
+            return conn.execute(
+                f"SELECT 1 FROM {JOB_CONVERSATIONS_TABLE} WHERE session_id = ?", (session_id,),
+            ).fetchone() is not None
+    except Exception:
+        logger.warning("erp_files: couldn't read which conversations ran jobs; marking")
+        return True
+
+
+def artifact_handles(artifact_id: str) -> tuple[bool, list[str]] | None:
+    """A marked document's own mark (made after a job, and the files it
+    lists), or None for an unmarked one: what a revision of it inherits."""
+    if not _db().exists():
+        return None
+    with _connect() as conn:
+        found = conn.execute(
+            f"SELECT from_job, handles FROM {ARTIFACT_TABLE} WHERE artifact_id = ?", (artifact_id,),
+        ).fetchone()
+    if found is None:
+        return None
+    try:
+        handles = [h for h in json.loads(found[1]) if isinstance(h, str)]
+    except (TypeError, ValueError):
+        handles = []
+    return bool(found[0]), handles
 
 
 def artifact_marked(artifact_id: str) -> bool:

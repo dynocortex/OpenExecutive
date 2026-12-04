@@ -2439,8 +2439,9 @@ async def _expand_artifact_entries(
 
         if await asyncio.to_thread(artifact_marked, rec.id):
             return _refuse_attachment(tool, arguments, (
-                f"{rec.id} stands on the person's own ERP files, so it is never emailed as a file; "
-                "send its link instead (message_person with artifact_id)"
+                f"{rec.id} stands on the person's own ERP files, so it is never emailed as a file. Tell the "
+                "person they can download it from their Documents page and send it themselves; don't paste "
+                "it into the email instead"
             ))
         try:
             file = await asyncio.to_thread(render_artifact_file, rec, as_)

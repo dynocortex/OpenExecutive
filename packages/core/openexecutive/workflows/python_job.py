@@ -696,7 +696,11 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     # A job on the person's own ERP files: its own rules (module docstring).
     erp_job = file_refs.names_erp(tool_input.get("files"))
     erp_rows: list[Any] | None = [] if erp_job else None
-    if erp_job and (stand_in := _eval_jobs()) is not None:
+    if (stand_in := _eval_jobs()) is not None:
+        # The stand-in offers jobs for its kept files alone: nothing else
+        # runs under it, whatever PYTHON_JOBS_ENABLED says.
+        if not erp_job:
+            return _err("in this eval only a job on its own ERP files runs")
         return await _eval_erp_job(stand_in, tool_input)
     if erp_job:
         refused = _erp_job_refusal()
@@ -852,8 +856,17 @@ def _take_erp_job() -> str | None:
             "do the rest in one job when the person asks again"
         )
     session = current_session.get()
-    if not mark_carried(getattr(session, "session_id", None), set()):
+    session_id = getattr(session, "session_id", None)
+    if not mark_carried(session_id, set()):
         return _err("this conversation couldn't be kept private just now, so the job didn't run; try again")
+    from openexecutive.orchestrator import erp_files
+
+    try:
+        # Every document drafted in this conversation from now on is kept
+        # from mail, since the job's output stays in its history.
+        erp_files.note_job_conversation(str(session_id))
+    except Exception:
+        return _err("this conversation couldn't be marked just now, so the job didn't run; try again")
     state.erp_jobs += 1
     try:
         session.read_erpnext = True
@@ -879,21 +892,33 @@ def _age(as_of: str) -> str:
     return "read today" if hours >= 1 else "read just now"
 
 
+def _source_words(row: Any) -> str:
+    """A file's source in code's own words: a DocType or report on the
+    export's fixed list, or a job's result. Never the file's name, which a
+    job may have made from a row."""
+    from openexecutive.orchestrator.erp_file_tools import EXPORT_DOCTYPES, EXPORT_REPORTS
+
+    source = row.label.get("source") if isinstance(row.label.get("source"), dict) else {}
+    name = source.get("name")
+    if source.get("kind") in ("doctype", "report") and name in (*EXPORT_DOCTYPES, *EXPORT_REPORTS):
+        return str(name)
+    return "a Python job's result"
+
+
 def _erp_output(reply: dict[str, Any], rows: list[Any]) -> dict[str, Any]:
     """What the model gets of a job on ERP files: a line in code's words for
-    each file (its handle, name, source and when it was read, with its age),
-    then at most ``ERP_PRINT_CHARS`` of what the job returned and printed,
-    and any error, inside one untrusted ERP block."""
+    each file (its handle, source and when it was read, with its age), then,
+    inside one untrusted ERP block and at most ``ERP_PRINT_CHARS`` in all,
+    the files' names, what the job returned and printed, and any error. Of
+    the files it couldn't keep, a count only: their names are the job's."""
     from openexecutive.orchestrator.content_trust import wrap_untrusted
 
     lines = []
     for row in rows:
-        source = row.label.get("source") if isinstance(row.label.get("source"), dict) else {}
         lines.append(
-            f"From {row.handle} ({row.name}, {source.get('name') or 'ERP rows'}), read from the ERP as of "
-            f"{row.as_of}: {_age(row.as_of)}."
+            f"From {row.handle} ({_source_words(row)}), read from the ERP as of {row.as_of}: {_age(row.as_of)}."
         )
-    parts = []
+    parts = ["files: " + ", ".join(f"{row.handle} is {row.name}" for row in rows)] if rows else []
     for key in ("result", "printed", "error"):
         if reply.get(key):
             parts.append(f"{key}:\n{reply[key]}")
@@ -909,8 +934,8 @@ def _erp_output(reply: dict[str, Any], rows: list[Any]) -> dict[str, Any]:
     }
     if reply.get("error"):
         out["error"] = "the job failed; what it said is in output"
-    if reply.get("skipped"):
-        out["skipped"] = reply["skipped"]
+    if isinstance(reply.get("skipped"), list) and reply["skipped"]:
+        out["files_skipped"] = len(reply["skipped"])
     return out
 
 
@@ -933,6 +958,7 @@ def _keep_as_erp_files(files: dict[str, bytes], sources: list[Any]) -> dict[str,
         "as_of": earliest.as_of,
     }
     kept: list[dict[str, Any]] = []
+    names: list[str] = []
     left: list[str] = []
     for name, data in sorted(files.items()):
         try:
@@ -943,9 +969,14 @@ def _keep_as_erp_files(files: dict[str, bytes], sources: list[Any]) -> dict[str,
         except erp_files.FileRefused:
             left.append(name)
             continue
-        kept.append({"name": row.name, "bytes": row.bytes, "handle": row.handle})
+        kept.append({"handle": row.handle, "bytes": row.bytes})
+        names.append(f"{row.handle} is {row.name}")
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
+
     out: dict[str, Any] = {
         "files": kept,
+        # The job chose these names, maybe from a row: the ERP's text.
+        "file_names": wrap_untrusted("\n".join(names), source="erpnext") if names else "",
         "note": (
             "Each result is one of the person's own ERP files, on their Documents page under ERP files, "
             "deleted with the file it came from. It is never attached or saved anywhere else; another job "

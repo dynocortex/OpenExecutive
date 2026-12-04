@@ -3914,10 +3914,19 @@ class Executive:
                                 "error": repr(raw)[:ERROR_DETAIL_LEN],
                             },
                             # Act as me reads the speaker's own mailbox; the
-                            # fact tools carry the principal's own words.
+                            # fact tools carry the principal's own words; a
+                            # job on ERP files is its speaker's alone.
                             private=_private_tool_row(tu["name"])
-                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                            private_to_person=_artifact_row_owner(tu["name"]),
+                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                            or (
+                                _erp_job(tu["name"], tu["input"])
+                                and _speaker_id(current_session.get()) is None
+                            ),
+                            private_to_person=(
+                                _speaker_id(current_session.get())
+                                if _erp_job(tu["name"], tu["input"])
+                                else _artifact_row_owner(tu["name"])
+                            ),
                         )
                         # Hand the model an error tool_result and move on. No
                         # chip: summarize_action must never see an exception.

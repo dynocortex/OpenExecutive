@@ -312,6 +312,13 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         if prior.collection is not None:
             return _err("supersedes: that document can't be replaced with draft_artifact")
         prior_id = prior.id
+        from openexecutive.orchestrator import erp_files
+
+        inherited = erp_files.artifact_handles(prior.id)
+        if inherited is not None:
+            # A revision stands on what its prior stood on.
+            from_job = from_job or inherited[0]
+            listed = sorted({*listed, *inherited[1]})
 
     severity_raw = str(tool_input.get("severity") or "medium").strip().lower()
     try:
@@ -391,7 +398,10 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
     if listed:
         result["files"] = listed
     if listed or from_job:
-        result["note"] = "It stands on the person's ERP files, so it is never emailed as a file: send its link."
+        result["note"] = (
+            "It stands on the person's ERP files, so it is never emailed as a file: they can download it from "
+            "their Documents page and send it themselves."
+        )
     return json.dumps(result)
 
 
@@ -577,11 +587,16 @@ def _erp_handles(raw: Any) -> list[str] | str:
 
 def _turn_ran_erp_job() -> bool:
     """Whether a Python job on ERP files ran this turn
-    (``outside_content.TurnOutside.erp_jobs``)."""
-    from openexecutive.orchestrator import outside_content
+    (``outside_content.TurnOutside.erp_jobs``) or in any earlier turn of
+    this conversation (``erp_files.conversation_ran_job``): its output stays
+    in the history a document can be written from."""
+    from openexecutive.orchestrator import erp_files, outside_content
+    from openexecutive.orchestrator.schedule_tools import current_session
 
     state = outside_content.current()
-    return state is not None and state.erp_jobs > 0
+    if state is not None and state.erp_jobs > 0:
+        return True
+    return erp_files.conversation_ran_job(getattr(current_session.get(), "session_id", None))
 
 
 def _clamp_int(raw: Any, default: int, lo: int, hi: int) -> int:
