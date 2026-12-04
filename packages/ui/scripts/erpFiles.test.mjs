@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  FROM_ERP_FILES_NOTE,
+  artifactErpFileLine,
   erpFileDownloadPath,
   erpFileKeptFor,
   erpFileReadOn,
@@ -81,4 +83,16 @@ test("sizes and the download path", () => {
     "/api/backend/erp-files/3f9c2a7e41b84d0c9e6a15b2d7f80c34/download",
   );
   assert.equal(erpFileDownloadPath("a/../b"), "/api/backend/erp-files/a%2F..%2Fb/download");
+});
+
+test("a document lists the ERP files it stands on, or that one expired", () => {
+  assert.equal(
+    artifactErpFileLine({
+      handle: "erp:3f9c2a7e41b84d0c9e6a15b2d7f80c34", name: "sales-2025.csv",
+      as_of: "2026-11-30T12:14:07-05:00", expires_at: "2026-12-07T17:14:07Z", expired: false,
+    }),
+    "sales-2025.csv · read from the ERP Nov 30, 2026",
+  );
+  assert.equal(artifactErpFileLine({ handle: "erp:00", expired: true }), "An ERP file that is no longer kept");
+  assert.ok(!FROM_ERP_FILES_NOTE.includes("ERPNext"));
 });

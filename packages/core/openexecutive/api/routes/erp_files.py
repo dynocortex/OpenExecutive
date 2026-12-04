@@ -130,7 +130,9 @@ def download_erp_file(file_id: str, request: Request) -> FileResponse:
     return FileResponse(
         erp_files.data_path(row),
         filename=row.name,
-        media_type="text/csv",
+        # A CSV export is text/csv; anything else (a job's result, whose name
+        # the job chose) goes as bytes, never a type a browser would render.
+        media_type="text/csv" if row.name.lower().endswith(".csv") else "application/octet-stream",
         # no-store: the person's own ERP rows; keep them out of the browser's
         # disk cache, as job results and confidential downloads are.
         headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff",

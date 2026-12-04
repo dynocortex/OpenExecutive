@@ -482,7 +482,8 @@ def render(row: erp_files.ErpFile) -> str:
     lines = [
         f"Made {row.handle} ({row.name}): {label.get('rows')} rows, {_size(row.bytes)}, read from the ERP as of "
         f"{row.as_of}; kept until {row.expires_at}, then deleted.",
-        "It is on the person's own Documents page, under ERP files, to download. You can't read its rows here.",
+        "It is on the person's own Documents page, under ERP files, to download. You never see its rows: where "
+        "run_python_job is offered, a job may take its handle in files and print what it works out.",
     ]
     if label.get("truncated") is True:
         lines.append("It stopped at the export's limit, so it does not hold every row; say so.")

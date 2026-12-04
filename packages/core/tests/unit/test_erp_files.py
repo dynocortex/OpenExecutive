@@ -326,6 +326,17 @@ def _as(kind: str, email: str = "", surface: str = "") -> dict[str, str]:
     return {"x-test-caller": f"{kind}|{email}|{surface}"}
 
 
+def test_a_result_that_isnt_a_csv_downloads_as_bytes_never_a_page(
+    client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    for name in ("chart.html", "chart.svg", "summary.xlsx"):
+        row = _keep(roster.principal, name=name)
+        got = client.get(f"/erp-files/{row.id}/download", headers=_as("user", OWNER))
+        assert got.status_code == 200 and got.headers["content-type"] == "application/octet-stream"
+        assert "attachment" in got.headers["content-disposition"]
+
+
 def test_the_owner_lists_downloads_and_deletes_their_own(
     client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
     audit_rows: list[tuple[str, dict[str, Any]]],
@@ -340,6 +351,7 @@ def test_the_owner_lists_downloads_and_deletes_their_own(
     assert "attachment" in got.headers["content-disposition"] and "sales.csv" in got.headers["content-disposition"]
     assert got.headers["x-content-type-options"] == "nosniff"
     assert got.headers["content-security-policy"] == "sandbox" and got.headers["cache-control"] == "no-store"
+    assert got.headers["content-type"].startswith("text/csv")
     assert [d["handle"] for e, d in audit_rows if e == "erp_file_downloaded"] == [row.handle]
     assert client.delete(f"/erp-files/{row.id}", headers=_as("user", OWNER)).status_code == 204
     assert client.get(f"/erp-files/{row.id}/download", headers=_as("user", OWNER)).status_code == 404

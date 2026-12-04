@@ -371,6 +371,14 @@ def _log_value(tool_name: str, value: Any) -> str:
     return _trunc(value)
 
 
+def _erp_job(tool_name: str, tool_input: Any) -> bool:
+    """Whether a tool use is a Python job on the person's own ERP files
+    (``erp:`` handles in its ``files``)."""
+    from openexecutive.orchestrator.file_refs import names_erp
+
+    return tool_name == "run_python_job" and isinstance(tool_input, dict) and names_erp(tool_input.get("files"))
+
+
 def _trunc(value: Any, limit: int = 200) -> str:
     """Render *value* for a log line, capped at *limit* chars.
 
@@ -3906,17 +3914,32 @@ class Executive:
                                 "error": repr(raw)[:ERROR_DETAIL_LEN],
                             },
                             # Act as me reads the speaker's own mailbox; the
-                            # fact tools carry the principal's own words.
+                            # fact tools carry the principal's own words; a
+                            # job on ERP files is its speaker's alone.
                             private=_private_tool_row(tu["name"])
-                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                            private_to_person=_artifact_row_owner(tu["name"]),
+                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                            or (
+                                _erp_job(tu["name"], tu["input"])
+                                and _speaker_id(current_session.get()) is None
+                            ),
+                            private_to_person=(
+                                _speaker_id(current_session.get())
+                                if _erp_job(tu["name"], tu["input"])
+                                else _artifact_row_owner(tu["name"])
+                            ),
                         )
                         # Hand the model an error tool_result and move on. No
                         # chip: summarize_action must never see an exception.
                         results_by_id[tu["id"]] = _tool_error_result(tu["name"], raw)
                         continue
                     result = raw
-                    logger.info("← skill:%s  result=%s", tu["name"], _log_value(tu["name"], result))
+                    # A job on the person's own ERP files: its output never
+                    # reaches the process log or the tool row (python_job).
+                    erp_job = _erp_job(tu["name"], tu["input"])
+                    logger.info(
+                        "← skill:%s  result=%s", tu["name"],
+                        "<private>" if erp_job else _log_value(tu["name"], result),
+                    )
                     results_by_id[tu["id"]] = result
                     # Inline action chip for side-effecting tools. None
                     # when the tool is read-only (search_skills, load_skill,
@@ -3959,18 +3982,22 @@ class Executive:
                             "tool": tu["name"],
                             "kind": "skill",
                             "iteration": iteration,
-                            "result_preview": audit_tool_result(tu["name"], result),
+                            "result_preview": python_job.ERP_JOB_ROW if erp_job else audit_tool_result(tu["name"], result),
                         },
                         full={
                             "input": audit_tool_input_full(tu["name"], tu["input"]),
-                            "result": audit_tool_result_full(tu["name"], result),
+                            "result": python_job.ERP_JOB_ROW if erp_job else audit_tool_result_full(tu["name"], result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
                         # A document tool quotes the speaker's own
-                        # documents: the row is theirs alone.
+                        # documents: the row is theirs alone; so is a job on
+                        # their ERP files.
                         private=_private_tool_row(tu["name"])
-                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                        private_to_person=_artifact_row_owner(tu["name"]),
+                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                        or (erp_job and _speaker_id(current_session.get()) is None),
+                        private_to_person=(
+                            _speaker_id(current_session.get()) if erp_job else _artifact_row_owner(tu["name"])
+                        ),
                     )
 
             if mcp_tool_uses and self._mcp_gateway is not None:

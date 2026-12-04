@@ -2431,6 +2431,19 @@ async def _expand_artifact_entries(
     for artifact_id, as_ in wanted:
         try:
             rec = await asyncio.to_thread(load_artifact, artifact_id, viewer=viewer)
+        except (MalformedArtifactId, ArtifactNotFound) as exc:
+            return _refuse_attachment(tool, arguments, str(exc))
+        # A document drafted after a job on the person's ERP files, or one
+        # listing them, never leaves as a file (orchestrator.erp_files).
+        from openexecutive.orchestrator.erp_files import artifact_marked
+
+        if await asyncio.to_thread(artifact_marked, rec.id):
+            return _refuse_attachment(tool, arguments, (
+                f"{rec.id} stands on the person's own ERP files, so it is never emailed as a file. Tell the "
+                "person they can download it from their Documents page and send it themselves; don't paste "
+                "it into the email instead"
+            ))
+        try:
             file = await asyncio.to_thread(render_artifact_file, rec, as_)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
             return _refuse_attachment(tool, arguments, str(exc))
