@@ -2,9 +2,11 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import { DecidedHead, Proposal, useDecided } from "@/components/cards/Decided";
 import { useProductName } from "@/components/embed/EmbedProvider";
 import Button from "@/components/ui/Button";
 import { approveRuleCard, dismissRuleCard, getRuleCards, type RuleCard, type RuleProposed } from "@/lib/api";
+import type { Decided } from "@/lib/cardDecided";
 import { formatRelativeTime } from "@/lib/relativeTime";
 
 // Home and chat: approval limits checked in the ERP at your request, each a
@@ -109,9 +111,13 @@ const approveCard = (id: number) =>
     update((s) => ({ ...s, made: { ...s.made, [id]: proposed } }));
   }, "Couldn't propose the rule.");
 
+// Cards dismissed here, so the card's own page can say "Declined".
+const dismissed = new Set<number>();
+
 const dismissCard = (id: number) =>
   act(id, "Dismissing…", async () => {
     await dismissRuleCard(id);
+    dismissed.add(id);
     gone(id);
   }, "Couldn't dismiss that card.");
 
@@ -140,11 +146,14 @@ function Lines({ title, lines }: { title: string; lines: string[] }) {
 export function RuleCardItem({
   card,
   onGone,
+  onDecided,
   emphasized = false,
 }: {
   card: RuleCard;
   emphasized?: boolean;
   onGone: (id: number) => void;
+  // On the card's own page: told once the card is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
 }) {
   const s = useSyncExternalStore(subscribe, read, readOnServer);
   const product = useProductName();
@@ -156,16 +165,28 @@ export function RuleCardItem({
   const closed = !done && id in s.closed;
   const error = s.errors[id] ?? null;
   const when = formatRelativeTime(card.created_at);
+  const decided: Decided | null = done ? "approved" : closed ? "failed" : null;
+  useDecided(decided, onDecided, () => onGone(id));
+  const decline = async () => {
+    await dismissCard(id);
+    if (dismissed.has(id)) onDecided?.("declined");
+  };
+  const proposedLine = proposed?.name
+    ? `Proposed in the ERP as ${proposed.name}. A System Manager other than you turns it on there.`
+    : "Proposed in the ERP. A System Manager other than you turns it on there.";
   return (
     <article
       className={`rounded-2xl border bg-surface-elevated p-4 sm:p-5 ${
         emphasized ? "border-accent/60 ring-1 ring-accent/25 shadow-sm" : "border-line"
       }`}
     >
+      {decided && <DecidedHead decided={decided} line={decided === "approved" ? proposedLine : error} />}
       <div className="mb-2 flex items-center gap-2">
-        <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
-          To approve
-        </span>
+        {!decided && (
+          <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
+            To approve
+          </span>
+        )}
         <span className="text-[12px] font-medium text-fg-muted">Approval limit</span>
         {when && <span className="text-sm text-fg-subtle tabular-nums">{when}</span>}
       </div>
@@ -175,6 +196,7 @@ export function RuleCardItem({
       )}
       <div className="mt-2 text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">{view.rule}</div>
 
+      <Proposal decided={decided}>
       <div className="mt-3 rounded-xl border border-line bg-surface px-3 py-2">
         {view.bands.shown ? (
           <>
@@ -191,35 +213,29 @@ export function RuleCardItem({
           <p key={i} className="mt-2 text-sm text-fg-muted break-words">{note}</p>
         ))}
       </div>
+      </Proposal>
 
-      {done ? (
-        <div className="mt-4 space-y-2">
-          <p className="text-sm text-emerald-700 dark:text-emerald-300">
-            {proposed?.name
-              ? `Proposed in the ERP as ${proposed.name}. A System Manager other than you turns it on there.`
-              : "Proposed in the ERP. A System Manager other than you turns it on there."}
-          </p>
-          <Button variant="secondary" onClick={() => onGone(id)}>
-            Close
-          </Button>
-        </div>
-      ) : closed ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => onGone(id)}>
-            Close
-          </Button>
-        </div>
+      {decided ? (
+        // On its own page the page offers the way back; elsewhere a success
+        // leaves on its own and a failure keeps Close.
+        !onDecided && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => onGone(id)}>
+              Close
+            </Button>
+          </div>
+        )
       ) : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={() => void approveCard(id)} disabled={busy !== null}>
             {busy ?? (card.attempts > 0 || s.errors[id] ? "Try again" : "Approve")}
           </Button>
-          <Button variant="ghost" className="ml-auto" onClick={() => void dismissCard(id)} disabled={busy !== null}>
+          <Button variant="ghost" className="ml-auto" onClick={() => void decline()} disabled={busy !== null}>
             Dismiss
           </Button>
         </div>
       )}
-      {error && <p className="mt-2 text-sm text-red-500 break-words">{error}</p>}
+      {error && !decided && <p className="mt-2 text-sm text-red-500 break-words">{error}</p>}
     </article>
   );
 }
