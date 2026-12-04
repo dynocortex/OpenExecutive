@@ -12321,7 +12321,11 @@ integrations:
     changed the description and digest in its own pair of PRs, which moved
     read_attachment's pin from the job-only e2890a5e to faf6009c
     (TOOLS_DIGEST b8b79e68) and emptied
-    connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN. An entry there (the
+    connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN; a later pair
+    (dynocortex/oe_connector#676) reworded the description to name the
+    PDF figures the invoice-capture job's read returns (subtotal, tax and
+    bill_total; a person's evidence read still carries no fields), moving
+    it to e16a1b23 (TOOLS_DIGEST a9f6bf78). An entry in that map (the
     job-only digest) refuses the person's path (awaiting-pin) while
     TOOL_DIGESTS still has it, as does a pin with no read_attachment key
     at all; the job's path (its
@@ -13764,8 +13768,8 @@ watch:
     how the tax is treated is for the person or their accountant. _carry_out
     sends {name, history, amount, bill_no, bill_date, idempotency_key,
     asked_by, configured_by, expected_fingerprint}. FINAL adds
-    fill_history's own words: off on the site, not offered yet (the schema
-    still source-only), the coding no longer an enabled account or cost
+    fill_history's own words: off on the site, not offered (the schema
+    source-only), the coding no longer an enabled account or cost
     center, ERPNext's rules would set (or set) a tax, already carries a tax,
     above the site's cap, the PDF's invoice number, and "Nothing is filled"
     (the rule no longer fits).

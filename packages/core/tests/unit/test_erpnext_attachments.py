@@ -474,6 +474,15 @@ def test_a_missing_digest_keeps_the_pin_gate_shut(
     assert erp.calls == []
 
 
+def test_read_attachment_is_pinned_at_oe_connectors_wording() -> None:
+    from openexecutive.orchestrator import erpnext_tool_pin as pin
+
+    # oe_connector's wording, naming the PDF figures the invoice-capture job's
+    # read returns (subtotal, tax and bill_total).
+    assert pin.TOOL_DIGESTS["read_attachment"] == "e16a1b230d4965dc7c3c3fec868b2259706705c3e52d8354e1afeb5e26e6c2a1"
+    assert pin.tools_digest(pin.TOOL_DIGESTS) == pin.TOOLS_DIGEST
+
+
 def test_it_waits_for_its_pin_pair(
     erp: FakeErpnext, roster: Any, on: None, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -494,8 +503,9 @@ def test_its_pin_pair_has_landed() -> None:
     from openexecutive.orchestrator import erpnext_tool_pin
     from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
 
-    # The pin is oe_connector's definition for people, so the gate is open.
-    assert TOOL_DIGESTS["read_attachment"] == "faf6009c3b1615e9e3e4ea40e027bcdf128af46c26b297223d7e2517847b8c60"
+    # The pin is oe_connector's definition for people, not the job-only one,
+    # so the gate is open.
+    assert TOOL_DIGESTS["read_attachment"] != "e2890a5ed9875146b5af0ee563f24ba76c0b390cea1bee9481a40a762f14773d"
     # In the digest of every pin since (a later pair moves the digest).
     assert erpnext_tool_pin.tools_digest(TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
     assert EVIDENCE_TOOL not in cs.ERPNEXT_EVIDENCE_AWAITING_PIN
