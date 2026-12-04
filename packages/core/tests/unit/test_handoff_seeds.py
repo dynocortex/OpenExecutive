@@ -77,7 +77,13 @@ def _ui_notes() -> list[str]:
     text = ts.read_text(encoding="utf-8")
     block = text.split("// HANDOFF-NOTES-BEGIN", 1)[1].split("// HANDOFF-NOTES-END", 1)[0]
     array = block[block.index("= [") + 2: block.rindex("]") + 1]
-    return [re.escape(n).replace(r"\{id\}", r"\d+") for n in json.loads(array)]
+    # The first {id} captured, the rest the same number, as the UI's patterns.
+    patterns = []
+    for note in json.loads(array):
+        escaped = re.escape(note)
+        escaped = escaped.replace(r"\{id\}", r"(\d+)", 1).replace(r"\{id\}", r"\1")
+        patterns.append(escaped)
+    return patterns
 
 
 @pytest.mark.parametrize(

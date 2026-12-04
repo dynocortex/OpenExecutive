@@ -37,8 +37,21 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// Each note as a whole-string pattern: its words exactly, any id.
-const NOTES = HANDOFF_NOTES.map((note) => new RegExp(`^${escape(note).replace(/\\\{id\\\}/g, "\\d+")}$`));
+// Each note as a whole-string pattern: its words exactly, and one card's id
+// wherever it names it (the first {id} captured, the rest the same number).
+function notePattern(note: string): RegExp {
+  let first = true;
+  const body = escape(note).replace(/\\\{id\\\}/g, () => {
+    if (first) {
+      first = false;
+      return "(\\d+)";
+    }
+    return "\\1";
+  });
+  return new RegExp(`^${body}$`);
+}
+
+const NOTES = HANDOFF_NOTES.map(notePattern);
 
 /** Card text as a hand-off quotes it: never mistakable for its note. */
 export function quotedCardText(text: string): string {
