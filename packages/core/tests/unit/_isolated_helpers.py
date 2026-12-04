@@ -37,3 +37,10 @@ def spin(seconds: float) -> float:
     while time.monotonic() < end:
         n += 1.0
     return n
+
+
+def core_limit() -> list[int]:
+    """The child's core-file limit, (soft, hard)."""
+    import resource
+
+    return list(resource.getrlimit(resource.RLIMIT_CORE))

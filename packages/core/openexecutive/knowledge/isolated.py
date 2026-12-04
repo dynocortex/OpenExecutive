@@ -244,6 +244,9 @@ def _main() -> int:
         import resource
 
         resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+        # No core file: a child ended by its CPU cap (SIGXCPU) or a crash must
+        # not leave a dump of the document it held on disk.
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     except (ImportError, ValueError, OSError):
         pass
     # The caller's memory and CPU caps, set before the parser is imported so

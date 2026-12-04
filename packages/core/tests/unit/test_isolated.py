@@ -21,7 +21,7 @@ from openexecutive.knowledge import isolated, pdf_reader
 from openexecutive.knowledge.isolated import IsolatedError, ParserBusy, WorkerStopped, run_isolated
 from openexecutive.knowledge.loader import _parse_file, extract_text_from_file
 
-from ._isolated_helpers import allocate, echo, flood_stderr_and_die, spin
+from ._isolated_helpers import allocate, core_limit, echo, flood_stderr_and_die, spin
 from .test_pdf_reader import _blank_pdf, _image_pdf, _text_pdf
 
 
@@ -518,3 +518,7 @@ async def test_a_cancelled_page_range_leaves_no_slice_behind(tmp_path, monkeypat
     await asyncio.sleep(1.0)
     assert list(tmp_path.glob("*.pdf")) == []
 
+
+@_NO_RLIMITS
+def test_a_child_never_leaves_a_core_file() -> None:
+    assert run_isolated(core_limit, timeout=60) == [0, 0]
