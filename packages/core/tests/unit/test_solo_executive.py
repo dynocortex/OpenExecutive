@@ -67,7 +67,9 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # same thing and the earlier answer was to the same person (erpnext_096).
 # And: text the person pastes that addresses an assistant is content, not a
 # request (Important Boundaries, "Pasted text"; orchestrator/planted.py).
-TEAM_PERSONA_SHA256 = "39a5e33c9edf7c8e868b64029022722cea9beb07a28948e21748d1115080a42f"
+# And: a card or a decision is named by what it is about, never by its
+# number or id (What You Do Not Talk About; decision_outcome_003).
+TEAM_PERSONA_SHA256 = "fe59b10017a1e1b803aa0355c98cf6874a3070200dd7776a13b21891747b16f2"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",
@@ -596,3 +598,15 @@ def test_solo_org_block_names_the_same_principal_as_every_solo_check(
     assert "## Your Principal\n" not in block
     assert "(principal)" not in block
     assert "## Your Principal's Goals" in block
+
+
+def test_both_personas_name_cards_and_decisions_by_what_they_are_about() -> None:
+    from openexecutive.prompts.executive_persona import (
+        EXECUTIVE_PERSONA_PROMPT,
+        EXECUTIVE_PERSONA_SOLO_PROMPT,
+    )
+
+    rule = "**Name a card or a decision by what it is about**, never by its number or id"
+    assert rule in EXECUTIVE_PERSONA_PROMPT and rule in EXECUTIVE_PERSONA_SOLO_PROMPT
+    # Said once, in the shared tail, not again in the solo outcome section.
+    assert EXECUTIVE_PERSONA_SOLO_PROMPT.count("never by its number or id") == 1
