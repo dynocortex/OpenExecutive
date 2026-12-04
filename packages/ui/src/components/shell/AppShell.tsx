@@ -240,7 +240,11 @@ function TopBar({
       label:
         idx === segments.length - 1 && idx > 0 && pageLabel
           ? pageLabel
-          : idx === 0 && segment === "company-profile"
+          : segments[0] === "cards" && /^\d+$/.test(segment)
+            // A card is named by what it is about, never its number: until
+            // its page says what that is, "Card".
+            ? "Card"
+            : idx === 0 && segment === "company-profile"
             ? profileLabel
             : labelFor(segment, product),
     };

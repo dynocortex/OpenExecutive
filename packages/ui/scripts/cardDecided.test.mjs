@@ -68,7 +68,7 @@ function sources(dir) {
 // Text a person reads that would carry a card's number: "Card ${id}",
 // "card #${...}", "#${decisionId}". A card is named by what it is about; its
 // id may sit only in a URL, a key or a hidden attribute.
-const RENDERED_CARD_NUMBER = /(?:\bcard\s*#?\s*|#)\$\{\s*(?:[\w.?]*\b(?:id|decision_id|decisionId|instance_id)\b)/i;
+const RENDERED_CARD_NUMBER = /(?:\b(?:card|alert|request)\s*#?\s*|(?<!person\s)#)\$\{\s*(?:[\w.?]*\b(?:id|alertId|alert_id|decision_id|decisionId|instance_id)\b)|\balert #\{/i;
 
 test("no card's number is rendered in the UI's own text", () => {
   const hits = [];

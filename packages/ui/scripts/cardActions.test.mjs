@@ -33,7 +33,7 @@ test("what each card action says will happen", () => {
   assert.deepEqual(cardActionFor("POST", "/api/backend/decisions/7/approve"), {
     verb: "approve",
     decisionId: 7,
-    what: "Approve card 7: what it shows is carried out now, as you.",
+    what: "Approve this card: what it shows is carried out now, as you.",
     card: true,
     page: "/cards/7",
   });

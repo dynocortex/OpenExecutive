@@ -88,12 +88,13 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
   if (m) {
     const id = Number(m[1]);
     const verb = m[2] as "approve" | "reject" | "cancel";
+    // Said about the card the person just tapped, never by its number.
     const what =
       verb === "approve"
-        ? `Approve card ${id}: what it shows is carried out now, as you.`
+        ? "Approve this card: what it shows is carried out now, as you."
         : verb === "reject"
-          ? `Dismiss card ${id}: nothing on it will happen.`
-          : `Cancel card ${id}: what it started stops, and nothing more on it will happen.`;
+          ? "Dismiss this card: nothing on it will happen."
+          : "Cancel this card: what it started stops, and nothing more on it will happen.";
     return { verb, decisionId: id, what, card: true, page: `/cards/${id}` };
   }
   m = /^\/alerts\/(\d+)\/approve$/.exec(path);
@@ -101,7 +102,7 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
     return {
       verb: "approve",
       decisionId: null,
-      what: `Approve the proposal on alert ${m[1]}: what it proposes is carried out now, as you.`,
+      what: "Approve this proposal: what it proposes is carried out now, as you.",
       card: true,
       page: `/cards/alert/${m[1]}`,
     };
@@ -109,14 +110,13 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
   m = /^\/workflows\/runs\/([^/]+)\/decision$/.exec(path);
   if (m) {
     const verb = verbFromBody(body) ?? "approve";
-    const run = decodeURIComponent(m[1]);
     return {
       verb,
       decisionId: null,
       what:
         verb === "approve"
-          ? `Sign off workflow run ${run}: it carries on with what it was waiting to do.`
-          : `Turn down workflow run ${run}: it stops where it is waiting.`,
+          ? "Sign off this workflow run: it carries on with what it was waiting to do."
+          : "Turn down this workflow run: it stops where it is waiting.",
       card: true,
       page: null,
     };
@@ -124,8 +124,8 @@ export function cardActionFor(method: string, url: string, body?: unknown): Card
   m = /^\/people\/requests\/(\d+)\/(approve|decline)$/.exec(path);
   if (m) {
     return m[2] === "approve"
-      ? { verb: "approve", decisionId: null, what: `Add the person in request ${m[1]} to People, as you answered it.`, card: true, page: null }
-      : { verb: "reject", decisionId: null, what: `Decline request ${m[1]}: they are not added to People.`, card: true, page: null };
+      ? { verb: "approve", decisionId: null, what: "Add the person in this request to People, as you answered it.", card: true, page: null }
+      : { verb: "reject", decisionId: null, what: "Decline this request: they are not added to People.", card: true, page: null };
   }
   return null;
 }
