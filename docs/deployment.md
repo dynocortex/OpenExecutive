@@ -1563,8 +1563,11 @@ and 100 MB a person, and 500 MB for the install.
 `GET /erp-files/{id}/download`, `DELETE /erp-files/{id}`): never the
 principal for a teammate's, the local operator acting for a teammate, or a
 host origin's page. Anyone else's answers 404. Audit rows are private to the
-owner and carry ids, counts and codes, never a row, a filter or the company;
-the process log carries codes and counts only.
+owner. The one for a file made carries its handle, the DocType or report it
+came from, the column field names, its grain, row and byte counts, its
+SHA-256 and its dates; the rows for a download, a deletion or a refusal carry
+the handle and a code. None carries a row, a filter value or the company. The
+process log carries codes and counts only.
 
 **At rest:** the bytes are under `/data/company/erp_files/` (one folder per
 file, readable by the API's user alone). The name `erp_files` is used for
