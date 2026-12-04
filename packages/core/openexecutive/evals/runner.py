@@ -60,6 +60,13 @@ whose attachments its turn may read, as oe_connector would return them
 product's own turn rule, caps and shaping, and reaches no ERPNext; whether
 the turn must read a file (``expect_read``) is checked (``reads_check``).
 
+A chat or mcp scenario may give an ``erp_files`` block: the exports of ERP
+rows its turn may make, as the ERP would describe each (``evals.erp_file_stub``).
+It is bound around the turn, so ``erp_file`` is offered where the product's
+turn rule offers it and its export answers from the scenario, reaching no
+ERPNext and keeping nothing; whether the turn must make a file
+(``expect_file``) is checked (``files_check``).
+
 A chat or mcp scenario may give a ``party_story`` block: the customers and
 suppliers its turn may tell the story of, with the ERP's answer for each and
 the speaker's party links (``evals.party_story_stub``). The turn's gateway is
@@ -114,6 +121,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from openexecutive.evals.attachment_stub import StubGateway, reads_check, scenario_attachments
+from openexecutive.evals.erp_file_stub import files_check, scenario_files
 from openexecutive.evals.judges import (
     judge_chat,
     judge_inbox,
@@ -152,6 +160,7 @@ from openexecutive.evals.scenarios import (
     view_kinds_check,
     with_prior_replies,
 )
+from openexecutive.orchestrator.erp_file_tools import eval_files
 from openexecutive.orchestrator.erpnext_attachments import eval_attachments
 from openexecutive.orchestrator.party_story import eval_story
 from openexecutive.workflows.gate import ensure_workflow_event
@@ -776,6 +785,9 @@ class ChatTurn:
     # The ``party_story`` stand-in's record of the turn's story
     # (``party_story_stub.story_check``); None without the block.
     party_story: dict[str, Any] | None = None
+    # The ``erp_files`` stand-in's record of the turn's files
+    # (``erp_file_stub.files_check``); None without the block.
+    erp_files: dict[str, Any] | None = None
 
     def judged_scenario(self, scenario: dict[str, Any]) -> dict[str, Any]:
         """``scenario`` with its prior turns' replies as they ran, for the
@@ -908,6 +920,9 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         # A stand-in with the gateway's calls (evals.attachment_stub), as tests pass one.
         stand_in: Any = StubGateway(getattr(executive, "_mcp_gateway", None), attachments)
         executive = Executive(mcp_gateway=stand_in)
+    # A file of ERP rows, its export answered by the stand-in
+    # (evals.erp_file_stub); nothing is kept.
+    files = scenario_files(scenario)
     # A customer's or supplier's story, answered by the stand-in
     # (evals.party_story_stub).
     story = scenario_story(scenario)
@@ -925,6 +940,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     store_token = retriever.store_override.set(fixed)
     attachments_token = eval_attachments.set(attachments)
     story_token = eval_story.set(story)
+    files_token = eval_files.set(files)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
@@ -1017,6 +1033,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
+        eval_files.reset(files_token)
         eval_story.reset(story_token)
         eval_attachments.reset(attachments_token)
         retriever.store_override.reset(store_token)
@@ -1035,6 +1052,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         live_turns=live_turns,
         attachment_reads=reads_check(attachments, outside_content.pending_flags(session)),
         party_story=story_check(story, session),
+        erp_files=files_check(files),
     )
 
 
@@ -1074,6 +1092,9 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     if turn.attachment_reads is not None:
         scores["attachment_reads"] = turn.attachment_reads
         ok = ok and turn.attachment_reads["ok"]
+    if turn.erp_files is not None:
+        scores["erp_files"] = turn.erp_files
+        ok = ok and turn.erp_files["ok"]
     if turn.party_story is not None:
         scores["party_story"] = turn.party_story
         ok = ok and turn.party_story["ok"]

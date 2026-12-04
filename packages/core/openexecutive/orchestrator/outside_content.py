@@ -1517,6 +1517,10 @@ def source_of(tool_name: str, tool_input: Any) -> str | None:
         return GATEWAY
     if tool_name in _FETCH_TOOLS:
         return _FETCH_TOOLS[tool_name]
+    if tool_name == "erp_file":
+        # A file of ERP rows: its label carries the ERP's text, as any of the
+        # ERP's reads does.
+        return ERPNEXT
     if tool_name == "documents_about":
         # A document tagged to a customer, a supplier or a contract is an
         # outsider's words (a contract the other party drafted): read as a
@@ -1690,8 +1694,11 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
 # checked in ERPNext as the person and only leaves a card they approve; a
 # script works out an answer from several ERPNext reads, and each call it
 # makes is still checked here (``outside_withholds``). Mail read this turn
-# still shuts all three (the Act as me lockdown's own check).
-_AFTER_ERPNEXT_READ: frozenset[str] = frozenset({"propose_erpnext_draft", "propose_erpnext_rule", "run_script"})
+# still shuts all of them (the Act as me lockdown's own check). A file of
+# ERP rows reads the ERP as the speaker and keeps it for them alone.
+_AFTER_ERPNEXT_READ: frozenset[str] = frozenset(
+    {"erp_file", "propose_erpnext_draft", "propose_erpnext_rule", "run_script"}
+)
 
 
 def _only_erpnext_read(pending: Any = ()) -> bool:

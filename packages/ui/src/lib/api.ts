@@ -1,3 +1,4 @@
+import type { ErpFileList } from "@/lib/erpFiles";
 import type { AlertApproval } from "@/lib/approvals";
 import type { AnswerSources } from "@/lib/answerSources";
 import type { DirectoryListing, DirectoryOption } from "@/lib/chatDirectory";
@@ -4279,6 +4280,21 @@ export async function deleteArtifact(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("Failed to delete artifact");
+}
+
+// A person's own files of ERP rows (lib/erpFiles.ts): theirs alone, kept a
+// fixed number of days from when they were read.
+export async function listErpFiles(): Promise<ErpFileList> {
+  const res = await fetch(`${API_BASE}/erp-files`);
+  if (!res.ok) throw new Error("Failed to list ERP files");
+  return res.json();
+}
+
+export async function deleteErpFile(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/erp-files/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 404) throw new Error("Failed to delete the file");
 }
 
 // ---------------------------------------------------------------------------

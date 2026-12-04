@@ -34,6 +34,7 @@ from openexecutive.api.routes import (
     departments,
     documents,
     episodic,
+    erp_files,
     erpnext_drafts,
     evals,
     executive,
@@ -1090,6 +1091,7 @@ def create_app() -> FastAPI:
     app.include_router(workflows.router, tags=["workflows"])
     app.include_router(saved_tools.router, tags=["workflows"])
     app.include_router(python_jobs.router, tags=["workflows"])
+    app.include_router(erp_files.router, tags=["artifacts"])
     app.include_router(evals.router, tags=["evals"])
     app.include_router(episodic.router, tags=["memories"])
     app.include_router(review.router, tags=["review"])

@@ -146,6 +146,7 @@ One volume, mounted at `/data`:
 - `/data/company/tokens` — Bearer tokens for URL MCP servers, one `name=token` per line (the ERPNext service user's key and secret), if any is configured. It sits next to `mcp_servers.json` because the gateway reads it from there
 - `/data/google_credentials/` — Google Workspace OAuth token, if that integration is enabled
 - `/data/ms365_credentials/` — Microsoft 365 MSAL token cache (+ its `.cache-key`), if that integration is enabled
+- `/data/company/erp_files/` — each person's own files of ERP rows, kept 7 days (`ERPNEXT_FILES`); leave it out of backups by name
 
 Nothing hardcodes those paths. Each is an env var, and the defaults are
 repo-relative so a local checkout works with no configuration:
@@ -1527,6 +1528,74 @@ is going on with one customer: one `party_activity` call, then one
 `my_dealings_with`, in that order, in their private audit rows; the desk's
 Conversations screen, the panel and a demo user's chat get neither tool.
 
+### A person's own file of ERP rows (optional)
+
+A person can ask for a file of their ERP data, past what one read returns
+("every sales invoice line for last year, as a file"). The `erp_file` tool
+exports what they may export from one DocType or report into a CSV, read
+once as them through oe_connector's `export_rows`, and keeps it on their own
+Documents page, under **ERP files**, to download. It is off by default: with
+`ERPNEXT_FILES` unset, the tool is offered nowhere and `erpnext__export_rows`
+stays withheld from every turn.
+
+**Where it's made:** only in a conversation private to the person asking,
+on their own turn: the principal (`ERPNEXT_FILES=principal`), or every
+verified teammate too, each for themselves (`ERPNEXT_FILES=all`; in the web
+app only with signed sign-ins). Never on the ERP's panel, the desk's own
+Conversations screen, a chat app's shared space, a demo account, by email,
+another AI app's turn, or a queued or unattended run, and never while the
+mail lockdown holds. Each `export_rows` call is signed with `purpose:
+"export"`, which oe_connector requires, and only the tool's own code makes
+them: the model gets the file's label (what it holds, its rows and the time
+it was read), never its rows.
+
+**What it holds and how long:** only what the person may export in the ERP
+(the ERP's own Export right, as the desk's Export button checks it), from the
+fixed list of DocTypes and reports oe_connector serves, with account numbers,
+email addresses and phone numbers masked cell by cell. A file stops at
+50,000 rows or 20 MB and then says so. Every chunk's SHA-256 and then the whole file's is checked
+before anything is kept. A file is kept 7 days from when it was read, never
+longer however often it is used, then deleted by the store's hourly sweep;
+it is deleted at once when its owner deletes it on Documents, when they are
+archived or suspended, and when a client slot is switched. At most 10 files
+and 100 MB a person, and 500 MB for the install.
+
+**Who sees it:** only its owner, verified as themselves (`GET /erp-files`,
+`GET /erp-files/{id}/download`, `DELETE /erp-files/{id}`): never the
+principal for a teammate's, the local operator acting for a teammate, or a
+host origin's page. Anyone else's answers 404. Audit rows are private to the
+owner. The one for a file made carries its handle, the DocType or report it
+came from, the column field names, its grain, row and byte counts, its
+SHA-256 and its dates; the rows for a download, a deletion or a refusal carry
+the handle and a code. None carries a row, a filter value or the company. The
+process log carries codes and counts only.
+
+**At rest:** the bytes are under `/data/company/erp_files/` (one folder per
+file, readable by the API's user alone). The name `erp_files` is used for
+nothing else: leave that folder out of every backup by name, at any depth, so
+a file never outlives its 7 days in one. A disk snapshot still holds it until
+the snapshot expires; say so in the instructions for use and the record of
+processing before the switch goes on.
+
+**On the ERPNext site:** `oe_connector_export_rows: 1`, and the caller key
+(`oe_connector_caller_public_keys`), as for every per-person read. The
+person's ERPNext roles need the Export right on what they export.
+
+**On OpenExecutive:**
+
+- `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
+  oe_connector version that serves the tool. Until this install pins it, the
+  tool is offered nowhere and `export_rows` is refused ("has not pinned").
+- `ERPNEXT_FILES=principal` (or `all`), then restart the API.
+
+**Going live:** oe_connector's release, then this one, with both switches
+off; the record of processing and the instructions for use gain the 7 days
+at rest; then the site's switch, then `ERPNEXT_FILES=principal`, then, later,
+`all`. After each, as the person in the web app's Conversations, ask for one
+file: the start and one call per chunk in their private audit rows, the file
+on their Documents page only, gone 7 days after it was read, and none in the
+night's backup.
+
 ### Approval limits from plain words (optional)
 
 A person can state an approval limit in a sentence ("purchase orders over
@@ -1853,6 +1922,14 @@ Each setting below is read at start, so restart the API after changing it.
 - **No story from ERPNext:** unset `oe_connector_party_activity` in the site
   config. The tool refuses, and conversations answer from the six pinned
   reads, as before.
+- **No new files of ERP rows:** unset `ERPNEXT_FILES`. `erp_file` is
+  offered nowhere; files already made stay downloadable by their owners on
+  Documents until their 7 days end.
+- **No files from ERPNext:** unset `oe_connector_export_rows` in the site
+  config. `export_rows` refuses; files already made stay to their 7 days.
+- **No files of ERP rows at all, now:** `openexecutive erp-files --delete-all`
+  from the API's container deletes every person's files at once, with one
+  audit row of counts.
 - **No meetings to prepare:** unset `MEETING_BRIEF`. Home's block goes and
   the meeting pages answer 404; nothing reads a calendar for them, and
   nobody can prepare a brief. Briefs already made stay in their owners'

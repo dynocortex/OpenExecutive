@@ -47,6 +47,7 @@ from openexecutive.orchestrator import (
     app_control_catalog,  # noqa: F401  (fills the app tools' catalog)
     claim_check,
     department_gate,
+    erp_file_tools,
     erpnext_attachments,
     erpnext_caller,
     extensions,
@@ -263,6 +264,9 @@ _OWN_RECALL_TOOL_NAMES: frozenset[str] = HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_N
 # documents_about reads documents only people who may read their ERP record
 # see: private rows, withheld from the process log.
 _RECORD_DOC_TOOL_NAMES: frozenset[str] = record_doc_tools.RECORD_DOC_TOOL_NAMES
+# erp_file's input names the ERP data asked for and its label carries the
+# ERP's text about it: private rows, withheld from the process log.
+_ERP_FILE_TOOL_NAMES: frozenset[str] = erp_file_tools.ERP_FILE_TOOL_NAMES
 
 
 def _private_to_principal(session: Any) -> bool:
@@ -358,6 +362,7 @@ def _log_value(tool_name: str, value: Any) -> str:
     if (
         tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
         or tool_name in _RECORD_DOC_TOOL_NAMES
+        or tool_name in _ERP_FILE_TOOL_NAMES
         or is_evidence_tool(tool_name)
         or party_story.story_call("call_tool", {"name": tool_name}) is not None
         or turn_touched_delegate_mail()
@@ -978,6 +983,7 @@ def _private_tool_row(tool_name: str) -> bool:
         or tool_name in FACT_TOOL_HANDLERS
         or tool_name in _OWN_RECALL_TOOL_NAMES
         or tool_name in _RECORD_DOC_TOOL_NAMES
+        or tool_name in _ERP_FILE_TOOL_NAMES
         # An installed extension's tool that quotes the speaker's own data
         # (orchestrator/extensions.py, private_row).
         or extensions.private_row(tool_name)
@@ -2903,6 +2909,13 @@ class Executive:
         if not mcp_client and not replaying and record_doc_tools.offered(current_session.get()):
             delegation_tools = [*delegation_tools, *record_doc_tools.RECORD_DOC_TOOLS]
             turn_handlers = {**turn_handlers, **record_doc_tools.RECORD_DOC_TOOL_HANDLERS}
+        # A file of ERP rows: erp_file joins the same way, only on a person's
+        # own private turn with ERPNEXT_FILES on for them (erp_file_tools.offered:
+        # never the panel, a host page, an AI app, a demo person, an email
+        # turn, a turn private to the principal or an unattended run).
+        if not mcp_client and not replaying and erp_file_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *erp_file_tools.ERP_FILE_TOOLS]
+            turn_handlers = {**turn_handlers, **erp_file_tools.ERP_FILE_TOOL_HANDLERS}
         # Tools an installed extension adds (orchestrator/extensions.py): only
         # on a turn someone is in, never an unattended run or a turn private
         # to the principal, and only where each tool says it is offered.

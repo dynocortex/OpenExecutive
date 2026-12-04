@@ -976,6 +976,8 @@ async def reset_all_state(
             from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
             from openexecutive.knowledge.record_docs import TABLES as RECORD_DOC_TABLES
             from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
+            from openexecutive.orchestrator.erp_files import TABLES as ERP_FILE_TABLES
+            from openexecutive.orchestrator.erp_files import wipe_disk as wipe_erp_files
             from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
             with sqlite3.connect(str(EPISODIC_DB_PATH)) as _conn:
@@ -993,11 +995,15 @@ async def reset_all_state(
                                # Promises and what was proposed.
                                *PROMISE_TABLES,
                                # Who uploaded each document, and its tag.
-                               *RECORD_DOC_TABLES):
+                               *RECORD_DOC_TABLES,
+                               # Each person's files of ERP rows.
+                               *ERP_FILE_TABLES):
                     if _conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (_table,)
                     ).fetchone():
                         _conn.execute(f"DELETE FROM {_table}")
+            # And the files' bytes, with no row left to name them.
+            wipe_erp_files()
 
         # 3c. Knowledge review state (same DB as the episodic rows above). A
         # "factory reset" that keeps the previous operator's approvals,
