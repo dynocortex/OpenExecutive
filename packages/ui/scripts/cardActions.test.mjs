@@ -143,8 +143,7 @@ test("the confirm dialog names the card by its own words, never its number", () 
   assert.doesNotMatch(question, /#\d|card \d/i);
   assert.equal(titleFromPayload("{}"), null);
   assert.equal(titleFromPayload("not json"), null);
-  assert.equal(titleFromPayload(JSON.stringify({ headline: "  two
- lines " })), "two lines");
+  assert.equal(titleFromPayload(JSON.stringify({ headline: "  two\n lines " })), "two lines");
 
   // Every card action says which card, for the dialog to read its words.
   assert.deepEqual(cardActionFor("POST", "/api/backend/decisions/74/approve").about, { kind: "decision", id: 74 });
