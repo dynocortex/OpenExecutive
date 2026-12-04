@@ -1644,13 +1644,17 @@ def mcp_tool_acts(name: str) -> bool:
     name that starts with a read verb (after its server prefix) and says
     nothing anywhere about acting passes. ERPNext's pinned reads pass too
     (``erpnext__run_report`` runs a report, which changes nothing), and so does
-    its panel's show tool, which only names a view of the asker's own desk.
+    its panel's show tool, which only names a view of the asker's own desk,
+    and a customer's or supplier's story (``erpnext_caller.STORY_TOOL``), a
+    read the gateway allows on the speaker's own turn alone: held as an
+    action it would put the party's name on an approver's card.
     A trailing "batch" on a read ("get_gmail_messages_content_batch")
     reads several at once: still a read."""
+    from openexecutive.orchestrator.erpnext_caller import STORY_TOOL
     from openexecutive.prompts.connected_systems import ERPNEXT_SHOW_TOOL, PINNED_ERPNEXT_TOOLS
 
     normalized = name.strip().lower().replace("-", "_")
-    if normalized in PINNED_ERPNEXT_TOOLS or normalized == ERPNEXT_SHOW_TOOL:
+    if normalized in PINNED_ERPNEXT_TOOLS or normalized in (ERPNEXT_SHOW_TOOL, STORY_TOOL):
         return False
     own = re.split(r"__|\.", name)[-1]
     first = _MCP_FIRST_WORD_RE.match(own)

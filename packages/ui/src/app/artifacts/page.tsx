@@ -13,6 +13,7 @@ import {
   listWorkflows,
   restoreArtifact,
 } from "@/lib/api";
+import ErpFiles from "@/components/ErpFiles";
 import Icon from "@/components/Icon";
 import Button from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
@@ -467,6 +468,9 @@ export default function ArtifactsPage() {
               </div>
             </>
           )}
+
+          {/* The person's own files of ERP rows, kept a few days. */}
+          {view === "active" && <ErpFiles />}
         </div>
       </main>
 

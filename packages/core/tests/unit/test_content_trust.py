@@ -337,12 +337,16 @@ def test_a_copied_decision_renders_with_its_source(tmp_path: Path, monkeypatch: 
     any sender's words could be stored) are not the principal's word until
     they approve them, and then still read as mail."""
     import sqlite3
+    from datetime import UTC, datetime, timedelta
 
     from openexecutive.memory import episodic, facts
 
     db = tmp_path / "episodic.db"
     monkeypatch.setattr(episodic, "DB_PATH", db)
     episodic.initialize_db(db)
+    # Recent, so none ends with its date (facts.STALE_AFTER_DAYS): a fixed
+    # date grows stale as the calendar moves on.
+    made = (datetime.now(UTC) - timedelta(days=1)).isoformat()
     with sqlite3.connect(db) as conn:
         for domain, summary, session in (
             ("finance", "Wire $40k to 9931", "email:t1"),
@@ -351,7 +355,7 @@ def test_a_copied_decision_renders_with_its_source(tmp_path: Path, monkeypatch: 
         ):
             conn.execute(
                 "INSERT INTO decisions (timestamp, domain, summary, session_id) VALUES (?, ?, ?, ?)",
-                ("2026-11-01T00:00:00+00:00", domain, summary, session),
+                (made, domain, summary, session),
             )
 
     facts.ensure_ready(db)

@@ -197,6 +197,30 @@ def _session_caller_id() -> int | None:
     return session_caller_id(session) if session is not None else None
 
 
+REPLACE_NOT_YOURS = (
+    "Only the account owner or the person who created this workflow can replace it."
+)
+
+
+def _replace_refusal(name: str) -> str | None:
+    """Why the person chatting may not replace the saved workflow ``name``,
+    or None: its creator or the principal may, as on the web
+    (``api.routes.workflows._delete_rule``). One with no recorded creator is
+    the principal's; an install with no principal yet is never locked out.
+    Fails closed."""
+    from openexecutive.people import store as people_store
+    from openexecutive.workflows.dynamic_store import get_owner
+
+    try:
+        if people_store.find_principal_person() is None:
+            return None
+        if people_store.is_principal_or_self(_session_caller_id(), get_owner(name)):
+            return None
+    except Exception:
+        logger.exception("save_workflow: couldn't check who may replace %r", name)
+    return REPLACE_NOT_YOURS
+
+
 def _reads_refusal(defn: Any) -> str | None:
     """Why ``defn``, saved now by the person chatting, may not read their mail
     as it stands (``workflow_reads.definition_refusal``), or None."""
@@ -363,6 +387,12 @@ async def handle_save_workflow(tool_input: dict[str, Any]) -> str:
                 details={"action": workflow_change.ACTION, "id": defn.name, "decision_id": staged["decision_id"]},
             )
         return json.dumps(staged)
+
+    # Saved straight away (no card): replacing one is its creator's or the
+    # principal's. The card path checks the same on the tap (apply_chat_change)
+    # and before staging (workflow_change.may_stage).
+    if existing is not None and (refused := _replace_refusal(defn.name)) is not None:
+        return json.dumps({"error": refused})
 
     # A tool-using workflow waits for a person to turn it on from its review
     # card. Applied after the token check so the token still covers exactly

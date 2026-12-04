@@ -130,12 +130,19 @@ class TurnDelegation:
     # Files copied from their mail to the Executive's Drive or OneDrive
     # (``save_my_email_attachment``).
     files_saved: int = 0
+    # Customers' and suppliers' stories read from their own mail this turn
+    # (``my_dealings_with``, against ``party_story.CALLS_PER_TURN``).
+    dealings: int = 0
     # Reminders set this turn (orchestrator.reminder_tools).
     reminders: int = 0
     # Approval cards left this turn (orchestrator.action_card_tools).
     action_cards: int = 0
     # ERPNext draft cards left this turn (integrations.erpnext_drafts).
     erpnext_drafts: int = 0
+    # Promise cards left this turn (integrations.erpnext_promise_cards).
+    promise_cards: int = 0
+    # Approval-limit cards asked for this turn (integrations.erpnext_rules).
+    rule_cards: int = 0
     # The speaker's own words this turn (``executive._speaker_text``): a new
     # contact may take an address they typed, and a draft's address they
     # didn't type is named back to them. Pinned here because the turn's
@@ -309,6 +316,11 @@ def set_enabled(
     from openexecutive.briefing import waiting_on
 
     waiting_on.reset_cache()
+    if not enabled:
+        # Home's meetings to prepare go with it.
+        from openexecutive.briefing import meeting_brief
+
+        meeting_brief.forget(person_id)
 
 
 def _principal() -> Person | None:

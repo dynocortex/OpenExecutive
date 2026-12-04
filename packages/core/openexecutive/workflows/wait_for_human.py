@@ -85,7 +85,7 @@ class WorkflowResumeState(BaseModel):
     outputs: dict[str, tuple[str, str]] = Field(default_factory=dict)
     # What paused the run. "gate": an approval-gate step at gate_step_index.
     # "held_writes": the action step at gate_step_index held writes to new
-    # targets (``held``); the step itself has run, and the owner's answer
+    # targets (``held``); the step itself has run, and how the owner answers
     # decides whether those exact calls run before the next step. Payloads
     # written before this field existed parse as "gate".
     kind: Literal["gate", "held_writes"] = "gate"

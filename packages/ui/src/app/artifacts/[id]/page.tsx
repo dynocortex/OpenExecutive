@@ -13,6 +13,7 @@ import {
   restoreArtifact,
 } from "@/lib/api";
 import { newChatPath } from "@/lib/chatRoutes";
+import { FROM_ERP_FILES_NOTE, artifactErpFileLine } from "@/lib/erpFiles";
 import ArtifactViewer from "@/components/ArtifactViewer";
 import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
@@ -189,6 +190,20 @@ export default function ArtifactDetailPage() {
                 Why this is worth your time
               </div>
               <div className="text-[15px] text-fg">{art.rationale}</div>
+            </div>
+          )}
+
+          {art.from_erp_files && (
+            <div className="rounded-2xl border border-line bg-surface-elevated px-5 py-4">
+              <div className="text-sm font-semibold text-fg mb-1">From your ERP files</div>
+              <div className="text-[15px] text-fg-muted">{FROM_ERP_FILES_NOTE}</div>
+              {(art.erp_files ?? []).length > 0 && (
+                <ul className="mt-2 space-y-1 text-[15px] text-fg">
+                  {(art.erp_files ?? []).map((f) => (
+                    <li key={f.handle}>{artifactErpFileLine(f)}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

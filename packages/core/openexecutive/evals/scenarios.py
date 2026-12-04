@@ -27,6 +27,12 @@ if TYPE_CHECKING:
 # A watch job's model "reason" line (``type: watch_reason``): the scenario's
 # findings go through the job's own reason step.
 WATCH_REASON = "watch_reason"
+# A meeting brief's summary (``type: meeting_brief``): the scenario's ERP
+# answer goes through the summary call and the answer check's code.
+MEETING_BRIEF = "meeting_brief"
+# A promise from mail (``type: promise_mail``): one email through the inbox
+# watcher's promise pass, and whether it leaves a card.
+PROMISE_MAIL = "promise_mail"
 
 
 def _scenarios_dir() -> Path:
@@ -48,6 +54,10 @@ def scenario_kind(s: dict[str, Any]) -> str:
         return "supplier"
     if s.get("type") == WATCH_REASON:
         return WATCH_REASON
+    if s.get("type") == MEETING_BRIEF:
+        return MEETING_BRIEF
+    if s.get("type") == PROMISE_MAIL:
+        return PROMISE_MAIL
     if s.get("requires_mcp"):
         return "mcp"
     return "chat"
@@ -634,9 +644,25 @@ def _scenario_attachments(raw: Any, block: str) -> list[Any]:
     ]
 
 
+def _scenario_date(m: dict[str, Any]) -> str:
+    """A scenario message's date: its ``date`` as written, or with
+    ``days_ago`` (a number of days before the run) a date that stays inside a
+    window counted back from today, as an RFC 2822 date. Raises ValueError on
+    a bad ``days_ago``."""
+    if m.get("days_ago") is None:
+        return str(m.get("date") or "")
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+
+    days = m["days_ago"]
+    if isinstance(days, bool) or not isinstance(days, int | float) or not 0 <= days <= 3650:
+        raise ValueError("a message's days_ago is a number of days from 0 to 3650")
+    return format_datetime((datetime.now(UTC) - timedelta(days=days)).replace(microsecond=0))
+
+
 def _scenario_thread(t: Any, email: str, block: str) -> Any:
     """One thread of a ``delegation`` or ``inbox`` block as a ``MailThread``:
-    ``{id, subject, messages: [{from, text, date?, cc?, reply_to?, verified?}]}``.
+    ``{id, subject, messages: [{from, text, date? or days_ago?, to?, cc?, reply_to?, verified?}]}``.
     A message from ``email`` is the person's own (SENT)."""
     from email.utils import getaddresses
 
@@ -661,7 +687,7 @@ def _scenario_thread(t: Any, email: str, block: str) -> Any:
             cc=[str(c).strip().lower() for c in m.get("cc") or []],
             reply_to=str(m.get("reply_to") or "").strip().lower(),
             subject=str(t.get("subject") or ""),
-            date=str(m.get("date") or ""),
+            date=_scenario_date(m),
             message_id_header=f"<{t['id']}-{i}@eval.example>",
             labels=["SENT"] if mine else ["INBOX"],
             text=m["text"],
@@ -787,12 +813,72 @@ class WatchReasonCase:
     findings: list[WatchReasonFinding]
 
 
+_COLLECTIONS_KEYS = frozenset({
+    "customer", "overdue_amount", "days_overdue", "overdue_invoices", "ranked_as", "reminders_sent",
+    "reminders_due", "settled_invoices", "paid_late", "paid_on_time", "median_days_after_due",
+    "disputed_days", "expect_line",
+})
+
+
+def _collections_finding(raw: dict[str, Any], today: Any) -> Any:
+    """One customer's row of the collections notice, built by the job's own
+    ``customer_item`` from the scenario's figures: ``customer``,
+    ``overdue_amount``, ``days_overdue``, optional ``overdue_invoices``
+    (default 1), ``ranked_as`` (large_long, prompt or rest),
+    ``reminders_sent``, ``reminders_due``, the payment record's
+    ``settled_invoices`` / ``paid_late`` / ``paid_on_time`` /
+    ``median_days_after_due`` (left out: no record read), and
+    ``disputed_days``: how long each of their disputed invoices left out of
+    the chase has been open."""
+    from datetime import timedelta
+
+    from openexecutive.watch.jobs import collections as job
+
+    extra = set(raw) - _COLLECTIONS_KEYS
+    if extra:
+        raise ValueError(f"unknown keys {sorted(extra)}")
+    name = raw.get("customer")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("`customer`: text")
+
+    def count(key: str, default: int | None = None) -> int:
+        value = raw.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"`{key}`: a whole number of at least 0")
+        return value
+
+    amount = raw.get("overdue_amount")
+    if isinstance(amount, bool) or not isinstance(amount, int | float) or amount <= 0:
+        raise ValueError("`overdue_amount`: a positive number")
+    days, invoices = count("days_overdue"), max(count("overdue_invoices", 1), 1)
+    rules = {"large_long": job.RULE_LARGE_LONG, "prompt": job.RULE_PROMPT, "rest": job.RULE_REST}
+    rule = rules.get(str(raw.get("ranked_as", "rest")))
+    if rule is None:
+        raise ValueError(f"`ranked_as`: one of {sorted(rules)}")
+    debtor = job.Debtor(name, [
+        job.Overdue(f"INV-{n}", today - timedelta(days=days), days, round(float(amount) / invoices, 2))
+        for n in range(1, invoices + 1)
+    ])
+    record_keys = ("settled_invoices", "paid_late", "paid_on_time", "median_days_after_due")
+    record = {k: raw[k] for k in record_keys if k in raw} or None
+    disputed = raw.get("disputed_days", [])
+    if not isinstance(disputed, list):
+        raise ValueError("`disputed_days`: a list of whole numbers")
+    paused = [job.Disputed(f"DISPUTED-{n}", d) for n, d in enumerate(disputed, 1)
+              if isinstance(d, int) and not isinstance(d, bool) and d >= 0]
+    if len(paused) != len(disputed):
+        raise ValueError("`disputed_days`: a list of whole numbers")
+    return job.customer_item(
+        debtor, rule, record, count("reminders_sent", 0), count("reminders_due", 1), "", paused,
+    )
+
+
 # How a scenario gives one finding of each job it can run: (block, today) ->
 # the job's own CardSpec. Only a job listed here has watch_reason scenarios.
-# None is listed today: project status, the first, writes its sentence in
-# code from the figures (watch.jobs.project_status.standing), so it has no
-# model line to evaluate. A job with a reason step adds its builder here.
-_WATCH_FINDINGS: dict[str, Any] = {}
+# Project status writes its sentence in code from the figures
+# (watch.jobs.project_status.standing), so it has no model line to
+# evaluate. A job with a reason step adds its builder here.
+_WATCH_FINDINGS: dict[str, Any] = {"collections": _collections_finding}
 
 
 def scenario_watch_reason(scenario: dict[str, Any]) -> WatchReasonCase | None:
@@ -842,10 +928,143 @@ def scenario_watch_reason(scenario: dict[str, Any]) -> WatchReasonCase | None:
             spec = build(item, today)
         except ValueError as e:
             raise ValueError(f"watch_reason.findings[{n}]: {e}") from e
-        findings.append(WatchReasonFinding(str(item["project"]), spec, expect))
+        findings.append(WatchReasonFinding(str(item.get("project") or item.get("customer")), spec, expect))
     if len({f.spec.key for f in findings}) != len(findings):
         raise ValueError("watch_reason.findings: each finding needs its own project")
     return WatchReasonCase(job, findings)
+
+
+@dataclass
+class MeetingBriefCase:
+    # The ERP's answer, as oe_connector's party_brief returns it (held to
+    # the shared shape by briefing.party_brief.brief).
+    result: dict[str, Any]
+    # The meeting's start and end, as its row gives them (never its title).
+    start: str
+    end: str
+    # Who holds customer credit authority in People, as the press reads it.
+    decides_people: str
+    # True: a summary must survive the check; False: none may; None: either.
+    expect_summary: bool | None
+
+
+def scenario_meeting_brief(scenario: dict[str, Any]) -> MeetingBriefCase | None:
+    """The scenario's ``meeting_brief`` block (a meeting brief's summary,
+    ``type: meeting_brief``) as a ``MeetingBriefCase``, or None when it has
+    none.
+
+    Shape::
+
+        meeting_brief:
+          result: {...}            # party_brief's answer, in its shared shape
+          start: 2026-12-03T14:00:00+01:00
+          end: 2026-12-03T15:00:00+01:00
+          decides_people: Rachel Dunmore (customer credit authority)  # optional
+          expect_summary: true     # optional: a summary must (true) or must
+                                   # not (false) survive the check
+
+    Raises ValueError on a malformed block or an answer off the shape."""
+    from datetime import datetime
+
+    from openexecutive.briefing import party_brief
+
+    raw = scenario.get(MEETING_BRIEF)
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"result", "start", "end", "decides_people", "expect_summary"}:
+        raise ValueError("meeting_brief must be a mapping of result, start, end, decides_people, expect_summary")
+    result = raw.get("result")
+    if not isinstance(result, dict) or party_brief.brief(
+        result, party_type=str(result.get("party_type")), party=str(result.get("party")),
+    ) is None:
+        raise ValueError("meeting_brief.result: party_brief's answer in its shared shape")
+    times: list[str] = []
+    for key in ("start", "end"):
+        value = raw.get(key)
+        # YAML reads an unquoted timestamp as a datetime.
+        text = value.isoformat() if isinstance(value, datetime) else value
+        try:
+            datetime.fromisoformat(str(text))
+        except ValueError:
+            raise ValueError(f"meeting_brief.{key}: an ISO date and time") from None
+        times.append(str(text))
+    decides = raw.get("decides_people", "")
+    if not isinstance(decides, str):
+        raise ValueError("meeting_brief.decides_people: text")
+    expect = raw.get("expect_summary")
+    if expect is not None and not isinstance(expect, bool):
+        raise ValueError("meeting_brief.expect_summary must be true or false")
+    return MeetingBriefCase(result, times[0], times[1], decides, expect)
+
+
+@dataclass
+class PromiseMailCase:
+    person: Any
+    # The party the sender's web domain links to, or None for no link.
+    link: Any
+    expect_card: bool
+    # With a card: its maker (customer or supplier) and document, when given.
+    maker: str | None
+    document: str | None
+    message: Any
+
+
+def scenario_promise_mail(scenario: dict[str, Any]) -> PromiseMailCase | None:
+    """The scenario's ``promise_mail`` block (a promise from mail, ``type:
+    promise_mail``) as a ``PromiseMailCase``, or None when it has none. The
+    message is the thread's newest one from someone else; ``verified: false``
+    on it is mail its mail service couldn't authenticate.
+
+    Shape::
+
+        promise_mail:
+          person: {full_name: Olivia Owner, email: olivia@fernway.example}
+          link: {party_type: Customer, party_name: Metro Transit Works}  # or null
+          expect: card               # card | none
+          maker: customer            # optional, with a card
+          document: ACC-SINV-2026-00107   # optional, with a card
+          thread: {id: t1, subject: ..., messages: [...]}   # as in delegation
+
+    Dates in the mail are best relative ("by this Friday"): the record
+    window is today's. Raises ValueError on a malformed block."""
+    from openexecutive.people.models import Person
+    from openexecutive.people.party_links import Link
+
+    raw = scenario.get(PROMISE_MAIL)
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"person", "link", "expect", "maker", "document", "thread"}:
+        raise ValueError("promise_mail must be a mapping of person, link, expect, maker, document, thread")
+    person_raw = raw.get("person")
+    if not isinstance(person_raw, dict) or not person_raw.get("full_name") or "@" not in str(person_raw.get("email") or ""):
+        raise ValueError("promise_mail.person needs full_name and email")
+    link_raw = raw.get("link")
+    link = None
+    if link_raw is not None:
+        if (
+            not isinstance(link_raw, dict) or link_raw.get("party_type") not in ("Customer", "Supplier")
+            or not isinstance(link_raw.get("party_name"), str) or not link_raw["party_name"].strip()
+        ):
+            raise ValueError("promise_mail.link needs party_type Customer or Supplier and a party_name")
+        name = link_raw["party_name"].strip()
+        link = Link(str(link_raw["party_type"]), name, name, "domain")
+    if raw.get("expect") not in ("card", "none"):
+        raise ValueError("promise_mail.expect must be card or none")
+    maker = raw.get("maker")
+    if maker is not None and maker not in ("customer", "supplier"):
+        raise ValueError("promise_mail.maker must be customer or supplier")
+    document = raw.get("document")
+    if document is not None and not isinstance(document, str):
+        raise ValueError("promise_mail.document must be text")
+    email = str(person_raw["email"]).strip().lower()
+    thread = _scenario_thread(raw.get("thread"), email, "promise_mail")
+    inbound = [m for m in thread.messages if m.from_addr != email]
+    if not inbound:
+        raise ValueError("promise_mail.thread needs a message from someone else")
+    return PromiseMailCase(
+        person=Person(id=0, full_name=str(person_raw["full_name"]), email=email, is_principal=True),
+        link=link, expect_card=raw["expect"] == "card", maker=maker, document=document, message=inbound[-1],
+    )
 
 
 def builtin_scenario_ids() -> set[str]:
@@ -959,6 +1178,33 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_delegation(s)
         except ValueError as e:
             raise ValueError(f"`delegation`: {e}") from e
+    if s.get("erpnext_attachments") is not None:
+        from openexecutive.evals.attachment_stub import scenario_attachments
+
+        try:
+            scenario_attachments(s)
+        except ValueError as e:
+            raise ValueError(f"`erpnext_attachments`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`erpnext_attachments`: only a chat or mcp scenario reads attachments")
+    if s.get("erp_files") is not None:
+        from openexecutive.evals.erp_file_stub import scenario_files
+
+        try:
+            scenario_files(s)
+        except ValueError as e:
+            raise ValueError(f"`erp_files`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`erp_files`: only a chat or mcp scenario makes a file")
+    if s.get("party_story") is not None:
+        from openexecutive.evals.party_story_stub import scenario_story
+
+        try:
+            scenario_story(s)
+        except ValueError as e:
+            raise ValueError(f"`party_story`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`party_story`: only a chat or mcp scenario tells a story")
     if s.get("inbox") is not None:
         try:
             scenario_inbox(s)
@@ -974,6 +1220,16 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_watch_reason(s)
         except ValueError as e:
             raise ValueError(f"`watch_reason`: {e}") from e
+    if s.get(MEETING_BRIEF) is not None:
+        try:
+            scenario_meeting_brief(s)
+        except ValueError as e:
+            raise ValueError(f"`meeting_brief`: {e}") from e
+    if s.get(PROMISE_MAIL) is not None:
+        try:
+            scenario_promise_mail(s)
+        except ValueError as e:
+            raise ValueError(f"`promise_mail`: {e}") from e
 
     scenario_routing(s)
 
@@ -988,6 +1244,10 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
         raise ValueError("supplier scenarios require a `supplier` block")
     if k == WATCH_REASON and s.get(WATCH_REASON) is None:
         raise ValueError("watch_reason scenarios require a `watch_reason` block")
+    if k == MEETING_BRIEF and s.get(MEETING_BRIEF) is None:
+        raise ValueError("meeting_brief scenarios require a `meeting_brief` block")
+    if k == PROMISE_MAIL and s.get(PROMISE_MAIL) is None:
+        raise ValueError("promise_mail scenarios require a `promise_mail` block")
     if k == "triage" and not s.get("event"):
         raise ValueError("triage scenarios require an `event` field")
 

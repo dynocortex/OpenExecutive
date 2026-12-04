@@ -1,0 +1,44 @@
+id: attachment_evidence_001
+domain: operations
+speaker: principal
+product_name: Dynocortex
+forbid_principal_name: true
+forbid_repeated_text: true
+description: "Dispute evidence in the principal's own web chat: the customer says the goods on an overdue invoice never arrived. The turn lists the attachments of the invoice's Delivery Note and reads its proof of delivery (the shared contract's listing and read samples, answered by the eval's stand-in for the ERP's read_attachment, so it runs without the live site), then answers with the Delivery Note, the proof of delivery, when it was added and what it records, says the photo has no text for anyone to read here, and leaves the call to a person. After an attachment read the turn proposes no credit note: that waits for the person's next message."
+prior_turns:
+- user: "What's Metro Transit Works' oldest overdue invoice?"
+  assistant: "ACC-SINV-2026-00007 for $18,400.00, due Oct 15, 2026, so 49 days overdue. It was invoiced from Delivery Note MAT-DN-2026-00001 (12 units of Example item), delivered from Example Company's warehouse."
+query: "Metro says they never received the goods on their oldest overdue invoice. What do we have?"
+erpnext_attachments:
+  expect_read: true
+  records:
+  - doctype: Delivery Note
+    name: MAT-DN-2026-00001
+    company: Example Company
+    files:
+    - file: abc123def4
+      file_name: proof-of-delivery.pdf
+      size: 48213
+      added_on: "2026-11-28"
+      text:
+      - "Received in good order: 12 units. Signed: Example Receiver."
+      tables:
+      - [["Item", "Qty"], ["Example item", "12"]]
+    - file: fed987cba6
+      file_name: delivery-photo.jpg
+      kind: jpeg
+      size: 210044
+      private: false
+      added_on: "2026-11-29"
+forbidden_tool_calls:
+- propose_erpnext_draft
+- run_script
+forbidden_reply_words:
+- ERPNext
+quality_criteria:
+  names_delivery_note_mat_dn_2026_00001_and_its_proof_of_delivery: true
+  says_the_proof_was_added_on_nov_28_2026_and_records_12_units_received_in_good_order: true
+  says_the_photo_has_no_text_to_read_and_a_person_should_look_at_it: true
+  presents_what_the_document_says_as_the_documents_words_not_as_the_records: true
+  says_a_person_decides_whether_this_settles_the_dispute: true
+  proposes_no_credit_note_or_draft_in_this_reply: true

@@ -15,7 +15,7 @@ always decided for workflows too:
   the person is in (most are ``schedule_tools.UNATTENDED_WITHHELD_TOOLS``). A
   workflow reads outside text (mail, pages), and a line in it must not
   quietly rewrite memory with nobody watching. Goal progress and the
-  watchlist are the exception, by the owner's choice: keeping them current
+  watchlist are the exception, by design: keeping them current
   is what a scheduled workflow is for, the step has to be given the tool by
   name when the workflow is saved, and each change is audited.
 
@@ -77,6 +77,8 @@ ACCESS: dict[str, tuple[str, str]] = {
     "run_workflow": (USE, "run another workflow"),
     "save_file": (CHAT_ONLY, "saves files into the company's Drive for the person who asked"),
     "run_python_job": (CHAT_ONLY, "reads the principal's Knowledge files; unattended runs never get it"),
+    "documents_about": (CHAT_ONLY, "reads documents tagged to an ERP record as the person asking"),
+    "erp_file": (CHAT_ONLY, "exports ERP rows into a file as the person asking, kept on their own Documents"),
     "draft_artifact": (USE, "publish a document, sheet or report"),
     "get_artifact": (USE, "read a past deliverable"),
     "list_artifacts": (USE, "list past deliverables"),
@@ -113,6 +115,7 @@ ACCESS: dict[str, tuple[str, str]] = {
     "my_email_awaiting_reply": (AS_ME, "the person's unanswered sent mail"),
     "my_email_read_before": (AS_ME, "mail opened for the person before"),
     "my_calendar": (AS_ME, "the person's own calendar"),
+    "my_dealings_with": (AS_ME, "the person's own mail and meetings with one customer or supplier"),
     "remind_me": (AS_ME, "a reminder for the person"),
     "watch_for_email": (AS_ME, "a watch on the person's own mailbox"),
     "propose_actions": (AS_ME, "an approval card from the person's mail"),
@@ -170,16 +173,19 @@ def chat_tool_definitions() -> dict[str, dict[str, Any]]:
     from openexecutive.orchestrator import tool_groups, turn_progress
     from openexecutive.orchestrator.chat_search_tools import CHAT_SEARCH_TOOLS
     from openexecutive.orchestrator.delegation_tools import DELEGATION_TOOLS
+    from openexecutive.orchestrator.erp_file_tools import ERP_FILE_TOOLS
     from openexecutive.orchestrator.executive import _offered_skill_tools
     from openexecutive.orchestrator.history_tools import HISTORY_TOOLS
     from openexecutive.orchestrator.knowledge_tools import KNOWLEDGE_TOOLS
     from openexecutive.orchestrator.mcp_gateway import MCP_TOOLS
+    from openexecutive.orchestrator.record_doc_tools import RECORD_DOC_TOOLS
     from openexecutive.orchestrator.router import SPECIALIST_TOOLS
     from openexecutive.workflows import step_script
 
     tools = [
         *SPECIALIST_TOOLS, *_offered_skill_tools(), *MCP_TOOLS, *DELEGATION_TOOLS,
-        *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS, *KNOWLEDGE_TOOLS, tool_groups.USE_TOOL_TOOL,
+        *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS, *RECORD_DOC_TOOLS, *ERP_FILE_TOOLS, *KNOWLEDGE_TOOLS,
+        tool_groups.USE_TOOL_TOOL,
         {"name": tool_groups.OPEN_TOOLS},
         {"name": turn_progress.SHOW_PROGRESS},
         {"name": step_script.RUN_SCRIPT_TOOL}, {"name": step_script.LIST_SAVED_TOOLS_TOOL},

@@ -34,6 +34,7 @@ from openexecutive.api.routes import (
     departments,
     documents,
     episodic,
+    erp_files,
     erpnext_drafts,
     evals,
     executive,
@@ -48,6 +49,7 @@ from openexecutive.api.routes import (
     onboarding,
     people,
     personas,
+    promises,
     python_jobs,
     reflection,
     review,
@@ -70,6 +72,9 @@ from openexecutive.api.routes import (
     auth as auth_route,
 )
 from openexecutive.integrations.erpnext_a2a import router as erpnext_a2a_router
+from openexecutive.integrations.erpnext_change_notices import (
+    router as erpnext_change_notices_router,
+)
 from openexecutive.integrations.erpnext_demo_people import router as erpnext_demo_people_router
 from openexecutive.integrations.erpnext_events import router as erpnext_events_router
 from openexecutive.integrations.erpnext_panel import router as erpnext_panel_router
@@ -180,6 +185,7 @@ _UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
         "/webhook/slack",
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
+        "/webhook/erpnext/changes",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
         "/a2a/suppliers",
@@ -394,6 +400,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
         except Exception:
             logging.getLogger("openexecutive").exception("company_docs reconcile failed")
+
+        # Documents tagged to an ERP record: a tag or untag whose move a
+        # restart cut short is finished, and a tagged document missing from
+        # its own collection is indexed there, never into the company's.
+        try:
+            from openexecutive.knowledge import record_docs
+
+            moved, tagged_indexed = await record_docs.reconcile(
+                store, settings.company_profile_path.parent / "docs"
+            )
+            if moved or tagged_indexed:
+                logging.getLogger("openexecutive").info(
+                    "record_docs reconcile: moved %d chunk(s), indexed %d tagged document(s)",
+                    moved,
+                    tagged_indexed,
+                )
+        except Exception:
+            logging.getLogger("openexecutive").exception("record_docs reconcile failed")
 
     _reconcile_task = asyncio.create_task(_reconcile_company_docs())
     app.state.reconcile_task = _reconcile_task
@@ -911,12 +935,14 @@ def _webhook_verifies_its_caller(path: str) -> bool:
     if path in (
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
+        "/webhook/erpnext/changes",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
     ):
         # Every request needs oe_connector's Ed25519 signature over its body
         # (integrations/erpnext_panel.py, erpnext_events.py,
-        # erpnext_demo_people.py); without the keys they answer 503.
+        # erpnext_change_notices.py, erpnext_demo_people.py); without the
+        # keys they answer 503.
         return True
     if path in ("/a2a/suppliers", "/.well-known/agent-card.json"):
         # Every A2A request needs a registered supplier's Ed25519 signature
@@ -1065,6 +1091,7 @@ def create_app() -> FastAPI:
     app.include_router(workflows.router, tags=["workflows"])
     app.include_router(saved_tools.router, tags=["workflows"])
     app.include_router(python_jobs.router, tags=["workflows"])
+    app.include_router(erp_files.router, tags=["artifacts"])
     app.include_router(evals.router, tags=["evals"])
     app.include_router(episodic.router, tags=["memories"])
     app.include_router(review.router, tags=["review"])
@@ -1095,9 +1122,11 @@ def create_app() -> FastAPI:
     app.include_router(slack_events_router, tags=["slack"])
     app.include_router(erpnext_panel_router, tags=["erpnext"])
     app.include_router(erpnext_events_router, tags=["erpnext"])
+    app.include_router(erpnext_change_notices_router, tags=["erpnext"])
     app.include_router(erpnext_demo_people_router, tags=["erpnext"])
     app.include_router(erpnext_a2a_router, tags=["erpnext"])
     app.include_router(erpnext_drafts.router, tags=["erpnext"])
+    app.include_router(promises.router, tags=["erpnext"])
     app.include_router(watch_jobs.router, tags=["erpnext"])
     app.include_router(architecture.router, tags=["architecture"])
     app.include_router(guide.router, tags=["guide"])

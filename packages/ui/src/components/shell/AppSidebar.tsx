@@ -61,7 +61,7 @@ export default function AppSidebar({
   companyName,
   home,
 }: AppSidebarProps) {
-  const { mode, role, hasDepartments } = useWorkspace();
+  const { mode, role, hasDepartments, promisesOn } = useWorkspace();
   const product = useProductName();
   const brandIconUrl = useBrandIconUrl();
   const [reviewBadge, setReviewBadge] = useState(0);
@@ -83,6 +83,7 @@ export default function AppSidebar({
     mode,
     roleKind: role.role_kind,
     hasDepartments,
+    promisesOn,
   });
   const newChatActive = home ? home.mode === "chat" && home.activeSessionId === undefined : false;
 

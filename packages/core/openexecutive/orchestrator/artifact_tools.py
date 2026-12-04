@@ -101,7 +101,9 @@ DRAFT_ARTIFACT_TOOL: dict[str, Any] = {
         "or draft tool (Gmail or Outlook) with "
         "attachments=[{\"artifact_id\": \"<id>\"}] (add "
         "\"as\": \"docx\" to send a Markdown artifact as Word) and it is "
-        "rendered and attached for you."
+        "rendered and attached for you. A document that lists the person's "
+        "ERP files (files), or was drafted after a job on them, is never "
+        "emailed as a file: they can download it from Documents and send it themselves."
     ),
     "input_schema": {
         "type": "object",
@@ -171,6 +173,15 @@ DRAFT_ARTIFACT_TOOL: dict[str, Any] = {
                 "description": (
                     "Optional provenance URLs you verified. Appended as a "
                     "'Sources' footer (not added to html)."
+                ),
+            },
+            "files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Optional: the person's own ERP files (erp:<id> handles) this "
+                    "document stands on, listed on its page by name and date. "
+                    "By reference only: their rows are never copied in."
                 ),
             },
             "supersedes": {
@@ -282,6 +293,13 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
     except ArtifactInputError as exc:
         return _err(str(exc))
 
+    # The person's own ERP files, by reference only (orchestrator.erp_files),
+    # and whether a job on them ran this turn: either keeps it from mail.
+    listed = _erp_handles(tool_input.get("files"))
+    if isinstance(listed, str):
+        return _err(listed)
+    from_job = _turn_ran_erp_job()
+
     prior_id: str | None = None
     supersedes = str(tool_input.get("supersedes") or "").strip()
     if supersedes:
@@ -294,6 +312,13 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         if prior.collection is not None:
             return _err("supersedes: that document can't be replaced with draft_artifact")
         prior_id = prior.id
+        from openexecutive.orchestrator import erp_files
+
+        inherited = erp_files.artifact_handles(prior.id, viewer.person_id)
+        if inherited is not None:
+            # A revision stands on what its prior stood on.
+            from_job = from_job or inherited[0]
+            listed = sorted({*listed, *inherited[1]})
 
     severity_raw = str(tool_input.get("severity") or "medium").strip().lower()
     try:
@@ -324,10 +349,26 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         return _err(f"insert failed: {exc}")
 
     artifact_id = f"alert:{alert_id}"
+    if listed or from_job:
+        from openexecutive.orchestrator import erp_files
+
+        try:
+            erp_files.mark_artifact(artifact_id, viewer.person_id, from_job=from_job, handles=listed)
+        except Exception:
+            # Never left unmarked, where mail could take it.
+            logger.warning("draft_artifact: couldn't mark %s as made from ERP files; deleting it", artifact_id)
+            from openexecutive.alerts.store import delete_alert
+
+            if alert_id is not None:
+                delete_alert(alert_id)
+            return _err("the document couldn't be kept just now; try again")
     if prior_id:
         _retire_superseded(prior_id, viewer)
         await unindex_artifact(prior_id)
-    await index_artifact(artifact_id, title, fmt_name, built.stored, viewer.person_id)
+    if not (listed or from_job):
+        # A document made from ERP files is never indexed: retrieval would
+        # bring its content into another conversation with no mark carried.
+        await index_artifact(artifact_id, title, fmt_name, built.stored, viewer.person_id)
 
     _audit(
         audit_log,
@@ -357,6 +398,13 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         result["external_url"] = built.url
     if prior_id:
         result["superseded"] = prior_id
+    if listed:
+        result["files"] = listed
+    if listed or from_job:
+        result["note"] = (
+            "It stands on the person's ERP files, so it is never emailed as a file: they can download it from "
+            "their Documents page and send it themselves."
+        )
     return json.dumps(result)
 
 
@@ -371,10 +419,13 @@ async def handle_list_artifacts(tool_input: dict[str, Any]) -> str:
 
     words = query.split()
     items: list[dict[str, Any]] = []
+    from openexecutive.orchestrator import erp_files
+
+    marked = erp_files.marked_among([rec.id for rec in records])
     for rec in records:
         preview = (
             get_format(rec.format).text(rec.stored)[:_LIST_PREVIEW_CHARS]
-            if rec.stored else ""
+            if rec.stored and rec.id not in marked else ""
         )
         haystack = f"{rec.title} {rec.source_label} {preview}".lower()
         if words and not all(w in haystack for w in words):
@@ -399,6 +450,11 @@ async def handle_get_artifact(tool_input: dict[str, Any]) -> str:
         rec = load_artifact(composite_id, viewer=current_viewer())
     except (MalformedArtifactId, ArtifactNotFound) as exc:
         return _err(str(exc))
+    try:
+        _carry_erp_mark(rec.id)
+    except Exception:
+        logger.warning("get_artifact: couldn't carry %s's ERP files mark; refusing", rec.id)
+        return _err("that document stands on the person's ERP files and can't be read in this conversation")
 
     content = get_format(rec.format).display(rec.stored or "")
     truncated = len(content) > max_chars
@@ -440,8 +496,13 @@ async def index_artifact(
     artifact_id: str, title: str, fmt_name: str, stored: str, owner_person_id: int | None
 ) -> None:
     """Index an artifact's text so retrieval can surface it to its owner
-    (``owner_person_id``, None = the principal). Never raises."""
+    (``owner_person_id``, None = the principal). Never one made from ERP
+    files (``erp_files.artifact_marked``, failing closed): retrieval would
+    bring it into another conversation with no mark carried, whoever calls
+    this (a draft, a restore). Never raises."""
     try:
+        if _erp_marked(artifact_id):
+            return
         store = _knowledge_store()
         if store is None:
             return
@@ -509,6 +570,68 @@ def _retire_superseded(prior_id: str, viewer: Viewer) -> None:
                 set_status(prior.id or 0, "read")
     except Exception:
         logger.exception("draft_artifact: retiring superseded %s failed", prior_id)
+
+
+def _erp_handles(raw: Any) -> list[str] | str:
+    """The ``erp:`` handles in ``files``, each one of the speaker's own
+    unexpired files, or what is wrong in words for the model. Only ``erp:``
+    handles: a document never takes any other file."""
+    if raw is None or raw == []:
+        return []
+    if not isinstance(raw, list) or len(raw) > 20:
+        return "files is a list of at most 20 of the person's own erp: handles"
+    from openexecutive.orchestrator import erp_files
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    handles: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if erp_files.file_id_of(text) is None:
+            return f"files takes only the person's own erp: handles; {text[:80]!r} isn't one"
+        try:
+            row = erp_files.owned_handle(text, current_session.get())
+        except erp_files.FileRefused as exc:
+            if exc.code == "erp-file-missing":
+                return f"{text}: no such file of this person's, or it has expired"
+            return (
+                "ERP files are listed only in the person's own private conversation, "
+                "and not after a mail read this turn"
+            )
+        handles.append(row.handle)
+    return sorted(set(handles))
+
+
+def _carry_erp_mark(artifact_id: str) -> None:
+    """Reading a document made from ERP files brings its content into this
+    conversation: record it as one that ran a job on them, so what it drafts
+    next is kept from mail too. Raises when that can't be recorded, so the
+    read is refused rather than left unmarked."""
+    from openexecutive.orchestrator import erp_files
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if not erp_files.artifact_marked(artifact_id):
+        return
+    session_id = getattr(current_session.get(), "session_id", None)
+    if not session_id:
+        raise RuntimeError("no conversation to record the read in")
+    erp_files.note_job_conversation(str(session_id))
+
+
+def _erp_marked(artifact_id: str) -> bool:
+    """Whether a document stands on ERP files (fails closed)."""
+    from openexecutive.orchestrator import erp_files
+
+    return erp_files.artifact_marked(artifact_id)
+
+
+def _turn_ran_erp_job() -> bool:
+    """Whether a Python job on ERP files ran this turn
+    (``outside_content.TurnOutside.erp_jobs``) or in any earlier turn of
+    this conversation (``erp_files.conversation_ran_job``): its output stays
+    in the history a document can be written from."""
+    from openexecutive.orchestrator import erp_files
+
+    return erp_files.conversation_holds_erp_output()
 
 
 def _clamp_int(raw: Any, default: int, lo: int, hi: int) -> int:

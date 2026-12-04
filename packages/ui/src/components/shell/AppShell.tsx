@@ -62,6 +62,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   demo: "Company Simulator",
   onboard: "Setup",
   watchlist: "Watch list",
+  promises: "Promises",
   settings: "Settings",
   status: "Setup status",
   executive: PRODUCT,
@@ -121,7 +122,7 @@ function useFirstRunGate(pathname: string): boolean {
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "/";
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { mode, role, hasDepartments } = useWorkspace();
+  const { mode, role, hasDepartments, promisesOn } = useWorkspace();
   const redirecting = useFirstRunGate(pathname);
   const { embedded } = useEmbed();
   const product = useProductName();
@@ -139,7 +140,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <EmbeddedShell
             pathname={pathname}
             title={top ? labelFor(top, product) : "Home"}
-            hub={hubForPath(pathname, { mode, roleKind: role.role_kind })}
+            hub={hubForPath(pathname, { mode, roleKind: role.role_kind, promisesOn })}
             bare={isExempt(pathname) || redirecting}
           >
             {redirecting ? <div className="h-full bg-surface" /> : children}
@@ -162,7 +163,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const segments = pathname.split("/").filter(Boolean);
-  const hub = hubForPath(pathname, { mode, roleKind: role.role_kind, hasDepartments });
+  const hub = hubForPath(pathname, { mode, roleKind: role.role_kind, hasDepartments, promisesOn });
 
   return (
     <AskOEProvider>
@@ -239,7 +240,11 @@ function TopBar({
       label:
         idx === segments.length - 1 && idx > 0 && pageLabel
           ? pageLabel
-          : idx === 0 && segment === "company-profile"
+          : segments[0] === "cards" && /^\d+$/.test(segment)
+            // A card is named by what it is about, never its number: until
+            // its page says what that is, "Card".
+            ? "Card"
+            : idx === 0 && segment === "company-profile"
             ? profileLabel
             : labelFor(segment, product),
     };

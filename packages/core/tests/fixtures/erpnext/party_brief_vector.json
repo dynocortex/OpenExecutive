@@ -1,0 +1,409 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for party_brief and find_parties: code-only reads for a meeting's one-pager, run as the person (never in a model turn). Both repos' tests read this file; a change here changes both. Every part is read with the person's own permissions; a section they can't read is named in not_shown as {doctype, reason} (cannot_read or not_allowed) and the rest still answers. Lists hold at most list_max rows; counts are exact up to count_max, and truncated is true when a count reached count_max or a list shows fewer rows than its count. Amounts are in the company's currency (base_* fields; outstanding converted to it). Dates are the site's own local date. withheld is {sections, reason} or null: reason not_a_company leaves out credit, the payment or delivery record and trade for an Individual or Partnership (unless the site's individuals setting is 1); reason restricted withholds credit alone where the person has a User Permission that the credit figure's documents link to. Free text from ERPNext, held as untrusted: party_brief's title, find_parties' parties[].title, and every name a section carries (owed.largest_overdue[].name, owed.last_reminder.name, orders.soonest[].name, quotations.soonest_to_lapse.name, quotations.latest_lapsed.name, issues.rows[].name, contracts.rows[].name, other_companies[]); no section carries a subject, remark or description. credit.share_used is a fraction (owed over limit, 0 upward, may exceed 1), rounded to 3 decimals. company_from says how the company was picked: named (the caller passed it), latest_document (the visible company with the party's latest submitted invoice or order) or only_company (the person's one visible company, the party having no documents in any). A refusal arrives as a tool error with exactly its words ({company} and {party_type} filled in as plain text); words marked with_pin_pair come from the caller layer once the tools are served.",
+	"tools": [
+		"party_brief",
+		"find_parties"
+	],
+	"caller": {
+		"kind": "user",
+		"_note": "a person's own signed caller, code only (withheld from every model turn); refused for phase 1, service, supplier and watch callers"
+	},
+	"find_parties": {
+		"arguments": {
+			"type": "object",
+			"properties": {
+				"text": {
+					"type": "string",
+					"minLength": 3,
+					"maxLength": 60
+				},
+				"party_type": {
+					"enum": [
+						"Customer",
+						"Supplier"
+					]
+				}
+			},
+			"required": [
+				"text"
+			],
+			"additionalProperties": false
+		},
+		"max": 10,
+		"result": {
+			"parties": [
+				{
+					"party_type": "Customer",
+					"name": "Example Customer Ltd",
+					"title": "Example Customer Ltd",
+					"type": "Company"
+				}
+			],
+			"truncated": false
+		}
+	},
+	"party_brief": {
+		"arguments": {
+			"type": "object",
+			"properties": {
+				"party_type": {
+					"enum": [
+						"Customer",
+						"Supplier"
+					]
+				},
+				"party": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
+				},
+				"company": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
+				}
+			},
+			"required": [
+				"party_type",
+				"party"
+			],
+			"additionalProperties": false
+		},
+		"list_max": 5,
+		"count_max": 500,
+		"customer_result": {
+			"party_type": "Customer",
+			"party": "Example Customer Ltd",
+			"title": "Example Customer Ltd",
+			"type": "Company",
+			"company": "Example Company",
+			"company_from": "named",
+			"currency": "USD",
+			"as_of": "2026-12-02",
+			"periods": {
+				"deliveries_from": "2026-11-02",
+				"credit_notes_from": "2026-09-03",
+				"lapsed_from": "2026-11-02",
+				"trade_from": "2024-12-02",
+				"record_from": "2025-12-02"
+			},
+			"owed": {
+				"open": 5,
+				"outstanding": 18420.0,
+				"overdue": 2,
+				"overdue_amount": 6310.5,
+				"oldest_due": "2026-11-05",
+				"largest_overdue": [
+					{
+						"name": "SINV-0001",
+						"due_date": "2026-11-05",
+						"outstanding": 4200.0
+					}
+				],
+				"last_reminder": {
+					"name": "DUNN-0001",
+					"posting_date": "2026-11-20",
+					"dunning_type": "First notice"
+				}
+			},
+			"orders": {
+				"open": 3,
+				"total": 21000.0,
+				"late": 1,
+				"soonest": [
+					{
+						"name": "SO-0001",
+						"delivery_date": "2026-11-28",
+						"status": "To Deliver and Bill",
+						"total": 7000.0,
+						"late": true
+					}
+				],
+				"saved_not_submitted": 1,
+				"saved_amount": 9870.0
+			},
+			"deliveries": {
+				"count": 4,
+				"last_date": "2026-11-29",
+				"credit_notes": 1,
+				"credit_notes_total": 350.0
+			},
+			"quotations": {
+				"open": 2,
+				"open_total": 5400.0,
+				"soonest_to_lapse": {
+					"name": "QTN-0001",
+					"valid_till": "2026-12-10"
+				},
+				"lapsed": 1,
+				"lapsed_total": 1200.0,
+				"latest_lapsed": {
+					"name": "QTN-0000",
+					"valid_till": "2026-11-25"
+				}
+			},
+			"trade": {
+				"last_order": {
+					"date": "2026-11-20",
+					"total": 7000.0
+				},
+				"last_12_months": 96000.0,
+				"previous_12_months": 88000.0
+			},
+			"issues": {
+				"open": 1,
+				"oldest": "2026-11-18",
+				"rows": [
+					{
+						"name": "ISS-0001",
+						"opening_date": "2026-11-18",
+						"priority": "Medium",
+						"issue_type": "Delivery"
+					}
+				]
+			},
+			"contracts": {
+				"active": 1,
+				"rows": [
+					{
+						"name": "CON-0001",
+						"end_date": "2026-12-31",
+						"fulfilment_status": "N/A"
+					}
+				]
+			},
+			"credit": {
+				"limit": 25000.0,
+				"owed": 22140.0,
+				"share_used": 0.886,
+				"with_saved_orders": 32010.0,
+				"bypassed": false,
+				"decides": "Accounts Manager",
+				"record": {
+					"settled_invoices": 9,
+					"paid_late": 3,
+					"median_days_after_due": 4,
+					"most_days_after_due": 21
+				}
+			},
+			"withheld": null,
+			"not_shown": [],
+			"other_companies": [],
+			"truncated": false
+		},
+		"supplier_result": {
+			"party_type": "Supplier",
+			"party": "Example Supplier Ltd",
+			"title": "Example Supplier Ltd",
+			"type": "Company",
+			"company": "Example Company",
+			"company_from": "named",
+			"currency": "USD",
+			"as_of": "2026-12-02",
+			"periods": {
+				"record_from": "2025-12-02",
+				"trade_from": "2024-12-02"
+			},
+			"owed": {
+				"open": 2,
+				"outstanding": 3100.0,
+				"overdue": 0,
+				"overdue_amount": 0.0,
+				"oldest_due": null
+			},
+			"orders": {
+				"open": 2,
+				"total": 5600.0,
+				"late": 0,
+				"soonest": [
+					{
+						"name": "PO-0001",
+						"schedule_date": "2026-12-08",
+						"status": "To Receive and Bill",
+						"total": 2800.0,
+						"late": false
+					}
+				]
+			},
+			"deliveries": {
+				"lines_late": 3,
+				"lines_short": 1,
+				"lines_rejected": 0,
+				"open_lines_past_due": 0,
+				"last_receipt": "2026-11-27"
+			},
+			"quotations": {
+				"open": 1
+			},
+			"trade": {
+				"last_order": {
+					"date": "2026-11-18",
+					"total": 2800.0
+				},
+				"last_12_months": 41000.0,
+				"previous_12_months": 39000.0
+			},
+			"contracts": {
+				"active": 0,
+				"rows": []
+			},
+			"withheld": null,
+			"not_shown": [],
+			"other_companies": [],
+			"truncated": false
+		},
+		"withheld_reasons": [
+			"not_a_company",
+			"restricted"
+		],
+		"not_shown_reasons": [
+			"cannot_read",
+			"not_allowed"
+		],
+		"company_from_values": [
+			"named",
+			"latest_document",
+			"only_company"
+		],
+		"individual_result": {
+			"party_type": "Customer",
+			"party": "Example Person",
+			"title": "Example Person",
+			"type": "Individual",
+			"company": "Example Company",
+			"company_from": "latest_document",
+			"currency": "USD",
+			"as_of": "2026-12-02",
+			"periods": {
+				"deliveries_from": "2026-11-02",
+				"credit_notes_from": "2026-09-03",
+				"lapsed_from": "2026-11-02"
+			},
+			"owed": {
+				"open": 5,
+				"outstanding": 18420.0,
+				"overdue": 2,
+				"overdue_amount": 6310.5,
+				"oldest_due": "2026-11-05",
+				"largest_overdue": [
+					{
+						"name": "SINV-0001",
+						"due_date": "2026-11-05",
+						"outstanding": 4200.0
+					}
+				],
+				"last_reminder": {
+					"name": "DUNN-0001",
+					"posting_date": "2026-11-20",
+					"dunning_type": "First notice"
+				}
+			},
+			"orders": {
+				"open": 3,
+				"total": 21000.0,
+				"late": 1,
+				"soonest": [
+					{
+						"name": "SO-0001",
+						"delivery_date": "2026-11-28",
+						"status": "To Deliver and Bill",
+						"total": 7000.0,
+						"late": true
+					}
+				],
+				"saved_not_submitted": 1,
+				"saved_amount": 9870.0
+			},
+			"deliveries": {
+				"count": 4,
+				"last_date": "2026-11-29",
+				"credit_notes": 1,
+				"credit_notes_total": 350.0
+			},
+			"quotations": {
+				"open": 2,
+				"open_total": 5400.0,
+				"soonest_to_lapse": {
+					"name": "QTN-0001",
+					"valid_till": "2026-12-10"
+				},
+				"lapsed": 1,
+				"lapsed_total": 1200.0,
+				"latest_lapsed": {
+					"name": "QTN-0000",
+					"valid_till": "2026-11-25"
+				}
+			},
+			"issues": {
+				"open": 1,
+				"oldest": "2026-11-18",
+				"rows": [
+					{
+						"name": "ISS-0001",
+						"opening_date": "2026-11-18",
+						"priority": "Medium",
+						"issue_type": "Delivery"
+					}
+				]
+			},
+			"contracts": {
+				"active": 1,
+				"rows": [
+					{
+						"name": "CON-0001",
+						"end_date": "2026-12-31",
+						"fulfilment_status": "N/A"
+					}
+				]
+			},
+			"withheld": {
+				"sections": [
+					"credit",
+					"trade"
+				],
+				"reason": "not_a_company"
+			},
+			"not_shown": [],
+			"other_companies": [],
+			"truncated": false
+		},
+		"supplier_individual_withheld": {
+			"sections": [
+				"deliveries",
+				"trade"
+			],
+			"reason": "not_a_company"
+		}
+	},
+	"refusals": [
+		{
+			"case": "switch_off",
+			"words": "party_brief and find_parties are off on this site (oe_connector_party_brief)."
+		},
+		{
+			"case": "bad_arguments",
+			"words": "party_brief takes party_type (Customer or Supplier), party and optionally company."
+		},
+		{
+			"case": "bad_text",
+			"words": "find_parties takes text of 3 to 60 characters and optionally party_type (Customer or Supplier)."
+		},
+		{
+			"case": "unknown_company",
+			"words": "Company {company} does not exist or this ERPNext user cannot read it."
+		},
+		{
+			"case": "unknown_party",
+			"words": "No {party_type} of that name that this ERPNext user can read."
+		},
+		{
+			"case": "no_company",
+			"words": "party_brief: no company readable by this ERPNext user has this party's documents; pass company."
+		},
+		{
+			"case": "not_a_person",
+			"words": "party_brief and find_parties are a person's own reads, with their signed caller.",
+			"with_pin_pair": true
+		}
+	]
+}

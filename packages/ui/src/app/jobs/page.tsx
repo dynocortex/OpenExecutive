@@ -401,6 +401,15 @@ function YourWorkflows({
   onBrowse: () => void;
 }) {
   const cadenceByName = new Map(customDefs.map((d) => [d.name, d.cadence] as const));
+  // Its creator or the principal changes or deletes a workflow; the server says who.
+  const ownersOnly = new Map(customDefs.map((d) => [d.name, d] as const));
+  const manage = (name: string): OverflowItem[] => {
+    const d = ownersOnly.get(name);
+    return [
+      ...(d?.can_change === false ? [] : [{ label: "Edit", href: `/jobs/new?edit=${encodeURIComponent(name)}` }]),
+      ...(d?.can_delete === false ? [] : [{ label: "Delete", danger: true, onSelect: () => onDeleteCustom(name) }]),
+    ];
+  };
 
   if (workflows.length === 0 && offWorkflows.length === 0) {
     return (
@@ -439,10 +448,7 @@ function YourWorkflows({
               </Link>
               <OverflowMenu
                 label={`More for ${d.title}`}
-                items={[
-                  { label: "Edit", href: `/jobs/new?edit=${encodeURIComponent(d.name)}` },
-                  { label: "Delete", danger: true, onSelect: () => onDeleteCustom(d.name) },
-                ]}
+                items={manage(d.name)}
               />
             </div>
           </div>
@@ -459,8 +465,7 @@ function YourWorkflows({
         ].join(" · ");
         const more: OverflowItem[] = [
           ...(action.kind === "signoff" ? [{ label: "Run again", href }] : []),
-          { label: "Edit", href: `/jobs/new?edit=${encodeURIComponent(w.name)}` },
-          { label: "Delete", danger: true, onSelect: () => onDeleteCustom(w.name) },
+          ...manage(w.name),
         ];
         return (
           <div key={w.name} className={cardCls}>

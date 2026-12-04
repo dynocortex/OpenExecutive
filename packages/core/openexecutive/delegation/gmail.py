@@ -364,13 +364,20 @@ class ThreadSummary:
     # The mail service found the sender's domain authenticated
     # (``MailMessage.sender_authenticated``); False when it can't tell.
     sender_authenticated: bool = False
+    # The To and Cc addresses of the message summarized.
+    participants: list[str] = field(default_factory=list)
+    # Whether the message summarized is the thread's newest. Gmail's search
+    # reads each thread's last message; Outlook's lists the first message
+    # that matched, which a later one may follow.
+    newest: bool = True
 
 
 # The headers a search reads of each thread's newest message: what it lists,
 # and what proving its sender takes (``headers_authenticated``, which a list's
 # own headers make fail).
 _SUMMARY_HEADERS = (
-    "Subject", "From", "Date", "Authentication-Results", "List-Id", "X-Google-Group-Id", "Mailing-List",
+    "Subject", "From", "To", "Cc", "Date", "Authentication-Results", "List-Id", "X-Google-Group-Id",
+    "Mailing-List",
 )
 
 
@@ -1109,6 +1116,7 @@ class DelegateGmail:
                     sender_authenticated=headers_authenticated(
                         _header_message(payload), normalize_email(from_addr)
                     ),
+                    participants=[*_addresses(headers.get("to", "")), *_addresses(headers.get("cc", ""))],
                 ))
         return summaries
 
@@ -1589,10 +1597,11 @@ def status_memo() -> Iterator[None]:
         _STATUS_MEMO.reset(token)
 
 
-async def gmail_status(person_email: str | None, *, gmail: Any = None) -> GmailStatus:
+async def gmail_status(person_email: str | None, *, gmail: Any = None, notify: bool = True) -> GmailStatus:
     """Whether ``person_email``'s own mailbox can be used right now. Asks
     the mail service which mailbox the credential opens (once per
-    ``status_memo`` block). Never raises."""
+    ``status_memo`` block). ``notify=False`` records no sign-in notice, for
+    a read on a GET that must write nothing. Never raises."""
     address = normalize_email(person_email)
     memo = _STATUS_MEMO.get() if gmail is None else None
     if memo is not None and address in memo:
@@ -1600,7 +1609,7 @@ async def gmail_status(person_email: str | None, *, gmail: Any = None) -> GmailS
     status = await _gmail_status(address, gmail=gmail)
     if memo is not None:
         memo[address] = status
-    if gmail is None or _real_client(gmail):
+    if notify and (gmail is None or _real_client(gmail)):
         # A break of the saved sign-in is told to the person once
         # (``delegation.sign_in_notice``); a test's own client tells nothing.
         from openexecutive.delegation import sign_in_notice

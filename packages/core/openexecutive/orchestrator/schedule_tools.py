@@ -1905,6 +1905,9 @@ SOLO_UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # person's own request, never something stored text talks an unattended run
 # into (its handler refuses an unattended session too).
 UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    # A file of ERP rows (orchestrator.erp_file_tools): a person's own,
+    # made on their own attended turn only.
+    "erp_file",
     # Library work on files (workflows/python_job.py): the principal's own
     # turns only; research synthesis and reflection build from the full list.
     "run_python_job",
@@ -1996,6 +1999,8 @@ def unattended_withheld_error(tool_name: str) -> str:
 # included.
 PRIVATE_TURN_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "add_watchlist_entry",
+    # A file of ERP rows: never from an email (orchestrator.erp_file_tools).
+    "erp_file",
     "assign_open_loop",
     "cancel_calendar_event",
     "create_calendar_event",
@@ -2329,7 +2334,7 @@ def host_allows_erpnext_read(tool_name: object, session: Any = None) -> bool:
     (``connected_systems.PINNED_ERPNEXT_TOOLS``), and on a host page's turn
     (``host_page_turn``) ERPNext's show tool, which writes nothing and names
     a view oe_connector checks again as the desk user; never a draft or
-    supplier tool. The owner's choice (Oct 29, 2026): the desk's Chats answer
+    supplier tool. By design, the desk's Chats answer
     ERPNext questions, and ``erpnext_caller.caller_for`` signs each call as
     the person signed in to this app, from the session alone. A script on
     the page already runs as that ERPNext user and reads the same records.

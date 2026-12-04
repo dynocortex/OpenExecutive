@@ -159,6 +159,18 @@ def _maybe_keep_contacts(now: datetime) -> bool:
         return False
 
 
+def _maybe_prune_party_links(now: datetime) -> bool:
+    """Delete party links past their time (people/party_links.py),
+    throttled there. Never raises."""
+    try:
+        from openexecutive.people.party_links import maybe_prune
+
+        return maybe_prune(now)
+    except Exception:
+        logger.exception("scheduler: party links prune failed to start")
+        return False
+
+
 def _maybe_remind_notes(now: datetime) -> bool:
     """Always in the loop's due-today reminders (memory/history_reminders.py),
     throttled there. A hook here, like the inbox watcher, rather than a
@@ -295,6 +307,25 @@ def _maybe_sweep_alerts(now: datetime) -> int:
             logger.info("scheduler: watchlist sweep %s", counts)
     except Exception:
         logger.exception("scheduler: watchlist sweep failed")
+    # Promises: end those 30 days past their date and drop what is past its
+    # keep (integrations/erpnext_promises.py). Reads no ERPNext.
+    try:
+        from openexecutive.integrations.erpnext_promises import sweep as sweep_promises
+
+        swept = sweep_promises(now)
+        if any(swept.values()):
+            logger.info("scheduler: promise sweep %s", swept)
+    except Exception:
+        logger.exception("scheduler: promise sweep failed")
+    # Files of ERP rows: delete those past their 7 days, whose owner left,
+    # or left behind on disk (orchestrator/erp_files.py, its own hourly
+    # throttle). Reads no ERP; logs counts only.
+    try:
+        from openexecutive.orchestrator.erp_files import maybe_sweep as sweep_erp_files
+
+        sweep_erp_files(now)
+    except Exception:
+        logger.exception("scheduler: ERP file sweep failed")
     # Always in the loop: delete notes past their expiry (reads already skip
     # them).
     try:
@@ -429,6 +460,8 @@ async def run_scheduler(
                 _maybe_scan_inbox(now)
             with _sweep("keep-contacts"):
                 _maybe_keep_contacts(now)
+            with _sweep("prune-party-links"):
+                _maybe_prune_party_links(now)
             with _sweep("remind-notes"):
                 _maybe_remind_notes(now)
             with _sweep("send-reminders"):

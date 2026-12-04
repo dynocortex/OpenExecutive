@@ -96,3 +96,21 @@ test("a watch job's card names its job and labels its reason line", async () => 
   assert.equal(words.whyNowLine("Usually pays in 5 days; 30 days late now."),
     "Why now: Usually pays in 5 days; 30 days late now.");
 });
+
+test("a dispute is recorded, and a credit note or return is a draft to submit", async () => {
+  const words = await import("../src/lib/erpnextDraftWords.ts");
+  assert.equal(
+    words.draftMadeLine("OE Dispute", "DSP-2026-0003", false),
+    "Dispute DSP-2026-0003 is now recorded in the ERP. Reminders for its invoice stop while it's open.",
+  );
+  assert.doesNotMatch(words.draftMadeLine("OE Dispute", null, true), /submit/i);
+  assert.equal(
+    words.draftMadeLine("Sales Invoice", "ACC-SINV-2026-00131", false),
+    "Draft credit note ACC-SINV-2026-00131 is now in the ERP, unsubmitted. Review and submit it there.",
+  );
+  assert.equal(words.draftKind("OE Dispute", false), "Record a dispute");
+  assert.equal(words.draftKind("Sales Invoice", false), "Credit note draft");
+  assert.equal(words.draftKind("Delivery Note", false), "Return delivery draft");
+  assert.equal(words.openDraftLabel("Delivery Note", false), "Open the return delivery");
+  assert.equal(words.openDraftLabel("OE Dispute", false), "Open the dispute");
+});

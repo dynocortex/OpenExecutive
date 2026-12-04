@@ -17,6 +17,12 @@
 // (ERPNEXT_DRAFT_DOCTYPES, integrations/erpnext_drafts.py).
 const NOT_SUBMITTED = new Set(["ToDo"]);
 
+// A customer's dispute and what may follow it: an OE Dispute is a record, made
+// at once and never submitted; a Sales Invoice here is only ever a credit note
+// and a Delivery Note only a return (integrations/erpnext_drafts.py).
+const DISPUTE = "OE Dispute";
+const RETURN_NOUNS: Record<string, string> = { "Sales Invoice": "credit note", "Delivery Note": "return delivery" };
+
 /** What the person is told ERPNext is called. */
 export function erpName(_named: boolean): string {
   return "the ERP";
@@ -26,6 +32,18 @@ export function erpName(_named: boolean): string {
 export function draftMadeLine(doctype: string, name: string | null, alreadyCreated: boolean, _named = false): string {
   const now = alreadyCreated ? "was already" : "is now";
   const erp = erpName(true);
+  if (doctype === DISPUTE) {
+    const recorded = alreadyCreated ? "was already recorded" : "is now recorded";
+    return name
+      ? `Dispute ${name} ${recorded} in ${erp}. Reminders for its invoice stop while it's open.`
+      : `The dispute is recorded in ${erp}. Reminders for its invoice stop while it's open.`;
+  }
+  if (doctype in RETURN_NOUNS) {
+    const noun = RETURN_NOUNS[doctype];
+    return name
+      ? `Draft ${noun} ${name} ${now} in ${erp}, unsubmitted. Review and submit it there.`
+      : `The ${noun} is in ${erp}, unsubmitted. Review and submit it there.`;
+  }
   if (NOT_SUBMITTED.has(doctype)) {
     return name
       ? `${doctype} ${name} ${now} in ${erp}, open. It's closed there once it's done.`
@@ -102,6 +120,8 @@ export function whyNowLine(whyNow: string): string {
 
 /** The card's kind, over its headline. */
 export function draftKind(doctype: string, _named: boolean): string {
+  if (doctype === DISPUTE) return "Record a dispute";
+  if (doctype in RETURN_NOUNS) return `${RETURN_NOUNS[doctype][0].toUpperCase()}${RETURN_NOUNS[doctype].slice(1)} draft`;
   return `${doctype} draft`;
 }
 
@@ -115,6 +135,8 @@ export function askedInNote(askedIn: "erpnext_panel" | "erpnext_desk", _named: b
 
 /** The link to the draft once made. */
 export function openDraftLabel(doctype: string, _named: boolean): string {
+  if (doctype === DISPUTE) return "Open the dispute";
+  if (doctype in RETURN_NOUNS) return `Open the ${RETURN_NOUNS[doctype]}`;
   return `Open the ${doctype}`;
 }
 

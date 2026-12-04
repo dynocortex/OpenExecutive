@@ -385,7 +385,7 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
     messages = load_messages(session_id, with_senders=bool(names))
     # A card's chip says what became of the card, not how it was when left:
     # only the caller's own cards, so someone the chat is shared with never
-    # learns what its owner decided.
+    # learns how its owner answered them.
     from openexecutive.orchestrator.action_chips import refresh_chips
 
     refresh_chips(messages, viewer_person_id=_resolve_caller_person_id(request))

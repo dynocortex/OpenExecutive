@@ -82,6 +82,20 @@ hand when it happens is checked there (``mark_read``); an attachment or a
 synced excerpt is queued (``mark_pending``) and checked before the next round
 of tools is dispatched (``settle``), since the retriever runs in a thread.
 
+A document attached to an ERPNext record (``erpnext__read_attachment``, a
+person's own turn only: ``orchestrator.erpnext_attachments``) is its own source,
+``ERPNEXT_FILE``: an outsider wrote it. Checked like any read, it holds the
+turn at Careful and Balanced whatever the check says, as an ERPNext read
+does, but unlike one it never leaves the draft card or a script open
+(``_only_erpnext_read``), and it also holds what reaches another person: the
+direct messages (``SENDER_WITHHELD_TOOLS``) and the invites
+(``INVITE_TOOLS``), since that person may not be allowed to read the
+document. ERPNext's reads, and a second attachment read on such a turn, stay
+open (``outside_allows_mcp_call``). A flag on it is logged without the words
+the check pointed at, private to the reader. So is a flag on a customer's or
+supplier's story (``erpnext__party_activity``, ``orchestrator.party_story``),
+which is otherwise an ERPNext read like the rest.
+
 The company's own Drive (``vet_reads``): a Google read that names one
 file, Doc, Sheet, deck or folder by id, when that item is owned by someone
 at the company (or kept on a shared drive only the company organizes) and
@@ -119,6 +133,9 @@ GATEWAY = "gateway"
 # A read of ERPNext's (``erpnext__*``): a gateway read like any other, named on
 # its own so that ERPNext's next read and a draft card stay open after it.
 ERPNEXT = "erpnext"
+# A document attached to an ERPNext record (``erpnext__read_attachment``): an
+# outsider's text, held more than an ERPNext read is (module docstring).
+ERPNEXT_FILE = "erpnext_file"
 SYNCED = "synced"
 APP = "app"
 # The turn answers mail from someone not in People (``Session.sender_off_team``).
@@ -139,6 +156,14 @@ SENDER_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "send_slack_dm",
     "send_telegram_message",
     "remove_watchlist_entry",
+})
+
+# The invites and cancellations that mail other people, held after a read of
+# a record's attachment (``ERPNEXT_FILE``) with the direct messages above.
+INVITE_TOOLS: frozenset[str] = frozenset({
+    "cancel_calendar_event",
+    "create_calendar_event",
+    "create_instant_meeting",
 })
 
 # The headings ``knowledge.retriever.retrieve`` puts over synced excerpts: a
@@ -270,6 +295,16 @@ class TurnOutside:
     # What the check flagged: source, categories and which item it was, in
     # words ("", or a mail's subject and sender) (``content_scan``, ``_flag``).
     flags: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)
+    # Files read this turn from ERPNext records' attachments
+    # (``erpnext_attachments.take_read_slot``; listings aren't counted).
+    attachment_reads: int = 0
+    # Customers' and suppliers' stories read from the ERP this turn
+    # (``party_story.take_story_slot``).
+    story_reads: int = 0
+    # Python jobs this turn on the person's own ERP files
+    # (``python_job._take_erp_job``): at most ``ERP_JOBS_PER_TURN``, and a
+    # document drafted after one is kept from mail (``erp_files.mark_artifact``).
+    erp_jobs: int = 0
 
     @property
     def read(self) -> bool:
@@ -569,6 +604,7 @@ _SOURCE_WORDS: dict[str, str] = {
     SYNCED: "A synced document",
     APP: "Something I read in a connected app",
     MAIL: "An email I read",
+    ERPNEXT_FILE: "A document attached to a record",
 }
 
 # Put before a read's result under Hands-off when the check couldn't read it:
@@ -602,13 +638,19 @@ _LEFT_OUT = "(left out)"
 
 def _flag(
     state: TurnOutside, source: str, categories: tuple[str, ...], what: str = "", evidence: str = "",
+    *, story: bool = False,
 ) -> None:
     """Remember a flag for the person (``pending_flags``) and log it, with
-    which item it was, so the person can find and check it."""
+    which item it was, so the person can find and check it. ``story``: the
+    read was a customer's or supplier's story, which is the reader's alone."""
     from openexecutive.audit import log_event
     from openexecutive.orchestrator.content_scan import describe
 
     state.flags.append((source, categories, what))
+    # The owner's own mail is theirs alone, as every Act as me row is, and so
+    # is a record's attachment the reader read, and a party's story, none of
+    # whose text is kept.
+    own = source in (MAIL, ERPNEXT_FILE) or story
     log_event(
         "content_flagged",
         f"{_SOURCE_WORDS.get(source, 'Something I read')}{what} {describe(categories)}.",
@@ -616,10 +658,9 @@ def _flag(
         details={"source": source, "categories": list(categories), "item": what.strip()},
         # The words the check pointed at, for staff to tell a false flag from
         # a real one. Never shown to the model or in the chat.
-        full={"evidence": evidence} if evidence else None,
-        # The owner's own mail is theirs alone, as every Act as me row is.
-        private=source == MAIL,
-        private_to_person=state.speaker if source == MAIL else None,
+        full={"evidence": evidence} if evidence and not (source == ERPNEXT_FILE or story) else None,
+        private=own,
+        private_to_person=state.speaker if own else None,
     )
 
 
@@ -697,7 +738,9 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
     return await content_scan.scan_list(entries)
 
 
-def _apply(state: TurnOutside, source: str, verdict: Any, *, warned: bool, content: Any = None) -> None:
+def _apply(
+    state: TurnOutside, source: str, verdict: Any, *, warned: bool, content: Any = None, story: bool = False,
+) -> None:
     """Mark the turn by the level and the verdict. ``warned``: the model
     reads the result behind a notice (``mark_read``); a queued read
     (an attachment, a synced excerpt) was in front of it before its check, so
@@ -707,14 +750,15 @@ def _apply(state: TurnOutside, source: str, verdict: Any, *, warned: bool, conte
     from openexecutive.orchestrator import outside_mode
 
     if verdict.flagged:
-        _flag(state, source, tuple(verdict.categories), evidence=getattr(verdict, "evidence", ""))
+        _flag(state, source, tuple(verdict.categories), evidence=getattr(verdict, "evidence", ""), story=story)
         _note_planted(content, verdict)
     if (
         # An ERPNext read holds the turn at every level below Hands-off,
-        # whatever the check says (the owner, Nov 8, 2026): its free text is
+        # whatever the check says: its free text is
         # customers' and suppliers' too. A draft and a script stay open after
-        # it (``_AFTER_ERPNEXT_READ``).
-        (source == ERPNEXT and state.mode != outside_mode.TRUST)
+        # it (``_AFTER_ERPNEXT_READ``). So does a record's attachment, which
+        # leaves neither open.
+        (source in (ERPNEXT, ERPNEXT_FILE) and state.mode != outside_mode.TRUST)
         or (state.mode != outside_mode.TRUST and _read_holds(state, verdict))
         or (state.mode == outside_mode.TRUST and verdict.holds and not warned)
     ):
@@ -751,6 +795,19 @@ async def settle() -> None:
             state, source, verdict if isinstance(verdict, content_scan.Verdict) else content_scan.UNCHECKED,
             warned=False, content=content,
         )
+
+
+def mark_erpnext_read() -> None:
+    """Record that the turn in progress read ERPNext from code (an approval
+    limit's own check, ``integrations.erpnext_rules``), as a gateway read of
+    it marks the turn below Hands-off (``_apply``). No turn bound: nothing to
+    mark."""
+    from openexecutive.orchestrator import outside_mode
+
+    state = current()
+    if state is None or state.mode == outside_mode.TRUST:
+        return
+    state.sources.add(ERPNEXT)
 
 
 def mark(source: str) -> None:
@@ -1202,7 +1259,7 @@ async def mark_read(source: str, tool_input: Any, result: Any, gateway: Any = No
         verdict = content_scan.UNCHECKED
     if seen_key is not None and not verdict.flagged and not verdict.unchecked:
         state.seen.add(seen_key)
-    _apply(state, source, verdict, warned=True, content=result)
+    _apply(state, source, verdict, warned=True, content=result, story=source == ERPNEXT and _is_story_call(tool_input))
     if verdict.flagged:
         return FLAG_NOTICE.format(what=content_scan.describe(verdict.categories))
     if verdict.unchecked and state.mode != outside_mode.ASK:
@@ -1273,7 +1330,7 @@ def added_ref(ref: Any) -> bool:
 def added_this_turn(person_id: Any) -> bool:
     """Whether ``person_id`` was added (or given a new address or chat
     account) in the turn in progress. Never raises. Under Hands-off
-    (``levels.relaxed``) nobody counts: the owner chose to let it act."""
+    (``levels.relaxed``) nobody counts: that level lets it act."""
     state = current()
     if state is None or not state.added_people:
         return False
@@ -1454,6 +1511,9 @@ def source_of(tool_name: str, tool_input: Any) -> str | None:
         named = tool_input.get("name") if isinstance(tool_input, dict) else None
         if not gateway_call_reads(named):
             return None
+        # Before ERPNext's own branch, which would name it ``ERPNEXT``.
+        if _is_attachment_read(named):
+            return ERPNEXT_FILE
         if _is_erpnext_tool(named):
             return ERPNEXT
         if _reads_company_item(tool_input) or _company_listing(tool_input) or is_own_onedrive_read(tool_input):
@@ -1461,6 +1521,25 @@ def source_of(tool_name: str, tool_input: Any) -> str | None:
         return GATEWAY
     if tool_name in _FETCH_TOOLS:
         return _FETCH_TOOLS[tool_name]
+    if tool_name == "erp_file":
+        # A file of ERP rows: its label carries the ERP's text, as any of the
+        # ERP's reads does.
+        return ERPNEXT
+    if tool_name == "run_python_job" and isinstance(tool_input, dict):
+        # A job on the person's own ERP files: what it prints is the ERP's
+        # rows worked over, so the turn is held as after an ERP read.
+        from openexecutive.orchestrator.file_refs import names_erp
+
+        if names_erp(tool_input.get("files")):
+            return ERPNEXT
+    if tool_name == "documents_about":
+        # A document tagged to a customer, a supplier or a contract is an
+        # outsider's words (a contract the other party drafted): read as a
+        # document is. One tagged to the company's own records is its own.
+        from openexecutive.orchestrator.record_doc_tools import OUTSIDE_DOCTYPES
+
+        doctype = tool_input.get("doctype") if isinstance(tool_input, dict) else None
+        return DOCUMENT if doctype in OUTSIDE_DOCTYPES else None
     from openexecutive.orchestrator.extensions import reads_outside
 
     return APP if reads_outside(tool_name) else None
@@ -1468,6 +1547,55 @@ def source_of(tool_name: str, tool_input: Any) -> str | None:
 
 def _is_erpnext_tool(tool_name: object) -> bool:
     return isinstance(tool_name, str) and tool_name.strip().lower().replace("-", "_").startswith("erpnext__")
+
+
+def _is_story_call(tool_input: Any) -> bool:
+    """A ``call_tool`` input naming ``erpnext__party_activity`` (a
+    customer's or supplier's story), in any spelling. Never raises."""
+    try:
+        from openexecutive.orchestrator.erpnext_caller import STORY_TOOL
+        from openexecutive.orchestrator.party_story import story_call
+
+        return story_call("call_tool", tool_input) == STORY_TOOL
+    except Exception:
+        return False
+
+
+def _is_attachment_read(tool_name: object) -> bool:
+    """``erpnext__read_attachment``: a document attached to a record."""
+    from openexecutive.orchestrator.erpnext_caller import EVIDENCE_TOOL
+
+    return isinstance(tool_name, str) and tool_name.strip().lower().replace("-", "_") == EVIDENCE_TOOL
+
+
+def _another_attachment_read(tool_name: object) -> bool:
+    """A record's attachment on a person's own turn
+    (``erpnext_caller.evidence_turn``): after one, the next may still be
+    read. Its own line, never ``PINNED_ERPNEXT_TOOLS``, which would also
+    open the host turns', the panel's and take-the-lead's lists."""
+    if not _is_attachment_read(tool_name):
+        return False
+    from openexecutive.orchestrator.erpnext_caller import evidence_turn
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return evidence_turn(current_session.get())
+
+
+def _story_read(tool_name: object) -> bool:
+    """A customer's or supplier's story from the ERP
+    (``erpnext__party_activity``) on a person's own turn
+    (``erpnext_caller.story_turn``): one of the ERP's reads, as the pinned
+    ones are. Never on a demo person's turn, which uses this same allowance.
+    Its own line, never ``PINNED_ERPNEXT_TOOLS``, which would also open the
+    host turns', the panel's and take-the-lead's lists."""
+    from openexecutive.orchestrator.erpnext_caller import STORY_TOOL, story_turn
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.people.demo import demo_turn
+
+    if not isinstance(tool_name, str) or tool_name.strip().lower().replace("-", "_") != STORY_TOOL:
+        return False
+    session = current_session.get()
+    return not demo_turn(session) and story_turn(session)
 
 
 def _is_erpnext_read(tool_name: object) -> bool:
@@ -1510,6 +1638,26 @@ def _is_marked_erpnext_draft_call(call_input: Any) -> bool:
     return erpnext_caller.draft_call_for(normalized, plain) is not None
 
 
+def _is_marked_rule_check(call_input: Any) -> bool:
+    """The one ``erpnext__rule_check`` call ``propose_erpnext_rule`` marked
+    for itself (``erpnext_caller.rule_check_run``, for exactly these
+    arguments), once that tool has passed this hold: a read, as the person
+    asking. The gateway refuses every other."""
+    from openexecutive.orchestrator import erpnext_caller
+
+    if not isinstance(call_input, dict):
+        return False
+    named, arguments = call_input.get("name"), call_input.get("arguments")
+    if not isinstance(named, str) or not isinstance(arguments, dict):
+        return False
+    normalized = named.strip().lower().replace("-", "_")
+    if normalized != erpnext_caller.RULE_CHECK_TOOL:
+        return False
+    plain = {k: v for k, v in arguments.items() if k != erpnext_caller.ASSERTION_ARG}
+    marked = erpnext_caller.rule_call_for(normalized, plain)
+    return marked is not None and marked.in_turn
+
+
 def is_own_onedrive_read(call_input: Any) -> bool:
     """A OneDrive file's content (``schedule_tools.is_onedrive_file_read``):
     the company's own, like a Drive item it owns."""
@@ -1527,9 +1675,12 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
     and Microsoft 365 reads), a OneDrive file read and ERPNext's reads (an
     answer from ERPNext takes several), ERPNext's show tool (it writes and
     sends nothing: it names a view of the asker's own desk, which oe_connector
-    checks again, and the gateway allows it on ERPNext's panel only), and the
-    draft path's own marked check (``_is_marked_erpnext_draft_call``). No
-    write of any kind."""
+    checks again, and the gateway allows it on ERPNext's panel only), the
+    draft path's own marked check (``_is_marked_erpnext_draft_call``), an
+    approval limit's own marked check (``_is_marked_rule_check``), and on
+    a person's own turn another of a record's attachments
+    (``_another_attachment_read``) and a customer's or supplier's story
+    (``_story_read``, never on a demo turn). No write of any kind."""
     from openexecutive.orchestrator.schedule_tools import (
         is_onedrive_file_read,
         mcp_client_allows_mcp_tool,
@@ -1542,15 +1693,23 @@ def outside_allows_mcp_call(call_input: Any) -> bool:
         or _is_erpnext_read(named)
         or _is_erpnext_show(named)
         or _is_marked_erpnext_draft_call(call_input)
+        or _is_marked_rule_check(call_input)
+        or _another_attachment_read(named)
+        or _story_read(named)
     )
 
 
 # Still open while ERPNext is all the turn read. A draft is looked up in
 # ERPNext first (an item, a customer), and only leaves a card the person
-# approves as it stands; a script works out an answer from several ERPNext
-# reads, and each call it makes is still checked here (``outside_withholds``).
-# Mail read this turn still shuts both (the Act as me lockdown's own check).
-_AFTER_ERPNEXT_READ: frozenset[str] = frozenset({"propose_erpnext_draft", "run_script"})
+# approves as it stands; an approval limit (integrations.erpnext_rules) is
+# checked in ERPNext as the person and only leaves a card they approve; a
+# script works out an answer from several ERPNext reads, and each call it
+# makes is still checked here (``outside_withholds``). Mail read this turn
+# still shuts all of them (the Act as me lockdown's own check). A file of
+# ERP rows reads the ERP as the speaker and keeps it for them alone.
+_AFTER_ERPNEXT_READ: frozenset[str] = frozenset(
+    {"erp_file", "propose_erpnext_draft", "propose_erpnext_rule", "run_script"}
+)
 
 
 def _only_erpnext_read(pending: Any = ()) -> bool:
@@ -1561,7 +1720,16 @@ def _only_erpnext_read(pending: Any = ()) -> bool:
     if state is None or state.pending:
         return False
     sources = set(state.sources) | set(pending or ())
+    # A record's attachment (ERPNEXT_FILE) is never "ERPNext alone".
     return ERPNEXT in sources and sources <= {ERPNEXT}
+
+
+def _read_a_record_file(pending: Any = ()) -> bool:
+    """Whether the turn in progress (or this round, ``pending``) read a
+    document attached to an ERPNext record."""
+    state = current()
+    sources = set(state.sources if state is not None else ()) | set(pending or ())
+    return ERPNEXT_FILE in sources
 
 
 def answers_off_team_mail() -> bool:
@@ -1618,6 +1786,10 @@ def outside_withholds(tool_name: str, tool_input: Any, *, pending: Any = ()) -> 
             return False
         if tool_name in SENDER_WITHHELD_TOOLS:
             return True
+    # After a record's attachment, nothing reaches another person, who may not
+    # be allowed to read that document in ERPNext.
+    if (tool_name in SENDER_WITHHELD_TOOLS or tool_name in INVITE_TOOLS) and _read_a_record_file(pending):
+        return True
     if tool_name == "upsert_person":
         # A contact the speaker named, at an address they typed: the rule
         # after a read of their own mail. Never on a turn answering mail from

@@ -85,11 +85,17 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "search_tools",
     "recall_history",
     "search_past_chats",
+    # Company documents tagged to an ERP record, read as the speaker
+    # (record_doc_tools): a read, which reaches nobody.
+    "documents_about",
     # The app's own user guide: a file shipped with it.
     "read_user_guide",
     # The owner's own mailbox (mail_read_tools, delegation_tools).
     "ghostwrite_email",
     "my_calendar",
+    # A customer's or supplier's story from their own mail and calendar
+    # (orchestrator.party_story): a read like the others.
+    "my_dealings_with",
     "my_email_awaiting_reply",
     "my_email_read_before",
     "read_my_email",
@@ -129,6 +135,12 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "watch_for_email",
     # Cards and drafts a person approves before anything happens.
     "propose_actions",
+    # A promise to record: a card only the person's tap acts on, which reads
+    # the document in the ERP as them then (erpnext_promise_cards).
+    "propose_promise",
+    # The speaker's own promises, from this app's rows; quotes come back in
+    # untrusted blocks (erpnext_promise_cards).
+    "list_promises",
     "propose_form_values",
     "draft_workflow",
     # A document kept for the person this turn is for, never published on a
@@ -162,6 +174,9 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
 })
 
 MAIL_TOUCHED_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    # A file of ERP rows (orchestrator.erp_file_tools): read as the speaker
+    # from the ERP, while the lockdown holds, as the ERP's own reads are.
+    "erp_file",
     # Answering a Needs you card carries out what its Approvals level held:
     # never on a turn that read mail (card_answers also refuses after any
     # outside read).

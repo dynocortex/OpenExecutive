@@ -306,8 +306,8 @@ class MorningBriefWorkflow(Workflow):
         # principal alone (ERPNEXT_BRIEF_COMPANY turns it on). Never raises.
         erp_numbers = ""
         # The answer check's turn: the four reports' results, which the
-        # narrative's figures are held to before it goes (decided Nov 4, 2026,
-        # orchestrator.answer_check). Bound around the await alone.
+        # narrative's figures are held to before it goes
+        # (orchestrator.answer_check). Bound around the await alone.
         from openexecutive.orchestrator import answer_check
 
         erp_check = answer_check.AnswerCheckTurn(brief=True)

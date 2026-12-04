@@ -372,9 +372,13 @@ def test_they_ride_with_ghostwrite_email_and_nowhere_else() -> None:
     assert not names & {t["name"] for t in _ALL_SKILL_TOOLS}
 
 
-def test_the_loop_offers_them_only_when_act_as_me_is(roster: SimpleNamespace) -> None:
+def test_the_loop_offers_them_only_when_act_as_me_is(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     on = set(_offered(_loop(_session(FakeMailbox()), [])))
-    assert set(mr.MAIL_READ_TOOL_HANDLERS) <= on
+    # A party's story is offered only with ERPNEXT_PARTY_STORY on (test_party_story).
+    assert set(mr.MAIL_READ_TOOL_HANDLERS) - {mr.MY_DEALINGS_WITH} <= on
+    assert mr.MY_DEALINGS_WITH not in on
+    monkeypatch.setenv("ERPNEXT_PARTY_STORY", "true")
+    assert set(mr.MAIL_READ_TOOL_HANDLERS) <= set(_offered(_loop(_session(FakeMailbox()), [])))
     off = Session(caller_person_id=roster.principal)
     pin_turn_delegation(off, "x")
     assert not set(mr.MAIL_READ_TOOL_HANDLERS) & set(_offered(_loop(off, [])))
@@ -625,7 +629,7 @@ def test_my_calendar_is_off_until_they_turn_it_on(roster: SimpleNamespace) -> No
     mailbox = CalendarMailbox()
     session = _session(mailbox)
     result = _calendar(session, {})
-    assert result["status"] == "calendar_off" and "Settings" in result["error"]
+    assert result["status"] == "calendar_off" and "Delegate → Act as me" in result["error"]
     assert mailbox.windows == [] and session.turn_delegation.touched_mail is False
 
 

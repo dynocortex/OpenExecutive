@@ -415,7 +415,7 @@ async def _decline_watch(request: Any, slug: str, value: str) -> str:
 async def _find_workflows(request: Any) -> list[Item]:
     from openexecutive.api.routes import workflows
 
-    defs = (await workflows.list_custom_workflows())["definitions"]
+    defs = (await workflows.list_custom_workflows(request))["definitions"]
     return [
         Item(id=d["name"], title=d.get("title") or d["name"], detail="on" if d.get("is_active") else "off")
         for d in defs
@@ -447,7 +447,7 @@ async def _delete_workflow(request: Any, name: str, value: str) -> str:
     from openexecutive.api.routes import workflows
 
     title = await _workflow_title(name)
-    await workflows.delete_custom_workflow(name)
+    await workflows.delete_custom_workflow(name, request)
     return f"Deleted the workflow {_q(title)}"
 
 

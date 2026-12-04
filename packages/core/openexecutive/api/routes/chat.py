@@ -588,8 +588,10 @@ def _is_session_starter(
 def _is_channel_namespaced(session_id: str) -> bool:
     """Ids with a `prefix:` namespace (`slack:dm:…`, `telegram:…`) belong to
     the channel adapters, which create their rows server-side. Web chats get a
-    bare uuid."""
-    return ":" in session_id
+    bare uuid (``conversation_ids.channel_namespaced``)."""
+    from openexecutive.memory.conversation_ids import channel_namespaced
+
+    return channel_namespaced(session_id)
 
 
 def _mail_private(session_id: str) -> bool:
@@ -603,24 +605,13 @@ def _mail_private(session_id: str) -> bool:
         return True
 
 
-# Chat-app sessions held in a shared space (a channel, a group, a thread in
-# one), which others in it read anyway; the principal may open them as before.
-_SHARED_SESSION_PREFIXES = (
-    "slack:channel:", "slack:thread:",
-    "discord:channel:", "discord:thread:", "discord:msg:",
-    "telegram:-",
-)
-
-
 def _shared_space(session_id: str) -> bool:
     """Whether ``session_id`` is a chat-app channel or group conversation
-    rather than someone's own chat. A Slack DM's channel id starts with "D",
-    so a thread in a DM is still that person's own."""
-    if not session_id.startswith(_SHARED_SESSION_PREFIXES):
-        return False
-    if session_id.startswith(("slack:channel:", "slack:thread:")):
-        return not session_id.split(":", 3)[2].startswith("D")
-    return True
+    rather than someone's own chat (``conversation_ids.shared_space``), which
+    others in it read anyway; the principal may open them as before."""
+    from openexecutive.memory.conversation_ids import shared_space
+
+    return shared_space(session_id)
 
 
 def _teammates_own(owner: int | None) -> bool:
@@ -1419,14 +1410,17 @@ async def _chat_turn(
     # whichever page asks now: the host's lines stay in what the model reads.
     # A conversation whose lines can't be read is held the same way.
     host_call = api_caller.from_host(request)
-    if host_call:
-        session.from_host = True
-    else:
+    host_lines = False
+    if not host_call:
         try:
-            session.from_host = await asyncio.to_thread(_host_wrote, session.session_id)
+            host_lines = await asyncio.to_thread(_host_wrote, session.session_id)
         except Exception:
             logger.exception("chat.host_lines_unreadable session_id=%s", session.session_id)
-            session.from_host = True
+            host_lines = True
+    # The route's own host mark (erpnext_caller.route_turn), from this
+    # request and the store, kept apart from the session's flag.
+    host_route = host_call or host_lines
+    session.from_host = host_route
     line_surface = "host" if host_call else None
     is_first_turn = len(session.conversation_history) == 0
 
@@ -1739,7 +1733,7 @@ async def _chat_turn(
     turn_views = TurnViews() if session.host_page else None
     # What this turn's figures may come from, for the answer check
     # (orchestrator.answer_check); bound for the stream like the views.
-    from openexecutive.orchestrator import answer_check
+    from openexecutive.orchestrator import answer_check, erpnext_caller
 
     check_turn = answer_check.AnswerCheckTurn()
 
@@ -1780,6 +1774,12 @@ async def _chat_turn(
             bind_turn_files(turn_files),
             collect_views(turn_views) if turn_views is not None else contextlib.nullcontext(),
             answer_check.collect(check_turn),
+            # A host origin's turn, marked by this route itself for the whole
+            # stream (erpnext_caller.route_turn) from the request's own host
+            # surface (api.caller.from_host) or the store's host lines, never
+            # from Session.from_host: mint refuses a person's evidence purpose
+            # under it, whatever the turn rule or the session's flag said.
+            erpnext_caller.route_turn(erpnext_caller.ROUTE_HOST) if host_route else contextlib.nullcontext(),
         ):
             async with contextlib.aclosing(_sse_body()) as body:
                 async for evt in body:
@@ -2146,7 +2146,7 @@ async def _chat_turn(
 
             # A stopped or timed-out reply never reached the Executive's own
             # check, and is saved as the person last saw it: checked and
-            # corrected here first (decided Nov 4, 2026). A disconnected one is
+            # corrected here first. A disconnected one is
             # saved as streamed: nobody is there to show the correction to.
             if (stopped or timed_out) and full_response.strip():
                 from openexecutive.audit import cost_caps

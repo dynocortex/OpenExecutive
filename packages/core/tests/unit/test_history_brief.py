@@ -323,7 +323,7 @@ def test_the_digest_reads_the_owners_own_chats_today_only_when_it_is_theirs(
 def test_the_digest_follows_a_leave_out_quietly_and_leads_with_the_day(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A subject the owner asked to keep out of their briefs reaches the
+    """A subject the owner wants kept out of their briefs reaches the
     digest written for them alone as a leave-out (never a shared run), and the prompt says to leave it out without
     announcing it, never report its own briefs, and skip empty sections."""
     from openexecutive import providers

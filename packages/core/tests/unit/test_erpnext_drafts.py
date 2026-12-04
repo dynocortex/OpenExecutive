@@ -1103,8 +1103,17 @@ def test_a_teammate_sees_their_cards_only_under_signed_sign_ins(
     assert [c["decision_id"] for c in listed] == [proposed["decision_id"]]
     # The principal never sees a teammate's card.
     assert client.get("/erpnext/drafts", headers={"x-caller-email": OWNER}).json()["cards"] == []
+    card_id = proposed["decision_id"]
+    assert client.get(f"/decisions/{card_id}", headers=ben).status_code == 200
+    assert [c["id"] for c in client.get("/decisions?decision_class=erpnext_draft", headers=ben).json()] == [card_id]
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
     assert client.get("/erpnext/drafts", headers=ben).json()["cards"] == []
+    # Nor through the decisions routes: the card's contents were read as them.
+    assert client.get(f"/decisions/{card_id}", headers=ben).status_code == 404
+    assert client.get("/decisions?decision_class=erpnext_draft", headers=ben).json() == []
+    assert client.post(f"/decisions/{card_id}/approve", json={"edits": None}, headers=ben).status_code == 404
+    assert client.post(f"/decisions/{card_id}/reject", json={"reason": ""}, headers=ben).status_code == 404
+    assert client.post(f"/decisions/{card_id}/cancel", headers=ben).status_code == 404
 
 
 def test_dismissing_a_card_writes_nothing(

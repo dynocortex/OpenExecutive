@@ -30,6 +30,12 @@ def db(tmp_path: Path) -> Path:
     return db_path
 
 
+# The quiet-hours tests set a 00:00-23:59 window, which ends before midnight:
+# read from the real clock, the minute 23:59 falls outside it. They pass a
+# fixed time inside the window instead.
+_MIDDAY = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+
+
 def test_resolve_channels_intersects_with_enabled() -> None:
     prefs = UserPreferences(
         severity_threshold=AlertSeverity.LOW,
@@ -66,6 +72,7 @@ def test_resolve_channels_quiet_hours_suppresses_non_urgent() -> None:
         [AlertChannel.WEB, AlertChannel.PERSISTED],
         AlertSeverity.HIGH,
         prefs,
+        now=_MIDDAY,
     )
     assert out == [AlertChannel.PERSISTED]
 
@@ -81,6 +88,7 @@ def test_resolve_channels_quiet_hours_passes_urgent_through() -> None:
         [AlertChannel.WEB, AlertChannel.SLACK_DM, AlertChannel.PERSISTED],
         AlertSeverity.URGENT,
         prefs,
+        now=_MIDDAY,
     )
     assert AlertChannel.WEB in out
     assert AlertChannel.SLACK_DM in out
