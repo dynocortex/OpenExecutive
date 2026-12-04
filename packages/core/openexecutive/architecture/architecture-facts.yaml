@@ -11515,6 +11515,10 @@ integrations:
     labelled "The ERP says", never among the card's own notes); not_shown
     names only NOT_SHOWN_DOCTYPES, the rest counted; decisions._served_draft
     strips evidence, erp_notes and not_shown from GET /decisions/{id}. A
+    teammate's erpnext_draft card is served by GET /decisions and
+    GET /decisions/{id}, and acted on through the action routes, only under
+    signed sign-ins, as GET /erpnext/drafts serves it (404 otherwise,
+    decisions._unsigned_teammates_erp_card). A
     card of these kinds is never approved from a host origin's page
     (own_page_only). Card views: the dispute's rows
     with the invoiced rate and amount, the disputed amount, the note and

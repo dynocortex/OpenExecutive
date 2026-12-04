@@ -573,7 +573,8 @@ _ERPNEXT_DRAFT_KINDS = {
 # A customer's dispute and what may follow it (integrations.erpnext_drafts
 # DISPUTE_KINDS), while any of the three is drafted here.
 _ERPNEXT_DISPUTE_DRAFTS = (
-    "A dispute is the customer's account, recorded as they tell it, never a finding: read the "
+    "A dispute records what the customer says, never a finding; its note is the person's short "
+    "account of what the customer says, in plain text, read by anyone who may read the invoice. Read the "
     "invoice first and give its rows, give the records with their company and currency, say "
     "who decides (from People), and never say who is right or that a credit is due. Recording "
     "one stops reminders for that invoice. Prepare a credit note or a return only when they "

@@ -314,6 +314,29 @@ def _caller_is_approver(instance: DecisionInstance, request: Request) -> bool:
     return caller is not None and caller == instance.approver_person_id
 
 
+# integrations.erpnext_drafts.DECISION_CLASS, named here without importing it.
+_ERPNEXT_DRAFT_CLASS = "erpnext_draft"
+
+
+def _unsigned_teammates_erp_card(instance: DecisionInstance, request: Request) -> bool:
+    """Whether ``instance`` is an ERP draft card a teammate may not see here:
+    its contents were read from the ERP as them, so, as GET /erpnext/drafts
+    serves it, only under signed sign-ins (``api.caller.signing_on``), where
+    the caller's email is proven. The principal sees their own either way.
+    Fails closed."""
+    if instance.decision_class != _ERPNEXT_DRAFT_CLASS:
+        return False
+    try:
+        if _approver_is_principal(request):
+            return False
+        from openexecutive.api.caller import signing_on
+
+        return not signing_on()
+    except Exception:
+        logger.exception("decisions: checking signed sign-ins failed — the card stays hidden")
+        return True
+
+
 def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     """The instance, or 404 — also for a private one when the caller is not
     the principal, and for one only its approver may see when the caller is
@@ -323,7 +346,7 @@ def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     if instance is None:
         raise HTTPException(status_code=404, detail="Decision instance not found")
     if _approver_only(instance):
-        if not _caller_is_approver(instance, request):
+        if not _caller_is_approver(instance, request) or _unsigned_teammates_erp_card(instance, request):
             raise HTTPException(status_code=404, detail="Decision instance not found")
         return instance
     if _principal_and_approver(instance):
@@ -524,7 +547,10 @@ def get_decisions(
         if caller is None:
             return []
         instances = list_instances(decision_class, status=status, limit=500)
-        return [_served(i, request) for i in instances if i.approver_person_id == caller][:limit]
+        return [
+            _served(i, request) for i in instances
+            if i.approver_person_id == caller and not _unsigned_teammates_erp_card(i, request)
+        ][:limit]
     if _approver_is_principal(request):
         return [_served(i, request) for i in list_instances(decision_class, status=status, limit=limit)]
     spec = DECISION_CLASSES.get(decision_class)

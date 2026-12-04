@@ -1023,8 +1023,9 @@ pins their oe_connector tools (`draft_dispute`, `draft_credit_note`,
 `draft_return_delivery`): until that release, listing them changes nothing.
 
 - **OE Dispute** records what a customer disputes on one submitted invoice:
-  its rows, a reason from a fixed list and a short plain note in the person's
-  words. Anyone who may read the invoice in ERPNext reads the dispute. It
+  its rows, a reason from a fixed list and a short plain note: the person's
+  account of what the customer says. Anyone who may read the invoice in
+  ERPNext reads the dispute, note included. It
   decides nothing about who is right; while it is open, ERPNext refuses a
   Dunning for that invoice, the collections job leaves it out of the morning's
   chase (the customer's row names it with how long it has been open), a
