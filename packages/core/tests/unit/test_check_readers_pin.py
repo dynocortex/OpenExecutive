@@ -14,9 +14,8 @@ CHECK_READERS = "7a70c76709317e4715843736fb7119e4baef690ad8ce16c648b13abdf7a1d7e
 def test_check_readers_is_pinned_in_oe_connectors_tools_digest() -> None:
     assert erpnext_tool_pin.TOOL_DIGESTS["check_readers"] == CHECK_READERS
     assert len(erpnext_tool_pin.TOOL_DIGESTS) == 34
-    assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == (
-        "62d35fcaab30bce3af7a23b75d7f29326f285421a0d714d37f8489a4ceaeb6c8"
-    )
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
 
 
 def test_check_readers_is_withheld_from_every_turn_and_every_job() -> None:
