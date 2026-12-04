@@ -14017,6 +14017,50 @@ watch:
     (currency [A-Z]{3}, customer equal to its settled clean, reference
     nameable) naming reference_name (one line, no control characters, at most 1000),
     allocated_to equal to assignee() now, and _todo's output unchanged.
+  stock_cash: |
+    watch.jobs.stock_cash: Mondays
+    06:45 company time; card_cap_day 6; once True with keys carrying the ISO
+    week; no reason step (no model call); card_noun "stock cards"; settings
+    company, cover_months 6 (1-24), slow_days 90 (30-365), dead_days 365
+    (90-400), min_value 100, assign_to (an ERPNext user; empty: the
+    reviewer), skip_warehouses and skip_items. Four reads, as its own user:
+    run_report Stock Cover (oe_connector's own report: the arithmetic of
+    monthly use, months of cover, days since the last movement out, value
+    beyond cover, short and spare, and each row's class, dead then slow then
+    excess) with filters {company, as_of today, cover_months, slow_days,
+    dead_days, findings_only 1}, every column it reads named, limit 500;
+    list_records Purchase Order in two fixed statuses (To Receive and Bill,
+    To Receive) with each line's item, qty, received_qty, conversion_factor
+    and warehouse; list_records the company's draft Material Transfer Stock
+    Entries with their lines. The shared tests/fixtures/erpnext/
+    stock_cash_vector.json (from oe_connector's feat/stock-cash) holds the
+    report's rows and summary, the pairing's worked example and the draft's
+    summary. The notice: the summary's totals by fieldname, up to 10 classed
+    rows over min_value, largest value beyond cover first, and the
+    assumptions (days stated by number, from the run's settings). Dead
+    stock's options go on a card of their own, "dead:<company>:<week>",
+    to_principal True, since they name the last supplier, its purchase rate
+    and the list price, which the job's reviewer may not read: each dead
+    row's options in figures (return it, a clearance price, keep it) and
+    who decides, with no recommendation.
+    pairs: a short row and the row of the same item with the most spare in
+    another warehouse, never tracked by batch or serial, nor an item a draft
+    transfer to that warehouse holds; a line's qty is max(reorder_qty,
+    reorder_level - projected) at most the source's spare, rounded down;
+    one Stock Entry card per (source, target), up to 20 lines, remarks the
+    job's own. po_lines: open lines (received less than ordered, in the
+    stock unit by the line's factor) of an item over cover in the line's
+    own warehouse; one ToDo per order naming up to 3 lines, its description
+    code's template only ("Review <order> from <supplier>: it still brings
+    ..., already over cover. To change it, use Update Items on the order."),
+    Medium, for the assignee. Transfers first, then ToDos. No card from a
+    cut read; none beside an earlier week's card still waiting. check_fields
+    holds a transfer to erpnext_drafts._stock_transfer's output with the
+    job's remarks, and a ToDo to the template, the assignee and _todo.
+    The pin (dynocortex/oe_connector#684): draft_stock_transfer bf965d56
+    (new), draft_check 9c3d29d0 (Stock Entry among its DocTypes) and
+    confirm_figure 3680631d (stock_beyond_cover among its measures),
+    TOOLS_DIGEST 7e397dfc, 35 tools.
   late_deliveries: |
     watch.jobs.late_deliveries: 07:15, weekdays 0-4, company time;
     card_cap_day 5; once True with the finding key po:<name>:<ISO week>

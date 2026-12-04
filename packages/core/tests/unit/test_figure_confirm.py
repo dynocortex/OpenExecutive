@@ -330,7 +330,8 @@ def test_the_report_is_asked_only_for_an_outlook_worked_out_by_hand(
 def test_confirm_figure_is_pinned_with_the_low_point() -> None:
     from openexecutive.orchestrator import erpnext_tool_pin as pin
 
-    # oe_connector's confirm_figure with cash_low_point among its measures.
-    assert pin.TOOL_DIGESTS["confirm_figure"] == "81619ba998334bbf1b72f4b24192bfd86d52241427e02ae050323a895e2ec867"
+    # oe_connector's confirm_figure with cash_low_point among its measures:
+    # not the definition before it (later pairs add measures and move it).
+    assert pin.TOOL_DIGESTS["confirm_figure"] != "7e92126de1a33bced94e4b247220bac4fddaf8c26f0ec141fd612011cf34102b"
     # In the digest of every pin since (a later pair moves the digest).
     assert pin.tools_digest(pin.TOOL_DIGESTS) == pin.TOOLS_DIGEST

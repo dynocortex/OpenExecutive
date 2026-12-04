@@ -925,10 +925,12 @@ from openexecutive.watch.jobs import orders_at_risk as _orders_at_risk  # noqa: 
 from openexecutive.watch.jobs import payment_checks as _payment_checks  # noqa: E402
 from openexecutive.watch.jobs import project_status as _project_status  # noqa: E402
 from openexecutive.watch.jobs import quote_follow_up as _quote_follow_up  # noqa: E402
+from openexecutive.watch.jobs import stock_cash as _stock_cash  # noqa: E402
 
 _LISTED: tuple[WatchJob, ...] = (
     _collections.JOB, _payment_checks.JOB, _bank_matching.JOB, _invoice_capture.JOB, _quote_follow_up.JOB,
     _late_deliveries.JOB, _project_status.JOB, _bank_rules.JOB, _month_end.JOB, _orders_at_risk.JOB,
+    _stock_cash.JOB,
 )
 _JOBS: dict[str, WatchJob] = {job.id: job for job in _LISTED}
 JOBS: Mapping[str, WatchJob] = MappingProxyType(_JOBS)

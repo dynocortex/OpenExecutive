@@ -121,6 +121,11 @@ DRAFT_TOOLS: dict[str, str] = {
     "OE Dispute": "erpnext__draft_dispute",
     "Sales Invoice": "erpnext__draft_credit_note",
     "Delivery Note": "erpnext__draft_return_delivery",
+    # A transfer between two of the company's own warehouses (a Material
+    # Transfer Stock Entry). It moves stock only when a person submits it,
+    # at the valuation of that moment; oe_connector sets the type, the units
+    # and each line's warehouses itself, and never a rate or a date.
+    "Stock Entry": "erpnext__draft_stock_transfer",
 }
 # The drafts ERPNext prices: its draft_check returns each line's rate and
 # amount and the totals (a missing rate comes from its price list).
@@ -404,6 +409,54 @@ def _lines(items: Any, *, priced: bool, warehouse_required: bool) -> list[dict[s
     return lines
 
 
+_STOCK_TRANSFER_FIELDS = frozenset({"company", "from_warehouse", "to_warehouse", "items", "remarks"})
+_STOCK_TRANSFER_LINE_FIELDS = frozenset({"item_code", "qty"})
+
+
+def _stock_transfer(fields: dict[str, Any]) -> dict[str, Any]:
+    """A transfer between two warehouses: the company, the two warehouses
+    (never the same one), one line per item of only its code and a quantity
+    in its stock unit, and optional plain remarks. Nothing else: no type,
+    rate, date, unit, batch or link, which oe_connector sets or refuses."""
+    from openexecutive.utils.prompt_blocks import plain
+
+    _only(fields, _STOCK_TRANSFER_FIELDS, "Stock Entry")
+    out: dict[str, Any] = {
+        "company": _name(fields.get("company"), "company", required=True),
+        "from_warehouse": _name(fields.get("from_warehouse"), "from_warehouse", required=True),
+        "to_warehouse": _name(fields.get("to_warehouse"), "to_warehouse", required=True),
+    }
+    if out["from_warehouse"] == out["to_warehouse"]:
+        raise ValueError("`from_warehouse` and `to_warehouse` must be two different warehouses.")
+    items = fields.get("items")
+    if not isinstance(items, list) or not items:
+        raise ValueError("`items` must be a list of {item_code, qty}.")
+    if len(items) > MAX_LINES:
+        raise ValueError(f"At most {MAX_LINES} items on one draft.")
+    lines: list[dict[str, Any]] = []
+    for number, raw in enumerate(items, start=1):
+        if not isinstance(raw, dict) or set(raw) != _STOCK_TRANSFER_LINE_FIELDS:
+            raise ValueError(f"Item {number}: give exactly item_code and qty.")
+        qty = raw.get("qty")
+        if isinstance(qty, bool) or not isinstance(qty, int | float) or not 0 < qty <= QTY_MAX:
+            raise ValueError(f"Item {number}: `qty` must be a positive number.")
+        code = _name(raw.get("item_code"), f"item {number} item_code", required=True)
+        if any(line["item_code"] == code for line in lines):
+            raise ValueError(f"Item {number}: {code} is on the draft already; give one line per item.")
+        lines.append({"item_code": code, "qty": qty})
+    out["items"] = lines
+    remarks = fields.get("remarks")
+    if remarks not in (None, ""):
+        if not isinstance(remarks, str):
+            raise ValueError("`remarks` must be text.")
+        text = plain(remarks).strip()
+        if len(text) > TEXT_MAX:
+            raise ValueError(f"`remarks` is longer than {TEXT_MAX} characters.")
+        if text:
+            out["remarks"] = text
+    return out
+
+
 def _material_request(fields: dict[str, Any]) -> dict[str, Any]:
     _only(fields, _MR_FIELDS, "Material Request")
     out: dict[str, Any] = {
@@ -609,6 +662,7 @@ _SHAPES = {
     DISPUTE: _dispute,
     CREDIT_NOTE: _credit_note,
     RETURN_DELIVERY: _return_delivery,
+    "Stock Entry": _stock_transfer,
 }
 
 
@@ -861,6 +915,8 @@ def card_view(doctype: str, summary: Any, fields: dict[str, Any]) -> dict[str, A
         _dispute_view(got, fields, add, shown, lines, notes)
     elif doctype in (CREDIT_NOTE, RETURN_DELIVERY):
         _return_view(doctype, got, fields, add, shown, lines, notes)
+    elif doctype == "Stock Entry":
+        _transfer_view(got, fields, add, shown, lines, notes)
     else:
         add("Company", "company")
         add("Type", "material_request_type")
@@ -884,6 +940,62 @@ def card_view(doctype: str, summary: Any, fields: dict[str, Any]) -> dict[str, A
             names = ", ".join(_one_line(u, NAME_MAX) for u in unpriced[:MAX_LINES])
             notes.append(f"No valuation or last purchase rate in the ERP, so not in the estimate: {names}")
     return {"fields": shown, "lines": lines, "notes": notes}
+
+
+def _transfer_view(
+    got: dict[str, Any], fields: dict[str, Any], add: Callable[..., None],
+    shown: list[dict[str, str]], lines: list[dict[str, str]], notes: list[str],
+) -> None:
+    """A stock transfer's card: from where to where, each stored line, and
+    ERPNext's own figures beside it (each line's value now and the stock at
+    both ends), said to be valued at submit."""
+    add("Company", "company")
+    add("From", "from_warehouse")
+    add("To", "to_warehouse")
+    if fields.get("remarks"):
+        shown.append({"label": "Remarks", "value": _one_line(fields["remarks"], TEXT_MAX)})
+    valuation = got.get("valuation") if isinstance(got.get("valuation"), dict) else {}
+    assert isinstance(valuation, dict)
+    code = _currency(valuation.get("currency"))
+    rates = {
+        v["item_code"]: v for v in valuation.get("lines") or []
+        if isinstance(v, dict) and isinstance(v.get("item_code"), str)
+    } if isinstance(valuation.get("lines"), list) else {}
+    stock = {
+        s["item_code"]: s for s in got.get("stock") or []
+        if isinstance(s, dict) and isinstance(s.get("item_code"), str)
+    } if isinstance(got.get("stock"), list) else {}
+
+    def money(value: Any) -> str:
+        return f"{value:,.2f} {code}".strip() if isinstance(value, int | float) and not isinstance(value, bool) else ""
+
+    # The stored lines, every one approval sends.
+    for row in (fields.get("items") or [])[:MAX_LINES]:
+        if not isinstance(row, dict):
+            continue
+        rate = rates.get(row.get("item_code")) or {}
+        lines.append({
+            "item_code": _one_line(row.get("item_code"), NAME_MAX),
+            "qty": _shown(row.get("qty")),
+            "rate": money(rate.get("rate")),
+            "amount": money(rate.get("amount")),
+        })
+        held = stock.get(row.get("item_code"))
+        if isinstance(held, dict):
+            shown.append({
+                "label": f"Stock of {_one_line(row.get('item_code'), NAME_MAX)}",
+                "value": (
+                    f"{_shown(fields.get('from_warehouse'))}: {_shown(held.get('from_on_hand'))} on hand, "
+                    f"{_shown(held.get('from_free'))} free; {_shown(fields.get('to_warehouse'))}: "
+                    f"{_shown(held.get('to_on_hand'))} on hand, {_shown(held.get('to_projected'))} projected"
+                ),
+            })
+    if (total := money(valuation.get("total"))):
+        shown.append({"label": "Value moved, at today's valuation", "value": total})
+    notes.append(
+        "Approving makes an unsubmitted transfer as you. It moves stock only once someone submits it in the ERP, "
+        "at the valuation of that moment."
+    )
 
 
 def _letter(value: Any) -> str:
@@ -2139,6 +2251,12 @@ _FIELD_HELP: dict[str, str] = {
         "Material Request fields: company, schedule_date (YYYY-MM-DD), items "
         "(item_code, qty, warehouse; at most 20), optional material_request_type "
         "(Purchase or Material Transfer)."
+    ),
+    "Stock Entry": (
+        "Stock Entry fields (a transfer between two of the company's warehouses, valued "
+        "when someone submits it): company, from_warehouse, to_warehouse, items "
+        "(item_code and qty in the item's stock unit, one line per item; at most 20), "
+        "optional remarks. Items tracked by batch or serial number are moved by hand."
     ),
     "Quotation": (
         "Quotation fields: company, customer, optional valid_till (YYYY-MM-DD), items "
