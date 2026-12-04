@@ -194,7 +194,8 @@ async def archive_artifact(composite_id: str, request: Request) -> dict[str, str
 @router.post("/artifacts/{composite_id}/restore")
 async def restore_artifact(composite_id: str, request: Request) -> dict[str, str]:
     """Un-archive an artifact, returning it to the active list and, for a
-    drafted artifact, to the knowledge index."""
+    drafted artifact, to the knowledge index, unless it was made from the
+    person's ERP files (``artifact_tools.index_artifact`` skips those)."""
     viewer = _viewer(request)
     await _notify_collection(composite_id, request, "restored")
     rec = _mutate(lambda: set_artifact_archived(composite_id, archived=False, viewer=viewer))
