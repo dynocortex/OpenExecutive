@@ -58,7 +58,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "mail_invoices_to_fill": "99c8085c2e698b8c927aa148155e99eb0a5dac03f1ecd0b3920c8dc5b00196f7",
     "propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
     "proposed_rules": "049ba1c46f1bc9bb431c4e7b1e66dc22daf34b55102a876fa6af7d4a2950373b",
-    "read_attachment": "faf6009c3b1615e9e3e4ea40e027bcdf128af46c26b297223d7e2517847b8c60",
+    "read_attachment": "e16a1b230d4965dc7c3c3fec868b2259706705c3e52d8354e1afeb5e26e6c2a1",
     "run_report": "b4d391a1a2c9a66de10c3ccaf494d6006a82c3fb4311b38a0585196675bba387",
     "search_catalog": "dbe9c1e72588824ebed3dcbfc01e0d90b39d4ad82ab0168d9cc6c0756b0f137c",
     "show_in_erpnext": "dff36d8d7403b07ceeef7e195ef117c5dee9f5adf8a42467418e5738a0d696d6",
@@ -68,7 +68,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "5fb37092cf7b136a6bdc477bf40de5b31f359b8522ba934fa7ddf4fbcea3fe02"
+TOOLS_DIGEST = "a9f6bf7818d6d3734d2c3153cbac13e0f14ef01c9131a85437b64675493e7a99"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from

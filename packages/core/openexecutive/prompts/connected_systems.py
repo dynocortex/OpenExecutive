@@ -522,7 +522,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "5fb37092cf7b136a6bdc477bf40de5b31f359b8522ba934fa7ddf4fbcea3fe02"
+ERPNEXT_ARGS_WRITTEN_FOR = "a9f6bf7818d6d3734d2c3153cbac13e0f14ef01c9131a85437b64675493e7a99"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "

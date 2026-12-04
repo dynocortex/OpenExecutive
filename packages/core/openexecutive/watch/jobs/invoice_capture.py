@@ -641,7 +641,7 @@ def history_rule(bills: Sequence[Mapping[str, Any]], pdf: Mapping[str, Any], com
 
 
 def _line_amount(pdf: Mapping[str, Any], carried_tax: bool) -> dict[str, Any]:
-    """The line's amount from the PDF's figures : its
+    """The line's amount from the PDF's figures: its
     subtotal when it shows a tax and the two add up to its total to the
     cent; its total when it shows none and the last bills carried none."""
     subtotal, tax, total = (pdf.get(k) for k in ("subtotal", "tax", "total"))
