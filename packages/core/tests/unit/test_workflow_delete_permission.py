@@ -284,6 +284,8 @@ def test_a_put_lands_only_on_the_row_it_was_checked_against(
     real = routes.validate_definition_and_tools
 
     async def swap_then_validate(defn: Any) -> Any:
+        # Once, during the PUT; the colleague's create validates for real.
+        monkeypatch.setattr(routes, "validate_definition_and_tools", real)
         assert client.delete("/workflows/custom/shared_name", headers=_as(MATE)).status_code == 200
         _make(client, "shared_name", OTHER)
         return await real(defn)

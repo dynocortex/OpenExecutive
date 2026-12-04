@@ -368,8 +368,6 @@ async def handle_save_workflow(tool_input: dict[str, Any]) -> str:
                 "overwrite=true to replace it."
             )
         })
-    if existing is not None and (refused := _replace_refusal(defn.name)) is not None:
-        return json.dumps({"error": refused})
     if workflow_change.needs_card(existing, defn):
         # A person approved its tools, or it sends or reads email as its
         # creator, whom chat can't verify: the change waits on a card that
@@ -389,6 +387,12 @@ async def handle_save_workflow(tool_input: dict[str, Any]) -> str:
                 details={"action": workflow_change.ACTION, "id": defn.name, "decision_id": staged["decision_id"]},
             )
         return json.dumps(staged)
+
+    # Saved straight away (no card): replacing one is its creator's or the
+    # principal's. The card path checks the same on the tap (apply_chat_change)
+    # and before staging (workflow_change.may_stage).
+    if existing is not None and (refused := _replace_refusal(defn.name)) is not None:
+        return json.dumps({"error": refused})
 
     # A tool-using workflow waits for a person to turn it on from its review
     # card. Applied after the token check so the token still covers exactly
