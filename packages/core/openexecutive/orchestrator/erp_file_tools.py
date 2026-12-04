@@ -426,12 +426,13 @@ def label_of(manifest: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     notes: list[Any] = found_notes if isinstance(found_notes, list) else []
     filters: list[Any] = []
     applied = manifest.get("filters_applied")
+    filters_shown = False
     if isinstance(applied, list):
         try:
             # The ERP's own text: at most 30 filters and 4,000 characters in all.
             copied = json.loads(json.dumps(applied[:30]))
             if len(json.dumps(copied)) <= FILTERS_MAX_CHARS:
-                filters = copied
+                filters, filters_shown = copied, len(applied) <= 30
         except (TypeError, ValueError, RecursionError):
             filters = []
     return {
@@ -442,6 +443,9 @@ def label_of(manifest: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
         "currency": _text(manifest.get("currency"), 10),
         "period": {"from": _text(period.get("from"), 20), "to": _text(period.get("to"), 20)} if period else None,
         "filters": filters,
+        # False when the ERP's filters were too long or not a list: the label
+        # then says so, rather than reading as a file with no filter.
+        "filters_shown": filters_shown,
         "order": _text(manifest.get("order"), 200),
         "rows": manifest["rows"],
         "bytes": manifest["bytes"],
@@ -481,11 +485,19 @@ def render(row: erp_files.ErpFile) -> str:
     ]
     if label.get("truncated") is True:
         lines.append("It stopped at the export's limit, so it does not hold every row; say so.")
-    erp_text = {
+    if label.get("filters_shown") is False:
+        lines.append(
+            "Its filters aren't shown here (the ERP's list was too long or not a list): never read it as "
+            "unfiltered; "
+            "say what the person asked for instead."
+        )
+    erp_text: dict[str, Any] = {
         key: label.get(key)
         for key in ("source", "grain", "company", "currency", "period", "filters", "order", "truncated_where",
                     "time_zone", "notes")
     }
+    if label.get("filters_shown") is False:
+        erp_text["filters"] = "not shown"
     erp_text["columns"] = [{"field": c["field"], "label": c["label"]} for c in label.get("columns", [])]
     lines.append(wrap_untrusted(json.dumps(erp_text, ensure_ascii=False), source="erpnext"))
     lines.append(

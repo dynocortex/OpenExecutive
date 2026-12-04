@@ -238,9 +238,25 @@ def test_the_vectors_manifest_reads_with_its_per_column_mask_and_offset() -> Non
 def test_the_erps_filters_in_a_label_are_bounded_whatever_their_shape() -> None:
     base = erp_file_tools._manifest(dict(VECTOR["manifest"]), ARGS)
     for applied in ({"company": "X"}, "text", None, [["x", "=", "y" * 5000]]):
-        assert erp_file_tools.label_of({**base, "filters_applied": applied}, ARGS)["filters"] == []
+        label = erp_file_tools.label_of({**base, "filters_applied": applied}, ARGS)
+        assert label["filters"] == [] and label["filters_shown"] is False
     many = [["f", "=", str(i)] for i in range(40)]
-    assert len(erp_file_tools.label_of({**base, "filters_applied": many}, ARGS)["filters"]) == 30
+    cut = erp_file_tools.label_of({**base, "filters_applied": many}, ARGS)
+    assert len(cut["filters"]) == 30 and cut["filters_shown"] is False
+    shown = erp_file_tools.label_of({**base, "filters_applied": [["company", "=", "X"]]}, ARGS)
+    assert shown["filters_shown"] is True
+
+
+def test_a_label_whose_filters_were_dropped_never_reads_as_unfiltered(
+    roster: SimpleNamespace, store: Path,
+) -> None:
+    base = erp_file_tools._manifest(dict(VECTOR["manifest"]), ARGS)
+    row = erp_files.unkept(1, "f.csv", erp_file_tools.label_of({**base, "filters_applied": {"x": 1}}, ARGS),
+                           b"x", "0" * 64, _now_iso())
+    out = erp_file_tools.render(row)
+    assert "never read it as unfiltered" in out and '"filters": "not shown"' in out
+    plain = erp_files.unkept(1, "f.csv", erp_file_tools.label_of(base, ARGS), b"x", "0" * 64, _now_iso())
+    assert "unfiltered" not in erp_file_tools.render(plain)
 
 
 def test_an_oversized_chunk_is_refused_before_it_is_decoded() -> None:
