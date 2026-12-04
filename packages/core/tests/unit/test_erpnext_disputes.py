@@ -248,7 +248,9 @@ def test_a_dispute_card_shows_the_rows_the_note_and_what_recording_does(
     assert card.lines == [{"row": "2", "item": "EXAMPLE-ITEM", "qty": "4", "rate": "41.50", "amount": "166.00"}]
     assert drafts.DISPUTE_CARD_WORDS in card.notes
     # ERPNext's own lines and what it couldn't read, on the card.
-    assert "No inspection is recorded." in card.notes
+    # ERPNext's own lines are its text: apart from the card's notes.
+    assert card.erp_notes == KINDS["OE Dispute"]["evidence_notes_example"]
+    assert not set(card.erp_notes) & set(card.notes)
     assert any("can't be read as you" in n and "Quality Inspection" in n for n in card.notes)
     assert card.evidence == KINDS["OE Dispute"]["evidence"]
     # The ERP's company kept on the card, for the nightly demo reset.
@@ -270,7 +272,7 @@ def test_the_models_copy_has_no_evidence_or_erp_notes(
     card = drafts.cards(people_store.get_person(roster.principal))[0]
     # The ERP's notes are shown to the person as plain lines; the summary's
     # "notes" key is never read; neither is in the stored view.
-    assert card.notes.count(HOSTILE) == 1
+    assert card.erp_notes.count(HOSTILE) == 1 and HOSTILE not in card.notes
     view = drafts._payload(_card(result))["view"]
     assert HOSTILE not in json.dumps(view)
 
@@ -562,3 +564,59 @@ def test_recording_a_dispute_flags_the_reminders_waiting_for_its_invoice(
     # The flag never refuses on its own: the ERP decides at approval.
     erp.replies.append(json.dumps({"ok": True, "doctype": "Dunning", "name": "DUN-1", "docstatus": 0}))
     assert _approve(flagged)["name"] == "DUN-1"
+
+
+
+# --------------------------------------------------------------------------- #
+# Security review: the ERP's text kept apart, own page only, served once
+# --------------------------------------------------------------------------- #
+
+
+def test_an_unreadable_part_is_named_only_from_a_known_list(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace,
+) -> None:
+    hidden = [{"doctype": "Quality Inspection", "reason": "cannot_read"},
+              {"doctype": f"{HOSTILE}", "reason": "cannot_read"}, {"doctype": "Delivery Note", "reason": "x"}]
+    _left(erp, _owner_turn(roster), "OE Dispute", DISPUTE_FIELDS, not_shown=hidden)
+    card = drafts.cards(people_store.get_person(roster.principal))[0]
+    [line] = [n for n in card.notes if "can't be read as you" in n]
+    assert line == "Some records behind it can't be read as you in the ERP: Delivery Note, Quality Inspection, 1 other kind."
+    assert HOSTILE not in json.dumps(card.notes)
+
+
+@pytest.mark.parametrize("who", ["principal", "teammate"])
+def test_a_card_of_these_kinds_is_never_approved_from_a_host_page(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch, who: str,
+) -> None:
+    if who == "principal":
+        card, email = _card(_left(erp, _owner_turn(roster), "OE Dispute", DISPUTE_FIELDS)), OWNER
+    else:
+        card, email = _teammate_card(erp, roster, monkeypatch), TEAM
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card, Caller("user", email, "host"))
+    assert refused.value.code == "own_page_only"
+    assert drafts.own_signed_caller(Caller("user", email, "host"), email) is False
+    assert len(erp.calls) == 1
+
+
+def test_the_decision_routes_never_serve_the_checks_records(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any], client: Any,
+) -> None:
+    card = _card(_left(erp, _owner_turn(roster), "OE Dispute", DISPUTE_FIELDS))
+    served = client.get(f"/decisions/{card.id}", headers={"x-caller-email": OWNER})
+    assert served.status_code == 200
+    payload = json.loads(served.json()["proposed_payload_json"])
+    assert not {"evidence", "erp_notes", "not_shown"} & set(payload)
+    assert payload["doctype"] == "OE Dispute" and "view" in payload
+
+
+def test_a_flagged_reminder_records_the_dispute_card_that_flagged_it(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    reminder = _reminder_card(erp, roster)
+    dispute = _card(_left(erp, _owner_turn(roster), "OE Dispute", DISPUTE_FIELDS))
+    erp.replies.append(json.dumps({"ok": True, "doctype": "OE Dispute", "name": "DSP-2026-0003", "docstatus": 0}))
+    _approve(dispute)
+    flagged = get_decision_instance(reminder.id)
+    assert flagged is not None and drafts._payload(flagged)["disputed_by_card"] == dispute.id

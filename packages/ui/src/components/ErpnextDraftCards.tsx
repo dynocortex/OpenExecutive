@@ -311,6 +311,16 @@ export function ErpnextDraftCardItem({
         // A dispute card's records, as the ERP's check read them: plain text.
         <WhatMoved tables={card.evidence} title="The records" />
       )}
+      {card.erp_notes && card.erp_notes.length > 0 && (
+        // The ERP's own lines about those records: its text, never the
+        // app's, so labelled and kept apart from the card's notes.
+        <div className="mt-3">
+          <div className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">The ERP says</div>
+          {card.erp_notes.map((line, i) => (
+            <p key={i} className="mt-1 text-sm text-fg-muted break-words">{line}</p>
+          ))}
+        </div>
+      )}
 
       {done ? (
         <div className="mt-4 space-y-2">

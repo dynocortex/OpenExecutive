@@ -102,6 +102,8 @@ DRAFTS_MAX = 50
 # (customer_payment_record's disputed, the disputes vector's disputed_max),
 # and the most a row names before "and N more".
 DISPUTED_MAX = 20
+# A dispute open longer than this (a hundred years) isn't one ERPNext keeps.
+DISPUTE_DAYS_MAX = 36_500
 DISPUTED_SHOWN = 3
 # What each rank says, in code's words.
 RULE_LARGE_LONG = "largest and longest overdue"
@@ -268,7 +270,7 @@ def disputed(recs: Mapping[str, Mapping[str, Any]]) -> dict[str, list[Disputed]]
             if not isinstance(entry, Mapping):
                 continue
             invoice, days = _name(entry.get("sales_invoice")), _count(entry.get("days_open"))
-            if invoice and days is not None and invoice not in found:
+            if invoice and days is not None and days <= DISPUTE_DAYS_MAX and invoice not in found:
                 found[invoice] = Disputed(invoice, days)
         if found:
             out[customer] = list(found.values())

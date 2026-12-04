@@ -159,6 +159,12 @@ DISPUTED_FLAG_NOTE = (
 )
 # The most of ERPNext's own notes and unreadable parts a dispute card keeps.
 ERP_NOTES_MAX = 10
+# The records behind a dispute ERPNext may say it couldn't read as the
+# person; any other name is counted, never shown in the app's words.
+NOT_SHOWN_DOCTYPES = frozenset({
+    "Customer", "Delivery Note", "Item", "Item Price", "Price List", "Quality Inspection", "Sales Invoice",
+    "Sales Order",
+})
 
 CARDS_PER_TURN = 3
 OPEN_CARDS_MAX = 10
@@ -280,6 +286,9 @@ class DraftCard:
     # (``erpnext_evidence.parse_evidence``): for the person's eyes only, never
     # in the model's copy of the card.
     evidence: list[dict[str, Any]] = field(default_factory=list)
+    # ERPNext's own lines beside them (the check's notes): the ERP's text,
+    # shown apart from the card's notes and labelled as the ERP's.
+    erp_notes: list[str] = field(default_factory=list)
 
 
 def _one_line(value: Any, limit: int = SHOWN_MAX) -> str:
@@ -1637,8 +1646,9 @@ def cards(person: Any) -> list[DraftCard]:
             doctype=str(payload.get("doctype") or ""),
             fields=[f for f in view.get("fields") or [] if isinstance(f, dict)],
             lines=[ln for ln in view.get("lines") or [] if isinstance(ln, dict)],
-            notes=[words(str(n)) for n in view.get("notes") or []] + _erp_notes(payload),
+            notes=[words(str(n)) for n in view.get("notes") or []] + _not_shown_note(payload),
             evidence=_card_evidence(payload),
+            erp_notes=_erp_notes(payload),
             last_error=words(str(payload.get("last_error") or "")),
             asked_in=str(payload.get("asked_in")) if payload.get("asked_in") in (ASKED_IN_PANEL, ASKED_IN_DESK) else "",
             operation=(
@@ -1653,17 +1663,26 @@ def cards(person: Any) -> list[DraftCard]:
 
 
 def _erp_notes(payload: dict[str, Any]) -> list[str]:
-    """A dispute card's own lines from ERPNext's check (its ``notes``, and
-    the parts it couldn't read as them), cleaned again on the way out. The
-    ERP's text, shown as plain text on the card only: never in the summary,
-    the fingerprint or the model's copy of the card."""
+    """A dispute card's lines from ERPNext's check (its ``notes``), cleaned
+    again on the way out. The ERP's text, shown on the card apart from its
+    own notes and labelled as the ERP's: never in the summary, the
+    fingerprint or the model's copy of the card."""
     raw = payload.get("erp_notes")
     out = [_one_line(n) for n in (raw if isinstance(raw, list) else [])[:ERP_NOTES_MAX] if isinstance(n, str)]
-    hidden = payload.get("not_shown")
-    names = [_one_line(n, 60) for n in (hidden if isinstance(hidden, list) else [])[:ERP_NOTES_MAX] if isinstance(n, str)]
-    if [n for n in names if n]:
-        out.append(f"Some records behind it can't be read as you in the ERP: {', '.join(n for n in names if n)}.")
     return [n for n in out if n]
+
+
+def _not_shown_note(payload: dict[str, Any]) -> list[str]:
+    """The card's own line for the records ERPNext couldn't read as the
+    person: only names from ``NOT_SHOWN_DOCTYPES``, the rest counted."""
+    hidden = payload.get("not_shown")
+    names = [n for n in (hidden if isinstance(hidden, list) else []) if isinstance(n, str)]
+    if not names:
+        return []
+    known = sorted({n for n in names if n in NOT_SHOWN_DOCTYPES})
+    others = len([n for n in names if n not in NOT_SHOWN_DOCTYPES])
+    listed = [*known, *([f"{others} other kind{'' if others == 1 else 's'}"] if others else [])]
+    return [f"Some records behind it can't be read as you in the ERP: {', '.join(listed)}."]
 
 
 def _card_evidence(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1800,12 +1819,13 @@ def disputed(reason: str) -> bool:
     return isinstance(reason, str) and _coded_re(DISPUTED_CODE).match(reason) is not None
 
 
-def flag_disputed_reminders(invoice: str) -> int:
+def flag_disputed_reminders(invoice: str, by_card: int | None = None) -> int:
     """Flag every reminder (Dunning) card still waiting for ``invoice``,
     whoever's it is and whether a job or a chat left it, now that its
     invoice has an open dispute: the card's notes say approving it will be
     refused (``DISPUTED_FLAG_NOTE``), in code's words only. Compare-and-set,
-    so a card claimed or changed meanwhile is left as it is. Returns how
+    so a card claimed or changed meanwhile is left as it is; each flagged
+    card records the dispute card that flagged it (``by_card``). Returns how
     many were flagged."""
     from openexecutive.memory.decision_ledger import (
         STATUS_PROPOSED,
@@ -1826,7 +1846,10 @@ def flag_disputed_reminders(invoice: str) -> int:
         stored = payload.get("view")
         view: dict[str, Any] = stored if isinstance(stored, dict) else {}
         notes = [n for n in view.get("notes") or [] if isinstance(n, str)]
-        marked = {**payload, "disputed": True, "view": {**view, "notes": [*notes, DISPUTED_FLAG_NOTE]}}
+        marked = {
+            **payload, "disputed": True, "disputed_by_card": by_card,
+            "view": {**view, "notes": [*notes, DISPUTED_FLAG_NOTE]},
+        }
         if update_open_payload(card.id, marked, expected_json=card.proposed_payload_json):
             flagged += 1
     return flagged
@@ -2517,14 +2540,16 @@ def _desk_link(value: Any) -> str:
 
 
 def own_signed_caller(caller: Any, email: str) -> bool:
-    """Whether the request is ``email``'s own signed sign-in: signed callers
-    on, a ``user`` caller with that very address. Not the operator under
-    local login, a chat tap or an unsigned caller."""
-    from openexecutive.api.caller import signing_on
+    """Whether the request is ``email``'s own signed sign-in on this app's
+    own page: signed callers on, a ``user`` caller with that very address,
+    not from a host origin's page. Not the operator under local login, a
+    chat tap or an unsigned caller."""
+    from openexecutive.api.caller import HOST_SURFACE, signing_on
 
     try:
         return (
             signing_on() and getattr(caller, "kind", None) == "user"
+            and getattr(caller, "surface", "") != HOST_SURFACE
             and isinstance(getattr(caller, "email", None), str)
             and caller.email.strip().lower() == email and "@" in email
         )
@@ -2568,6 +2593,13 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
         # lets approve for any address.
         if _demo(person):
             raise ApproveRefused(409, "demo", DEMO_REFUSAL)
+        from openexecutive.api.caller import HOST_SURFACE
+
+        if getattr(caller, "surface", "") == HOST_SURFACE:
+            # Approved only in this app's own page or frame, whoever's it is.
+            raise ApproveRefused(
+                409, "own_page_only", "A dispute, credit note or return card is approved only in this app's own page.",
+            )
         if not person.is_principal and not own_signed_caller(caller, email):
             raise ApproveRefused(409, "own_sign_in_required", OWN_SIGN_IN_TEXT)
     if not drafts_on():
@@ -2873,7 +2905,7 @@ async def _carry_out(
             # Its invoice gets no reminder from now on: the cards waiting
             # for one say so now, before anyone approves one to be refused.
             try:
-                flagged = flag_disputed_reminders(fields["sales_invoice"])
+                flagged = flag_disputed_reminders(fields["sales_invoice"], int(instance.id))
                 if flagged:
                     logger.info("erpnext_drafts: flagged %d waiting reminder card(s) after a dispute", flagged)
             except Exception:

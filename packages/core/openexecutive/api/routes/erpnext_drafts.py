@@ -194,6 +194,9 @@ class DraftCardOut(BaseModel):
     # A dispute card's records (Delivered and invoiced, Prices, Inspections),
     # for the person's eyes; [] on every other card.
     evidence: list[DraftEvidenceTable] = []
+    # ERPNext's own lines beside them (the check's notes): the ERP's text,
+    # shown labelled as the ERP's, never among the card's notes.
+    erp_notes: list[str] = []
 
 
 class DraftCardsOut(BaseModel):

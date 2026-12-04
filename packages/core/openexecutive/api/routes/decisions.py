@@ -137,6 +137,8 @@ def _served(instance: DecisionInstance, request: Request | None = None) -> Decis
         return _served_promise(instance, request)
     if instance.decision_class == "erpnext_rule":
         return _served_rule(instance, request)
+    if instance.decision_class == "erpnext_draft":
+        return _served_draft(instance)
     if instance.decision_class not in _HELD_CLASSES:
         return instance
     update: dict[str, Any] = {}
@@ -144,6 +146,25 @@ def _served(instance: DecisionInstance, request: Request | None = None) -> Decis
         shown = _served_json(getattr(instance, field, None))
         if shown is not None:
             update[field] = shown
+    return instance.model_copy(update=update) if update else instance
+
+
+# What a draft card's payload keeps from ERPNext's check beside its view (a
+# dispute's records, notes and unreadable parts): served only by GET
+# /erpnext/drafts, to the card's own person, never through these routes.
+_DRAFT_CHECK_ONLY = ("evidence", "erp_notes", "not_shown")
+
+
+def _served_draft(instance: DecisionInstance) -> DecisionInstance:
+    """A draft card's stored payloads without ``_DRAFT_CHECK_ONLY``."""
+    update: dict[str, Any] = {}
+    for field in ("proposed_payload_json", "final_payload_json"):
+        try:
+            payload = json.loads(getattr(instance, field, None) or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(payload, dict) and any(k in payload for k in _DRAFT_CHECK_ONLY):
+            update[field] = json.dumps({k: v for k, v in payload.items() if k not in _DRAFT_CHECK_ONLY})
     return instance.model_copy(update=update) if update else instance
 
 

@@ -1395,6 +1395,7 @@ def test_a_row_names_three_disputes_then_counts_the_rest() -> None:
     found = [collections.Disputed(f"SINV-{n}", n) for n in range(1, 6)]
     assert collections._disputed_value(found) == (
         "SINV-1, open 1 day; SINV-2, open 2 days; SINV-3, open 3 days; and 2 more")
+    assert collections.disputed({"X": {"disputed": [{"sales_invoice": "S", "days_open": 10**9}]}}) == {}
     capped = [{"sales_invoice": f"SINV-{n}", "days_open": 1} for n in range(30)]
     assert len(collections.disputed({"X": {"disputed": capped}})["X"]) == collections.DISPUTED_MAX
 

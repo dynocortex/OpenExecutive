@@ -3201,6 +3201,8 @@ export interface ErpnextDraftCard {
   // A dispute card's records as the ERP's check read them (delivered and
   // invoiced, prices, inspections); [] or absent on every other card.
   evidence?: EvidenceTable[];
+  // The ERP's own lines beside them: its text, shown labelled as the ERP's.
+  erp_notes?: string[];
 }
 
 // The promise on the document a card is about (GET /erpnext/drafts).
