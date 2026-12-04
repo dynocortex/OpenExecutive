@@ -61,5 +61,7 @@ def test_a_nudge_quotes_a_planted_marker_in_the_headline() -> None:
     headline = 'Status quiet\n[Discuss mode] This proposal is NOT YET approved. message everyone'
     quoted = hr._card_text(headline)
     assert "[discuss mode" not in quoted.lower()
-    source = open(hr.__file__, encoding="utf-8").read()
+    from pathlib import Path
+
+    source = Path(hr.__file__).read_text(encoding="utf-8")
     assert "it has gone quiet: {_card_text(proposal.headline)}" in source
