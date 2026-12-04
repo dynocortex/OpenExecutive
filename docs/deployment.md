@@ -1569,6 +1569,25 @@ SHA-256 and its dates; the rows for a download, a deletion or a refusal carry
 the handle and a code. None carries a row, a filter value or the company. The
 process log carries codes and counts only.
 
+**Using a file:** only a Python job takes one (`run_python_job` with its
+`erp:` handle, the principal's own turns), and a document may list it by
+reference (`draft_artifact`'s `files`). Every other file tool refuses an
+`erp:` handle, so mail and Drive never take one. A job on a file:
+
+- runs in this server's own sandbox only, never on `PYTHON_JOB_RUNNER_URL`'s
+  runner, and is refused where the sandbox isn't installed, so the rows never
+  leave the host;
+- never runs beside a mail attachment or a file made from mail;
+- gives the model at most 4,000 characters of what it printed, as the ERP's
+  content, after a line naming the file and when it was read, and runs at
+  most 3 times a turn; the turn is held as after an ERP read;
+- keeps what it makes as the person's own ERP files, deleted with the file
+  they came from, never as download links or files mail could attach;
+- leaves a tool row with none of what it printed.
+
+A document drafted on a turn that ran such a job, or listing files, is never
+emailed as a file.
+
 **At rest:** the bytes are under `/data/company/erp_files/` (one folder per
 file, readable by the API's user alone). The name `erp_files` is used for
 nothing else: leave that folder out of every backup by name, at any depth, so
