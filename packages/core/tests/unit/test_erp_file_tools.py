@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import json
 import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -750,6 +751,129 @@ def test_mint_reads_the_switch_and_the_turn_again(
         with pytest.raises(ValueError, match="export purpose"):
             erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool="export_rows", arguments=ARGS,
                                 purpose=PURPOSE_EXPORT)
+
+
+# --------------------------------------------------------------------------- #
+# Beside an approval limit's marker (integrations.erpnext_rules)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def rule_check_args(files: FakeErpnext, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Approval limits on as well, their pin pair landed: rule_check's arguments."""
+    from .test_erpnext_rules import CHECK_ARGS
+
+    monkeypatch.setenv("ERPNEXT_APPROVAL_RULES", "true")
+    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", {
+        **erpnext_tool_pin.TOOL_DIGESTS, "rule_check": "c" * 64, "propose_rule": "d" * 64,
+    })
+    return dict(CHECK_ARGS)
+
+
+@contextlib.contextmanager
+def _rule_marker_too(args: dict[str, Any], person: Any) -> Iterator[None]:
+    """An approval limit's check marker set beside whatever is bound (its own
+    setter refuses that, so the test sets it as a leak would)."""
+    call = erpnext_caller.RuleCall(
+        erpnext_caller.RULE_CHECK_TOOL, erpnext_caller.arguments_digest(args), ErpnextCaller("user", OWNER),
+        int(person.id), True,
+    )
+    token = erpnext_caller._rule_call.set(call)
+    try:
+        yield
+    finally:
+        erpnext_caller._rule_call.reset(token)
+
+
+@contextlib.contextmanager
+def _export_marker_too(person: Any) -> Iterator[None]:
+    """A person's export marker set beside whatever is bound, as a leak would."""
+    run = erpnext_caller.ExportRun(erpnext_caller.arguments_digest(ARGS), ErpnextCaller("user", OWNER), int(person.id))
+    token = erpnext_caller._export_run.set(run)
+    try:
+        yield
+    finally:
+        erpnext_caller._export_run.reset(token)
+
+
+def test_neither_marker_is_set_beside_the_other(
+    files: FakeErpnext, roster: SimpleNamespace, rule_check_args: dict[str, Any],
+) -> None:
+    principal = _person(roster.principal)
+    with pytest.raises(erpnext_caller.ExportRefused, match="export-with-other-marker"), \
+            set_session(_owner_turn(roster)), erpnext_caller.rule_check_run(rule_check_args, principal), \
+            erpnext_caller.export_run(ARGS, principal):
+        pass
+    with pytest.raises(erpnext_caller.RuleCallRefused, match="rule-with-other-marker"), \
+            set_session(_owner_turn(roster)), erpnext_caller.export_run(ARGS, principal), \
+            erpnext_caller.rule_check_run(rule_check_args, principal):
+        pass
+
+
+def test_under_the_export_marker_a_rule_marker_beside_it_refuses_both_purposes(
+    files: FakeErpnext, roster: SimpleNamespace, rule_check_args: dict[str, Any],
+) -> None:
+    principal = _person(roster.principal)
+    user = ErpnextCaller("user", OWNER)
+    with set_session(_owner_turn(roster)), erpnext_caller.export_run(ARGS, principal):
+        assert erpnext_caller.bound_besides_rule_call()
+        # Alone, the export's start signs.
+        assert _claims(erpnext_caller.mint(VECTOR_PRIVATE_KEY, user, tool="export_rows", arguments=ARGS,
+                                           purpose=PURPOSE_EXPORT))["purpose"] == PURPOSE_EXPORT
+        with _rule_marker_too(rule_check_args, principal):
+            assert erpnext_caller.bound_besides_export()
+            with pytest.raises(ValueError, match="export purpose"):
+                erpnext_caller.mint(VECTOR_PRIVATE_KEY, user, tool="export_rows", arguments=ARGS,
+                                    purpose=PURPOSE_EXPORT)
+            with pytest.raises(ValueError, match="rule purpose"):
+                erpnext_caller.mint(VECTOR_PRIVATE_KEY, user, tool="rule_check", arguments=rule_check_args,
+                                    purpose=erpnext_caller.PURPOSE_RULE)
+
+
+def test_under_the_rule_marker_an_export_marker_beside_it_refuses_both_purposes(
+    files: FakeErpnext, roster: SimpleNamespace, rule_check_args: dict[str, Any],
+) -> None:
+    principal = _person(roster.principal)
+    user = ErpnextCaller("user", OWNER)
+    with set_session(_owner_turn(roster)), erpnext_caller.rule_check_run(rule_check_args, principal):
+        assert erpnext_caller.bound_besides_export()
+        with _export_marker_too(principal):
+            assert erpnext_caller.bound_besides_rule_call()
+            with pytest.raises(ValueError, match="rule purpose"):
+                erpnext_caller.mint(VECTOR_PRIVATE_KEY, user, tool="rule_check", arguments=rule_check_args,
+                                    purpose=erpnext_caller.PURPOSE_RULE)
+            with pytest.raises(ValueError, match="export purpose"):
+                erpnext_caller.mint(VECTOR_PRIVATE_KEY, user, tool="export_rows", arguments=ARGS,
+                                    purpose=PURPOSE_EXPORT)
+        # Alone again, the check signs.
+        claims = _claims(erpnext_caller.mint(VECTOR_PRIVATE_KEY, user, tool="rule_check", arguments=rule_check_args,
+                                             purpose=erpnext_caller.PURPOSE_RULE))
+        assert claims["purpose"] == erpnext_caller.PURPOSE_RULE
+
+
+def test_the_gateway_refuses_each_markers_call_beside_the_other(
+    files: FakeErpnext, roster: SimpleNamespace, rule_check_args: dict[str, Any],
+) -> None:
+    principal = _person(roster.principal)
+    gateway = mcp_gateway.get_active_gateway()
+    assert gateway is not None
+    files.replies.extend([json.dumps(_manifest(_csv()))] * 4)
+
+    async def go() -> list[str]:
+        out = []
+        call = gateway.call_tool
+        with set_session(_owner_turn(roster)), erpnext_caller.export_run(ARGS, principal), \
+                _rule_marker_too(rule_check_args, principal):
+            out.append(await call({"name": EXPORT_TOOL, "arguments": dict(ARGS)}))
+            out.append(await call({"name": erpnext_caller.RULE_CHECK_TOOL, "arguments": dict(rule_check_args)}))
+        with set_session(_owner_turn(roster)), erpnext_caller.rule_check_run(rule_check_args, principal), \
+                _export_marker_too(principal):
+            out.append(await call({"name": erpnext_caller.RULE_CHECK_TOOL, "arguments": dict(rule_check_args)}))
+            out.append(await call({"name": EXPORT_TOOL, "arguments": dict(ARGS)}))
+        return out
+
+    assert all("error" in json.loads(o) for o in asyncio.run(go()))
+    assert files.calls == []
 
 
 # --------------------------------------------------------------------------- #
