@@ -166,8 +166,8 @@ async def _read_handle(tool_input: dict[str, Any]) -> str:
 
 
 async def _read_path(resolved: Path, tool_input: dict[str, Any]) -> str:
-    from openexecutive.knowledge.isolated import ParserBusy
     from openexecutive.config import get_settings
+    from openexecutive.knowledge.isolated import ParserBusy
     from openexecutive.knowledge.loader import read_document_text
 
     pages_raw = str(tool_input.get("pages") or "").strip()
