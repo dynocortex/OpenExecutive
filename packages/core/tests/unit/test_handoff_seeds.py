@@ -76,7 +76,7 @@ def _ui_notes() -> list[str]:
     ts = Path(__file__).resolve().parents[3] / "ui" / "src" / "lib" / "handoffText.ts"
     text = ts.read_text(encoding="utf-8")
     block = text.split("// HANDOFF-NOTES-BEGIN", 1)[1].split("// HANDOFF-NOTES-END", 1)[0]
-    array = block[block.index("["): block.rindex("]") + 1]
+    array = block[block.index("= [") + 2: block.rindex("]") + 1]
     return [re.escape(n).replace(r"\{id\}", r"\d+") for n in json.loads(array)]
 
 
