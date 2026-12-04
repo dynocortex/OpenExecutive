@@ -474,14 +474,33 @@ def test_a_missing_digest_keeps_the_pin_gate_shut(
     assert erp.calls == []
 
 
-def test_it_waits_for_its_pin_pair(erp: FakeErpnext, roster: Any, on: None) -> None:
-    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+def test_it_waits_for_its_pin_pair(
+    erp: FakeErpnext, roster: Any, on: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import erpnext_tool_pin
 
-    # The pin is still the job's alone, so a person's path is refused.
-    assert TOOL_DIGESTS["read_attachment"] == cs.ERPNEXT_EVIDENCE_AWAITING_PIN[EVIDENCE_TOOL]
+    job_only = "e2890a5ed9875146b5af0ee563f24ba76c0b390cea1bee9481a40a762f14773d"
+    # With the pin still the job's alone, a person's path is refused.
+    monkeypatch.setattr(cs, "ERPNEXT_EVIDENCE_AWAITING_PIN", {EVIDENCE_TOOL: job_only})
+    monkeypatch.setattr(
+        erpnext_tool_pin, "TOOL_DIGESTS", {**erpnext_tool_pin.TOOL_DIGESTS, "read_attachment": job_only},
+    )
     out = _in_turn(_owner_turn(roster), _read())
     assert "has not pinned" in out["error"]
     assert erp.calls == []
+
+
+def test_its_pin_pair_has_landed() -> None:
+    from openexecutive.orchestrator import erpnext_tool_pin
+    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+
+    # The pin is oe_connector's definition for people, so the gate is open.
+    assert TOOL_DIGESTS["read_attachment"] == "faf6009c3b1615e9e3e4ea40e027bcdf128af46c26b297223d7e2517847b8c60"
+    assert erpnext_tool_pin.tools_digest(TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST == (
+        "b8b79e686bb761828cdbdd8187fad00a41ba678a2677a7244b91bc2837e12dbc"
+    )
+    assert EVIDENCE_TOOL not in cs.ERPNEXT_EVIDENCE_AWAITING_PIN
+    assert not mcp_gateway._evidence_awaiting_pin()
 
 
 def test_off_it_stays_withheld_as_before(erp: FakeErpnext, roster: Any, pinned: None) -> None:

@@ -12318,11 +12318,13 @@ integrations:
     but on such a turn (_evidence_listed), and
     ERPNEXT_DISCOVERY_QUERIES names it so a call by name is discovered;
     block 0 does not change. The pin: oe_connector's definition for people
-    changes the description and digest in its own pair of PRs. Until it
-    lands, connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN holds the
-    job-only digest (e2890a5e) and the person's path is refused
-    (awaiting-pin) while TOOL_DIGESTS still has it, and also when
-    TOOL_DIGESTS has no read_attachment key at all; the job's path (its
+    changed the description and digest in its own pair of PRs, which moved
+    read_attachment's pin from the job-only e2890a5e to faf6009c
+    (TOOLS_DIGEST b8b79e68) and emptied
+    connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN. An entry there (the
+    job-only digest) refuses the person's path (awaiting-pin) while
+    TOOL_DIGESTS still has it, as does a pin with no read_attachment key
+    at all; the job's path (its
     watch caller, under its own marker, no purpose, nothing reshaped) is
     unchanged. Logs: read_attachment is on the audit's sensitive names
     (input and result redacted), the process log shows <private> both ways,
