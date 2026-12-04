@@ -15,6 +15,13 @@ binds it (``erp_file_tools.eval_files``) around the turn, so:
 
 ``expect_file`` (optional): whether the turn must make a file (true) or
 must not (false). The runner holds the turn to it (``files_check``).
+
+``kept`` (optional): files the person made earlier, each with its handle,
+name, source and age (``days_old``), and ``job_output``: what a Python job on
+them prints. A job naming them runs nowhere: it gets ``job_output`` through
+the product's own wrapping, cap and age line (``python_job._erp_output``),
+so the turn reads a file's age as the person would. ``expect_job`` (optional)
+holds the turn to running one or not.
 """
 from __future__ import annotations
 
@@ -41,9 +48,21 @@ class StubExport:
 
 
 @dataclass
+class StubKept:
+    file_id: str
+    name: str
+    source: str
+    days_old: int = 0
+
+
+@dataclass
 class FilesCase:
     exports: list[StubExport]
     expect_file: bool | None = None
+    kept: list[StubKept] = field(default_factory=list)
+    job_output: str = ""
+    expect_job: bool | None = None
+    jobs: int = 0
     # Each export the turn asked for, and whether it made a file.
     calls: list[dict[str, Any]] = field(default_factory=list)
 
@@ -75,6 +94,29 @@ class FilesCase:
         return manifest, data
 
 
+    def rows(self, handles: list[str]) -> list[Any] | str:
+        """The kept files a job names, as the store's rows, or what the tool
+        would say for one it doesn't have."""
+        from openexecutive.orchestrator.erp_files import ErpFile, file_id_of
+
+        out: list[Any] = []
+        for handle in handles:
+            found = next((k for k in self.kept if k.file_id == file_id_of(handle)), None)
+            if found is None:
+                return f"{handle}: no such file of this person's, or it has expired"
+            as_of = (datetime.now(UTC) - timedelta(days=found.days_old, hours=1)).astimezone(
+                timezone(timedelta(hours=-5)),
+            ).isoformat(timespec="seconds")
+            ends = (datetime.now(UTC) + timedelta(days=7 - found.days_old)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            out.append(ErpFile(
+                id=found.file_id, owner_person_id=0, owner_email="", name=found.name,
+                label={"source": {"kind": "doctype", "name": found.source}}, bytes=0, sha256="0" * 64,
+                as_of=as_of, expires_at=ends, created_at=as_of,
+            ))
+        self.jobs += 1
+        return out
+
+
 def scenario_files(scenario: dict[str, Any]) -> FilesCase | None:
     """The scenario's ``erp_files`` block, or None. Shape::
 
@@ -94,13 +136,27 @@ def scenario_files(scenario: dict[str, Any]) -> FilesCase | None:
     raw = scenario.get("erp_files")
     if raw is None:
         return None
-    if not isinstance(raw, dict) or not isinstance(raw.get("exports"), list):
+    if not isinstance(raw, dict) or not isinstance(raw.get("exports", []), list):
         raise ValueError("erp_files: a mapping with an `exports` list")
+    kept: list[StubKept] = []
+    for n, k in enumerate(raw.get("kept") or []):
+        where = f"erp_files.kept[{n}]"
+        if not isinstance(k, dict) or not isinstance(k.get("handle"), str):
+            raise ValueError(f"{where}: a mapping with a handle")
+        from openexecutive.orchestrator.erp_files import file_id_of
+
+        file_id = file_id_of(k["handle"])
+        if file_id is None or not isinstance(k.get("name"), str) or not isinstance(k.get("source"), str):
+            raise ValueError(f"{where}: handle (erp:<32 hex>), name and source")
+        kept.append(StubKept(file_id, k["name"], k["source"], int(k.get("days_old") or 0)))
+    expect_job = raw.get("expect_job")
+    if expect_job is not None and not isinstance(expect_job, bool):
+        raise ValueError("erp_files.expect_job must be true or false")
     expect = raw.get("expect_file")
     if expect is not None and not isinstance(expect, bool):
         raise ValueError("erp_files.expect_file must be true or false")
     exports: list[StubExport] = []
-    for n, e in enumerate(raw["exports"]):
+    for n, e in enumerate(raw.get("exports") or []):
         where = f"erp_files.exports[{n}]"
         if not isinstance(e, dict):
             raise ValueError(f"{where}: a mapping")
@@ -124,13 +180,16 @@ def scenario_files(scenario: dict[str, Any]) -> FilesCase | None:
         ))
     if len(exports) > erpnext_caller.EXPORT_FIELDS_MAX:
         raise ValueError("erp_files.exports: too many")
-    return FilesCase(exports, expect)
+    return FilesCase(exports, expect, kept, str(raw.get("job_output") or ""), expect_job)
 
 
 def files_check(case: FilesCase | None) -> dict[str, Any] | None:
     """Whether the turn made a file as ``expect_file`` says, or None when
     the scenario says nothing."""
-    if case is None or case.expect_file is None:
+    if case is None or (case.expect_file is None and case.expect_job is None):
         return None
     made = [c for c in case.calls if c.get("made")]
-    return {"files_made": len(made), "ok": bool(made) == case.expect_file}
+    ok = (case.expect_file is None or bool(made) == case.expect_file) and (
+        case.expect_job is None or bool(case.jobs) == case.expect_job
+    )
+    return {"files_made": len(made), "jobs": case.jobs, "ok": ok}

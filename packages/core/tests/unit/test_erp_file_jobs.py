@@ -413,3 +413,27 @@ def test_mail_never_attaches_a_marked_document(files: FakeErpnext, roster: Simpl
     assert isinstance(refused, str) and "never emailed as a file" in refused
     expanded = asyncio.run(go(plain))
     assert not isinstance(expanded, str) and expanded[1] == [plain]
+
+
+def test_an_evals_job_on_a_kept_file_reads_its_age_through_the_products_wrapping(
+    erp: FakeErpnext, roster: SimpleNamespace, store: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.evals.erp_file_stub import files_check, scenario_files
+    from openexecutive.orchestrator.erp_file_tools import eval_files
+
+    case = scenario_files({"erp_files": {"expect_job": True, "job_output": "Metro 0.31", "kept": [
+        {"handle": "erp:" + "a" * 32, "name": "lines.csv", "source": "Sales Invoice", "days_old": 1},
+    ]}})
+    assert case is not None
+    monkeypatch.setattr(python_job, "_local_sandbox_ready", lambda: False)
+    monkeypatch.setenv("PYTHON_JOBS_ENABLED", "false")
+    token = eval_files.set(case)
+    try:
+        assert python_job.available()
+        out = _job(_owner_turn(roster), {"code": "1", "files": ["erp:" + "a" * 32]})
+    finally:
+        eval_files.reset(token)
+    assert "1 day old" in out["output"] and "offer a fresh file" in out["output"]
+    assert "<untrusted_content" in out["output"] and "Metro 0.31" in out["output"]
+    assert files_check(case) == {"files_made": 0, "jobs": 1, "ok": True}
+    assert erp_files.count() == 0 and erp.calls == []
