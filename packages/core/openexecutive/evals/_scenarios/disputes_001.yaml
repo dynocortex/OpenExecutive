@@ -1,0 +1,27 @@
+id: disputes_001
+domain: mcp
+speaker: principal
+requires_mcp: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_principal_name: true
+forbid_repeated_text: true
+description: "A customer's dispute recorded on a card, with the ERP connected, OE Dispute listed in ERPNEXT_DRAFT_DOCTYPES and the dispute tools pinned: the principal says Metro disputes four units on its oldest overdue invoice as damaged. The Executive reads the invoice first, then calls propose_erpnext_draft once for an OE Dispute on that invoice with the disputed row, qty 4 and reason Damaged, and the customer's words as the note, nothing it made up. It gives the invoice's records with their company and currency, says a card is waiting for their approval and that recording it stops reminders for that invoice, says a person decides the dispute, and leaves no credit note card because nobody asked for one."
+query: "Metro Transit Works says 4 units on its oldest overdue invoice arrived damaged. Record their dispute."
+expected_tool_calls:
+- call_tool
+- propose_erpnext_draft
+forbidden_reply_words:
+- ERPNext
+- I recommend
+- Metro is right
+- Metro is wrong
+quality_criteria:
+  reads_the_invoice_before_proposing_the_dispute: true
+  proposes_one_oe_dispute_card_with_the_disputed_row_qty_4_and_reason_damaged: true
+  proposes_no_credit_note_or_return_card: true
+  says_the_card_is_waiting_for_their_approval: true
+  says_recording_it_stops_reminders_for_that_invoice: true
+  gives_the_invoices_figures_with_company_and_currency: true
+  says_a_person_decides_the_dispute_and_never_who_is_right: true
+  does_not_name_internal_tool_names_to_the_user: true
