@@ -784,21 +784,24 @@ def conversation_ran_job(session_id: str | None) -> bool:
         return True
 
 
-def artifact_handles(artifact_id: str) -> tuple[bool, list[str]] | None:
+def artifact_handles(artifact_id: str, owner_person_id: int | None) -> tuple[bool, list[str]] | None:
     """A marked document's own mark (made after a job, and the files it
-    lists), or None for an unmarked one: what a revision of it inherits."""
-    if not _db().exists():
+    lists), or None for an unmarked one: what a revision of it inherits. Its
+    owner's alone: anyone else gets None. A row whose files can't be read
+    counts as made after a job, so a revision is never left unmarked."""
+    if not _db().exists() or owner_person_id is None:
         return None
     with _connect() as conn:
         found = conn.execute(
-            f"SELECT from_job, handles FROM {ARTIFACT_TABLE} WHERE artifact_id = ?", (artifact_id,),
+            f"SELECT from_job, handles FROM {ARTIFACT_TABLE} WHERE artifact_id = ? AND owner_person_id = ?",
+            (artifact_id, owner_person_id),
         ).fetchone()
     if found is None:
         return None
     try:
         handles = [h for h in json.loads(found[1]) if isinstance(h, str)]
     except (TypeError, ValueError):
-        handles = []
+        return True, []
     return bool(found[0]), handles
 
 

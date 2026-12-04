@@ -134,6 +134,15 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
     # Recorded in the audit log, so the next message of a channel chat (a new
     # Session) and any turn after a restart still count it.
     hit_sessions = {str(hit.get("session_id") or "") for hit in hits}
+    # A hit from a chat that ran a job on ERP files carries its output: this
+    # conversation's documents are kept from mail too (orchestrator.erp_files).
+    from openexecutive.orchestrator import erp_files
+
+    try:
+        if any(erp_files.conversation_ran_job(s) for s in hit_sessions if s) and getattr(session, "session_id", None):
+            erp_files.note_job_conversation(str(session.session_id))
+    except Exception:
+        return _error("I couldn't keep this conversation private, so I didn't search your chats. Try again.")
     if _any_read_erpnext(hit_sessions):
         from openexecutive.audit.erpnext_reads import mark_carried
 

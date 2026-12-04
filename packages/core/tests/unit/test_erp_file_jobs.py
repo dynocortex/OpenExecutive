@@ -353,12 +353,39 @@ def test_names_a_job_gave_its_files_never_reach_the_model_as_code_or_past_the_ca
     (result,) = out["files"]
     assert set(result) == {"handle", "bytes"}
     assert said[:40] in out["file_names"] and out["file_names"].startswith("<untrusted_content")
+    # The job's own note stays beside the results' note.
+    assert "never rows" in out["note"] and "Documents page" in out["files_note"]
     outside = json.dumps({k: v for k, v in out.items() if k not in ("output", "file_names")})
     assert said[:40] not in outside
     # A later job on that result: code's line says it's a job's result, never its name.
     later = _job(_owner_turn(roster), _code(result["handle"]))
     head = later["output"].split("<untrusted_content", 1)[0]
     assert "a Python job's result" in head and said[:20] not in head
+
+
+def test_only_a_few_result_names_reach_the_model(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]],
+) -> None:
+    import base64
+
+    row = _keep(roster.principal)
+    sandbox[0]["reply"].append({"printed": "ok", "files": {
+        f"row value {n:02d}.csv": base64.b64encode(b"a").decode() for n in range(9)
+    }})
+    out = _job(_owner_turn(roster), _code(row.handle))
+    assert len(out["files"]) == 9
+    assert out["file_names"].count(" is row value") == python_job.RESULT_NAMES_SHOWN
+    assert "(and 4 more)" in out["file_names"]
+
+
+def test_a_job_on_erp_files_is_never_kept_as_a_custom_tool(
+    files: FakeErpnext, roster: SimpleNamespace, sandbox: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved: list[str] = []
+    monkeypatch.setattr(python_job, "_save", lambda *a, **k: saved.append("x") or {"saved": {}})
+    row = _keep(roster.principal)
+    out = _job(_owner_turn(roster), {**_code(row.handle), "save_as": "margins", "description": "d"})
+    assert "isn't kept as a Custom tool" in out["save_error"] and saved == []
 
 
 def test_under_an_evals_stand_in_only_jobs_on_its_files_run(
@@ -457,6 +484,54 @@ def test_a_revision_or_a_later_turns_document_keeps_the_mark(
     # Another conversation's document isn't.
     other = _draft(_owner_turn(roster), {})
     assert not erp_files.artifact_marked(other["artifact_id"])
+
+
+def test_reading_a_marked_document_marks_what_the_conversation_drafts_next(
+    files: FakeErpnext, roster: SimpleNamespace,
+) -> None:
+    from openexecutive.orchestrator.artifact_tools import handle_get_artifact
+
+    row = _keep(roster.principal)
+    marked = _draft(_owner_turn(roster), {"files": [row.handle]})["artifact_id"]
+    elsewhere = _owner_turn(roster)
+
+    async def read() -> str:
+        with set_session(elsewhere):
+            return await handle_get_artifact({"id": marked})
+
+    assert "error" not in json.loads(asyncio.run(read()))
+    copy = _draft(elsewhere, {})
+    assert erp_files.artifact_marked(copy["artifact_id"])
+    # A revision's mark is read for its owner only.
+    assert erp_files.artifact_handles(marked, roster.teammate) is None
+    assert erp_files.artifact_handles(marked, roster.principal) == (False, [row.handle])
+
+
+def test_a_chat_search_hit_from_a_job_conversation_carries_the_record(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import chat_search_tools
+
+    erp_files.note_job_conversation("job-chat")
+    session = _owner_turn(roster)
+    monkeypatch.setattr("openexecutive.memory.session_store.search_past_messages",
+                        lambda *a, **k: [{"session_id": "job-chat", "mail_private": False, "text": "t", "when": "w"}])
+    monkeypatch.setattr(chat_search_tools, "_any_read_erpnext", lambda sessions: False)
+    monkeypatch.setattr(chat_search_tools, "render_hits", lambda hits: "hits")
+    monkeypatch.setattr(chat_search_tools, "search_person", lambda s: _person_of(roster.principal))
+
+    async def go() -> str:
+        with set_session(session):
+            return await chat_search_tools.handle_search_past_chats({"query": "margins"})
+
+    asyncio.run(go())
+    assert erp_files.conversation_ran_job(session.session_id)
+
+
+def _person_of(pid: int) -> Any:
+    from openexecutive.people.store import get_person
+
+    return get_person(pid)
 
 
 def test_mail_never_attaches_a_marked_document(files: FakeErpnext, roster: SimpleNamespace) -> None:

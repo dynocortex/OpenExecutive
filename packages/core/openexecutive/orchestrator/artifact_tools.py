@@ -314,7 +314,7 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
         prior_id = prior.id
         from openexecutive.orchestrator import erp_files
 
-        inherited = erp_files.artifact_handles(prior.id)
+        inherited = erp_files.artifact_handles(prior.id, viewer.person_id)
         if inherited is not None:
             # A revision stands on what its prior stood on.
             from_job = from_job or inherited[0]
@@ -444,6 +444,11 @@ async def handle_get_artifact(tool_input: dict[str, Any]) -> str:
         rec = load_artifact(composite_id, viewer=current_viewer())
     except (MalformedArtifactId, ArtifactNotFound) as exc:
         return _err(str(exc))
+    try:
+        _carry_erp_mark(rec.id)
+    except Exception:
+        logger.warning("get_artifact: couldn't carry %s's ERP files mark; refusing", rec.id)
+        return _err("that document couldn't be read just now; try again")
 
     content = get_format(rec.format).display(rec.stored or "")
     truncated = len(content) > max_chars
@@ -583,6 +588,21 @@ def _erp_handles(raw: Any) -> list[str] | str:
             )
         handles.append(row.handle)
     return sorted(set(handles))
+
+
+def _carry_erp_mark(artifact_id: str) -> None:
+    """Reading a document made from ERP files brings its content into this
+    conversation: record it as one that ran a job on them, so what it drafts
+    next is kept from mail too. Raises when that can't be recorded, so the
+    read is refused rather than left unmarked."""
+    from openexecutive.orchestrator import erp_files
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if not erp_files.artifact_marked(artifact_id):
+        return
+    session_id = getattr(current_session.get(), "session_id", None)
+    if session_id:
+        erp_files.note_job_conversation(str(session_id))
 
 
 def _turn_ran_erp_job() -> bool:

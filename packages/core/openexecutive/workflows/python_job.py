@@ -112,6 +112,8 @@ ERP_PRINT_CHARS = 4000
 ERP_JOBS_PER_TURN = 3
 # What its tool row keeps instead of the job's output.
 ERP_JOB_ROW = "<cut: a job on the person's ERP files; its output is never kept>"
+# Result names a job on ERP files may show the model (the rest as a count).
+RESULT_NAMES_SHOWN = 5
 
 TOOL_DEFINITION: dict[str, Any] = {
     "name": TOOL_NAME,
@@ -762,7 +764,11 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
             logger.warning("python job: run of %r not recorded", saved.name, exc_info=True)
         reply["saved_tool"] = {"name": saved.name, "version": saved.version}
     elif save_as is not None:
-        if _read_outside_this_turn():
+        if erp_job:
+            reply["save_error"] = (
+                "not saved: a job on the person's ERP files isn't kept as a Custom tool. The job itself ran."
+            )
+        elif _read_outside_this_turn():
             # A kept tool lasts and its description reaches later turns: not
             # on a turn whose words may be someone else's.
             reply["save_error"] = (
@@ -975,13 +981,18 @@ def _keep_as_erp_files(files: dict[str, bytes], sources: list[Any]) -> dict[str,
 
     out: dict[str, Any] = {
         "files": kept,
-        # The job chose these names, maybe from a row: the ERP's text.
-        "file_names": wrap_untrusted("\n".join(names), source="erpnext") if names else "",
-        "note": (
+        "files_note": (
             "Each result is one of the person's own ERP files, on their Documents page under ERP files, "
             "deleted with the file it came from. It is never attached or saved anywhere else; another job "
             "may take its handle."
         ),
+        # The job chose these names, maybe from a row: the ERP's text, and
+        # only the first few, so they add little to what the cap allows.
+        "file_names": wrap_untrusted(
+            "\n".join(names[:RESULT_NAMES_SHOWN])
+            + (f"\n(and {len(names) - RESULT_NAMES_SHOWN} more)" if len(names) > RESULT_NAMES_SHOWN else ""),
+            source="erpnext",
+        ) if names else "",
     }
     if left:
         out["files_error"] = f"{len(left)} result file(s) not kept: the person's room for ERP files is full"
