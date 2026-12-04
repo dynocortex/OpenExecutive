@@ -395,6 +395,9 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
     names = _writer_names(messages, names, owner_id)
     viewer = _resolve_caller_person_id(request)
     ownerless = owner_id is None
+    from openexecutive.api.routes.chat import _is_session_starter
+
+    viewer_started = ownerless and _is_session_starter(request, session_id, viewer)
     if not people:
         # Named relative to whoever is viewing: their own lines unnamed, the
         # owner's named when the viewer is someone else continuing the chat.
@@ -415,8 +418,9 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
             sender = msg["sender_person_id"] = owner_id
         if sender in names:
             msg["sender_name"] = names[sender]
-        elif sender is None and ownerless and msg.get("role") == "user":
-            # An ownerless chat's sender-less line is no one on the roster's.
+        elif sender is None and ownerless and not viewer_started and msg.get("role") == "user":
+            # An ownerless chat's sender-less line is no one on the roster's,
+            # unless whoever is viewing started it (in this process).
             from openexecutive.api.routes.chat import FORMER_MEMBER
 
             msg["sender_name"] = FORMER_MEMBER
