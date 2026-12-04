@@ -186,6 +186,89 @@ def test_a_file_opens_only_under_the_email_it_was_made_as(
         erp_files.keep(roster.principal, TEAM, "f.csv", {}, _csv(), hashlib.sha256(_csv()).hexdigest(), _now_iso())
 
 
+def test_a_person_who_left_while_their_export_ran_gets_no_file(
+    roster: SimpleNamespace, store: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+
+    from openexecutive.memory import episodic
+
+    email = erp_files._current_email(roster.teammate)
+    payload = _csv()
+    # Archived (delete_for_person ran) between the export and keep.
+    people_store.archive_person(roster.teammate)
+    with pytest.raises(erp_files.FileRefused, match="erp-file-owner"):
+        erp_files.keep(roster.teammate, email, "f.csv", {}, payload, hashlib.sha256(payload).hexdigest(), _now_iso())
+    # Suspended while keep holds the lock, after its room check: the person is
+    # read inside the lock, so it refuses too.
+    real = erp_files._room_refusal
+
+    def suspended_meanwhile(*args: Any) -> str | None:
+        with sqlite3.connect(str(episodic.DB_PATH)) as conn:
+            conn.execute("UPDATE people SET suspended = 1 WHERE id = ?", (roster.principal,))
+        return real(*args)
+
+    monkeypatch.setattr(erp_files, "_room_refusal", suspended_meanwhile)
+    with pytest.raises(erp_files.FileRefused, match="erp-file-owner"):
+        _keep(roster.principal)
+    assert erp_files.count() == 0 and (not store.exists() or not any(store.iterdir()))
+
+
+def _link(target: Path, link: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system can't make a symlink")
+
+
+def test_a_store_folder_that_is_a_link_is_never_used_or_followed(
+    roster: SimpleNamespace, store: Path, tmp_path: Path, audit_rows: list[tuple[str, dict[str, Any]]],
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("not ours", encoding="utf-8")
+    store.parent.mkdir(parents=True, exist_ok=True)
+    _link(elsewhere, store)
+    with pytest.raises(erp_files.FileRefused, match="erp-file-unsafe-root"):
+        _keep(roster.principal)
+    erp_files.sweep()
+    assert erp_files.delete_all("erp-file-operator-delete-all") == 0
+    assert erp_files.root_is_link() and (elsewhere / "keep.txt").exists()
+    assert [d.get("root") for e, d in audit_rows if e == "erp_file_deleted"] == ["erp-file-unsafe-root"]
+
+
+def test_a_files_folder_that_is_a_link_is_never_followed(roster: SimpleNamespace, store: Path, tmp_path: Path) -> None:
+    row = _keep(roster.principal)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "data.csv").write_bytes(b"not ours")
+    import shutil
+
+    shutil.rmtree(store / row.id)
+    _link(elsewhere, store / row.id)
+    assert erp_files.get_file(roster.principal, row.id) is None
+    assert erp_files.sweep()["missing"] == 1
+    assert not (store / row.id).exists() and (elsewhere / "data.csv").read_bytes() == b"not ours"
+    stray = store / ("d" * 32)
+    _link(elsewhere, stray)
+    assert erp_files.sweep()["orphan"] == 1 and not stray.is_symlink() and (elsewhere / "data.csv").exists()
+
+
+def test_the_route_reads_people_once(
+    client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    row = _keep(roster.principal)
+
+    def no_second_read(person_id: int) -> str:
+        raise AssertionError("the store read People again")
+
+    monkeypatch.setattr(erp_files, "_current_email", no_second_read)
+    assert [f["id"] for f in client.get("/erp-files", headers=_as("user", OWNER)).json()["files"]] == [row.id]
+    assert client.get(f"/erp-files/{row.id}/download", headers=_as("user", OWNER)).status_code == 200
+    assert client.delete(f"/erp-files/{row.id}", headers=_as("user", OWNER)).status_code == 204
+
+
 def test_a_saved_client_slot_keeps_no_row_of_a_file(
     roster: SimpleNamespace, store: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

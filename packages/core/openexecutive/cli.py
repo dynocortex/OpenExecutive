@@ -541,6 +541,13 @@ def erp_files_command(delete_all: bool) -> None:
     if delete_all:
         count = erp_files.delete_all("erp-file-operator-delete-all")
         console.print(f"Deleted {count} ERP file(s).", markup=False)
+        if erp_files.root_is_link():
+            console.print(
+                f"{erp_files.root()} is a link, so nothing under it was removed or followed: "
+                "look at what it points to and remove it by hand.",
+                markup=False,
+            )
+            raise SystemExit(1)
         return
     count = erp_files.count()
     console.print(f"{count} ERP file(s) kept. --delete-all deletes them all.", markup=False)

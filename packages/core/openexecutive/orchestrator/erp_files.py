@@ -111,6 +111,20 @@ def root() -> Path:
     return get_settings().company_profile_path.parent / ERP_FILES_DIR
 
 
+def _root_is_link() -> bool:
+    """Whether the store's folder is a link: never used, chmodded or
+    removed through (``ERP_FILES_DIR`` must be a real folder)."""
+    return root().is_symlink()
+
+
+def _remove_path(path: Path) -> None:
+    """Remove a file's folder, or a link in its place without following it."""
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def _folder(file_id: str) -> Path:
     if FILE_ID.fullmatch(file_id) is None:
         raise ValueError("not a file id")
@@ -232,9 +246,10 @@ def _current_email(person_id: int) -> str:
     return email.strip().lower() if isinstance(email, str) and "@" in email else ""
 
 
-def _owned_rows(person_id: int) -> list[ErpFile]:
-    """``person_id``'s rows whose email is still theirs in People."""
-    email = _current_email(person_id)
+def _owned_rows(person_id: int, email: str | None = None) -> list[ErpFile]:
+    """``person_id``'s rows whose email is still theirs: ``email`` when the
+    caller has just read and verified it in People (a route), else read now."""
+    email = (email or "").strip().lower() or _current_email(person_id)
     if not email:
         return []
     return [r for r in _person_rows(person_id) if r.owner_email == email]
@@ -333,13 +348,28 @@ def keep(person_id: int, owner_email: str, name: str, label: dict[str, Any], dat
     if ends is None or ends <= moment.astimezone(UTC):
         raise FileRefused("erp-file-as-of")
     email = owner_email.strip().lower()
-    if "@" not in email or email != _current_email(person_id):
+    if "@" not in email:
         raise FileRefused("erp-file-owner")
     with _lock:
         rows = [r for r in _all_rows() if not _expired(r, moment)]
         refused = _room_refusal(person_id, len(data), rows)
         if refused is not None:
             raise FileRefused(refused)
+        # The person, read once, under the lock an archive's or a
+        # suspension's deletion takes too (delete_for_person): one that
+        # landed while the export was fetched refuses here, and one landing
+        # after waits for this write and then deletes it.
+        try:
+            from openexecutive.people.store import get_person
+
+            owner = get_person(person_id)
+        except Exception:
+            owner = None
+        if not _holds_files(owner, email):
+            raise FileRefused("erp-file-owner")
+        if _root_is_link():
+            logger.warning("erp_files: refusing a store folder that is a link (erp-file-unsafe-root)")
+            raise FileRefused("erp-file-unsafe-root")
         file_id = secrets.token_hex(16)
         folder = _folder(file_id)
         row = ErpFile(
@@ -405,24 +435,35 @@ def unkept(person_id: int, name: str, label: dict[str, Any], data: bytes, sha256
 # --------------------------------------------------------------------------- #
 
 
-def list_files(person_id: int, *, now: datetime | None = None) -> list[ErpFile]:
-    """``person_id``'s own unexpired files, newest first. Writes nothing."""
+def list_files(person_id: int, *, email: str | None = None, now: datetime | None = None) -> list[ErpFile]:
+    """``person_id``'s own unexpired files, newest first. Writes nothing.
+    ``email``: theirs, as the caller just verified it in People."""
     moment = now or datetime.now(UTC)
-    return [r for r in _owned_rows(person_id) if not _expired(r, moment)]
+    return [r for r in _owned_rows(person_id, email) if not _expired(r, moment)]
 
 
-def get_file(person_id: int, file_id: str, *, now: datetime | None = None) -> ErpFile | None:
+def get_file(
+    person_id: int, file_id: str, *, email: str | None = None, now: datetime | None = None,
+) -> ErpFile | None:
     """``person_id``'s own file ``file_id``, unexpired and still on disk; None
     for anyone else's, an expired or a missing one alike."""
     if not isinstance(file_id, str) or FILE_ID.fullmatch(file_id) is None:
         return None
     moment = now or datetime.now(UTC)
-    for row in _owned_rows(person_id):
+    for row in _owned_rows(person_id, email):
         if row.id == file_id:
-            if _expired(row, moment) or not (_folder(row.id) / _DATA).is_file():
+            if _expired(row, moment) or not _readable(row):
                 return None
             return row
     return None
+
+
+def _readable(row: ErpFile) -> bool:
+    """Whether a file's bytes are where they belong: a real folder in a real
+    store folder, never through a link."""
+    folder = _folder(row.id)
+    data = folder / _DATA
+    return not _root_is_link() and not folder.is_symlink() and not data.is_symlink() and data.is_file()
 
 
 def data_path(row: ErpFile) -> Path:
@@ -440,19 +481,20 @@ def note_downloaded(row: ErpFile) -> None:
 
 
 def _remove(row: ErpFile, code: str) -> None:
-    shutil.rmtree(_folder(row.id), ignore_errors=True)
+    if not _root_is_link():
+        _remove_path(_folder(row.id))
     with _connect() as conn:
         conn.execute(f"DELETE FROM {TABLE} WHERE id = ?", (row.id,))
     _audit("erp_file_deleted", "Deleted an ERP file", row.owner_person_id, {"handle": row.handle, "code": code})
 
 
-def delete_file(person_id: int, file_id: str) -> bool:
+def delete_file(person_id: int, file_id: str, *, email: str | None = None) -> bool:
     """Delete ``person_id``'s own file ``file_id`` (expired or not); False for
     anyone else's or a missing one."""
     if not isinstance(file_id, str) or FILE_ID.fullmatch(file_id) is None:
         return False
     with _lock:
-        for row in _owned_rows(person_id):
+        for row in _owned_rows(person_id, email):
             if row.id == file_id:
                 _remove(row, "erp-file-deleted-by-owner")
                 return True
@@ -481,9 +523,14 @@ def count() -> int:
     return len(_all_rows())
 
 
-def wipe_disk() -> None:
-    """Remove the whole folder: every file's bytes, whatever row names them."""
+def wipe_disk() -> bool:
+    """Remove the whole folder: every file's bytes, whatever row names them.
+    False, removing nothing, when the folder is a link (never followed)."""
+    if _root_is_link():
+        logger.warning("erp_files: the store folder is a link; left as it is (erp-file-unsafe-root)")
+        return False
     shutil.rmtree(root(), ignore_errors=True)
+    return True
 
 
 def delete_all(code: str) -> int:
@@ -492,14 +539,34 @@ def delete_all(code: str) -> int:
     stopping files); how many rows there were."""
     with _lock:
         rows = _all_rows()
-        wipe_disk()
+        wiped = wipe_disk()
         if _db().exists():
             with _connect() as conn:
                 conn.execute(f"DELETE FROM {TABLE}")
-    if rows:
-        _audit("erp_file_deleted", "Deleted every ERP file", None, {"code": code, "count": len(rows)})
-        logger.info("erp_files: deleted all (%s, count=%d)", code, len(rows))
+    if rows or not wiped:
+        details: dict[str, Any] = {"code": code, "count": len(rows)}
+        if not wiped:
+            # Reported, never followed: an operator looks at what it points to.
+            details["root"] = "erp-file-unsafe-root"
+        _audit("erp_file_deleted", "Deleted every ERP file", None, details)
+        logger.info("erp_files: deleted all (%s, count=%d, root_left=%s)", code, len(rows), not wiped)
     return len(rows)
+
+
+def root_is_link() -> bool:
+    """Whether the store's folder is a link, which nothing here follows."""
+    return _root_is_link()
+
+
+def _holds_files(person: Any, email: str) -> bool:
+    """Whether ``person`` may hold files under ``email``: an active, non-demo
+    team member whose email in People is still ``email``."""
+    found = getattr(person, "email", None)
+    return (
+        person is not None and getattr(person, "active", False) is True
+        and getattr(person, "kind", "") == "team" and getattr(person, "demo", False) is False
+        and isinstance(found, str) and found.strip().lower() == email
+    )
 
 
 def _owner_refusal(row: ErpFile) -> bool:
@@ -513,12 +580,7 @@ def _owner_refusal(row: ErpFile) -> bool:
         person = get_person(row.owner_person_id)
     except Exception:
         return False
-    email = getattr(person, "email", None)
-    return (
-        person is None or getattr(person, "active", False) is not True
-        or getattr(person, "kind", "") != "team" or getattr(person, "demo", False) is not False
-        or not isinstance(email, str) or email.strip().lower() != row.owner_email
-    )
+    return not _holds_files(person, row.owner_email)
 
 
 # A folder with no row is one being written (its row follows within the
@@ -561,20 +623,24 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
             elif _owner_refusal(row):
                 _remove(row, "erp-file-owner-gone")
                 counts["owner_gone"] += 1
-            elif not (_folder(row.id) / _DATA).is_file():
+            elif not _readable(row):
                 _remove(row, "erp-file-missing")
                 counts["missing"] += 1
         known = {r.id for r in rows}
         base = root()
-        if base.is_dir():
+        if _root_is_link():
+            logger.warning("erp_files: the store folder is a link; its contents left alone (erp-file-unsafe-root)")
+        elif base.is_dir():
             for folder in base.iterdir():
+                if folder.is_symlink():
+                    # A link in a file's place: removed, never followed.
+                    folder.unlink(missing_ok=True)
+                    counts["orphan"] += 1
+                    continue
                 if folder.name in known and folder.is_dir():
                     continue
                 if _orphan_due(folder, moment):
-                    if folder.is_dir():
-                        shutil.rmtree(folder, ignore_errors=True)
-                    else:
-                        folder.unlink(missing_ok=True)
+                    _remove_path(folder)
                     counts["orphan"] += 1
     if any(counts.values()):
         logger.info("erp_files: sweep %s", counts)

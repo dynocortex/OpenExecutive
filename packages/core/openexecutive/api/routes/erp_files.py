@@ -61,9 +61,10 @@ class ErpFileList(BaseModel):
     files: list[ErpFileSummary]
 
 
-def owner_of(request: Request) -> int | None:
-    """The People id of the person this request is verified as, who may
-    hold files, or None: an active, non-demo team member with an email,
+def owner_of(request: Request) -> tuple[int, str] | None:
+    """The People id and email of the person this request is verified as,
+    who may hold files, or None (the store takes the email as read here, so
+    a request reads People once): an active, non-demo team member with an email,
     verified as themselves (``erpnext_caller.verified_as``: the principal by
     their sign-in or local login, a teammate only by their own signed
     sign-in), never on a host origin's request. Never raises."""
@@ -86,7 +87,7 @@ def owner_of(request: Request) -> int | None:
         email = (person.email or "").strip().lower()
         if "@" not in email or not verified_as(person, email, who):
             return None
-        return int(person.id)
+        return int(person.id), email
     except Exception:
         logger.warning("erp_files: who is asking couldn't be checked")
         return None
@@ -115,13 +116,14 @@ def list_erp_files(request: Request) -> ErpFileList:
     owner = owner_of(request)
     if owner is None:
         return ErpFileList(available=False, files=[])
-    return ErpFileList(available=True, files=[_summary(r) for r in erp_files.list_files(owner)])
+    pid, email = owner
+    return ErpFileList(available=True, files=[_summary(r) for r in erp_files.list_files(pid, email=email)])
 
 
 @router.get("/erp-files/{file_id}/download")
 def download_erp_file(file_id: str, request: Request) -> FileResponse:
     owner = owner_of(request)
-    row = erp_files.get_file(owner, file_id) if owner is not None else None
+    row = erp_files.get_file(owner[0], file_id, email=owner[1]) if owner is not None else None
     if row is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     erp_files.note_downloaded(row)
@@ -139,6 +141,6 @@ def download_erp_file(file_id: str, request: Request) -> FileResponse:
 @router.delete("/erp-files/{file_id}", status_code=204)
 def delete_erp_file(file_id: str, request: Request) -> Response:
     owner = owner_of(request)
-    if owner is None or not erp_files.delete_file(owner, file_id):
+    if owner is None or not erp_files.delete_file(owner[0], file_id, email=owner[1]):
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     return Response(status_code=204)
