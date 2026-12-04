@@ -1551,8 +1551,9 @@ it was read), never its rows.
 
 **What it holds and how long:** only what the person may export in the ERP
 (the ERP's own Export right, as the desk's Export button checks it), from the
-fixed list of DocTypes and reports oe_connector serves, with no contact, bank
-or tax detail. Every chunk's SHA-256 and then the whole file's is checked
+fixed list of DocTypes and reports oe_connector serves, with account numbers,
+email addresses and phone numbers masked cell by cell. A file stops at
+50,000 rows or 20 MB and then says so. Every chunk's SHA-256 and then the whole file's is checked
 before anything is kept. A file is kept 7 days from when it was read, never
 longer however often it is used, then deleted by the store's hourly sweep;
 it is deleted at once when its owner deletes it on Documents, when they are
