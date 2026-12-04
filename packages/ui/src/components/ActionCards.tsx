@@ -271,9 +271,9 @@ export function ChatActionCards({
       ))}
       {others.map((id) => (
         <div key={id}>
-          <ChatMeetingCard id={id} />
-          <ChatAppActionCard id={id} />
-          <ChatHeldActionCard id={id} />
+          <ChatMeetingCard id={id} onDecided={onDecided} />
+          <ChatAppActionCard id={id} onDecided={onDecided} />
+          <ChatHeldActionCard id={id} onDecided={onDecided} />
         </div>
       ))}
     </div>
