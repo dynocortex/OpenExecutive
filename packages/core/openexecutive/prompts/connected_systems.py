@@ -525,7 +525,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "811485ca8d09046d65da7d3bd4c6c4babb4b86a298f5d78382729301e28136d7"
+ERPNEXT_ARGS_WRITTEN_FOR = "7e397dfcdf1e83797f844945a6229f6f1b901a20295acc30a7ec3ac5afade382"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
@@ -572,6 +572,7 @@ _ERPNEXT_DRAFT_KINDS = {
     "Purchase Order": "a Purchase Order (an order to a supplier, from lines or from a submitted Material Request or Supplier Quotation)",
     "Quotation": "a Quotation (a quote for a customer)",
     "Sales Invoice": "a credit note (a return Sales Invoice, only against an open dispute)",
+    "Stock Entry": "a Stock Entry (a transfer between two of the company's warehouses, which moves stock only once someone submits it)",
     "ToDo": "a ToDo (a follow-up assigned to someone)",
 }
 # A customer's dispute and what may follow it (integrations.erpnext_drafts

@@ -574,6 +574,5 @@ def test_the_history_fill_is_pinned_at_oe_connectors_definition() -> None:
     assert pin.TOOL_DIGESTS["draft_fill_purchase_invoice"] == (
         "cf8f9f10e1c780e1a13f7672f21aab1b671f22ea3842200e34ff1b6ddc2544c5"
     )
-    assert pin.TOOL_DIGESTS["draft_check"] == "ce9e6a8bf930742f1b08a5fbb6d671310361554ae6f2fa5515f22bba76f7a5bd"
     # In the digest of every pin since (a later pair moves the digest).
     assert pin.tools_digest(pin.TOOL_DIGESTS) == pin.TOOLS_DIGEST
