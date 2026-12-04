@@ -442,6 +442,7 @@ def test_the_file_limit_reaches_the_child(tmp_path) -> None:
     that fits the error reply but not the slice stops the write."""
     data = _blank_pages(200)
     out = tmp_path / "part.pdf"
+    out.touch()  # page_range makes the file; the child only writes it
     with pytest.raises(isolated.IsolatedError, match="File too large"):
         isolated.run_isolated(pdf_reader._page_range, data, 0, 150, str(out), timeout=60, file_limit=2048)
 
@@ -475,4 +476,45 @@ def test_a_child_past_its_cpu_cap_is_stopped_before_its_timeout() -> None:
     with pytest.raises(WorkerStopped):
         run_isolated(spin, 30.0, timeout=60, cpu_limit=1)
     assert time.monotonic() - started < 20
+
+
+def test_the_child_never_creates_a_slice_file_that_is_gone(tmp_path) -> None:
+    """A removed temp path is not made again by the child (nor followed if a
+    link): the slice is written only into the file page_range made."""
+    out = tmp_path / "gone.pdf"
+    with pytest.raises(isolated.IsolatedError):
+        isolated.run_isolated(pdf_reader._page_range, _blank_pages(5), 0, 3, str(out), timeout=60)
+    assert not out.exists()
+
+
+@_NO_RLIMITS
+def test_a_link_in_place_of_the_slice_file_is_not_followed(tmp_path) -> None:
+    target = tmp_path / "elsewhere.pdf"
+    target.write_bytes(b"keep")
+    out = tmp_path / "part.pdf"
+    out.symlink_to(target)
+    with pytest.raises(isolated.IsolatedError):
+        isolated.run_isolated(pdf_reader._page_range, _blank_pages(5), 0, 3, str(out), timeout=60)
+    assert target.read_bytes() == b"keep"
+
+
+async def test_a_cancelled_page_range_leaves_no_slice_behind(tmp_path, monkeypatch) -> None:
+    """Stop during a page range: the temp file is removed only after the
+    child has exited, so nothing is left in the temp folder."""
+    import asyncio
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    data = _blank_pages(400)
+    task = asyncio.create_task(pdf_reader.page_range(data, 0, 300))
+    await asyncio.sleep(0.3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    deadline = time.monotonic() + 120
+    while list(tmp_path.glob("*.pdf")) and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+    # The thread finishes the child and removes the file on its own.
+    await asyncio.sleep(1.0)
+    assert list(tmp_path.glob("*.pdf")) == []
 

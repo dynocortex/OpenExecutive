@@ -99,6 +99,9 @@ async def _read_pages(path: Path, first: int, last: int) -> tuple[Any, str]:
 
     data = await asyncio.to_thread(path.read_bytes)
     total, part = await page_range(data, first, last)
+    # The whole file isn't needed past this point: don't hold it for the
+    # minutes the slice may take to read.
+    del data
     if part is None:
         raise ValueError(f"that PDF has only {total} pages")
     last = min(last, total)

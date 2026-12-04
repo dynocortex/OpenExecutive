@@ -187,49 +187,88 @@ def _is_thin(text: str, pages: int) -> bool:
 
 # ── The deployment's model (a document block, through any provider) ──────────
 
-# The page-range child's address space: a base for the interpreter and pypdf,
-# plus room for the file held a few times over while it is read and sliced.
+# The page-range child's limits. Its address space: a base for the
+# interpreter and pypdf, plus room for the file held a few times over while it
+# is read and sliced. Its CPU seconds: well under the wall-clock timeout, since
+# counting and slicing is quick for any real file. The slice it writes: a few
+# times the file at most (a page range of a real file is smaller than the
+# file); past that the write fails and the read is refused.
 _PAGE_RANGE_MEMORY_BASE = 1024 * 1024 * 1024
 _PAGE_RANGE_MEMORY_PER_BYTE = 8
+_PAGE_RANGE_CPU_S = 120
+_PAGE_RANGE_FILE_SLACK = 16 * 1024 * 1024
+
+
+def _page_range_file_limit(size: int) -> int:
+    return 4 * size + _PAGE_RANGE_FILE_SLACK
+
+
+def _source_size(source: bytes | Path) -> int:
+    """The file's size in bytes, for a cap scaled by it (0 when unknown)."""
+    if isinstance(source, Path):
+        try:
+            return source.stat().st_size
+        except OSError:
+            return 0
+    return len(source)
 
 
 def _page_range(data: bytes, start: int, end: int, out: str) -> int:
     """The page count; pages [start, end) are written as a PDF to ``out``
     (left empty when ``start`` is past the last page). Runs in a child
     process (``page_range``): the slice goes through a file, since it can be
-    larger than the answer a child may send back."""
+    larger than the answer a child may send back. ``out`` is opened as it is,
+    never created and never through a link: if it has gone, nothing is
+    written."""
+    import os
+
     from pypdf import PdfReader
 
     total = len(PdfReader(io.BytesIO(data)).pages)
     if start < total:
-        Path(out).write_bytes(slice_pdf(data, start, min(end, total)))
+        part = slice_pdf(data, start, min(end, total))
+        flags = os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(out, flags)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(part)
     return total
+
+
+def _page_range_blocking(data: bytes, start: int, end: int) -> tuple[int, bytes | None]:
+    """``page_range`` in one blocking call: the temp file is made, the child
+    runs and exits, and the file is read and removed, in that order and on
+    every path. Run from a thread, so a cancelled caller never removes the
+    file while the child still writes it."""
+    import os
+    import tempfile
+
+    limit = _page_range_file_limit(len(data))
+    fd, out = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        total = run_isolated(
+            _page_range, data, start, end, out, timeout=_TEXT_LAYER_TIMEOUT_S,
+            file_limit=limit,
+            # pypdf is plain Python: a crafted file must not take more than a
+            # bounded share of the server's memory or CPU, as well as time.
+            memory_limit=_PAGE_RANGE_MEMORY_BASE + _PAGE_RANGE_MEMORY_PER_BYTE * len(data),
+            cpu_limit=_PAGE_RANGE_CPU_S,
+        )
+        # The child's own file limit may not hold where the platform has none:
+        # never read back more than it allows.
+        if os.stat(out).st_size > limit:
+            raise WorkerStopped("_page_range wrote past its limit")
+        part = Path(out).read_bytes()
+    finally:
+        Path(out).unlink(missing_ok=True)
+    return int(total), (part or None)
 
 
 async def page_range(data: bytes, start: int, end: int) -> tuple[int, bytes | None]:
     """``(page count, pages [start, end) as a PDF)``, read in a child process
     like every other parse of a file someone sent; None for the pages when
     ``start`` is past the last page."""
-    import os
-    import tempfile
-
-    fd, out = tempfile.mkstemp(suffix=".pdf")
-    os.close(fd)
-    try:
-        total = await asyncio.to_thread(
-            run_isolated, _page_range, data, start, end, out, timeout=_TEXT_LAYER_TIMEOUT_S,
-            # The slice is written to ``out``: room for pages as large as the
-            # whole file, with the usual margin on top.
-            file_limit=2 * len(data) + 64 * 1024 * 1024,
-            # pypdf is plain Python: a crafted file must not take more than a
-            # bounded share of the server's memory or CPU, as well as time.
-            memory_limit=_PAGE_RANGE_MEMORY_BASE + _PAGE_RANGE_MEMORY_PER_BYTE * len(data),
-            cpu_limit=int(_TEXT_LAYER_TIMEOUT_S) + 5,
-        )
-        part = await asyncio.to_thread(Path(out).read_bytes)
-    finally:
-        Path(out).unlink(missing_ok=True)
-    return int(total), (part or None)
+    return await asyncio.to_thread(_page_range_blocking, data, start, end)
 
 
 def slice_pdf(data: bytes, start: int, end: int) -> bytes:
@@ -303,7 +342,10 @@ async def _model_slice(
     """Transcribe pages [start, end): ``(text, cut off at max_tokens)``."""
     from openexecutive.audit.usage import log_model_usage
 
-    chunk = await asyncio.to_thread(slice_pdf, data, start, end)
+    # Sliced in a child, as every parse of a file someone sent is.
+    _total, chunk = await page_range(data, start, end)
+    if chunk is None:
+        return "", False
     response = await provider.messages_create(
         model=model,
         max_tokens=_VISION_MAX_TOKENS,
@@ -590,6 +632,8 @@ async def read_pdf_text(
         text, pages = await asyncio.to_thread(
             run_isolated, _text_layer, data, _MAX_PDF_PAGES,
             timeout=_TEXT_LAYER_TIMEOUT_S, reraise=(PdfTooLarge,),
+            # pypdf is plain Python, as for page_range: memory capped too.
+            memory_limit=_PAGE_RANGE_MEMORY_BASE + _PAGE_RANGE_MEMORY_PER_BYTE * _source_size(data),
         )
     except PdfTooLarge as exc:
         return PdfReadResult(
