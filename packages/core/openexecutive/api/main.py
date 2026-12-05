@@ -47,6 +47,7 @@ from openexecutive.api.routes import (
     memory_changes,
     notifications,
     onboarding,
+    party_links,
     people,
     personas,
     promises,
@@ -1109,6 +1110,7 @@ def create_app() -> FastAPI:
     app.include_router(departments.router, tags=["departments"])
     app.include_router(people.router, tags=["people"])
     app.include_router(contacts.router, tags=["people"])
+    app.include_router(party_links.router, tags=["people"])
     app.include_router(chat_directory.router, tags=["people"])
     app.include_router(today.router, tags=["today"])
     app.include_router(badges.router, tags=["today"])

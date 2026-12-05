@@ -45,6 +45,15 @@ def _home(request: Request) -> int:
     )
 
 
+def _people(request: Request) -> int:
+    """The caller's own party link cards waiting (people.party_cards)."""
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.people import party_cards
+
+    caller = _resolve_caller_person_id(request)
+    return party_cards.waiting(caller) if caller is not None else 0
+
+
 def _knowledge() -> int:
     from openexecutive.api.routes.review import _store
 
@@ -68,6 +77,7 @@ def get_badges(request: Request) -> BadgeCounts:
         "home": lambda: _home(request),
         "knowledge": _knowledge,
         "watchlist": _watchlist,
+        "people": lambda: _people(request),
     }
     counts: dict[str, int] = {}
     for key, read in readers.items():

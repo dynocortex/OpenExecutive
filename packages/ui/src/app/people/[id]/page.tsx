@@ -6,6 +6,7 @@ import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useId
 import Icon from "@/components/Icon";
 import { ChatAppPickers } from "@/components/people/ChatAppPickers";
 import { PersonContactChanges, PersonContactNote } from "@/components/people/ContactChanges";
+import { ContactPartyLinkLine } from "@/components/people/PartyLinks";
 import { TeamModeSwitch } from "@/components/people/TeamModeSwitch";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
 import Button from "@/components/ui/Button";
@@ -957,6 +958,8 @@ export default function PersonDetailPage() {
                 <PersonContactChanges changes={contactChanges} onChanged={reloadAfterUndo} />
               )}
               {viewerIsPrincipal && !editing && !person.is_principal && <PersonContactNote note={contactNote} personId={personId} onChange={setContactNote} />}
+              {/* Their ERPNext customer or supplier (people/party_links.py): the principal's contacts only. */}
+              {viewerIsPrincipal && !editing && person.kind === "contact" && <ContactPartyLinkLine personId={personId} />}
               {/* Core fields */}
               <section className="rounded-2xl border border-line bg-surface-elevated px-5">
                 {editing ? (

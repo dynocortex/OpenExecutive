@@ -1200,6 +1200,12 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         from openexecutive.orchestrator.erp_files import delete_for_person
 
         delete_for_person(person_id, "erp-file-owner-archived")
+        try:
+            from openexecutive.people import party_cards
+
+            party_cards.forget(person_id)
+        except Exception:
+            logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
 
 
 

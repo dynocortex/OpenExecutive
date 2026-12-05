@@ -56,7 +56,8 @@ def test_the_counts(board: dict[str, Any]) -> None:  # noqa: F811
     client = _make_client()
     stats = client.get("/review/stats").json()
     counts = client.get("/badges", headers=_as("pat@example.com")).json()["counts"]
-    assert counts == {"home": 1, "knowledge": stats["pending"] + stats["needs_revision"], "watchlist": 2}
+    # people: the caller's own party link cards (people.party_cards), none with links off.
+    assert counts == {"home": 1, "knowledge": stats["pending"] + stats["needs_revision"], "watchlist": 2, "people": 0}
 
 
 def test_a_count_that_fails_is_left_out(board: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -65,4 +66,4 @@ def test_a_count_that_fails_is_left_out(board: dict[str, Any], monkeypatch: pyte
 
     monkeypatch.setattr(monitoring_store, "list_pending_suggestions", _broken)
     counts = _make_client().get("/badges", headers=_as("pat@example.com")).json()["counts"]
-    assert counts == {"home": 1, "knowledge": 5}
+    assert counts == {"home": 1, "knowledge": 5, "people": 0}

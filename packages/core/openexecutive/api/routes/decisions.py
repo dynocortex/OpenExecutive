@@ -19,6 +19,7 @@ Routes:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -963,6 +964,47 @@ async def _invite_dismissed(instance: DecisionInstance) -> None:
     await dismissed(instance)
 
 
+async def _answer_party_link(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Which ERPNext party a web domain is, on its person's tap
+    (``people.party_cards``, which checks the caller and the card again).
+    ``edits.ticked``: the indexes of the parties that are the domain's
+    (``[]`` for none of them); left out for a card with one party, yes."""
+    from openexecutive.people import party_cards
+    from openexecutive.people.store import get_person
+
+    edits = body.edits or {}
+    ticked = edits.get("ticked") if "ticked" in edits else None
+    if ticked is not None and not isinstance(ticked, list):
+        raise HTTPException(status_code=400, detail="`ticked` is a list of the parties' places.")
+    person = get_person(instance.approver_person_id) if instance.approver_person_id is not None else None
+    try:
+        await asyncio.to_thread(party_cards.answer, instance, person, api_caller.caller(request), ticked)
+    except party_cards.AnswerRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+async def _party_link_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.people import party_cards
+
+    await asyncio.to_thread(party_cards.dismissed, instance)
+
+
+# Which ERPNext party a web domain is (people.party_cards): its person's
+# alone, never an alert, never in a chat app; Dismiss only closes it.
+_PARTY_LINK = DecisionClassSpec(
+    name="party_link",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_answer_party_link,
+    after_reject=_party_link_dismissed,
+)
+
 # A meeting invite from someone the person knows (delegation.invites): theirs
 # alone, like a reply card, and never an alert. Dismiss answers nothing.
 _DELEGATED_INVITE = DecisionClassSpec(
@@ -1265,7 +1307,7 @@ DECISION_CLASSES: dict[str, DecisionClassSpec] = {
     spec.name: spec
     for spec in (
         _MEETING_BOOKING, _DELEGATED_REPLY, _TAKE_THE_LEAD, _DELEGATED_ACTIONS, _DEPARTMENT_ACTION,
-        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE, _ERPNEXT_RULE,
+        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE, _ERPNEXT_RULE, _PARTY_LINK,
     )
 }
 
