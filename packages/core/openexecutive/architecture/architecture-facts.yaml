@@ -12572,6 +12572,105 @@ integrations:
     extensions don't, and takes it back after the last turn holding it.
     The people asked are the install's own People team. who_decides_001
     names deciders, who_decides_002 nobody.
+  erpnext_card_authority: |
+    Who decides, used for cards. Live only while erpnext_who_decides.live()
+    (ERPNEXT_ROLE_READS and may_decide in the pin). (1) A card's "who
+    submits it" line (integrations/erpnext_card_authority.py): when a card
+    is left from a turn (_check_and_leave, create only), decide_facts keeps
+    {company, amount, currency} from ERPNext's check (base_grand_total in
+    company_currency, else grand_total when the currencies match) as the
+    payload's decide, for DocTypes the read takes. GET /erpnext/drafts calls
+    annotate(viewer, cards, caller) for the viewer's own cards as approver,
+    only with caller_refusal passing: at most PER_REQUEST (2) new lines a
+    request, each worked out once (table erpnext_card_submit_lines) by
+    may_decide(approver, own True, use card_line), then, if they may not,
+    erp_deciders(exclude the approver, want 1). Lines (added to the card's
+    notes): NEEDS "Submitting it in the ERP needs <name>." (the principal's
+    card adds ", who <reason>"), NOBODY, or CUT for a team past ASK_MAX; a
+    fallback that passes with time (limited, off) asks again on a later
+    look; a lasting one (an answer this side can't use) counts an attempt,
+    and after ATTEMPTS_MAX (3) the card gets none; a worked-out line is
+    never overwritten, and kept lines are shown before any lookup. Lines are kept per approver
+    (approver_id) and dropped after KEEP_DAYS (7); the whole of a
+    request's lines has a DEADLINE_S (8 s) so a slow ERP never holds the
+    list; the GET skips them for another site's page (Sec-Fetch-Site
+    present and not in api.main._OWN_PAGE_FETCH_SITES). Names are one line, NAME_MAX; the
+    reason is labelled "The ERP's reason:". Only cards left from a turn
+    carry the facts (a watch job's card has none, so no line). Never from
+    a runner.
+    (2) The credit raise (erpnext_credit.erp_approver): with the read live,
+    the approver is chosen after ERPNext's check (its currency): with
+    separation of duties off, the tapper when they pass People's gate
+    (_people_gate: authority, team, not demo, a teammate only with
+    teammates' drafts on) and may_decide (Customer, raise_credit, use
+    credit); else the first other person in team() order (the principal
+    included) who passes both and whom ERPNext's check of the raise as
+    them accepts (erpnext_caller.draft_check_for_approver; the card's view
+    and fingerprint are that check's, never the tapper's read; each such
+    check writes a private erpnext_credit_approver_checked audit row for the
+    tapper, and a refused one isn't repeated for the same tapper, approver
+    and customer for APPROVER_COOL_S, 10 minutes); each gate read again after
+    every await. Nobody -> NOBODY_BOTH, the rules unread
+    -> RULES_UNREAD: no card either way, never People's gate alone. A demo
+    tapper's raise goes as before (to the principal); the caps are checked
+    once the approver is known. With
+    separation of duties on, a raise the principal prepares now goes to
+    someone else who passes both. Approval keeps People's gate.
+  erpnext_sod_all: |
+    integrations/erpnext_sod_all.py: ERPNEXT_DRAFT_SOD=all, separation of
+    duties for people's own cards. Live only while who decides is read from
+    ERPNext's rules (may_decide pinned); the server refuses to start with all and
+    ERPNEXT_ROLE_READS off; set with oe_connector's oe_connector_draft_sod
+    "all", which refuses a draft whose approver's emails include the
+    signed asked_by. In _check_and_leave, after the asker's own check, a
+    create of any DocType but ToDo (LEFT_OUT) goes to _route_and_leave: a
+    panel or desk turn leaves no card (ASKED_THERE); route() finds the
+    approver one at a time (erp_deciders want 1, the tried excluded, at
+    most ASK_WANT 3 a pass), first with own True, then own False (the
+    card then notes a third person will be needed: THIRD_NOTE); each
+    candidate must be active, not demo, with an email, the principal or
+    with teammates' drafts on; ERPNext checks the draft as them
+    (erpnext_caller.draft_check_for_approver; a private
+    erpnext_draft_routed_check audit row for the asker), and a refusal, no
+    fingerprint or an email changed meanwhile skips them. A teammate on
+    dated leave today by People (on_leave_today; never daily hours) is
+    passed over too, at most AWAY_MAX (5) a route, not counted against
+    ASK_WANT, with a principal-only row (ids, reason away, no date); only
+    when the install has a principal and the asker isn't them
+    (_leave_set_by_another), since the principal sets leave. Nobody left
+    but people on leave -> AWAY_ONLY, no card. Nobody ->
+    NOBODY, the rules unread -> RULES_UNREAD, no figures -> NO_FIGURES; no
+    card in each. The card is the approver's (scope asked:<asker id>), its
+    view and fingerprint from their check, its title code's (title(): the
+    DocType, party, company-currency total, "asked for by <name>"), the
+    asker's words only as a labelled note; payload routed, asked_by (the
+    asker's email, signed on the write), asked_by_person_id,
+    approver_person_id, approver_email. The asker's tool result is code's
+    words only (status waiting_for_someone, whom it waits for): never the
+    approver's check. At most PER_ASKER_MAX (3) routed cards waiting a
+    asker. Approval (approve): a routed card goes through
+    approval_refusal (never the asker; the approver and their email still
+    those on the card; the asker active with the same email) instead of
+    the asked_by == approver check. erpnext_credit._sod treats "all" as
+    "agent". Watch jobs keep agent's rule. Also: with all on, approval
+    refuses any person's own create card (not ToDo, not a job's, not a
+    credit raise) that wasn't routed (NOT_ROUTED: one left before the
+    switch, or by another path); an alert's Prepare tap leaves none
+    (erpnext_alert_drafts); routed cards don't count against a watch job
+    reviewer's room (job_room) and are capped at PER_APPROVER_MAX (4) per
+    approver; FAILED_PER_TURN (2) routes that left no card a turn (keyed by
+    the turn, else the conversation); one tried set across both passes; a
+    candidate whose email equals the asker's is never chosen, and a check
+    that fails to run fails closed (RULES_UNREAD); the routing rows are
+    private to the principal; the asker's result carries the approver's
+    name as data (waits_for) and the card labels the asker's words "In the
+    asker's own words:"; approval reads ERPNext's rules again (own, then
+    not) and refuses an approver whose email equals asked_by.
+    A full approver (PER_APPROVER_MAX) stops the route (APPROVER_FULL),
+    never skipped to the next; the same draft waiting on anyone (by the
+    asked_digest, without the approver) leaves no second card (ALREADY);
+    every route that leaves no card counts towards FAILED_PER_TURN; a
+    card without the figures to re-check by (decide) isn't left.
   party_links: |
     people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live
     until party_domains is pinned, live() = switch on and "party_domains"

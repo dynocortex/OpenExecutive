@@ -895,7 +895,14 @@ def _check_erpnext_draft(
     (``draft_check_as``, ``draft_check`` only) names the person who
     tapped; the card list's fresh read of a waiting credit-raise card
     (``draft_recheck_as``, ``draft_check`` only) names that card's approver,
-    set only once ``verified.caller_refusal`` proved the viewer is them; the
+    set only once ``verified.caller_refusal`` proved the viewer is them; a
+    credit raise's check as the approver ERPNext's rules chose
+    (``draft_check_for_approver``, ``draft_check`` only) names that
+    approver, who is not the person in the request: the only marker that
+    signs as someone else inside the tapper's own request, bound to the
+    call's argument digest and set only by ``erpnext_credit``'s routing
+    after both gates passed for them, or by ``erpnext_sod_all``'s route
+    after ERPNext's rules named them; the
     proposal path's (``draft_check`` only) asks as the turn's
     own caller. A watch job's check (``draft_check_for_job``, unattended,
     ``draft_check`` only) asks as the job's reviewer, read again from People

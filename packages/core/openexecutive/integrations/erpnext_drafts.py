@@ -2013,6 +2013,15 @@ def job_card_waiting(dedup_key: str) -> bool:
     return False
 
 
+def _is_routed(card: Any) -> bool:
+    """A card someone else's ask routed here (erpnext_sod_all); anything
+    unreadable counts as the reviewer's own, so the room never grows."""
+    try:
+        return _payload(card).get("routed") is True
+    except Exception:
+        return False
+
+
 def job_room(job_id: str, reviewer_id: int) -> str | None:
     """Why a job may leave no more cards now, or None. Cards an approval is
     carrying out count as waiting: a failed approval puts them back.
@@ -2028,9 +2037,14 @@ def job_room(job_id: str, reviewer_id: int) -> str | None:
 
     if len(job_cards(job_id)) >= JOB_OPEN_MAX:
         return "job_full"
-    waiting = list(open_cards(reviewer_id)) + list(
-        list_instances(DECISION_CLASS, status=STATUS_EXECUTING, approver_person_id=reviewer_id, limit=1000)
-    )
+    # Cards others' asks routed to the reviewer (erpnext_sod_all) never use
+    # up a job's room: they have their own cap.
+    waiting = [
+        c for c in list(open_cards(reviewer_id)) + list(
+            list_instances(DECISION_CLASS, status=STATUS_EXECUTING, approver_person_id=reviewer_id, limit=1000)
+        )
+        if not _is_routed(c)
+    ]
     room = OPEN_CARDS_MAX - JOB_HEADROOM
     jobs = [_payload(c).get("job") for c in waiting if _payload(c).get("source") == JOB_SOURCE]
     if len(waiting) >= OPEN_CARDS_MAX - JOB_RESERVE or len(waiting) - len(jobs) >= room:
@@ -2553,17 +2567,26 @@ async def _check_and_leave(
         view["notes"] = [*view["notes"], PANEL_NOTE]
     elif asked_in == ASKED_IN_DESK:
         view["notes"] = [*view["notes"], DESK_NOTE]
+    from openexecutive.integrations import erpnext_sod_all
+
+    if erpnext_sod_all.routes(doctype, operation):
+        return await _route_and_leave(session, person, email, doctype, fields, why, check_args, checked, asked_in)
     # Read again after the check, with no await before the card is stored,
     # so calls made together never pass OPEN_CARDS_MAX.
     full = _cards_full(person.id, doctype, _keyed(operation, name, fields))
     if full is not None:
         return _error(full), False
+    from openexecutive.integrations.erpnext_card_authority import decide_facts
+
+    # What the card's "who submits it" line needs, from ERPNext's own check
+    # (integrations.erpnext_card_authority), for a new draft ERPNext priced.
+    facts = decide_facts(doctype, fields, checked.get("summary")) if operation == "create" else None
     try:
         decision_id, new, view = propose(
             person, doctype, fields, view, why,
             asked_by=email, session_id=getattr(session, "session_id", None),
             asked_in=asked_in, fingerprint=fingerprint_of(checked),
-            operation=operation, name=name, extra=extra or None,
+            operation=operation, name=name, extra={**extra, **({"decide": facts} if facts else {})} or None,
         )
     except Exception:
         logger.warning("erpnext_drafts: couldn't store the card", exc_info=True)
@@ -2602,6 +2625,96 @@ async def _check_and_leave(
             "`earlier_cards` gives them (approved, dismissed, closed with nothing made, "
             "expired, or waiting), or not at all; never call one waiting that isn't, "
             "and never count cards from other conversations."
+        ),
+    }), new
+
+
+async def _route_and_leave(
+    session: Any, asker: Any, email: str, doctype: str, fields: dict[str, Any], why: str,
+    check_args: dict[str, Any], checked: dict[str, Any], asked_in: str,
+) -> tuple[str, bool]:
+    """Separation of duties ``all`` (``integrations.erpnext_sod_all``): the
+    card goes to someone else ERPNext's rules let decide it, checked as them;
+    the asker hears only whom it waits for, never that check."""
+    from openexecutive.audit.context import get_active_turn_id
+    from openexecutive.delegation.gmail import normalize_email
+    from openexecutive.integrations import erpnext_sod_all as sod
+    from openexecutive.integrations.erpnext_card_authority import decide_facts
+
+    if asked_in:
+        return _error(sod.ASKED_THERE), False
+    # The turn, else the conversation: the failed-route cap's key.
+    turn = get_active_turn_id() or (
+        f"session:{session.session_id}" if getattr(session, "session_id", None) else None
+    )
+    if not sod.tries_left(turn):
+        return _error(sod.NO_MORE_TRIES), False
+    # The same draft waiting on anyone, whoever approves it: never a second.
+    asked_digest = _digest(int(asker.id), doctype, fields, "routed")
+    if sod.already_waiting(int(asker.id), asked_digest):
+        return _error(sod.ALREADY), False
+    # The approver is checked on exactly the fields the card will hold.
+    routed = await sod.route(asker, doctype, fields, {"doctype": doctype, "fields": fields}, checked)
+    if isinstance(routed, str):
+        sod.note_failed(turn)
+        return _error(routed), False
+    approver, theirs, third = routed
+    view = card_view(doctype, theirs.get("summary"), fields)
+    notes = [*view["notes"], *([sod.THIRD_NOTE] if third else [])]
+    words = _one_line(why, WHY_MAX)
+    if words:
+        notes.append(f"In the asker's own words: {words}")
+    view = {**view, "notes": notes}
+    facts = decide_facts(doctype, fields, theirs.get("summary"))
+
+    def failed(message: str) -> tuple[str, bool]:
+        # Every route that leaves no card counts towards the turn's tries.
+        sod.note_failed(turn)
+        return _error(message), False
+
+    if facts is None:
+        # A card its approver couldn't approve (no figures to re-check by).
+        return failed(sod.NO_FIGURES)
+    full = _cards_full(approver.id, doctype, fields)
+    if full is not None:
+        return failed(sod.APPROVER_FULL)
+    if sod.waiting_on_others(int(asker.id)) >= sod.PER_ASKER_MAX:
+        return failed(sod.TOO_MANY)
+    if sod.waiting_routed(approver_id=int(approver.id)) >= sod.PER_APPROVER_MAX:
+        return failed(sod.APPROVER_FULL)
+    if sod.already_waiting(int(asker.id), asked_digest):
+        return failed(sod.ALREADY)
+    try:
+        decision_id, new, _view = propose(
+            approver, doctype, fields, view, sod.title(doctype, fields, facts, asker),
+            asked_by=email, session_id=getattr(session, "session_id", None),
+            fingerprint=fingerprint_of(theirs), scope=f"asked:{asker.id}",
+            extra={
+                "routed": True, "asked_by_person_id": asker.id, "approver_person_id": approver.id,
+                "approver_email": normalize_email(approver.email or ""), "asked_digest": asked_digest,
+                "decide": facts,
+            },
+        )
+    except Exception:
+        logger.warning("erpnext_drafts: couldn't store the routed card", exc_info=True)
+        return failed("Couldn't leave the card just now. Try again in a moment.")
+    if not new:
+        sod.note_failed(turn)
+    if new:
+        audit("erpnext_draft_proposed", f"Left person {approver.id} an ERPNext {doctype} card asked for by {asker.id}", {
+            "person_id": asker.id, "approver_person_id": approver.id, "decision_id": decision_id,
+            "doctype": doctype, "routed": True,
+        })
+    approver_name = _one_line(getattr(approver, "full_name", "") or "", NAME_MAX) or "a teammate"
+    return json.dumps({
+        "status": "waiting_for_someone",
+        "doctype": doctype,
+        # The name as data; the note is code's words only, and the approver's
+        # own check stays on their card.
+        "waits_for": approver_name,
+        "note": (
+            "With separation of duties on, this draft waits for the approval of the person in `waits_for`. Nothing "
+            "is in the ERP until they approve it. Say so, in a sentence."
         ),
     }), new
 
@@ -2834,9 +2947,26 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
     # The card was checked as the person who asked: if their People email
     # changed since, it may now name someone else, so it isn't theirs to make.
     asked_by = payload.get("asked_by")
+    routed = payload.get("routed") is True and operation == "create"
+    from openexecutive.integrations import erpnext_sod_all
+
+    if routed:
+        # Separation of duties `all` (erpnext_sod_all): approved by someone
+        # else than who asked, both held to the card; ERPNext refuses an
+        # approver whose emails include the signed asked_by.
+        why_not = await erpnext_sod_all.approval_refusal(instance, payload, person)
+        if why_not is not None:
+            raise ApproveRefused(409, "routed_refused", why_not)
+    elif (
+        erpnext_sod_all.routes(str(payload.get("doctype")), operation) and payload.get("source") != JOB_SOURCE
+        and operation != "credit"
+    ):
+        # With `all` on, a person's own create card is approved only when it
+        # was routed: one left before, or by another path, isn't, here too.
+        raise ApproveRefused(409, "not_routed", erpnext_sod_all.NOT_ROUTED)
     # A credit raise may be approved by someone other than who prepared it:
     # erpnext_credit.approval_refusal held both to the card instead.
-    if operation != "credit" and (not isinstance(asked_by, str) or normalize_email(asked_by) != email):
+    elif operation != "credit" and (not isinstance(asked_by, str) or normalize_email(asked_by) != email):
         raise ApproveRefused(409, "changed", "Your email changed since this card was left. Dismiss it and ask again.")
     if not claim_for_execution(instance.id, resolver_person_id=resolver):
         raise ApproveRefused(409, "already_handled", "This card was already handled.")

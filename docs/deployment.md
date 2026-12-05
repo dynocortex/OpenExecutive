@@ -1304,6 +1304,17 @@ closed) until it is on again, or until the principal removes their links
 with **Remove their links** on the Knowledge page (`POST
 /documents/records/release`), which works while it is off.
 
+`ERPNEXT_DRAFT_SOD=all` (with `ERPNEXT_ROLE_READS`, and the site's
+`oe_connector_draft_sod` set to all) sends each person's own draft card, a
+ToDo aside, to someone else ERPNext's rules let decide it, checked again as
+them; the asker is told only whom it waits for. It does nothing unless who
+decides is read from ERPNext (`ERPNEXT_ROLE_READS`, with `may_decide` pinned). At most 3 such cards wait for one
+asker and 4 for one approver. A full approver stops the route instead of
+passing it to the next person, so two people's waiting cards can hold up
+every draft whose first approver is that person until they approve or
+dismiss them, or the cards close after 3 days: tell approvers to dismiss
+cards they won't act on.
+
 **Suppliers' agents over A2A.** A supplier's own AI agent can ask, over A2A
 (Agent2Agent, JSON-RPC `message/send`), about that supplier's own submitted
 purchase orders and invoices: status, dates, quantities and amounts. A narrow
