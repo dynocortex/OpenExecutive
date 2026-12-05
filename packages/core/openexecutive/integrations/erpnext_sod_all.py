@@ -65,6 +65,9 @@ NOBODY = (
     "be yours. No card was left; the principal decides who should hold that role."
 )
 RULES_UNREAD = "ERPNext's rules on who may approve this couldn't be checked just now, so no card was left. Try again shortly."
+AWAY_ONLY = "No one else who may approve this can take it today, so no card was left. Try again on another day."
+# Passed over for leave, at most this many a route (they don't use up ASK_WANT).
+AWAY_MAX = 5
 NOT_ROUTED = (
     "With separation of duties on, a draft is approved by someone else than who asked for it, and this card wasn't "
     "routed that way. Dismiss it and ask again in the chat."
@@ -151,6 +154,43 @@ def already_waiting(asker_id: int, digest: str) -> bool:
 ALREADY = "This same draft is already waiting for someone's approval. No second card was left."
 
 
+def on_leave_today(person: Any, now: datetime | None = None) -> bool:
+    """Whether People say ``person`` is on leave today (their leave date is
+    today or later, on the workspace's day). Dated leave only, never daily
+    hours, so when someone asks can't choose who approves. Unknown, or any
+    error, is not on leave: the route then goes on as before."""
+    try:
+        from datetime import date as _date
+
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        until = getattr(person, "on_leave_until", None)
+        if not isinstance(until, _date):
+            return False
+        today = (now or datetime.now(UTC)).astimezone(get_user_timezone()).date()
+        return until >= today
+    except Exception:
+        logger.warning("erpnext_sod_all: couldn't read someone's leave", exc_info=True)
+        return False
+
+
+def _leave_set_by_another(asker: Any) -> bool:
+    """Whether leave may be passed over for ``asker``: only when the install
+    has a principal (who alone sets People's leave) and the asker isn't them."""
+    from openexecutive.people.store import find_principal_person
+
+    try:
+        principal = find_principal_person()
+    except Exception:
+        return False
+    if principal is None or principal.id is None:
+        return False
+    try:
+        return int(principal.id) != int(asker.id)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def waiting_on_others(asker_id: int) -> int:
     """The asker's routed cards still waiting for someone else."""
     from openexecutive.integrations import erpnext_drafts as drafts
@@ -190,8 +230,13 @@ async def route(
     # One at a time, so nobody past the first who passes is asked about, and
     # nobody checked twice across the two passes.
     tried: set[int] = {int(asker.id)}
+    # Leave is skipped only while a principal sets it and isn't the asker:
+    # otherwise the one who sets it could choose their own approver with it.
+    skip_leave = _leave_set_by_another(asker)
+    passed_over = 0
     for own, third in ((True, False), (False, True)):
-        for _ in range(ASK_WANT):
+        tries = 0
+        while tries < ASK_WANT:
             found, fallback = await authority.erp_deciders(own=own, exclude=frozenset(tried), **common)
             if fallback and not found:
                 return RULES_UNREAD
@@ -205,7 +250,21 @@ async def route(
                 person is None or person.id == asker.id or not person.active or person.demo or "@" not in email
                 or email == asker_email or not (person.is_principal or drafts.teammates_on())
             ):
+                tries += 1
                 continue
+            if skip_leave and passed_over < AWAY_MAX and on_leave_today(person):
+                # On leave today by People, which only the principal sets: the
+                # card would wait on them, so the next who may decide is
+                # asked. A private row, ids only, shows each time it happens.
+                passed_over += 1
+                _audit(
+                    "erpnext_draft_routed_check",
+                    f"Passed over someone on leave when routing person {asker.id}'s draft",
+                    {"asker_id": asker.id, "approver_person_id": person.id, "doctype": doctype, "accepted": False,
+                     "reason": "away"},
+                )
+                continue
+            tries += 1
             if waiting_routed(approver_id=int(listed.id)) >= PER_APPROVER_MAX:
                 # Stop rather than skip: filling one approver must never be a
                 # way to choose the next.
@@ -231,7 +290,7 @@ async def route(
             ):
                 continue
             return fresh, theirs, third
-    return NOBODY
+    return AWAY_ONLY if passed_over else NOBODY
 
 
 def title(doctype: str, fields: dict[str, Any], facts: dict[str, Any] | None, asker: Any) -> str:
