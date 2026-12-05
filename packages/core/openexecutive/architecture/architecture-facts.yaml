@@ -12569,9 +12569,9 @@ integrations:
     sent, cached or audited. Every other use while it is bound (route,
     credit, card_line) gets fallback off, and role_reads_on() stays the
     switch's. The runner registers the tool only when the install's
-    extensions don't, and takes it back after the turn. The people asked
-    are the install's own People team. who_decides_001 names deciders,
-    who_decides_002 nobody.
+    extensions don't, and takes it back after the last turn holding it.
+    The people asked are the install's own People team. who_decides_001
+    names deciders, who_decides_002 nobody.
   party_links: |
     people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live
     until party_domains is pinned, live() = switch on and "party_domains"

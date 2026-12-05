@@ -100,7 +100,7 @@ def test_the_stand_in_answers_in_the_contracts_shape() -> None:
     assert answer["doctype"] == VECTOR["call"]["doctype"] and answer["amount"] == VECTOR["call"]["amount"]
     assert authority.CODES[answer["code"]] == "yes"
     no = json.loads(WhoDecidesCase("no", REASON).may_decide(VECTOR["call"]))
-    assert authority.CODES[no["code"]] == "no" and no["reason"] != REASON
+    assert authority.CODES[no["code"]] == "no" and no["reason"] == REASON
     # The calls it keeps never hold the person's address.
     assert all("person" not in c for c in case.calls) and len(case.calls) == 1
 

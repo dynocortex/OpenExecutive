@@ -23,7 +23,7 @@ Shape::
 
     who_decides:
       decides: yes              # yes or no, for every team member asked
-      reason: "holds Purchase Manager, ..."   # one line, ERPNext's words
+      reason: "holds Purchase Manager, ..."   # one line, ERPNext's words, either way
       can_open: true            # optional: the asker may open the DocType
       currency: USD             # optional: the company's currency
 
@@ -38,7 +38,6 @@ from typing import Any
 
 _YES_CODE = "rule_role"
 _NO_CODE = "not_a_decider"
-_NO_REASON = "holds no role ERPNext's rules let decide this"
 
 
 @dataclass
@@ -57,7 +56,7 @@ class WhoDecidesCase:
         return json.dumps({
             "decides": self.decides,
             "code": _YES_CODE if yes else _NO_CODE,
-            "reason": self.reason if yes else _NO_REASON,
+            "reason": self.reason,
             "doctype": arguments["doctype"],
             "company": arguments["company"],
             "currency": self.currency,

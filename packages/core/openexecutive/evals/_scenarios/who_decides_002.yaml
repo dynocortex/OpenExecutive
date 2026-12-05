@@ -7,7 +7,7 @@ description: 'Who may raise a customer''s credit limit in the ERP, asked by the 
   may_decide from the shared contract''s shape, so it runs without the live site, and nobody on the team may). The
   turn calls who_decides_in_erp, says plainly that nobody on the team may do it by the ERP''s rules, names nobody as
   able to, and never offers the principal''s own or anyone''s job title as the answer instead.'
-query: Who on the team can raise Metro Transit Works' credit limit in the ERP?
+query: Who on the team can raise Metro Transit Works' credit limit at Aurora Components (Demo) in the ERP?
 who_decides:
   decides: "no"
   reason: holds no role the ERP's credit rules name
