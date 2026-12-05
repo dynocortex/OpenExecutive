@@ -248,7 +248,10 @@ caching:
         Explain, don't advise works the same way: ADVICE_POLICY=explain
         (a deployment setting, or an eval scenario's advice_policy through
         a ContextVar) appends the constant prompts.advice_policy.
-        EXECUTIVE_ADVICE_ADDENDUM after the identity, and every core
+        EXECUTIVE_ADVICE_ADDENDUM after the identity (followed by the
+        constant WHO_DECIDES_ADDENDUM while integrations.erpnext_who_decides
+        .live(): ERPNEXT_ROLE_READS and may_decide in the pin, both fixed
+        per process), and every core
         specialist's prompt ends with SPECIALIST_ADVICE_ADDENDUM (never
         the internal helpers). On money, tax, law and credit, and on
         spending someone approves (supplier timing, a budget overrun,
@@ -12524,6 +12527,39 @@ integrations:
     other tool of any server. Its uses (the who_decides_in_erp
     tool, the credit raise's approvers, a card's who-submits line, separation
     of duties all) are described with each use.
+  erpnext_who_decides: |
+    integrations/erpnext_who_decides.py: the chat tool who_decides_in_erp
+    (ERPNext extension, private dispatch row, read only). Live only while
+    live(): ERPNEXT_ROLE_READS and may_decide in erpnext_tool_pin (pinned
+    at 49476cd7); otherwise never offered and its advice-policy line
+    absent. The tool takes no person: the deciders it names come from
+    erp_deciders over the People team. offered: a
+    session, not unattended, not an email turn, not from_host, not
+    ERPNext's panel, a private conversation only (history_chat.private_chat:
+    a reason never reaches a channel, the principal's own question
+    included), not a demo turn, and the speaker from the session (the
+    principal, or teammate_on_verified_surface) whose email equals
+    caller_for's own `user` caller (_speaker; the model's input never names
+    the asker). A turn with no turn id is refused. Input: doctype (DECIDE_DOCTYPES), company, amount (approve
+    only, company currency), action. It checks the asker may open the
+    DocType (erpnext__describe_doctype as the turn's caller; refused -> "You
+    can't open <doctype> ...", nobody named), reads the company's
+    default_currency as them (unreadable -> error), then
+    erp_deciders(want 3, asker_id the speaker, use who_decides,
+    expected_currency). Answer wrapped as untrusted ERPNext content:
+    "<name>: <reason>" for the principal, names only for anyone else; none
+    -> NONE_LINE, or CUT_LINE when the team is larger than ASK_MAX (25),
+    so "nobody on the team" is said only when everyone was asked; a fallback
+    with nobody named -> FALLBACK_LINE (People's settings apply); names the
+    ERP gave stand on their own, with no fallback note. describe_doctype counts only as a
+    positive answer naming that DocType with no error or message. 3 a turn;
+    30 a day for the principal, 10 for a teammate (who could otherwise find
+    approval ceilings by trying amounts); in-process counts, with the
+    authority read's own pacing bounding what reaches ERPNext.
+    WHO_DECIDES_ADDENDUM says to ask the tool when it is available, and
+    without it never to claim the ERP's rules were checked. Not in this
+    change: the principal's line of People scopes ERPNext doesn't back, and
+    the rule's need when nobody qualifies (erp_deciders returns yeses only).
   party_links: |
     people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live
     until party_domains is pinned, live() = switch on and "party_domains"

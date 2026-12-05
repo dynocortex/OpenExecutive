@@ -24,6 +24,10 @@ List this module in ``OPENEXECUTIVE_EXTENSIONS`` to offer them:
   reads, the desk's Conversations included; both still run after a mail
   read (``delegation.lockdown.MAIL_TOUCHED_ALLOWED_TOOLS``). Their dispatch
   rows are private.
+- ``who_decides_in_erp`` (``integrations.erpnext_who_decides``): who on the
+  team may decide a kind of document, by ERPNext's own rules; offered only
+  once that read is live (``ERPNEXT_ROLE_READS`` and its pin). Its dispatch
+  row is private: its answer names people's ERPNext authority.
 
 What each is offered on is its own ``offered``. As extension tools they are
 never offered on an unattended run, a turn private to the principal, a turn
@@ -33,7 +37,12 @@ the turn has read the owner's mail.
 from __future__ import annotations
 
 from openexecutive.briefing import erp_metrics
-from openexecutive.integrations import erpnext_drafts, erpnext_promise_cards, erpnext_rules
+from openexecutive.integrations import (
+    erpnext_drafts,
+    erpnext_promise_cards,
+    erpnext_rules,
+    erpnext_who_decides,
+)
 from openexecutive.orchestrator.extensions import ExtraTool, register_tool
 
 
@@ -75,6 +84,16 @@ def register() -> None:
             offered=erpnext_promise_cards.offered,
             chip=erpnext_promise_cards.chip,
             private_row=True,
+        )
+    )
+    register_tool(
+        ExtraTool(
+            definition=erpnext_who_decides.DEFINITION,
+            handler=erpnext_who_decides.handle,
+            offered=erpnext_who_decides.offered,
+            private_row=True,
+            read_only=True,
+            activity_label="Checking who decides in the ERP…",
         )
     )
     for definition in erp_metrics.METRIC_TOOLS:
