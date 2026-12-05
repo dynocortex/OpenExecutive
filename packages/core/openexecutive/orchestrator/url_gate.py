@@ -388,8 +388,9 @@ def _session_id() -> str | None:
 
 def runtime_name_refusal(name: str) -> str | None:
     """Why ``name`` can't be a runtime server's, or None: it must be plain
-    (as a configured one must) and read as no configured, reserved or other
-    runtime server's name, erpnext's included."""
+    (as a configured one must) and read as no server the gate knows,
+    configured or runtime, erpnext's included. Reserved and token names are
+    the gateway's to refuse (runtime_servers.load)."""
     key = _normalize(name)
     if name != name.strip() or not _PLAIN_KEY.fullmatch(key):
         return "a server's name is letters and digits, with single underscores or hyphens between them"

@@ -10412,8 +10412,10 @@ integrations:
     origin's page) allows exactly those names for that server in the card's
     conversation (url_gate.allow_runtime, read through current_session),
     on the principal's own turns there (content_trust.principal_only_withheld
-    empty), until the next start. The URL must resolve only to global
-    addresses (runtime_servers._address_refusal); a failed connection frees
+    empty), until the next start. The URL is checked once before connecting:
+    it must then resolve only to global addresses
+    (runtime_servers._address_refusal); extensible-mcp resolves it again to
+    connect, under certificate verification; a failed connection frees
     the name and returns fixed words, never the server's; a card carries its
     registration's token and allows nothing for a later registration of the
     same name. Search marks a gated server's descriptions

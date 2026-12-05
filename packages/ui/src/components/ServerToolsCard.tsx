@@ -116,9 +116,9 @@ export function ServerToolsCard({
 
       <Proposal decided={decided}>
         <p className="mt-3 text-sm text-fg break-words">
-          It&rsquo;s connected for the conversation you asked in, and none of its tools runs until you approve. Approving
-          lets only these run there, and only until the app restarts. Nothing checks that they only read: approve
-          only what you trust.
+          It&rsquo;s connected, and none of its tools runs until you approve. Approving lets only these run, in the
+          conversation you asked in, until the app restarts. Nothing checks that they only read: approve only what you
+          trust.
         </p>
         <ul className="mt-3 space-y-2">
           {tools.map((tool) => (

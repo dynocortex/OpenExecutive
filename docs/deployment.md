@@ -701,8 +701,10 @@ this app's own page (never from another site's page or a chat app's
 buttons), do those tools run, and only on the principal's own turns in that
 conversation, until the API restarts; nothing is written to
 `mcp_servers.json`. Its name must be plain and can't read as a configured
-server's, and its address must resolve only to public ones (never this
-machine or a private network). A card is tied to the connection it was left
+server's, and its address is checked once before connecting: then it must
+resolve only to public addresses, none on this machine or a private
+network (extensible-mcp resolves it again to connect, and verifies the
+server's certificate). A card is tied to the connection it was left
 for: after a restart, connecting the server again needs a new card.
 
 Calls are refused exactly; search hides an unlisted tool's description on a

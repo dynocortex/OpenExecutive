@@ -632,7 +632,8 @@ def summarize_action(
     elif tool_name == "load_mcp_server":
         url = tool_input.get("url", "")
         decision_id = (parsed or {}).get("decision_id")
-        if (parsed or {}).get("status") != "waiting_for_approval" or not isinstance(decision_id, int)                 or isinstance(decision_id, bool):
+        waiting = (parsed or {}).get("status") == "waiting_for_approval"
+        if not waiting or not isinstance(decision_id, int) or isinstance(decision_id, bool):
             return None
         # Connected, nothing of it runs yet: its card waits on its own page.
         payload["summary"] = f"Waiting for your OK: tools of {(parsed or {}).get('server') or 'a server'}"
