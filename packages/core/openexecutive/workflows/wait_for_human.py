@@ -99,7 +99,7 @@ class WorkflowResumeState(BaseModel):
     kind: Literal["gate", "held_writes", "waiting"] = "gate"
     held: list[HeldCall] = Field(default_factory=list)
     waiting_for: str = ""
-    # What it waits for, in the owner's words ("your browser").
+    # What it waits for, as its owner reads it ("your browser").
     waiting_what: str = ""
     # Scheduled runs DM their artifact on completion; a run that paused
     # completes in the resumer instead, which delivers it to this person.

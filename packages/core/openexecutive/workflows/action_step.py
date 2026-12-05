@@ -513,8 +513,8 @@ def _refusal(reason: str) -> tuple[str, bool]:
 @dataclass(frozen=True)
 class Waiting:
     """A step a tool stopped because something it needs isn't there yet
-    (``extensions.workflow_wait``): ``key`` to resume on, ``what`` in the
-    owner's words, and whether the step had already changed something
+    (``extensions.workflow_wait``): ``key`` to resume on, ``what`` as its
+    owner reads it, and whether the step had already changed something
     (then it can't simply run again from the start)."""
 
     key: str
