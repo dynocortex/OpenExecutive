@@ -4483,7 +4483,8 @@ def _evidence_listed(normalized: str) -> bool:
 
 def _story_listed(normalized: str) -> bool:
     """Whether tool search shows a customer's or supplier's story here: on a
-    person's own turn (``_person_reads_story``), while it is pinned. Everywhere it is refused (the panel, a host page, a chat app, a
+    person's own turn (``_person_reads_story``), while it is pinned.
+    Everywhere it is refused (the panel, a host page, a chat app, a
     shared or demo turn, a run nobody watches, the switch off) it stays
     dropped, as every withheld tool is."""
     return _person_reads_story(normalized) and not _story_awaiting_pin()
