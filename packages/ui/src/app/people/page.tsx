@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { useAskOEFormContext } from "@/components/askoe/AskOEContext";
 import { ChatAppPickers } from "@/components/people/ChatAppPickers";
 import { ContactChangesCard, ContactKeeperSwitch } from "@/components/people/ContactChanges";
+import { PartyLinksCard } from "@/components/people/PartyLinks";
 import { TeamModeSwitch } from "@/components/people/TeamModeSwitch";
 import Button from "@/components/ui/Button";
 import { useChatDirectory, useSlackEmailMatch } from "@/components/ui/ChatPicker";
@@ -805,6 +806,9 @@ export default function PeoplePage() {
               />
             </div>
           )}
+
+          {/* Your own ERPNext links (people/party_links.py): hidden unless on for you. */}
+          <PartyLinksCard />
 
           <div {...(tabs.length > 1 ? sectionPanelProps(tabsId, activeTab) : {})}>
           {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}

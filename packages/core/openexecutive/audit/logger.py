@@ -109,6 +109,9 @@ EVENT_TYPES: tuple[str, ...] = (
     "delegation_actions_allowed",   # Approve + allow (in training): those actions may happen on their own from now on
     "delegation_actions_handled",   # a card of actions they allowed was carried out on its own (in training)
     "delegation_actions_held",      # a card of allowed actions waited for them after all; details.reason says why
+    "party_list_read",  # a person's own list of their ERPNext parties' web domains was read as them (outcome and a count only; people.party_links)
+    "party_link_answered",  # a person answered which ERPNext party a web domain is (counts only; people.party_cards)
+    "party_links_forgotten",  # a person deleted their own party links (people.party_links)
     "delegation_training_changed",  # a person put Act as me settings in or out of training (PUT /delegation/training)
     "delegation_disclosure_changed",  # a person changed the AI line on replies sent as them (PUT /delegation/disclosure)
     "delegation_calendar_changed",  # a person turned Read my calendar on or off (PUT /delegation/calendar, or off with Act as me)
