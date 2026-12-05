@@ -955,8 +955,8 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     story_token = eval_story.set(story)
     # Who decides, answered by the stand-in (evals.who_decides_stub).
     deciding = scenario_who_decides(scenario)
-    if deciding is not None:
-        _register_who_decides()
+    # Registered for this turn only when the install's extensions don't.
+    added_tool = _register_who_decides() if deciding is not None else None
     deciding_token = eval_who_decides.set(deciding)
     files_token = eval_files.set(files)
     try:
@@ -1054,6 +1054,8 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         eval_files.reset(files_token)
         eval_story.reset(story_token)
         eval_who_decides.reset(deciding_token)
+        if added_tool is not None:
+            _forget_who_decides(added_tool)
         eval_attachments.reset(attachments_token)
         retriever.store_override.reset(store_token)
         decided_cards_override.reset(cards_token)
@@ -1124,18 +1126,31 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     return ok
 
 
-def _register_who_decides() -> None:
+def _register_who_decides() -> str | None:
     """``who_decides_in_erp`` for a ``who_decides`` scenario, when this
-    install's extensions don't register it (``OPENEXECUTIVE_EXTENSIONS``).
-    It is offered only while the read is live, which the scenario's binding
-    stands in for on its turn alone."""
+    install's extensions don't register it (``OPENEXECUTIVE_EXTENSIONS``):
+    its name when this call added it, for ``_forget_who_decides`` after the
+    turn, else None. It is offered only while the read is live, which the
+    scenario's binding stands in for on its turn alone."""
     from openexecutive.integrations.erpnext_extension import who_decides_tool
     from openexecutive.orchestrator import extensions
 
     extensions.load()
-    # Already registered: this install's extensions, or an earlier scenario.
-    with contextlib.suppress(extensions.ExtensionError):
-        extensions.register_tool(who_decides_tool())
+    tool = who_decides_tool()
+    try:
+        extensions.register_tool(tool)
+    except extensions.ExtensionError:
+        return None  # already registered: the install's own, left as it is
+    return tool.name
+
+
+def _forget_who_decides(name: str) -> None:
+    """Take back the tool ``_register_who_decides`` added, so the process
+    offers it again only as its own extensions say."""
+    from openexecutive.orchestrator import extensions
+
+    with contextlib.suppress(KeyError):
+        extensions._forget_tool(name)
 
 
 def _make_chat_runner(

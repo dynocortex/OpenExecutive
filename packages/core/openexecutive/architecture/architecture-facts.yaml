@@ -12561,11 +12561,15 @@ integrations:
     change: the principal's line of People scopes ERPNext doesn't back, and
     the rule's need when nobody qualifies (erp_deciders returns yeses only).
     Evals: a chat scenario's who_decides block (evals/who_decides_stub.py)
-    binds erpnext_authority.eval_who_decides for that turn only, standing in
-    for ERPNEXT_ROLE_READS and the caller key; may_decide, describe_doctype
-    and the company's currency answer from the block, nothing is signed or
-    sent, and its answers are never cached. The people asked are the
-    install's own People team. who_decides_001 names deciders,
+    binds erpnext_authority.eval_who_decides for that turn only, for this
+    tool alone: live() and its lookups (use who_decides) take it in place
+    of ERPNEXT_ROLE_READS and the caller key; may_decide, describe_doctype
+    and the company's currency answer from the block, nothing is signed,
+    sent, cached or audited. Every other use while it is bound (route,
+    credit, card_line) gets fallback off, and role_reads_on() stays the
+    switch's. The runner registers the tool only when the install's
+    extensions don't, and takes it back after the turn. The people asked
+    are the install's own People team. who_decides_001 names deciders,
     who_decides_002 nobody.
   party_links: |
     people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live

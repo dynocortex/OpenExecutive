@@ -150,3 +150,66 @@ def test_eval_answers_are_never_cached(erp: FakeErpnext, fresh: SimpleNamespace)
 def test_unbound_nothing_changes(erp: FakeErpnext, fresh: SimpleNamespace) -> None:
     assert authority.eval_who_decides.get() is None
     assert not authority.role_reads_on() and not wd.live()
+
+
+def test_bound_every_other_use_is_off_and_the_switch_unchanged(
+    erp: FakeErpnext, fresh: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stand-in's verdict is for who_decides_in_erp alone: routing, the
+    credit raise and a card's line get "off", so none of them acts on it."""
+    from openexecutive.orchestrator import erpnext_caller
+
+    signed_runs: list[Any] = []
+    monkeypatch.setattr(erpnext_caller, "authority_run", lambda args: signed_runs.append(args))
+    case = WhoDecidesCase("yes", REASON)
+
+    async def go() -> list[Any]:
+        token = authority.eval_who_decides.set(case)
+        try:
+            assert not authority.role_reads_on()
+            out = []
+            for use in sorted(authority.USES - {"who_decides"}):
+                out.append(await authority.may_decide(
+                    fresh.nina, doctype="Purchase Order", company=COMPANY, amount=6000.0,
+                    asker_id=fresh.principal, use=use, expected_currency="USD",
+                ))
+            found, fallback = await authority.erp_deciders(
+                doctype="Purchase Order", company=COMPANY, amount=6000.0, action="approve",
+                expected_currency="USD", asker_id=fresh.principal, use="route", want=1,
+            )
+            out.append((found, fallback))
+            return out
+        finally:
+            authority.eval_who_decides.reset(token)
+
+    *verdicts, (found, fallback) = asyncio.run(go())
+    assert verdicts and all(v.fallback == "off" for v in verdicts)
+    assert found == [] and fallback == "off"
+    assert case.calls == [] and signed_runs == [] and erp.calls == []
+
+
+def test_bound_no_audit_row_is_written(
+    erp: FakeErpnext, fresh: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows: list[str] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda kind, *_a, **_k: rows.append(kind))
+    _ask(_owner_turn(fresh), WhoDecidesCase("yes", REASON))
+    assert "erpnext_authority_read" not in rows
+
+
+def test_the_runner_takes_back_a_tool_it_added() -> None:
+    from openexecutive.evals import runner
+    from openexecutive.orchestrator import extensions
+
+    name = "who_decides_in_erp"
+    had = name in extensions._tools
+    added = runner._register_who_decides()
+    try:
+        assert name in extensions._tools
+        assert added == (None if had else name)
+        # A second scenario never adds it twice.
+        assert runner._register_who_decides() is None
+    finally:
+        if added is not None:
+            runner._forget_who_decides(added)
+    assert (name in extensions._tools) == had

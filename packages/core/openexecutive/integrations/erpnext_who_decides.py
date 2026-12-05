@@ -91,10 +91,12 @@ CANT_OPEN_LINE = "You can't open {doctype} in the ERP, so who decides it isn't s
 
 
 def live() -> bool:
-    """The read is on here and the tool is pinned."""
+    """The read is on here and the tool is pinned, or an eval's stand-in is
+    bound for this turn (``authority.eval_who_decides``), for this tool alone."""
     from openexecutive.orchestrator import erpnext_tool_pin
 
-    return authority.role_reads_on() and "may_decide" in erpnext_tool_pin.TOOL_DIGESTS
+    on = authority.role_reads_on() or authority.eval_who_decides.get() is not None
+    return on and "may_decide" in erpnext_tool_pin.TOOL_DIGESTS
 
 
 def _speaker(session: Any) -> Any:

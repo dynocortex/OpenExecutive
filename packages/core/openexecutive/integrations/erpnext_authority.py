@@ -52,9 +52,12 @@ logger = logging.getLogger(__name__)
 
 # An eval's stand-in for oe_connector's who-decides reads
 # (evals.who_decides_stub), bound by the eval runner for one scenario's turn
-# only: it stands in for ERPNEXT_ROLE_READS and the caller key, and answers
+# only, for who_decides_in_erp alone: it stands in for ERPNEXT_ROLE_READS
+# and the caller key in that tool's lookups (use "who_decides"), answering
 # may_decide, describe_doctype and the company's currency itself, so that
-# turn reaches no ERPNext. Nothing else sets it.
+# turn reaches no ERPNext. Every other use while it is bound gets "off"
+# (routing, the credit raise and a card's line never act on a stand-in's
+# verdict), and role_reads_on() stays the switch's alone. Nothing else sets it.
 eval_who_decides: ContextVar[Any] = ContextVar("who_decides_eval", default=None)
 
 TOOL = "erpnext__may_decide"
@@ -119,7 +122,7 @@ def role_reads_on() -> bool:
     """``ERPNEXT_ROLE_READS``: this install reads who decides from ERPNext."""
     from openexecutive.config import get_settings
 
-    return bool(get_settings().erpnext_role_reads) or eval_who_decides.get() is not None
+    return bool(get_settings().erpnext_role_reads)
 
 
 def _team_email(person: Any) -> str:
@@ -281,7 +284,11 @@ async def may_decide(
     from openexecutive.orchestrator import erpnext_caller
     from openexecutive.people.store import get_person
 
-    if not role_reads_on():
+    case = eval_who_decides.get()
+    if case is not None and use != "who_decides":
+        # A stand-in's verdict is for who_decides_in_erp's answer only.
+        return Verdict("", fallback="off")
+    if not (role_reads_on() or case is not None):
         return Verdict("", fallback="off")
     if not all(isinstance(v, str) for v in (doctype, company, action, use, expected_currency)):
         return Verdict("", fallback="error")
@@ -289,7 +296,6 @@ async def may_decide(
         return Verdict("", fallback="no_asker")
     if _unattended():
         return Verdict("", fallback="unattended")
-    case = eval_who_decides.get()
     if not (erpnext_caller.signing_setting() or case is not None) or not _CURRENCY_RE.fullmatch(
         expected_currency or ""
     ):
@@ -312,7 +318,7 @@ async def may_decide(
         # Keyed by the entry's own time, so a refreshed answer is audited again.
         if _hits_audited.get((asker_id, key)) != held[0]:
             _hits_audited[(asker_id, key)] = held[0]
-            _audit(use, asker_id, person_id, args, held[1])
+            _audit(use, asker_id, person_id, args, held[1])  # never an eval's: it isn't cached
         return held[1]
     if not _room(asker_id, now):
         # Counted in the log, not audited: a flood can't bury the audit log.
@@ -348,7 +354,9 @@ async def may_decide(
     if verdict.decides and case is None:
         _cache[key] = (now, verdict)
         _hits_audited[(asker_id, key)] = now
-    _audit(use, asker_id, person_id, args, verdict)
+    if case is None:
+        # A stand-in's verdict is no ERPNext read: no audit row.
+        _audit(use, asker_id, person_id, args, verdict)
     return verdict
 
 
