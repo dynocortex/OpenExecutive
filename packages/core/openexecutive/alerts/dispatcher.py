@@ -208,6 +208,33 @@ async def push_to_named(alert: Alert, person_ids: list[int]) -> int:
     return sent
 
 
+async def push_title(person_id: int, title: str) -> bool:
+    """Tell ``person_id`` in their own private chat that a notice of theirs
+    is waiting: ``title`` alone (a watch job's notice title, code's words),
+    never its rows, a name, a document or a reason. A proactive message:
+    nothing during their quiet hours, nothing to an inactive person or
+    anyone off the team, and never to anyone else instead (it fails closed:
+    the notice still waits on their Home). True when it was sent. Never
+    raises."""
+    from openexecutive.people.channel import is_within_availability
+    from openexecutive.people.store import get_person
+    from openexecutive.scheduler.runner import deliver_to_person
+
+    try:
+        person = get_person(person_id)
+        if (
+            person is None or not person.active or person.kind != "team" or person.demo or person.is_principal
+        ):
+            return False
+        if not is_within_availability(person, now=datetime.now(UTC), quiet_hours=True, urgent=False):
+            return False
+        delivery = await deliver_to_person(person, title, label="Notice", chat_only=True)
+    except Exception:
+        logger.warning("push_title failed for person=%s", person_id)
+        return False
+    return delivery.ok
+
+
 def _format_broadcast_body(alert: Alert) -> str:
     """Render an alert as a short broadcast-friendly plain-text body.
 

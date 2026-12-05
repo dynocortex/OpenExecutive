@@ -1054,7 +1054,9 @@ class Settings(BaseSettings):
     # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
     # neither app alone widens who sees ERPNext's alerts.
     # ``none`` names no one: every kind's alert is the principal's alone (an
-    # empty value is ignored, so the default stands).
+    # empty value is ignored, so the default stands). A watch job with readers
+    # (``stalled-approvals``) listed here leaves its readers their own
+    # notices too (``watch.cards.readers_on``).
     erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["credit_hold"], alias="ERPNEXT_NAMED_KINDS"
     )
