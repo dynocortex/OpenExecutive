@@ -138,6 +138,8 @@ def _served(instance: DecisionInstance, request: Request | None = None) -> Decis
         return _served_promise(instance, request)
     if instance.decision_class == "erpnext_rule":
         return _served_rule(instance, request)
+    if instance.decision_class == "mcp_server_tools":
+        return _served_server_tools(instance, request)
     if instance.decision_class == "erpnext_draft":
         return _served_draft(instance)
     if instance.decision_class not in _HELD_CLASSES:
@@ -198,6 +200,23 @@ def _served_rule(instance: DecisionInstance, request: Request | None) -> Decisio
     teammate only under signed sign-ins), as GET /erpnext/rule-cards; anyone
     else gets it without the rule, its view and its call."""
     from openexecutive.integrations.erpnext_rules import card_owner_verified, served_payload
+
+    if request is not None and card_owner_verified(instance, api_caller.caller(request)):
+        return instance
+    return instance.model_copy(update={
+        "proposed_payload_json": served_payload(instance.proposed_payload_json),
+        "final_payload_json": (
+            served_payload(instance.final_payload_json) if instance.final_payload_json else instance.final_payload_json
+        ),
+    })
+
+
+def _served_server_tools(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
+    """A runtime server's tools card as these routes serve it: whole only to
+    the principal verified on this app's own page
+    (``runtime_servers.card_owner_verified``); anyone else gets it without
+    the server, its URL and its tools."""
+    from openexecutive.orchestrator.runtime_servers import card_owner_verified, served_payload
 
     if request is not None and card_owner_verified(instance, api_caller.caller(request)):
         return instance
@@ -1303,11 +1322,57 @@ _ERPNEXT_RULE = DecisionClassSpec(
     pre_reject=_rule_card_owner,
 )
 
+async def _allow_server_tools(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Allow a runtime server's listed tools in the conversation the card
+    came from, on the principal's tap in this app's own page
+    (``orchestrator.runtime_servers.approve``). Nothing is edited here."""
+    from openexecutive.orchestrator.runtime_servers import ApproveRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "This card is approved as it is; ask again to change it."},
+        )
+    try:
+        approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except ApproveRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+def _server_tools_owner(instance: DecisionInstance, request: Request) -> bool:
+    from openexecutive.orchestrator.runtime_servers import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
+async def _server_tools_dismissed(instance: DecisionInstance) -> None:
+    """Nothing to undo: the server's tools were never allowed."""
+
+
+# A tool server the principal connected at runtime (orchestrator.runtime_servers):
+# theirs alone, never an alert, never a chat app's card. Approving it lets
+# the listed tools run in the conversation it was asked in.
+_MCP_SERVER_TOOLS = DecisionClassSpec(
+    name="mcp_server_tools",
+    principal_only=True,
+    approver_only=True,
+    alert_source=None,
+    approve=_allow_server_tools,
+    after_reject=_server_tools_dismissed,
+    pre_reject=_server_tools_owner,
+)
+
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
     spec.name: spec
     for spec in (
         _MEETING_BOOKING, _DELEGATED_REPLY, _TAKE_THE_LEAD, _DELEGATED_ACTIONS, _DEPARTMENT_ACTION,
         _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE, _ERPNEXT_RULE, _PARTY_LINK,
+        _MCP_SERVER_TOOLS,
     )
 }
 

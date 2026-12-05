@@ -10,6 +10,7 @@ import { ErpnextDraftCardItem, useErpnextDraftCards } from "@/components/Erpnext
 import { ChatPromiseCard } from "@/components/PromiseCards";
 import { RuleCardItem, useRuleCards } from "@/components/RuleCards";
 import { ReplyCardItem, useReplyCards } from "@/components/RepliesWaiting";
+import { ServerToolsCard } from "@/components/ServerToolsCard";
 import { BackToHost, useCardReturn } from "@/components/shell/CardReturn";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
 import { getDecision, type DecisionInstance } from "@/lib/api";
@@ -72,6 +73,13 @@ export default function CardPage() {
         <p className="text-sm text-fg-muted">This card isn&rsquo;t here: it may be someone else&rsquo;s, or gone.</p>
       ) : instance === undefined ? (
         <p className="text-sm text-fg-muted">Loading the card…</p>
+      ) : instance.decision_class === "mcp_server_tools" ? (
+        // A tool server's tools to allow: the principal's, here alone.
+        !waiting ? (
+          <p className="text-sm text-fg-muted">This card is no longer waiting ({instance.status.replace(/_/g, " ")}).</p>
+        ) : (
+          <ServerToolsCard instance={instance} onDecided={setDecided} />
+        )
       ) : instance.decision_class === "erpnext_promise" ? (
         // A promise to record: theirs alone, recorded only on their tap.
         <ChatPromiseCard id={instance.id} onDecided={setDecided} />
