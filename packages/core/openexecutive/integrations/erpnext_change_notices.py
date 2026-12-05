@@ -146,6 +146,10 @@ EVENTS_BY_DOCTYPE: Mapping[str, frozenset[str]] = {
     WORKFLOW_ACTION: frozenset({"insert"}),
 }
 DOCTYPES = frozenset(STATUSES) | frozenset(EVENTS_BY_DOCTYPE)
+# The DocTypes whose approvals wait in ERPNext's workflows (the
+# stalled-approvals job's, as its contract lists them): each one whose
+# workflow state moving is sent.
+APPROVAL_DOCTYPES = frozenset(d for d, events in EVENTS_BY_DOCTYPE.items() if "workflow" in events)
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._/-]{0,139}")
 _MAX_COMPANY = 140

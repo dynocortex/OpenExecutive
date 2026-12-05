@@ -8,9 +8,10 @@ from, once per domain (``people.party_links``).
   page, with a count on the ``people`` badge.
 - **Asked once per domain**, keyed by a hash of the person, the domain and
   the parties offered, so a different party on that domain asks again.
-- **Yes** confirms the parties ticked; **No** (dismiss, or "None of them")
-  means that domain is never labelled with them for this person; ignored,
-  the card closes after ``CARD_TTL`` and isn't offered again.
+- **Yes** confirms the parties ticked; **No** ("None of them") means that
+  domain is never labelled with them for this person. **Dismiss** only
+  closes the card, answering nothing; dismissed or ignored past
+  ``CARD_TTL``, it isn't offered again.
 - **Limits:** at most ``NEW_PER_DAY`` new cards a day and ``OPEN_MAX`` open,
   the busiest correspondents first.
 - **Where they come from:** the contact keeper's pass over the principal's
