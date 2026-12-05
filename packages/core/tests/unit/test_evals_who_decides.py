@@ -219,3 +219,33 @@ def test_the_runner_takes_back_a_tool_it_added_after_the_last_turn() -> None:
                 runner._forget_who_decides(held)
     assert (name in extensions._tools) == had
     assert runner._WHO_DECIDES_HOLDS == 0
+
+
+def test_bound_the_credit_raise_never_routes_on_a_stand_in(
+    erp: FakeErpnext, fresh: SimpleNamespace,
+) -> None:
+    """The credit raise's approver (erpnext_credit.erp_approver) gets the
+    rules unread while the stand-in is bound: no approver is checked as a
+    colleague, and no card follows."""
+    from openexecutive.integrations import erpnext_credit as credit
+    from openexecutive.people.models import AuthorityScope
+
+    holder = people_store.upsert_person(full_name="Cara Credit", email="cara@co.example")
+    people_store.set_authority_scope(holder, [AuthorityScope.CUSTOMER_CREDIT])
+    people_registry.invalidate()
+    tapper = people_store.get_person(fresh.principal)
+    checked: list[Any] = []
+
+    async def accept(person: Any) -> dict[str, Any] | None:
+        checked.append(person.id)
+        return {"ok": True}
+
+    async def go() -> Any:
+        token = authority.eval_who_decides.set(WhoDecidesCase("yes", REASON))
+        try:
+            return await credit.erp_approver(tapper, tapper, COMPANY, "USD", accept)
+        finally:
+            authority.eval_who_decides.reset(token)
+
+    assert asyncio.run(go()) == credit.RULES_UNREAD
+    assert checked == [] and erp.calls == []
