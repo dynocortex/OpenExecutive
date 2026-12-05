@@ -92,6 +92,14 @@ def pinned(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(erpnext_tool_pin.TOOL_DIGESTS, tool, "0" * 64)
 
 
+@pytest.fixture
+def unpinned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As before both tools' pin pair: no digests, and on the awaiting list."""
+    pins = {k: v for k, v in erpnext_tool_pin.TOOL_DIGESTS.items() if k not in ("party_brief", "find_parties")}
+    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", pins)
+    monkeypatch.setattr(cs, "ERPNEXT_WITHHELD_AWAITING_PIN", cs.ERPNEXT_WITHHELD_AWAITING_PIN | set(TOOLS))
+
+
 @pytest.fixture()
 def erp(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeErpnext]:
     fake = FakeErpnext()
@@ -209,11 +217,21 @@ def _set_column(person_id: int, column: str, value: Any) -> None:
     registry.invalidate()
 
 
-def test_awaiting_its_pin_pair_the_gateway_refuses_even_under_the_marker(
-    people: dict[str, int], keys: dict[str, bool], erp: FakeErpnext
+def test_both_are_pinned_at_oe_connectors_definition() -> None:
+    assert erpnext_tool_pin.TOOL_DIGESTS["party_brief"] == (
+        "5b1bd79a3d896338ab565cfff2cc31a71ddbddcae02149311134408a81b9ecf5"
+    )
+    assert erpnext_tool_pin.TOOL_DIGESTS["find_parties"] == (
+        "9024f1f1aa8a965a7a0ca526886d28213ed38208432e9fc8031ad27ef4ad817d"
+    )
+    assert not set(TOOLS) & cs.ERPNEXT_WITHHELD_AWAITING_PIN
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
+
+
+def test_before_their_pin_pair_the_gateway_refuses_even_under_the_marker(
+    people: dict[str, int], keys: dict[str, bool], erp: FakeErpnext, unpinned: None,
 ) -> None:
-    assert set(TOOLS) <= cs.ERPNEXT_WITHHELD_AWAITING_PIN
-    assert not {"party_brief", "find_parties"} & set(erpnext_tool_pin.TOOL_DIGESTS)
     pat = _person(people["pat"])
     for tool, arguments in ((PARTY_BRIEF_TOOL, GOOD), (FIND_PARTIES_TOOL, {"text": "Example"})):
         async def go(tool: str = tool, arguments: dict[str, Any] = arguments) -> dict[str, Any]:
@@ -368,9 +386,9 @@ def test_a_request_run_from_a_chat_turn_is_never_verified(people: dict[str, int]
 # --------------------------------------------------------------------------- #
 
 
-def test_both_tools_are_withheld_awaiting_their_pin_and_on_no_list_the_model_sees() -> None:
+def test_both_tools_are_withheld_and_on_no_list_the_model_sees() -> None:
     assert set(TOOLS) <= cs.ERPNEXT_WITHHELD_TOOLS
-    assert set(TOOLS) <= cs.ERPNEXT_WITHHELD_AWAITING_PIN
+    assert not set(TOOLS) & cs.ERPNEXT_WITHHELD_AWAITING_PIN
     assert not set(TOOLS) & (
         set(cs.PINNED_ERPNEXT_TOOLS) | set(cs.ERPNEXT_DISCOVERY_QUERIES) | set(cs.ERPNEXT_CODE_ONLY_TOOLS)
         | set(cs.ERPNEXT_SUPPLIER_TOOLS) | set(cs.ERPNEXT_DRAFT_TOOLS)
@@ -1090,10 +1108,12 @@ def test_the_usage_report_counts_each_brief(app: dict[str, Any], pinned: None) -
     assert kinds["question"]["count"] == 0
 
 
-def test_without_the_pin_pair_the_erp_doesnt_share_briefs_yet(app: dict[str, Any], erp: FakeErpnext) -> None:
+def test_without_the_pin_pair_the_erp_doesnt_share_briefs(
+    app: dict[str, Any], erp: FakeErpnext, unpinned: None,
+) -> None:
     res = _press(app)
     assert res.status_code == 409
-    assert res.json()["detail"] == {"code": "not_shared", "message": "The ERP doesn't share briefs here yet."}
+    assert res.json()["detail"] == {"code": "not_shared", "message": "The ERP doesn't share briefs here."}
     search = app["client"].post("/today/meetings/parties", json={"ref": app["ref"], "text": "Exam"})
     assert search.status_code == 409 and search.json()["detail"]["code"] == "not_shared"
     assert erp.calls == [] and app["reads"] == 0
@@ -1192,8 +1212,9 @@ def test_every_press_that_reaches_the_erp_counts_toward_the_day(
 
 def test_a_press_refused_before_the_erp_is_asked_doesnt_count(
     app: dict[str, Any], erp: FakeErpnext, people: dict[str, int], monkeypatch: pytest.MonkeyPatch,
+    unpinned: None,
 ) -> None:
-    # Awaiting the pin pair (409), then a meeting not on the calendar (404).
+    # Before the pin pair (409), then a meeting not on the calendar (404).
     for _ in range(meeting_press.BRIEFS_PER_DAY):
         assert _press(app).status_code == 409
     for tool in ("party_brief", "find_parties"):

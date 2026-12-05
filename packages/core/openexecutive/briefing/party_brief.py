@@ -673,7 +673,7 @@ def one_pager(
 # Refusals in plain words
 # --------------------------------------------------------------------------- #
 
-NOT_SHARED = "The ERP doesn't share briefs here yet."
+NOT_SHARED = "The ERP doesn't share briefs here."
 # The content check of what the ERP sent (``erp_text``) flagged it, or
 # couldn't check it: no brief is made.
 FLAGGED = "The ERP's answer for this party had text in it that looked like instructions, so no brief was made."

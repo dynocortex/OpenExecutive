@@ -55,11 +55,13 @@ TOOL_DIGESTS: dict[str, str] = {
     "draft_stock_transfer": "bf965d56a70bb804bc657d4e2fbcdd4bf520af2640e9cef201ce127325de3230",
     "draft_todo": "b58accc1a3c980babf5fbc08c0696bcbdb590618287e2e85528a45554994106b",
     "draft_update": "e1508efc4843b8d36ea5f2fb45c5e8c2ddc337bb3dcd470fa93485f333ce2b9f",
+    "find_parties": "9024f1f1aa8a965a7a0ca526886d28213ed38208432e9fc8031ad27ef4ad817d",
     "get_record": "4d486bf8e9cc6afce155b722b3565f4908563b4580838722a3ee7d28841c3698",
     "list_records": "11b5293628e6c26937a4b8c568231f1bec8e41b977de0a05675fa492aa34f387",
     "mail_invoices_to_fill": "99c8085c2e698b8c927aa148155e99eb0a5dac03f1ecd0b3920c8dc5b00196f7",
     "may_decide": "49476cd75bcdfc5cdbef1ec56403e7b52ce19d1c524f6e412902ae09df84489c",
     "party_activity": "0406fc848c371e5228a318c959fa57471ad96f5c7ba33bd1bbd5bd44b4eb3283",
+    "party_brief": "5b1bd79a3d896338ab565cfff2cc31a71ddbddcae02149311134408a81b9ecf5",
     "party_domains": "07b6f40adea43053c9e3f18d36e085c8e231ce021fa44c524945ef5f1b823104",
     "propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
     "proposed_rules": "049ba1c46f1bc9bb431c4e7b1e66dc22daf34b55102a876fa6af7d4a2950373b",
@@ -73,7 +75,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "02ebf2124c1ffdcb64b607554715ab48e8e947cefd33d8d8f7a18cd8670ce944"
+TOOLS_DIGEST = "699eb3eb326ed7db0fb814ee21d30b4798af90ab6e2bcb851b4a4a213d6f731c"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from
