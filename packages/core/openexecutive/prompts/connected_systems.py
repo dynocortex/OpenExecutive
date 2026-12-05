@@ -227,7 +227,7 @@ ERPNEXT_AUTHORITY_TOOL = "erpnext__may_decide"
 # customers' and suppliers' web domains (party_domains) to party links,
 # read by code as that person's own caller (erpnext_caller.party_domains_as).
 # A person's approval limit is checked (rule_check) and proposed
-# (propose_rule, its Authorization Rule kind) only by code, under its own
+# (propose_approval_rule) only by code, under its own
 # markers (erpnext_caller.rule_check_run, rule_card_run), never by a turn
 # (integrations.erpnext_rules).
 # Which of a watch job's documents each of its configured readers may read
@@ -259,6 +259,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "erpnext__party_activity",
     "erpnext__party_brief",
     "erpnext__party_domains",
+    "erpnext__propose_approval_rule",
     "erpnext__propose_rule",
     "erpnext__proposed_rules",
     "erpnext__read_attachment",
@@ -270,20 +271,7 @@ ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # removes it from here (a test holds the two apart). Until then the gateway
 # refuses it as unpinned too, even under its own marker, so nothing reaches
 # it either way.
-ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
-    "erpnext__rule_check",
-})
-
-# A withheld tool whose pinned definition is still the one before a person's
-# approval-limit card could reach it: propose_rule, pinned here at its
-# bank-rules job's definition alone. Until its pin pair lands (rule_check
-# pinned, this digest gone from the pin), nothing of an approval limit reaches
-# the ERP (erpnext_caller.rule_cards_awaiting_pin); the job's own proposals are
-# unchanged. The pin pair removes the entry here and rule_check from
-# ERPNEXT_WITHHELD_AWAITING_PIN together (a test holds both to the pin).
-ERPNEXT_RULE_CARD_AWAITING_PIN: Mapping[str, str] = MappingProxyType({
-    "erpnext__propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
-})
+ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset()
 
 # Withheld tools a person may read on their own turn (read_attachment, as
 # evidence: erpnext_caller.evidence_turn) that still wait for oe_connector's
@@ -533,7 +521,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "f9820001bc0bd3f61ef560c3fb76447aedf27141812da17040c59d16ae784d9e"
+ERPNEXT_ARGS_WRITTEN_FOR = "24f724b6b8f22dfafcc869cf2a9400c04ab07e5067cb590f730e78a7d288aa38"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "

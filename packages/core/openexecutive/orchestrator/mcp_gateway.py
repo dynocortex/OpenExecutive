@@ -1195,7 +1195,7 @@ def _check_rule_call(
     (by ``_erpnext_downstream``): only inside its own marker for exactly
     this tool and these arguments, with no other marker. ``rule_check`` only
     on the person's own turn, as the turn's own caller, the one the marker
-    names; ``propose_rule`` only from the card's executor, with no turn, as
+    names; ``propose_approval_rule`` only from the card's executor, with no turn, as
     the person the card is for, their request verified again. Never before
     the pin pair, with the switch off or without per-person access, and one
     call under each marker. Every other path (a turn's own call, the panel,
@@ -1540,8 +1540,8 @@ def _check_erpnext_proposal(
     these arguments (the digest taken after the gateway's coercion), with no
     turn and no other marker, signed as that job's ``watch`` caller; or,
     beside it, inside an approval-limit card's own marker
-    (``erpnext_caller.rule_card_run``) for exactly this call, the
-    Authorization Rule kind only, with no turn and no other marker, as the
+    (``erpnext_caller.rule_card_run``) for exactly this call,
+    ``propose_approval_rule`` only, with no turn and no other marker, as the
     ``user`` the card is for (``_check_rule_call``). Every turn, script,
     workflow, draft card's executor and watch read is refused."""
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -1550,7 +1550,7 @@ def _check_erpnext_proposal(
     marker = erpnext_caller.proposal_call_for(normalized, plain)
     if marker is None and erpnext_caller.proposal_call() is None and erpnext_caller.rule_call() is not None:
         card = erpnext_caller.rule_call_for(normalized, plain)
-        if card is None or card.in_turn or plain.get("kind") != erpnext_caller.RULE_KIND:
+        if card is None or card.in_turn or normalized != erpnext_caller.APPROVAL_RULE_TOOL:
             return _refuse_erpnext_call(tool_name, "proposal-outside-job", _PROPOSAL_OUTSIDE_JOB), None
         return _check_rule_call(tool_name, normalized, arguments)
     if marker is None:

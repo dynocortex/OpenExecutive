@@ -35,6 +35,7 @@ from openexecutive.memory.decision_ledger import (
 from openexecutive.orchestrator import erpnext_caller, erpnext_tool_pin, mcp_gateway
 from openexecutive.orchestrator import outside_content as oc
 from openexecutive.orchestrator.erpnext_caller import (
+    APPROVAL_RULE_TOOL,
     ASSERTION_ARG,
     PROPOSE_RULE_TOOL,
     PURPOSE_RULE,
@@ -66,6 +67,11 @@ ASK = {
 }
 CHECK_ARGS = {k: v for k, v in ASK.items() if k != "why"}
 SHOWN = "a" * 64
+# The card's propose_approval_rule call: one flat object, every field required.
+CARD_ARGS = {
+    "company": COMPANY, "transaction": "Purchase Order", "at_or_above": 5000.0,
+    "approving_role": "Accounts Manager", "expected_fingerprint": SHOWN,
+}
 SEAL = "b" * 64
 
 
@@ -74,7 +80,7 @@ def _checked(**changes: Any) -> str:
 
 
 def _proposed(name: str = "OE-RULE-0001", seal: str = SEAL, index: int = 42) -> str:
-    return json.dumps({**VECTOR["propose_rule"]["result"], "name": name, "row_hash": seal, "chain_index": index,
+    return json.dumps({**VECTOR["propose_approval_rule"]["result"], "name": name, "row_hash": seal, "chain_index": index,
                        "fingerprint": SHOWN})
 
 
@@ -96,13 +102,8 @@ def audit_rows(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any
 
 @pytest.fixture
 def rules(erp: FakeErpnext, monkeypatch: pytest.MonkeyPatch) -> FakeErpnext:
-    """Approval limits on, and the pin pair landed: rule_check pinned, and
-    propose_rule at a definition past its bank-only one."""
+    """Approval limits on (both tools pinned)."""
     monkeypatch.setenv("ERPNEXT_APPROVAL_RULES", "true")
-    pins = dict(erpnext_tool_pin.TOOL_DIGESTS)
-    pins["rule_check"] = "c" * 64
-    pins["propose_rule"] = "d" * 64
-    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", pins)
     return erp
 
 
@@ -136,11 +137,11 @@ def _approve(card: Any, email: str = OWNER, **kw: Any) -> dict[str, Any]:
 def test_the_vector_is_the_agreed_copy() -> None:
     plain = VECTOR_FILE.read_bytes().replace(b"\r\n", b"\n")
     blob = hashlib.sha1(b"blob %d\0" % len(plain) + plain).hexdigest()  # noqa: S324 — git's id
-    assert blob.startswith("ccea705d")
+    assert blob.startswith("4738f59b")
 
 
 def test_this_side_holds_the_shared_contract() -> None:
-    assert [f"erpnext__{t}" for t in VECTOR["tools"]] == [RULE_CHECK_TOOL, PROPOSE_RULE_TOOL]
+    assert [f"erpnext__{t}" for t in VECTOR["tools"]] == [RULE_CHECK_TOOL, APPROVAL_RULE_TOOL]
     assert (VECTOR["caller"]["kind"], VECTOR["caller"]["purpose"]) == ("user", PURPOSE_RULE)
     assert tuple(VECTOR["transactions"]) == erpnext_caller.RULE_TRANSACTIONS
     check = VECTOR["rule_check"]
@@ -150,13 +151,16 @@ def test_this_side_holds_the_shared_contract() -> None:
     assert tuple(check["error_codes"]) == erpnext_rules.ERROR_CODES
     assert tuple(check["flags"]) == erpnext_rules.FLAGS
     assert check["no_role_suggestions_max"] == erpnext_rules.SUGGESTIONS_MAX
-    for refusal in [*check["refusals"], *VECTOR["propose_rule"]["refusals"], *VECTOR["caller_refusals"]]:
+    for refusal in [*check["refusals"], *VECTOR["propose_approval_rule"]["refusals"], *VECTOR["caller_refusals"]]:
         assert erpnext_rules._ERROR_WORDS[refusal["code"]] == refusal["words"]
         assert erpnext_rules.refusal_code(f"Tool error: {refusal['words']}") == refusal["code"]
-    propose = VECTOR["propose_rule"]["arguments"]
-    assert propose["properties"]["kind"]["enum"] == [erpnext_caller.RULE_KIND]
-    assert set(propose["required"]) == erpnext_caller._RULE_PROPOSE_KEYS
-    assert set(propose["properties"]["rule"]["required"]) == erpnext_caller._RULE_KEYS
+    # One flat object, every field required: no top-level union, no nesting.
+    propose = VECTOR["propose_approval_rule"]["arguments"]
+    assert propose["type"] == "object" and propose["additionalProperties"] is False
+    assert not {"oneOf", "anyOf", "allOf"} & set(propose)
+    assert set(propose["properties"]) == set(propose["required"]) == erpnext_caller._RULE_PROPOSE_KEYS
+    assert propose["properties"]["transaction"]["enum"] == list(erpnext_caller.RULE_TRANSACTIONS)
+    assert erpnext_caller.rule_arguments_refusal(APPROVAL_RULE_TOOL, CARD_ARGS) is None
 
 
 def test_the_tool_offers_exactly_the_vectors_fields() -> None:
@@ -250,30 +254,33 @@ def test_the_card_is_built_in_fixed_words_from_the_check() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_the_gate_is_tied_to_the_pin_and_lifts_only_with_its_pair() -> None:
+def _unpin(monkeypatch: pytest.MonkeyPatch, *tools: str) -> None:
+    pins = {k: v for k, v in erpnext_tool_pin.TOOL_DIGESTS.items() if k not in tools}
+    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", pins)
+
+
+def test_both_are_pinned_at_oe_connectors_definition() -> None:
     pins = erpnext_tool_pin.TOOL_DIGESTS
-    # Until the pin pair: rule_check unpinned and withheld as awaiting its
-    # pin, propose_rule still at its bank-only definition. The pair removes
-    # both entries together, with the pin.
-    assert "rule_check" not in pins
-    assert RULE_CHECK_TOOL in cs.ERPNEXT_WITHHELD_TOOLS and RULE_CHECK_TOOL in cs.ERPNEXT_WITHHELD_AWAITING_PIN
-    assert dict(cs.ERPNEXT_RULE_CARD_AWAITING_PIN) == {PROPOSE_RULE_TOOL: pins["propose_rule"]}
-    assert erpnext_caller.rule_cards_awaiting_pin()
-
-
-def test_the_gate_holds_until_both_halves_of_the_pair(monkeypatch: pytest.MonkeyPatch) -> None:
-    pins = dict(erpnext_tool_pin.TOOL_DIGESTS)
-    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", {**pins, "rule_check": "c" * 64})
-    assert erpnext_caller.rule_cards_awaiting_pin()  # propose_rule still bank-only
-    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", {**pins, "propose_rule": "d" * 64})
-    assert erpnext_caller.rule_cards_awaiting_pin()  # rule_check unpinned
-    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", {**pins, "rule_check": "c" * 64, "propose_rule": "d" * 64})
+    assert pins["rule_check"] == "58a24dd36d9807e716451fc4aeb766fb84f19388f9815593504db922143d4a47"
+    assert pins["propose_approval_rule"] == "3ac60c9dd1ec371889fc0d7060f8c921b8e73484c9a1f5429a3dceaedbede0d4"
+    # The bank-rules job's proposal is unchanged.
+    assert pins["propose_rule"] == "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0"
+    for tool in (RULE_CHECK_TOOL, APPROVAL_RULE_TOOL):
+        assert tool in cs.ERPNEXT_WITHHELD_TOOLS and tool not in cs.ERPNEXT_WITHHELD_AWAITING_PIN
+    assert erpnext_tool_pin.tools_digest(pins) == erpnext_tool_pin.TOOLS_DIGEST
     assert not erpnext_caller.rule_cards_awaiting_pin()
+
+
+@pytest.mark.parametrize("tools", [("rule_check",), ("propose_approval_rule",), ("rule_check", "propose_approval_rule")])
+def test_the_gate_holds_with_either_tool_unpinned(monkeypatch: pytest.MonkeyPatch, tools: tuple[str, ...]) -> None:
+    _unpin(monkeypatch, *tools)
+    assert erpnext_caller.rule_cards_awaiting_pin()
 
 
 def test_before_the_pin_pair_nothing_is_offered_or_reaches_the_erp(
     erp: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _unpin(monkeypatch, "rule_check", "propose_approval_rule")
     monkeypatch.setenv("ERPNEXT_APPROVAL_RULES", "true")
     assert erpnext_rules.refusal(_owner_turn(roster)) is not None
     assert erpnext_rules.refusal(_owner_turn(roster))[0] == "rule-awaiting-pin"  # type: ignore[index]
@@ -446,15 +453,11 @@ def test_the_check_runs_once_as_the_asker_under_its_marker(rules: FakeErpnext, r
 def test_the_model_never_reaches_rule_check_or_a_persons_proposal(rules: FakeErpnext, roster: SimpleNamespace) -> None:
     gateway = mcp_gateway.get_active_gateway()
     assert gateway is not None
-    card_args = {"kind": "Authorization Rule", "company": COMPANY,
-                 "rule": {"transaction": "Purchase Order", "at_or_above": 5000.0, "approving_role": "Accounts Manager"},
-                 "expected_fingerprint": SHOWN}
-
     async def go(tool: str, args: dict[str, Any], marker: Any = contextlib.nullcontext) -> str:
         with set_session(_owner_turn(roster)), marker():
             return await gateway.call_tool({"name": tool, "arguments": args})
 
-    for tool, args in ((RULE_CHECK_TOOL, CHECK_ARGS), (PROPOSE_RULE_TOOL, card_args)):
+    for tool, args in ((RULE_CHECK_TOOL, CHECK_ARGS), (APPROVAL_RULE_TOOL, CARD_ARGS)):
         for marker in (contextlib.nullcontext, erpnext_caller.brief_run, erpnext_caller.answer_check_run):
             assert "error" in json.loads(asyncio.run(go(tool, args, marker))), (tool, marker)
     assert rules.calls == []
@@ -463,11 +466,12 @@ def test_the_model_never_reaches_rule_check_or_a_persons_proposal(rules: FakeErp
 def test_the_check_is_hidden_from_tool_search(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.unit._erpnext_pins import pin_listing
 
-    names = ("erpnext__run_report", RULE_CHECK_TOOL, PROPOSE_RULE_TOOL)
+    names = ("erpnext__run_report", RULE_CHECK_TOOL, APPROVAL_RULE_TOOL, PROPOSE_RULE_TOOL)
     listing = "".join(f"## {name}\n**Description:** {name}\n\n" for name in names)
     pin_listing(monkeypatch, listing)
     kept = mcp_gateway._drop_blocked_tools(listing)
-    assert "erpnext__run_report" in kept and RULE_CHECK_TOOL not in kept and PROPOSE_RULE_TOOL not in kept
+    assert "erpnext__run_report" in kept
+    assert not {RULE_CHECK_TOOL, APPROVAL_RULE_TOOL, PROPOSE_RULE_TOOL} & set(kept.split())
 
 
 def test_the_checks_marker_is_bound_to_its_arguments_and_spent_once(rules: FakeErpnext, roster: SimpleNamespace) -> None:
@@ -548,9 +552,17 @@ def test_mint_refuses_the_bank_kind_and_every_caller_but_a_user(rules: FakeErpne
     for caller in (ErpnextCaller("service"), ErpnextCaller("watch", job="bank-rules"), ErpnextCaller("supplier", supplier="S")):
         with pytest.raises(ValueError):
             erpnext_caller.mint(VECTOR_PRIVATE_KEY, caller, tool="rule_check", arguments=CHECK_ARGS, purpose=PURPOSE_RULE)
-    with pytest.raises(ValueError, match="approval-limit shapes"):
+    with pytest.raises(ValueError, match="approval-limit check or card"):
         erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool="propose_rule", arguments=bank,
                             purpose=PURPOSE_RULE)
+    with pytest.raises(ValueError, match="approval-limit shapes"):
+        erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool="propose_approval_rule",
+                            arguments=bank, purpose=PURPOSE_RULE)
+    # Nor does a person sign the bank proposal under any other purpose.
+    for purpose in (None, erpnext_caller.PURPOSE_DRAFT):
+        with pytest.raises(ValueError, match="watch job's"):
+            erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool="propose_rule", arguments=bank,
+                                purpose=purpose)
 
 
 def test_mint_refuses_the_marker_for_someone_else_or_other_arguments(rules: FakeErpnext, roster: SimpleNamespace) -> None:
@@ -607,10 +619,7 @@ def test_a_card_is_left_the_askers_alone_and_never_a_chat_apps(rules: FakeErpnex
     assert not decisions_route.shown_in_chat(card)
     payload = json.loads(card.proposed_payload_json)
     assert payload["private"] is True and payload["asked_by"] == OWNER
-    assert payload["arguments"] == {
-        "kind": "Authorization Rule", "company": COMPANY, "expected_fingerprint": SHOWN,
-        "rule": {"transaction": "Purchase Order", "at_or_above": 5000.0, "approving_role": "Accounts Manager"},
-    }
+    assert payload["arguments"] == CARD_ARGS
     assert payload["view"]["why"] == ASK["why"]
 
 
@@ -719,10 +728,12 @@ def test_approving_proposes_the_stored_rule_once_as_the_asker(
     made = _approve(card)
     assert made == {"name": "OE-RULE-0001", "row_hash": SEAL, "chain_index": 42}
     tool, sent = rules.calls[-1]
-    assert tool == PROPOSE_RULE_TOOL
+    assert tool == APPROVAL_RULE_TOOL
     assert {k: v for k, v in sent.items() if k != ASSERTION_ARG} == json.loads(card.proposed_payload_json)["arguments"]
     claims = rules.claims()
-    assert (claims["kind"], claims["sub"], claims["purpose"], claims["tool"]) == ("user", OWNER, "rule", "propose_rule")
+    assert (claims["kind"], claims["sub"], claims["purpose"], claims["tool"]) == (
+        "user", OWNER, "rule", "propose_approval_rule",
+    )
     after = get_decision_instance(card.id)
     assert after is not None and after.status == STATUS_APPROVED_UNCHANGED
     assert json.loads(after.final_payload_json or "{}")["proposed"] == made
@@ -744,7 +755,7 @@ def test_the_executors_marker_refuses_a_turn_and_another_marker(rules: FakeErpne
     with pytest.raises(erpnext_caller.RuleCallRefused, match="rule-with-other-marker"), \
             erpnext_caller.oversight_run(), erpnext_caller.rule_card_run(args, principal, caller=caller):
         pass
-    bank = {**args, "kind": "Bank Transaction Rule"}
+    bank = {"company": COMPANY, "kind": "Bank Transaction Rule", "rule": {}, "configured_by": OWNER}
     with pytest.raises(erpnext_caller.RuleCallRefused, match="rule-arguments"),             erpnext_caller.rule_card_run(bank, principal, caller=caller):
         pass
 
@@ -765,11 +776,12 @@ def test_the_card_is_approved_only_on_this_apps_own_page(
     assert [t for t, _ in rules.calls] == [RULE_CHECK_TOOL]
 
 
-def test_the_card_reaches_propose_rule_only_through_its_own_marker(
+def test_the_card_reaches_its_proposal_only_through_its_own_marker(
     rules: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
 ) -> None:
-    """A person's card reaches the write a job's marker reached: only under
-    rule_card_run, only the Authorization Rule kind, and never as a job."""
+    """A person's card reaches propose_approval_rule only under
+    rule_card_run, never the bank-rules job's propose_rule, and never as a
+    job."""
     from openexecutive.people.store import get_person
 
     gateway = mcp_gateway.get_active_gateway()
@@ -783,22 +795,24 @@ def test_the_card_reaches_propose_rule_only_through_its_own_marker(
             return await gateway.call_tool({"name": tool, "arguments": sent})
 
     bank = {"company": COMPANY, "kind": "Bank Transaction Rule", "rule": {}, "configured_by": OWNER}
-    for tool, sent in ((PROPOSE_RULE_TOOL, bank), (PROPOSE_RULE_TOOL, {**args, "company": "Other"}),
+    for tool, sent in ((PROPOSE_RULE_TOOL, bank), (PROPOSE_RULE_TOOL, args), (APPROVAL_RULE_TOOL, {**args, "company": "Other"}),
                        (RULE_CHECK_TOOL, CHECK_ARGS), ("erpnext__draft_todo", {"description": "x"})):
         assert "error" in json.loads(asyncio.run(go(tool, sent))), tool
     assert [t for t, _ in rules.calls] == [RULE_CHECK_TOOL]
     # The draft executor's marker and a job's never take it.
     with pytest.raises(ValueError):
-        erpnext_caller.draft_executor_run(PROPOSE_RULE_TOOL, args, OWNER)
-    with pytest.raises(erpnext_caller.WatchRefused),             erpnext_caller.proposal_for_job("bank-rules", PROPOSE_RULE_TOOL, args, day="2026-12-03"):
-        pass
+        erpnext_caller.draft_executor_run(APPROVAL_RULE_TOOL, args, OWNER)
+    for tool in (PROPOSE_RULE_TOOL, APPROVAL_RULE_TOOL):
+        with pytest.raises(erpnext_caller.WatchRefused), \
+                erpnext_caller.proposal_for_job("bank-rules", tool, args, day="2026-12-03"):
+            pass
 
 
 def test_a_moved_fingerprint_closes_the_card_with_the_reason(
     rules: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
 ) -> None:
     card = _card(rules, roster)
-    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    rules.replies.append(_refused(VECTOR["propose_approval_rule"]["refusals"][0]["words"]))
     with pytest.raises(erpnext_rules.ApproveRefused) as refused:
         _approve(card)
     assert refused.value.code == erpnext_rules.CLOSED_CHANGED and "changed in the ERP" in refused.value.message
@@ -1002,7 +1016,7 @@ def test_any_refusal_after_an_unanswered_try_closes_as_seal_unknown(
     rules.replies.append(json.dumps({"error": "timed out"}))
     with pytest.raises(erpnext_rules.ApproveRefused):
         _approve(card)
-    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    rules.replies.append(_refused(VECTOR["propose_approval_rule"]["refusals"][0]["words"]))
     with pytest.raises(erpnext_rules.ApproveRefused) as refused:
         _approve(get_decision_instance(card.id))
     assert refused.value.code == erpnext_rules.CLOSED_SEAL_UNKNOWN
@@ -1017,7 +1031,7 @@ def test_a_card_tried_before_closes_as_seal_unknown_even_when_its_attempts_were_
     # An earlier approval marked it tried, then its attempts count was lost.
     payload = json.loads(card.proposed_payload_json)
     assert update_open_payload(card.id, {**payload, "tried": True})
-    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    rules.replies.append(_refused(VECTOR["propose_approval_rule"]["refusals"][0]["words"]))
     with pytest.raises(erpnext_rules.ApproveRefused) as refused:
         _approve(get_decision_instance(card.id))
     assert refused.value.code == erpnext_rules.CLOSED_SEAL_UNKNOWN
@@ -1026,7 +1040,7 @@ def test_a_card_tried_before_closes_as_seal_unknown_even_when_its_attempts_were_
     # A first approval refused the same way closes as changed, not unknown.
     fresh = _card(rules, roster, _owner_turn(roster, "again"))
     assert fresh.id != card.id
-    rules.replies.append(_refused(VECTOR["propose_rule"]["refusals"][0]["words"]))
+    rules.replies.append(_refused(VECTOR["propose_approval_rule"]["refusals"][0]["words"]))
     with pytest.raises(erpnext_rules.ApproveRefused) as first:
         _approve(fresh)
     assert first.value.code == erpnext_rules.CLOSED_CHANGED
@@ -1061,10 +1075,7 @@ def test_dismissing_a_card_needs_its_verified_person_on_this_apps_page(
 
 
 def test_mint_never_signs_a_persons_rule_call_without_the_rule_purpose(rules: FakeErpnext) -> None:
-    card_args = {"kind": "Authorization Rule", "company": COMPANY,
-                 "rule": {"transaction": "Purchase Order", "at_or_above": 5000.0, "approving_role": "Accounts Manager"},
-                 "expected_fingerprint": SHOWN}
-    for tool, args in (("rule_check", CHECK_ARGS), ("propose_rule", card_args)):
+    for tool, args in (("rule_check", CHECK_ARGS), ("propose_approval_rule", CARD_ARGS)):
         for purpose in (None, "draft"):
             with pytest.raises(ValueError):
                 erpnext_caller.mint(VECTOR_PRIVATE_KEY, ErpnextCaller("user", OWNER), tool=tool, arguments=args,

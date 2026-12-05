@@ -188,25 +188,26 @@ reaches the ERP before the pin pair lands (``export_awaiting_pin``).
 **Approval limits** (``integrations.erpnext_rules``). A person asks for an
 approval limit in plain words; it becomes one ERP Authorization Rule,
 proposed for another System Manager to turn on. oe_connector's
-``rule_check`` (``RULE_CHECK_TOOL``) and ``propose_rule`` of the
-"Authorization Rule" kind need a ``user`` assertion with ``purpose:
+``rule_check`` (``RULE_CHECK_TOOL``) and ``propose_approval_rule``
+(``APPROVAL_RULE_TOOL``) need a ``user`` assertion with ``purpose:
 "rule"``, and the gateway signs one only inside a marker code sets, never
 the model, bound to one tool and the digest of its exact arguments:
 
 - ``rule_check_run``: the tool's own check, on the person's own turn, as the
   turn's own caller, ``rule_check`` only;
 - ``rule_card_run``: the card's executor, on the person's own verified tap in
-  this app (never a host origin's page), with no turn, ``propose_rule`` of
-  that kind only.
+  this app (never a host origin's page), with no turn,
+  ``propose_approval_rule`` only.
 
 Both are refused beside any other marker, inside a route turn, a script or a
 workflow, with ``ERPNEXT_APPROVAL_RULES`` off, without per-person access, and
-while the pin pair hasn't landed (``rule_cards_awaiting_pin``). Each is good
+while either tool is unpinned (``rule_cards_awaiting_pin``). Each is good
 for one call. ``mint`` signs the rule purpose only for those two calls, under
 its own checks: the marker for exactly that call and caller, the person read
 again from People, the switch, the route marks, and on the turn the turn's
-own caller in a conversation private to them, read from the stores. The bank
-kind of ``propose_rule`` stays the bank-rules job's alone (``proposal_for_job``).
+own caller in a conversation private to them, read from the stores.
+``propose_rule`` (a Bank Transaction Rule) stays the bank-rules job's alone
+(``proposal_for_job``).
 """
 from __future__ import annotations
 
@@ -265,21 +266,21 @@ EXPORT_STARTS = 2
 # with no list to keep in step. Whether a tool writes is ``is_erpnext_write``.
 DRAFT_TOOL_PREFIX = "erpnext__draft"
 DRAFT_CHECK_TOOL = "erpnext__draft_check"
-# The one oe_connector write whose name isn't a draft's: an inert proposed
-# Bank Transaction Rule the bank-rules job leaves for a System Manager
-# (watch.jobs.bank_rules). Never an approval card's, never a turn's: only its
-# own marker (``proposal_for_job``) lets it through.
+# oe_connector's writes whose names aren't a draft's: inert proposed rules
+# for a System Manager to turn on. propose_rule, a Bank Transaction Rule, is
+# the bank-rules job's (watch.jobs.bank_rules), only under its own marker
+# (``proposal_for_job``); propose_approval_rule, an Authorization Rule, an
+# approval-limit card's, only under ``rule_card_run``. Never a turn's.
 PROPOSE_RULE_TOOL = "erpnext__propose_rule"
-ERPNEXT_PROPOSAL_TOOLS = frozenset({PROPOSE_RULE_TOOL})
+APPROVAL_RULE_TOOL = "erpnext__propose_approval_rule"
+ERPNEXT_PROPOSAL_TOOLS = frozenset({PROPOSE_RULE_TOOL, APPROVAL_RULE_TOOL})
 # A person's approval limit (integrations.erpnext_rules): oe_connector's
-# rule_check, and propose_rule of the "Authorization Rule" kind, need this
-# claim (its caller.py; the shared vector,
+# rule_check and propose_approval_rule need this claim (its caller.py; the shared vector,
 # tests/fixtures/erpnext/rule_check_vector.json). Signed only inside
 # rule_check_run or rule_card_run, for exactly their call (``mint``).
 PURPOSE_RULE = "rule"
 RULE_CHECK_TOOL = "erpnext__rule_check"
-RULE_KIND = "Authorization Rule"
-RULE_TOOLS = frozenset({RULE_CHECK_TOOL, PROPOSE_RULE_TOOL})
+RULE_TOOLS = frozenset({RULE_CHECK_TOOL, APPROVAL_RULE_TOOL})
 # The vector's transactions: the seven DocTypes an Authorization Rule covers.
 RULE_TRANSACTIONS = (
     "Sales Order",
@@ -294,8 +295,7 @@ RULE_TEXT_MAX = 140
 RULE_AMOUNT_MAX = 1_000_000_000
 _RULE_CHECK_KEYS = frozenset({"company", "transaction", "at_or_above", "currency", "approving_role"})
 _RULE_CHECK_REQUIRED = frozenset({"company", "transaction", "at_or_above", "approving_role"})
-_RULE_PROPOSE_KEYS = frozenset({"kind", "company", "rule", "expected_fingerprint"})
-_RULE_KEYS = frozenset({"transaction", "at_or_above", "approving_role"})
+_RULE_PROPOSE_KEYS = frozenset({"company", "transaction", "at_or_above", "approving_role", "expected_fingerprint"})
 _RULE_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 _RULE_CURRENCY = re.compile(r"[A-Z]{3}")
 
@@ -342,7 +342,7 @@ def is_erpnext_write(normalized: str) -> bool:
 
 def erpnext_write_tools() -> frozenset[str]:
     """``ERPNEXT_WRITE_TOOLS``: the pinned tools that write, as gateway names
-    (every pinned ``draft*`` tool, and ``propose_rule``)."""
+    (every pinned ``draft*`` tool, and the proposal tools)."""
     from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
 
     return frozenset(name for name in (f"erpnext__{bare}" for bare in TOOL_DIGESTS) if is_erpnext_write(name))
@@ -2110,22 +2110,14 @@ def rules_on() -> bool:
 
 
 def rule_cards_awaiting_pin() -> bool:
-    """Whether the approval-limit tools still wait for their pin pair: no
-    digest for ``rule_check`` in the pin, or ``propose_rule`` still pinned at
-    its bank-only definition (``connected_systems.ERPNEXT_RULE_CARD_AWAITING_PIN``).
-    Until the pair lands nothing of a person's approval limit reaches the
-    ERP, its own markers included. Fails closed."""
+    """Whether either approval-limit tool (``rule_check``,
+    ``propose_approval_rule``) has no digest in the pin: then nothing of a
+    person's approval limit reaches the ERP, its own markers included. Fails
+    closed."""
     try:
         from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
-        from openexecutive.prompts.connected_systems import ERPNEXT_RULE_CARD_AWAITING_PIN
 
-        if RULE_CHECK_TOOL.removeprefix("erpnext__") not in TOOL_DIGESTS:
-            return True
-        for tool, waiting in ERPNEXT_RULE_CARD_AWAITING_PIN.items():
-            pinned = TOOL_DIGESTS.get(tool.removeprefix("erpnext__"))
-            if pinned is None or pinned == waiting:
-                return True
-        return False
+        return any(tool.removeprefix("erpnext__") not in TOOL_DIGESTS for tool in RULE_TOOLS)
     except Exception:
         return True
 
@@ -2142,8 +2134,7 @@ def _rule_text(value: Any) -> bool:
 
 def rule_arguments_refusal(tool: str, arguments: Any) -> str | None:
     """Why ``arguments`` aren't the shared vector's shape for ``tool``
-    (``rule_check``, or ``propose_rule`` of the Authorization Rule kind), as
-    a short code, or None."""
+    (``rule_check`` or ``propose_approval_rule``), as a short code, or None."""
     if not isinstance(arguments, dict):
         return "rule-arguments"
     if tool == RULE_CHECK_TOOL:
@@ -2159,16 +2150,14 @@ def rule_arguments_refusal(tool: str, arguments: Any) -> str | None:
         ):
             return "rule-arguments"
         return None
-    if tool == PROPOSE_RULE_TOOL:
-        rule = arguments.get("rule")
+    if tool == APPROVAL_RULE_TOOL:
         fingerprint = arguments.get("expected_fingerprint")
         if (
-            set(arguments) != _RULE_PROPOSE_KEYS or arguments.get("kind") != RULE_KIND
+            set(arguments) != _RULE_PROPOSE_KEYS
             or not _rule_text(arguments.get("company"))
-            or not isinstance(rule, dict) or set(rule) != _RULE_KEYS
-            or rule.get("transaction") not in RULE_TRANSACTIONS
-            or not _rule_amount(rule.get("at_or_above"))
-            or not _rule_text(rule.get("approving_role"))
+            or arguments.get("transaction") not in RULE_TRANSACTIONS
+            or not _rule_amount(arguments.get("at_or_above"))
+            or not _rule_text(arguments.get("approving_role"))
             or not (isinstance(fingerprint, str) and _RULE_FINGERPRINT.fullmatch(fingerprint))
         ):
             return "rule-arguments"
@@ -2235,15 +2224,15 @@ def rule_check_run(arguments: dict[str, Any], person: Any) -> Iterator[None]:
 
 @contextmanager
 def rule_card_run(arguments: dict[str, Any], person: Any, *, caller: Any) -> Iterator[None]:
-    """Mark the one ``erpnext__propose_rule`` call (the Authorization Rule
-    kind, exactly ``arguments``) that an approval-limit card's executor makes
+    """Mark the one ``erpnext__propose_approval_rule`` call (exactly
+    ``arguments``) that an approval-limit card's executor makes
     on ``person``'s own tap, as their own ERPNext user, with no turn. Code
     only: no tool sets it.
 
     Raises ``RuleCallRefused`` under any turn (a person's own, a route's or
     a script's) or workflow, beside any other marker, with
-    ``ERPNEXT_APPROVAL_RULES`` off, before the pin pair, for any arguments
-    but the vector's for that kind, for anyone but an active, non-demo team
+    ``ERPNEXT_APPROVAL_RULES`` off, with either tool unpinned, for any
+    arguments but the vector's, for anyone but an active, non-demo team
     member with an email, unless the request's ``caller`` is verified as
     them (``verified_as``: a teammate only by their own signed sign-in) and
     isn't a host origin's page, and without per-person access. The gateway
@@ -2253,11 +2242,11 @@ def rule_card_run(arguments: dict[str, Any], person: Any, *, caller: Any) -> Ite
 
     if current_session.get() is not None or route_turn_kind() or in_script_call() or in_workflow_call():
         raise RuleCallRefused("rule-card-in-turn")
-    email, plain = _rule_marker_refusal(PROPOSE_RULE_TOOL, arguments, person)
+    email, plain = _rule_marker_refusal(APPROVAL_RULE_TOOL, arguments, person)
     if not _rule_card_caller_ok(person, email, caller):
         raise RuleCallRefused("rule-card-not-verified")
     token = _rule_call.set(RuleCall(
-        PROPOSE_RULE_TOOL, arguments_digest(plain), ErpnextCaller("user", email), int(person.id), False,
+        APPROVAL_RULE_TOOL, arguments_digest(plain), ErpnextCaller("user", email), int(person.id), False,
         api_caller=caller,
     ))
     try:
@@ -2892,9 +2881,13 @@ def mint(
         caller.kind == "user" and purpose != PURPOSE_RULE
         and f"erpnext__{tool}" in RULE_TOOLS
     ):
-        # A person's rule_check or propose_rule is only ever an approval
+        # A person's rule_check or propose_approval_rule is only ever an approval
         # limit's, under its own purpose and checks.
         raise ValueError("a person's approval-limit call carries the rule purpose")
+    if caller.kind == "user" and f"erpnext__{tool}" in ERPNEXT_PROPOSAL_TOOLS - RULE_TOOLS:
+        # propose_rule, a Bank Transaction Rule, is only ever the bank-rules
+        # job's, never a person's under any purpose.
+        raise ValueError("a bank rule's proposal is only ever a watch job's")
     kid, key = load_private_key(setting)
     iat = int(time.time()) if now is None else now
     claims: dict[str, Any] = {

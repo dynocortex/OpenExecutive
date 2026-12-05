@@ -64,9 +64,11 @@ TOOL_DIGESTS: dict[str, str] = {
     "party_activity": "0406fc848c371e5228a318c959fa57471ad96f5c7ba33bd1bbd5bd44b4eb3283",
     "party_brief": "5b1bd79a3d896338ab565cfff2cc31a71ddbddcae02149311134408a81b9ecf5",
     "party_domains": "07b6f40adea43053c9e3f18d36e085c8e231ce021fa44c524945ef5f1b823104",
+    "propose_approval_rule": "3ac60c9dd1ec371889fc0d7060f8c921b8e73484c9a1f5429a3dceaedbede0d4",
     "propose_rule": "8fd8fa429b8fcf10ff53fd2ecd93cf9b8a1a4db91b12e649ec0590c2bb09b3a0",
     "proposed_rules": "049ba1c46f1bc9bb431c4e7b1e66dc22daf34b55102a876fa6af7d4a2950373b",
     "read_attachment": "e16a1b230d4965dc7c3c3fec868b2259706705c3e52d8354e1afeb5e26e6c2a1",
+    "rule_check": "58a24dd36d9807e716451fc4aeb766fb84f19388f9815593504db922143d4a47",
     "run_report": "b4d391a1a2c9a66de10c3ccaf494d6006a82c3fb4311b38a0585196675bba387",
     "search_catalog": "dbe9c1e72588824ebed3dcbfc01e0d90b39d4ad82ab0168d9cc6c0756b0f137c",
     "show_in_erpnext": "dff36d8d7403b07ceeef7e195ef117c5dee9f5adf8a42467418e5738a0d696d6",
@@ -76,7 +78,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "f9820001bc0bd3f61ef560c3fb76447aedf27141812da17040c59d16ae784d9e"
+TOOLS_DIGEST = "24f724b6b8f22dfafcc869cf2a9400c04ab07e5067cb590f730e78a7d288aa38"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from
