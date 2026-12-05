@@ -12607,8 +12607,9 @@ integrations:
     included) who passes both and whom ERPNext's check of the raise as
     them accepts (erpnext_caller.draft_check_for_approver; the card's view
     and fingerprint are that check's, never the tapper's read; each such
-    check writes a private erpnext_credit_approver_checked audit row for the
-    tapper, and a refused one isn't repeated for the same tapper, approver
+    check writes an erpnext_credit_approver_checked audit row private to the
+    principal, since how a colleague's check went isn't the tapper's to
+    read, as erpnext_sod_all's routed checks are, and a refused one isn't repeated for the same tapper, approver
     and customer for APPROVER_COOL_S, 10 minutes); each gate read again after
     every await. Nobody -> NOBODY_BOTH, the rules unread
     -> RULES_UNREAD: no card either way, never People's gate alone. A demo
