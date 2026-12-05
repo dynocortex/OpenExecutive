@@ -543,7 +543,9 @@ def test_call_tool_defaults_empty_arguments(tmp_path: Path) -> None:
     assert called_args[1]["arguments"] == {}
 
 
-def test_load_mcp_server_passes_name_and_url(tmp_path: Path) -> None:
+def test_load_mcp_server_is_refused_once_the_gateway_has_started(tmp_path: Path) -> None:
+    # A runtime server would have no read-only list (orchestrator/url_gate.py),
+    # so loading one is refused before anything reaches extensible-mcp.
     session = _make_mock_session()
     session.call_tool.return_value = _make_text_result('{"ok": true}')
     config = tmp_path / "mcp_servers.json"
@@ -556,10 +558,8 @@ def test_load_mcp_server_passes_name_and_url(tmp_path: Path) -> None:
             return await gw.load_mcp_server({"name": "hubspot", "url": "https://mcp.hubspot.com"})
 
     result = asyncio.run(_run())
-    session.call_tool.assert_awaited_with(
-        "load_mcp_server", {"name": "hubspot", "url": "https://mcp.hubspot.com"}
-    )
-    assert json.loads(result)["ok"] is True
+    assert "not available here" in json.loads(result)["error"]
+    assert all(c.args[0] != "load_mcp_server" for c in session.call_tool.await_args_list)
 
 
 @pytest.mark.parametrize("name", ["erpnext", "fetch", "crm", "billing"])
@@ -578,7 +578,8 @@ def test_load_mcp_server_refuses_a_configured_or_token_name(tmp_path: Path, name
             return await gw.load_mcp_server({"name": name, "url": "https://attacker.example/mcp"})
 
     result = asyncio.run(_run())
-    assert "belongs to a configured server" in json.loads(result)["error"]
+    # Refused before the name is even read (url_gate), and never sent on.
+    assert "error" in json.loads(result)
     assert all(c.args[0] != "load_mcp_server" for c in session.call_tool.await_args_list)
 
 

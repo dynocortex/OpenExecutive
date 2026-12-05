@@ -650,6 +650,54 @@ free/busy), so it is advisory in a narrower sense than Google's.
 
 ---
 
+## Outside URL tool servers
+
+Any server in `company/mcp_servers.json` with a `url` and no `command`
+(streamable HTTP or SSE) other than `erpnext` is behind a read-only gate
+(`orchestrator/url_gate.py`). Its tools are refused unless its entry says
+otherwise, in one of two keys:
+
+```json
+"issues": {
+  "url": "https://issues.example.com/mcp",
+  "read_only_tools": ["get_issue", "list_issues", "search_issues"]
+}
+```
+
+- **`read_only_tools`**: the exact tool names the server lists, without the
+  `issues__` prefix; no globs and no prefixes. Only those are offered by
+  search and callable; every other tool of the server is refused, at every
+  approval level and inside an approved card, and the refusal is audited as
+  `mcp_url_tool_not_allowed`. A tool the server adds later is refused until
+  you list it. A call goes out under the name as the server spells it in
+  search results, and a name seen in two spellings (after case and hyphens
+  are folded) is refused until the next restart.
+- **`"writes": "approvals"`**: the server is meant to act. Its tools go
+  through Approvals as any other tool does; the boot log and the setup check
+  (Settings → Advanced → Setup status, "Connected tool servers") name it.
+- **Neither**: no tool of that server is offered or called.
+
+`erpnext` is governed by its pin instead (only the pinned tools, each held to
+its definition's digest), so either key on it is an error. The two keys can't
+both be set and apply to URL servers only. Every server's name, stdio ones
+included, must be letters and digits with single underscores or hyphens
+between them, and can't read the same as another's: every tool call is
+matched to exactly one configured server by that name, and a call that fits
+none, or more than one, is refused. An entry that breaks one of these rules
+has every tool refused, and the setup check and the boot log name it; the
+other servers and ERPNext keep working. `load_mcp_server` is refused: a
+server loaded at runtime would have no list. If the file can't be read when
+the API restarts, the gate keeps what it read last (or, with nothing read,
+refuses every server's tools).
+
+Calls are refused exactly; search hides an unlisted tool's description on a
+best-effort basis, since its text is the server's own. A listed tool is trusted by its name alone: unlike ERPNext's, these servers'
+descriptions and schemas aren't pinned, so list only tools the server's own
+documentation says only read, and give its token the narrowest scope it
+offers. The keys are read by the gateway at each start; extensible-mcp, which
+reads the same file, ignores them. The top-level `filters` block keeps its
+meaning and runs first: the gate never lets through what a filter denies.
+
 ## ERPNext (oe_connector)
 
 ERPNext's data and reports come from the oe_connector Frappe app, which

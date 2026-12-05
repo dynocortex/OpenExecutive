@@ -10371,6 +10371,39 @@ integrations:
     Broadcast bodies are plain text (no `*foo*` markdown): Slack
     renders that as bold, Discord as italic, Telegram MarkdownV2
     requires escaping. Cross-platform plain text is the safest cut.
+  url_read_only_gate: |
+    orchestrator.url_gate: the read-only gate for MCP servers reached over a
+    URL (a url and no command, as extensible-mcp reads an entry). Every one
+    but erpnext (governed by its pin) has its tools refused unless its
+    mcp_servers.json entry lists them in read_only_tools (exact bare names,
+    normalized for case and hyphens, no globs) or sets "writes":
+    "approvals" (Approvals decides; named at boot and by the setup check).
+    url_gate.configure parses the file the gateway hands extensible-mcp
+    (--config), at every start and _revive; a failed re-read keeps the last
+    reading, and with none every server's tools are refused. extensible-mcp
+    at its pin (9ddd6d9) builds servers from command/args/env/url only and
+    ignores both keys, so nothing is stripped or written (test_url_gate
+    holds the pin, to be re-checked on a bump). Attribution: every tool name
+    holding "__" goes to exactly one configured server (stdio and erpnext
+    included) by normalized prefix, else it is refused (unknown-server,
+    ambiguous-server); for that, every server's name must already read as it
+    normalizes ([a-z0-9]+(_[a-z0-9]+)*, no padding) and no two may read the
+    same. An entry the gate can't read (both keys, either key on erpnext or a
+    stdio server, a bad list, a name that isn't plain or clashes) has every
+    tool refused and is named by the mcp_servers setup check, which reads
+    the running gate; the gateway still starts. search_tools adds each
+    listed server's names, as spelled, to the gate's record until the next
+    start (url_gate.record; a name seen in two spellings is refused), and
+    _drop_blocked_tools offers only allowed ones and, while the gate governs
+    a server, drops any block whose header isn't one name. call_tool checks
+    right after normalizing the name, before any other branch: allowed only
+    when the normalized name is listed and a search carried it under one
+    spelling, sent under that spelling; else refused (audit
+    mcp_url_tool_not_allowed {server, tool, reason}), at every level and
+    inside an approved card. Workflow steps and an AI app's turns reach tools
+    through the same gateway. load_mcp_server is refused once the gate is
+    set up (a runtime server would have no list). Descriptions and schemas
+    aren't pinned: a listed name is trusted by name alone.
   mcp_gateway: |
     openexecutive.orchestrator.mcp_gateway.MCPGateway — proxies remote MCP
     servers as tools available to the Executive (Gmail, Calendar, Drive, …).
