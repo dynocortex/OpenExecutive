@@ -233,6 +233,8 @@ ERPNEXT_AUTHORITY_TOOL = "erpnext__may_decide"
 # Which of a watch job's documents each of its configured readers may read
 # (check_readers) belongs to a job that leaves readers beyond its
 # reviewer a notice of their own rows; no job does, so no job is given it.
+# The approvals waiting in ERPNext's workflows, with who may act on each
+# (approvals_waiting), go to the stalled-approvals job alone.
 # Tool search never shows them, and the model is never offered one, with two
 # exceptions: with ERPNEXT_ATTACHMENT_READS on, a person reads a record's
 # attachment (read_attachment) on their own turn (erpnext_caller.evidence_turn),
@@ -245,6 +247,7 @@ ERPNEXT_AUTHORITY_TOOL = "erpnext__may_decide"
 # under its own marker (erpnext_caller.export_run, orchestrator.erp_files);
 # no model is ever offered it.
 ERPNEXT_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    "erpnext__approvals_waiting",
     "erpnext__bank_line_candidates",
     "erpnext__bank_lines_to_match",
     "erpnext__bank_rule_evidence",
@@ -312,6 +315,10 @@ JOB_WITHHELD_EXCEPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
     # the one write a watch job makes, an inert proposal of one: the
     # bank-rules job's alone (propose_rule only under its proposal marker).
     "bank-rules": frozenset({"erpnext__bank_rule_evidence", "erpnext__propose_rule"}),
+    # The approvals waiting in ERPNext's workflows and who may act on each,
+    # by email: the stalled-approvals job's alone (oe_connector refuses it to
+    # every other caller and job, and without its role reads).
+    "stalled-approvals": frozenset({"erpnext__approvals_waiting"}),
 })
 
 # The tool ERPNext's panel uses to open what an answer talks about beside it
@@ -530,7 +537,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "f3186ef5df3aa57270d8653f5e39cd8de9f027a7e3a57215d44909df1abd9063"
+ERPNEXT_ARGS_WRITTEN_FOR = "89388afcda1911130955574cbf1a5c75d595ce2ca3442d1240431e9dd2be2c6e"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "

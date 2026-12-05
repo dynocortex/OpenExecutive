@@ -211,6 +211,7 @@ def test_jobs_are_code_only_and_phases_1_to_3_list_theirs() -> None:
         payment_checks,
         project_status,
         quote_follow_up,
+        stalled_approvals,
         stock_cash,
     )
 
@@ -220,7 +221,7 @@ def test_jobs_are_code_only_and_phases_1_to_3_list_theirs() -> None:
     assert registry._LISTED == (
         collections.JOB, payment_checks.JOB, bank_matching.JOB, invoice_capture.JOB, quote_follow_up.JOB,
         late_deliveries.JOB, project_status.JOB, bank_rules.JOB, month_end.JOB, orders_at_risk.JOB,
-        stock_cash.JOB,
+        stock_cash.JOB, stalled_approvals.JOB,
     )
     # The test job is put in by the tests alone.
     assert _example.JOB_ID not in registry.JOBS
@@ -1026,7 +1027,8 @@ def test_the_principal_configures_a_job_and_it_is_recorded(
     assert listed["master_switch"] is True
     assert [j["id"] for j in listed["jobs"]] == [
         "bank-matching", "bank-rules", "collections", "example", "invoice-capture", "late-deliveries",
-        "month-end", "orders-at-risk", "payment-checks", "project-status", "quote-follow-up", "stock-cash",
+        "month-end", "orders-at-risk", "payment-checks", "project-status", "quote-follow-up",
+        "stalled-approvals", "stock-cash",
     ]
     response = client.put("/watch/jobs/example", json={
         "enabled": False, "settings": {"company": "Bolt Industries", "limit": 50}, "reviewer_person_id": roster.teammate,
