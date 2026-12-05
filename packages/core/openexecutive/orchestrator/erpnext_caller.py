@@ -412,6 +412,43 @@ def in_answer_check_run() -> bool:
     return _answer_check_run.get()
 
 
+# Set only by integrations.erpnext_authority, around its one may_decide call:
+# the digest of that call's exact arguments.
+_authority_call: ContextVar[str | None] = ContextVar("erpnext_authority_call", default=None)
+AUTHORITY_TOOL = "erpnext__may_decide"
+
+
+@contextmanager
+def authority_run(arguments: dict[str, Any]) -> Iterator[None]:
+    """Mark the one ``erpnext__may_decide`` call with exactly ``arguments``
+    that OpenExecutive's own lookup makes (``service``: the caller names no
+    one; the person asked is an argument, from a People row in code). The
+    gateway lets that tool through only inside it, and nothing else inside
+    it. Never inside a watch read or another marker. Code only: no tool sets
+    it."""
+    if _watch_call.get() is not None or other_marker_bound():
+        raise ValueError("a who-decides read runs on its own, inside no other run")
+    if not signing_setting():
+        # Always a signed `service` call: never the principal's unsigned path.
+        raise ValueError("a who-decides read needs the caller key")
+    token = _authority_call.set(arguments_digest(arguments))
+    try:
+        yield
+    finally:
+        _authority_call.reset(token)
+
+
+def authority_call_for(tool: str, arguments: dict[str, Any]) -> bool:
+    """Whether the lookup's marker covers exactly this call (normalized
+    ``tool``, the arguments without any assertion)."""
+    digest = _authority_call.get()
+    return digest is not None and tool == AUTHORITY_TOOL and digest == arguments_digest(arguments)
+
+
+def in_authority_run() -> bool:
+    return _authority_call.get() is not None
+
+
 # Set only by integrations.erpnext_a2a, around its narrow agent's turn: the
 # Supplier whose registered key signed the request.
 _supplier_run: ContextVar[str] = ContextVar("erpnext_supplier_run", default="")
@@ -801,6 +838,7 @@ def other_marker_bound() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -2439,7 +2477,7 @@ def caller_for(session: Any) -> ErpnextCaller:
     supplier = in_supplier_run()
     if supplier:
         return ErpnextCaller("supplier", supplier=supplier)
-    if in_brief_run() or in_oversight_run():
+    if in_brief_run() or in_oversight_run() or in_authority_run():
         return ErpnextCaller("service")
     if session is None:
         raise CallerRefused("ERPNext is not available outside a conversation.", "no_session")
