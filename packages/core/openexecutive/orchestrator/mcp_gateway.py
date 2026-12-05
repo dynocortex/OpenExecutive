@@ -1110,9 +1110,8 @@ def _story_not_here() -> tuple[str, str]:
 
 
 def _story_awaiting_pin() -> bool:
-    """Whether ``party_activity`` still waits for its pin pair: no digest for
-    it in ``TOOL_DIGESTS``. Until it lands the tool is refused, its own turn
-    included (``ERPNEXT_WITHHELD_AWAITING_PIN``)."""
+    """Whether ``party_activity`` has no digest in ``TOOL_DIGESTS``: the tool
+    is then refused, its own turn included, as any tool unpinned is."""
     from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
 
     return erpnext_caller.STORY_TOOL[len(_ERPNEXT_PREFIX):] not in TOOL_DIGESTS
@@ -4484,8 +4483,7 @@ def _evidence_listed(normalized: str) -> bool:
 
 def _story_listed(normalized: str) -> bool:
     """Whether tool search shows a customer's or supplier's story here: on a
-    person's own turn (``_person_reads_story``), once its pin pair has
-    landed. Everywhere it is refused (the panel, a host page, a chat app, a
+    person's own turn (``_person_reads_story``), while it is pinned. Everywhere it is refused (the panel, a host page, a chat app, a
     shared or demo turn, a run nobody watches, the switch off) it stays
     dropped, as every withheld tool is."""
     return _person_reads_story(normalized) and not _story_awaiting_pin()

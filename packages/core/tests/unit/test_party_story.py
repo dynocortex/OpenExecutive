@@ -291,6 +291,23 @@ def test_mint_signs_story_for_a_person_and_this_one_tool(on: None, own_turn: Ses
             _mint_story()
 
 
+def test_story_is_signed_on_party_activity_alone_never_the_turns_other_reads(
+    erp: FakeErpnext, roster: Any, on: None, pinned: None,
+) -> None:
+    """Only the story call carries purpose "story": another ERPNext read in the
+    same turn is signed as the person with no purpose, so a check on the
+    site that refuses "story" on any other tool refuses nothing here."""
+    session = _owner_turn(roster)
+    erp.replies.append(json.dumps(VECTOR["result"]))
+    _in_turn(session, _story())
+    assert erp.claims()["purpose"] == "story"
+    erp.replies.append(json.dumps({"rows": []}))
+    _in_turn(session, {"name": "erpnext__list_records", "arguments": {"doctype": "Sales Invoice"}})
+    claims = erp.claims()
+    assert (claims["kind"], claims["sub"], claims["tool"]) == ("user", OWNER, "list_records")
+    assert "purpose" not in claims
+
+
 def test_mint_refuses_story_with_the_switch_off(own_turn: Session) -> None:
     with pytest.raises(ValueError, match="off on this install"):
         _mint_story()
@@ -442,11 +459,27 @@ def test_party_activity_is_refused_off(erp: FakeErpnext, roster: Any, pinned: No
     assert erp.calls == []
 
 
-def test_party_activity_waits_for_its_pin_pair(erp: FakeErpnext, roster: Any, on: None) -> None:
-    from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
+def test_party_activity_is_pinned_at_oe_connectors_definition() -> None:
+    from openexecutive.orchestrator import erpnext_tool_pin
 
-    assert STORY_TOOL in cs.ERPNEXT_WITHHELD_TOOLS and STORY_TOOL in cs.ERPNEXT_WITHHELD_AWAITING_PIN
-    assert "party_activity" not in TOOL_DIGESTS
+    # Withheld from every turn but a person's own story turn, and pinned.
+    assert STORY_TOOL in cs.ERPNEXT_WITHHELD_TOOLS and STORY_TOOL not in cs.ERPNEXT_WITHHELD_AWAITING_PIN
+    assert erpnext_tool_pin.TOOL_DIGESTS["party_activity"] == (
+        "0406fc848c371e5228a318c959fa57471ad96f5c7ba33bd1bbd5bd44b4eb3283"
+    )
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
+
+
+def test_unpinned_party_activity_is_refused(
+    erp: FakeErpnext, roster: Any, on: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import erpnext_tool_pin
+
+    # As before its pin pair: no digest, and on the awaiting list.
+    unpinned = {k: v for k, v in erpnext_tool_pin.TOOL_DIGESTS.items() if k != "party_activity"}
+    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", unpinned)
+    monkeypatch.setattr(cs, "ERPNEXT_WITHHELD_AWAITING_PIN", cs.ERPNEXT_WITHHELD_AWAITING_PIN | {STORY_TOOL})
     out = _in_turn(_owner_turn(roster), _story())
     assert "has not pinned" in out["error"]
     assert erp.calls == []
