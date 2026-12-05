@@ -202,6 +202,13 @@ _BLANK_WIPE_TABLES = (
     "party_links",
     "person_authority_scope",
     "person_availability",
+    # Rows of watch notices a person dismissed (watch.dismissals), keyed by
+    # their People id: this company's people's own choices.
+    "watch_row_dismissals",
+    # Each reader's watch notice's rows and run stamp (keyed by the notice,
+    # with its reader's People id) and the chat lines readers got a day.
+    "watch_notice_runs",
+    "watch_reader_pushes",
     "people",
     "department_goals",
     "departments",

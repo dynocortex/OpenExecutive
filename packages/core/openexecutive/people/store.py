@@ -1156,6 +1156,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+        # The rows of watch notices they dismissed (watch.dismissals): theirs
+        # alone, and no use once they're gone.
+        from openexecutive.watch.dismissals import forget_person
+
+        try:
+            forget_person(conn, person_id)
+        except Exception:
+            # Never a reason to fail the archive itself.
+            logger.warning("archive_person: dropping their watch notices' rows failed", exc_info=True)
     # Their promises from customers and suppliers, and what was proposed to
     # them: theirs alone, with no use once they're gone. After the archive's
     # own transaction, since each proposal's card is closed first. A failure

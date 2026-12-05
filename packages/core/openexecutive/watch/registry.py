@@ -137,6 +137,12 @@ Settings = Mapping[str, Any]
 # A count's name in a run's audit row (``CardSpec.audit``), and a refusal's
 # reason code (``WatchJob.refusals``): code's own word.
 AUDIT_KEY = re.compile(r"[a-z_]{1,40}")
+# A job's readers (``WatchJob.readers``): none, or each document's own people.
+READER_AUDIENCES = frozenset({"", "approvers"})
+# A count in a notice's ``CardSpec.audit`` by which a job with readers tells
+# the runner to leave its readers' notices exactly as they are this run (it
+# couldn't build them): none is written or closed.
+READERS_HELD = "readers_held"
 
 
 class SettingsError(ValueError):
@@ -252,6 +258,16 @@ class CardSpec:
     # most 40), never a name, an address or ERPNext's text: the runner adds
     # them up across the run's notices (``RunOutcome.job_counts``).
     audit: Mapping[str, int] = field(default_factory=dict)
+    # A reader's own notice (a job with ``readers``): the People id of the
+    # one team member it is for, never the principal. Left private to them
+    # alone as a reader copy (``alerts.models.READERS_ONLY_TAG``), kept out
+    # of every shared read, and dropped unless the job is listed for readers
+    # (``watch.cards.readers_on``). None: the run's route decides.
+    reader: int | None = None
+    # A reader's notice's rows, as ids (digests), shown or left out as
+    # dismissed: kept with the notice (``settings.stamp_notice``), the only
+    # rows its reader may dismiss or reopen. Never shown.
+    rows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -466,6 +482,15 @@ class WatchJob:
     # reason code (``runner.REASONS``): a refusal in exactly these words
     # stops the run with its own code; any other text is ``read_refused``.
     refusals: Mapping[str, str] = field(default_factory=dict)
+    # Who besides the principal its notices may reach, each as their own
+    # copy (``CardSpec.reader``): "" nobody; "approvers", each document's own
+    # people, as the job's one read names them (oe_connector checked each as
+    # themselves, so no reader is checked again here). Only once the job is
+    # listed for readers (``ERPNEXT_NAMED_KINDS``, ``watch.cards.readers_on``).
+    # Such a job's runs take a number (``settings.take_run_number``), each
+    # reader's notice keeps the number that last wrote it, and a reader's
+    # notice no run wrote is closed.
+    readers: str = ""
 
     def __post_init__(self) -> None:
         if not JOB_ID.fullmatch(self.id):
@@ -563,6 +588,10 @@ class WatchJob:
             raise ValueError("a job's runs_on is a function of its settings and a day")
         if not isinstance(self.updates_notice, bool):
             raise ValueError("a job's updates_notice is true or false")
+        if self.readers not in READER_AUDIENCES:
+            raise ValueError(f"a job's readers are one of {sorted(READER_AUDIENCES)}")
+        if self.readers and not self.updates_notice:
+            raise ValueError("a job with readers keeps its notices current (updates_notice)")
         if not isinstance(self.subject_pattern, str) or len(self.subject_pattern) > 400:
             raise ValueError("a job's subject_pattern is a short regular expression")
         if self.subject_pattern:

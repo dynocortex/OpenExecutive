@@ -43,6 +43,13 @@ give a fingerprint; a bank match must also fit what is left of the job's
 ``erpnext_drafts.leave_job_card`` leaves the card. A check ERPNext refuses
 leaves no card, and the notice says how many in code's words. A finding no
 card was left for is told as its ``DraftSpec.notice``, when the job gave one.
+
+**Readers** (``readers_on``): a job with readers (``WatchJob.readers``)
+also leaves each of its readers a notice of their own (``CardSpec.reader``),
+whatever the route, once it is listed in ``ERPNEXT_NAMED_KINDS``; until
+then its notices are the principal's alone. A reader's notice is never a
+reviewer's (``reviewer_notice_ids`` leaves it out): its reader reads it as
+their own copy (``alerts.readers``).
 """
 from __future__ import annotations
 
@@ -184,9 +191,12 @@ def reviewer_notice_ids(alerts: Iterable[Any], person_id: int | None) -> set[int
 
     if not isinstance(person_id, int) or isinstance(person_id, bool):
         return set()
+    from openexecutive.alerts.models import is_readers_only
+
     mine = [
         (a, job) for a in alerts
-        if is_private_alert(a) and getattr(a, "routed_to_person_id", None) == person_id
+        # A reader's own notice is theirs as a reader (alerts.readers), never as reviewer.
+        if is_private_alert(a) and not is_readers_only(a) and getattr(a, "routed_to_person_id", None) == person_id
         and isinstance(getattr(a, "id", None), int) and (job := notice_job(a)) is not None
     ]
     if not mine:
@@ -265,6 +275,41 @@ def reviewer_notices(person_id: int | None, now: datetime | None = None) -> list
             continue
         out.append(own)
     return out
+
+
+def readers_on(job: registry.WatchJob) -> bool:
+    """Whether ``job``'s notices may reach its readers: a job with readers
+    (``WatchJob.readers``) whose id this install lists in
+    ``ERPNEXT_NAMED_KINDS``, the list that lets an ERPNext alert kind name
+    its readers. Off until listed; settings that can't be read: off."""
+    from openexecutive.config import get_settings
+
+    if not job.readers:
+        return False
+    try:
+        listed = get_settings().erpnext_named_kinds
+    except Exception:
+        logger.warning("watch: couldn't read ERPNEXT_NAMED_KINDS; job %s's notices are the principal's", job.id)
+        return False
+    return job.id in listed
+
+
+def reader_notice_on(alert: Any) -> bool:
+    """Whether a reader's notice (``alert``) of a watch job still reaches
+    its reader: its job has readers and is listed (``readers_on``), and is
+    on, under the master switch (``settings.job_enabled``), and a run
+    stamped it within ``settings.READER_NOTICE_STALE_DAYS`` of the job's run
+    days (``settings.notice_fresh``), so a notice no run keeps current isn't
+    shown."""
+    from openexecutive.watch.settings import job_enabled, notice_fresh
+
+    job_id = notice_job(alert)
+    job = registry.get(job_id) if job_id is not None else None
+    key = str(getattr(alert, "dedup_key", "") or "")
+    return (
+        job is not None and readers_on(job) and job_enabled(job.id) and key.startswith("private:")
+        and notice_fresh(key[len("private:"):], job)
+    )
 
 
 def _principal_id() -> int | None:

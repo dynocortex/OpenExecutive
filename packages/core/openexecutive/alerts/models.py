@@ -41,8 +41,11 @@ def is_private_alert(alert: object) -> bool:
 # route and a push to their own private chat let them in. The pipeline
 # strips any such tag the triage model writes; only the event's own list sets one.
 NAMED_TAG_PREFIX = "named:"
-# The sources whose events may name people. Nothing else's tags count.
-NAMED_SOURCES = frozenset({"erpnext"})
+# The sources whose alerts may name people. Nothing else's tags count.
+# "watch": only a reader's own notice of a watch job with readers, which the
+# job's runner alone writes (``watch.runner``; ``create_alert`` may use
+# neither source, ``alert_tools.RESERVED_SOURCES``).
+NAMED_SOURCES = frozenset({"erpnext", "watch"})
 
 
 def named_people(alert: object) -> frozenset[int]:
