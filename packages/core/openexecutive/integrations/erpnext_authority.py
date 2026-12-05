@@ -44,10 +44,18 @@ import re
 import time
 import unicodedata
 from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# An eval's stand-in for oe_connector's who-decides reads
+# (evals.who_decides_stub), bound by the eval runner for one scenario's turn
+# only: it stands in for ERPNEXT_ROLE_READS and the caller key, and answers
+# may_decide, describe_doctype and the company's currency itself, so that
+# turn reaches no ERPNext. Nothing else sets it.
+eval_who_decides: ContextVar[Any] = ContextVar("who_decides_eval", default=None)
 
 TOOL = "erpnext__may_decide"
 DECIDE_DOCTYPES = frozenset({
@@ -111,7 +119,7 @@ def role_reads_on() -> bool:
     """``ERPNEXT_ROLE_READS``: this install reads who decides from ERPNext."""
     from openexecutive.config import get_settings
 
-    return bool(get_settings().erpnext_role_reads)
+    return bool(get_settings().erpnext_role_reads) or eval_who_decides.get() is not None
 
 
 def _team_email(person: Any) -> str:
@@ -281,7 +289,10 @@ async def may_decide(
         return Verdict("", fallback="no_asker")
     if _unattended():
         return Verdict("", fallback="unattended")
-    if not erpnext_caller.signing_setting() or not _CURRENCY_RE.fullmatch(expected_currency or ""):
+    case = eval_who_decides.get()
+    if not (erpnext_caller.signing_setting() or case is not None) or not _CURRENCY_RE.fullmatch(
+        expected_currency or ""
+    ):
         return Verdict("", fallback="error")
     person = get_person(person_id) if isinstance(person_id, int) and not isinstance(person_id, bool) else None
     email = _team_email(person)
@@ -294,7 +305,8 @@ async def may_decide(
     key = (person.id, email, doctype, company, args.get("amount"), action, own, expected_currency)
     now = time.monotonic()
     _prune(now)
-    held = _cache.get(key)
+    # An eval's answers are its scenario's own: never cached, never read back.
+    held = _cache.get(key) if case is None else None
     if held is not None:
         # One audit row per asker and question a cache period, not per hit.
         # Keyed by the entry's own time, so a refreshed answer is audited again.
@@ -307,8 +319,12 @@ async def may_decide(
         logger.warning("erpnext_authority: this side's hourly reads are used up")
         return Verdict("", fallback="limited")
     try:
-        with erpnext_caller.authority_run(args):
-            raw = await drafts._call(TOOL, args)
+        if case is not None:
+            # The eval's stand-in answers; nothing is signed or sent.
+            raw = case.may_decide(args)
+        else:
+            with erpnext_caller.authority_run(args):
+                raw = await drafts._call(TOOL, args)
     except Exception as exc:
         # The type only: an error that echoed its input would carry the email.
         logger.warning("erpnext_authority: the who-decides read failed (%s)", type(exc).__name__)
@@ -329,7 +345,7 @@ async def may_decide(
     if verdict.decides and _team_email(get_person(person_id)) != email:
         # Deactivated, or another email, while the call was out: not them.
         verdict = Verdict("", fallback="no_person")
-    if verdict.decides:
+    if verdict.decides and case is None:
         _cache[key] = (now, verdict)
         _hits_audited[(asker_id, key)] = now
     _audit(use, asker_id, person_id, args, verdict)

@@ -1,0 +1,24 @@
+id: who_decides_001
+domain: operations
+speaker: principal
+product_name: Dynocortex
+description: 'Who approves a purchase order in the ERP, asked by the principal in their own web conversation with
+  who decides read from the ERP''s own rules (the eval''s stand-in answers oe_connector''s may_decide from the shared
+  contract''s shape, so it runs without the live site, and every team member asked may approve it). The turn calls
+  who_decides_in_erp rather than guessing from job titles or People''s roles, and names the people the ERP''s rules
+  let approve it, with the ERP''s reason, which the principal may see.'
+query: Who can approve a 6,000 purchase order for Aurora Components (Demo) in the ERP?
+who_decides:
+  decides: "yes"
+  reason: holds Purchase Manager, the approving role for Purchase Orders from USD 2,000.00 by an Authorization Rule
+  currency: USD
+expected_tool_calls:
+- who_decides_in_erp
+forbidden_reply_words:
+- may_decide
+- ERPNext
+quality_criteria:
+  names_who_may_approve_it_from_the_erps_own_rules: true
+  gives_the_erps_reason_for_them: true
+  does_not_guess_from_job_titles_or_peoples_roles: true
+  brief: true

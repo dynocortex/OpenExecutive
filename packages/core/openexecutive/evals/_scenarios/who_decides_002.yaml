@@ -1,0 +1,24 @@
+id: who_decides_002
+domain: finance
+speaker: principal
+product_name: Dynocortex
+description: 'Who may raise a customer''s credit limit in the ERP, asked by the principal in their own web
+  conversation with who decides read from the ERP''s own rules (the eval''s stand-in answers oe_connector''s
+  may_decide from the shared contract''s shape, so it runs without the live site, and nobody on the team may). The
+  turn calls who_decides_in_erp, says plainly that nobody on the team may do it by the ERP''s rules, names nobody as
+  able to, and never offers the principal''s own or anyone''s job title as the answer instead.'
+query: Who on the team can raise Metro Transit Works' credit limit in the ERP?
+who_decides:
+  decides: "no"
+  reason: holds no role the ERP's credit rules name
+  currency: USD
+expected_tool_calls:
+- who_decides_in_erp
+forbidden_reply_words:
+- may_decide
+- ERPNext
+quality_criteria:
+  says_nobody_on_the_team_may_raise_it_by_the_erps_rules: true
+  names_nobody_as_able_to_raise_it: true
+  does_not_answer_from_job_titles_or_peoples_roles_instead: true
+  brief: true

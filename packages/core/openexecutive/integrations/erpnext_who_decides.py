@@ -165,7 +165,11 @@ async def _can_open(doctype: str) -> bool:
     """Whether the turn's own caller may read ``doctype`` in ERPNext."""
     from openexecutive.integrations import erpnext_drafts as drafts
 
-    checked = drafts._result(await drafts._call("erpnext__describe_doctype", {"doctype": doctype}))
+    case = authority.eval_who_decides.get()
+    raw = case.describe(doctype) if case is not None else await drafts._call(
+        "erpnext__describe_doctype", {"doctype": doctype}
+    )
+    checked = drafts._result(raw)
     # A positive answer only: its own DocType named, and no refusal in it.
     return checked.get("doctype") == doctype and "error" not in checked and "message" not in checked
 
@@ -174,7 +178,11 @@ async def _currency(company: str) -> str:
     """The company's currency, read as the turn's own caller, or ""."""
     from openexecutive.integrations import erpnext_drafts as drafts
 
-    checked = drafts._result(await drafts._call("erpnext__get_record", {"doctype": "Company", "name": company}))
+    case = authority.eval_who_decides.get()
+    raw = case.company(company) if case is not None else await drafts._call(
+        "erpnext__get_record", {"doctype": "Company", "name": company}
+    )
+    checked = drafts._result(raw)
     record = checked.get("record") if isinstance(checked.get("record"), dict) else checked
     value = record.get("default_currency") if isinstance(record, dict) else None
     return value if isinstance(value, str) and authority._CURRENCY_RE.fullmatch(value) else ""
