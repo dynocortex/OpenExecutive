@@ -135,8 +135,9 @@ def test_the_read_is_withheld_opened_to_this_job_alone_and_pinned() -> None:
     assert erpnext_tool_pin.TOOL_DIGESTS["draft_todo"] == (
         "b58accc1a3c980babf5fbc08c0696bcbdb590618287e2e85528a45554994106b"
     )
+    # draft_check as it stands since the disputes pair (its DocType list).
     assert erpnext_tool_pin.TOOL_DIGESTS["draft_check"] == (
-        "be93ff0eafc6e20782e8d3ce9492a09041209e751984cd31f3520b47e21687ca"
+        "906f5fd956be2bc7a1e9b84697bb6fafc542b94d955b4ab4a3829f79d42781f6"
     )
     # In the digest of every pin since (a later pair moves the digest).
     assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST

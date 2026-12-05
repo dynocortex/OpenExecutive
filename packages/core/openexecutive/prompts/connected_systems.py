@@ -173,19 +173,6 @@ ERPNEXT_DRAFT_TOOLS: frozenset[str] = frozenset({
     "erpnext__draft_update",
 })
 
-# Draft kinds whose oe_connector tool this install hasn't pinned yet: a
-# customer's dispute, a credit note against its invoice and a return of its
-# delivery (integrations.erpnext_drafts.DISPUTE_KINDS). Each stays off,
-# whatever ERPNEXT_DRAFT_DOCTYPES lists (erpnext_draft_doctypes), until its
-# pin pair pins the tool and removes it from here (a test holds the two
-# apart). Until then the gateway drops the unpinned definition too, so
-# nothing reaches it either way.
-ERPNEXT_DRAFT_KINDS_AWAITING_PIN: frozenset[str] = frozenset({
-    "erpnext__draft_credit_note",
-    "erpnext__draft_dispute",
-    "erpnext__draft_return_delivery",
-})
-
 # oe_connector's oversight tool: what became of the drafts made here. Never
 # listed to the model; the gateway lets it through only inside
 # erpnext_caller.oversight_run, signed as the service caller
@@ -521,7 +508,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "24f724b6b8f22dfafcc869cf2a9400c04ab07e5067cb590f730e78a7d288aa38"
+ERPNEXT_ARGS_WRITTEN_FOR = "facf494d025aabac2e52bdbdd19ce5a8352898c97f5e492b628bdd867eb0851e"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
@@ -728,15 +715,16 @@ def erpnext_draft_doctypes(settings: Settings) -> tuple[str, ...]:
     from openexecutive.integrations.erpnext_drafts import DRAFT_TOOLS
 
     listed = set(settings.erpnext_draft_doctypes)
-    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed and not draft_kind_awaiting_pin(DRAFT_TOOLS[d]))
+    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed and not draft_kind_unpinned(DRAFT_TOOLS[d]))
 
 
-def draft_kind_awaiting_pin(tool: str) -> bool:
-    """Whether a draft kind's tool still waits for its pin pair
-    (``ERPNEXT_DRAFT_KINDS_AWAITING_PIN`` and not pinned): its kind is off."""
+def draft_kind_unpinned(tool: str) -> bool:
+    """Whether a draft kind's tool has no digest in the pin: then its kind is
+    off, whatever ERPNEXT_DRAFT_DOCTYPES lists (the gateway drops an
+    unpinned definition too, so nothing reaches it either way)."""
     from openexecutive.orchestrator.erpnext_tool_pin import ERPNEXT_PREFIX, TOOL_DIGESTS
 
-    return tool in ERPNEXT_DRAFT_KINDS_AWAITING_PIN and tool[len(ERPNEXT_PREFIX):] not in TOOL_DIGESTS
+    return tool[len(ERPNEXT_PREFIX):] not in TOOL_DIGESTS
 
 
 def erpnext_drafts_on(settings: Settings) -> bool:
