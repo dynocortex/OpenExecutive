@@ -32,6 +32,7 @@ import {
   type CheckInChoice,
   type Weekday,
 } from "@/lib/checkInCadence";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // Auto-refresh cadence for the detail page. The `dept_cadence` scheduler
 // fires at most once per department per cadence (default weekly), so any
@@ -422,7 +423,7 @@ export default function DepartmentDetailPage() {
     <div className="flex flex-col h-full bg-surface">
       <main className="flex-1 overflow-y-auto">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[15px]">
               {error}
@@ -430,8 +431,9 @@ export default function DepartmentDetailPage() {
           )}
           {dept && (
             <>
-              {/* Header */}
-              <div className="flex items-start justify-between mb-6 gap-4">
+              {/* Header. On a phone the buttons go under the mission, so the
+                  name and mission keep the full width. */}
+              <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div className="min-w-0">
                   <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-fg">{dept.config.title}</h1>
                   <div className="text-[15px] text-fg-muted mt-1.5">

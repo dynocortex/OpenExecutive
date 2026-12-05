@@ -63,6 +63,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   onboard: "Setup",
   watchlist: "Watch list",
   promises: "Promises",
+  tasks: "Tasks",
   settings: "Settings",
   status: "Setup status",
   executive: PRODUCT,

@@ -115,6 +115,7 @@ export const APP_ROUTES = [
   "signin",
   "signout",
   "skills",
+  "tasks",
   "today",
   "watchlist",
 ] as const;

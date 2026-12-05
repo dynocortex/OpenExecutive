@@ -2564,9 +2564,12 @@ async def _send_on_plan(
     for channel in plan:
         try:
             if channel == "slack_dm" and principal.slack_user_id:
+                from openexecutive.alerts.card_refs import slack_links
                 from openexecutive.orchestrator.schedule_tools import handle_send_slack_dm
+                # Slack shows a Markdown link as typed: a card's link
+                # (alerts.card_refs) goes in Slack's own form.
                 result = await handle_send_slack_dm({
-                    "user_id": principal.slack_user_id, "text": text,
+                    "user_id": principal.slack_user_id, "text": slack_links(text),
                 })
                 if _delivered_ok(result):
                     await _remember_in_chat(result, f"slack:dm:{principal.slack_user_id}", principal, text, label)
@@ -2700,14 +2703,16 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
             # (chat_tools.in_workflow). Its job key names them too (_job_id).
             with as_owner, cost_caps.bind_spender(getattr(action, "created_by_person_id", None)):
                 async for event in workflow.run(inputs=wf_inputs, store=store):
-                    # The one pause a scheduled run CAN take: an action step held
-                    # writes to new targets. Nothing waits in-process — the run is
-                    # checkpointed, its owner is asked, and the resumer finishes it
-                    # (and DMs the artifact to this cadence's recipient) later.
+                    # The pauses a scheduled run CAN take: an action step held
+                    # writes (or a call its tool held for an OK), or its tool waits
+                    # for something it needs. Nothing waits in-process — the run is
+                    # checkpointed, its owner is asked or told, and the resumer
+                    # finishes it (and DMs the artifact to this cadence's recipient)
+                    # later.
                     if (
                         isinstance(event, WaitForHumanEvent)
                         and event.resume_state is not None
-                        and event.resume_state.kind == "held_writes"
+                        and event.resume_state.kind in ("held_writes", "waiting")
                     ):
                         event.resume_state.deliver_to_person_id = deliver_to
                         # A rerun someone tapped resumes spent for them too.

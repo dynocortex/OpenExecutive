@@ -242,6 +242,7 @@ const REDIRECTED_ROUTES = new Set([
   "/settings/status",
   "/settings/tools",
   "/settings/workspace",
+  "/tasks",
   "/watchlist",
   "/watchlist/[slug]",
 ]);

@@ -1273,7 +1273,7 @@ async def _chat_turn(
     projection's worked-out figures, here and on a stopped turn.
     """
     from openexecutive.config import get_settings
-    from openexecutive.knowledge.retriever import follow_up_query, retrieve
+    from openexecutive.knowledge.retriever import chat_builtin_results, follow_up_query, retrieve
     from openexecutive.memory.episodic import format_for_prompt
     from openexecutive.memory.session_store import create_session
     from openexecutive.orchestrator.executive import Executive
@@ -1820,6 +1820,7 @@ async def _chat_turn(
                     max_chars=get_settings().knowledge_chat_max_chars,
                     # Who owns and approves what, whatever the question.
                     standing=True,
+                    n_builtin=chat_builtin_results(),
                 ),
                 _do_episodic(),
                 _do_prefetch(),
