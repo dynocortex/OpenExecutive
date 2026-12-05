@@ -237,6 +237,17 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
         await recheck(person, found, api_caller.caller(request))
     except Exception:
         logger.warning("erpnext_drafts: reading the credit raises again failed", exc_info=True)
+    from openexecutive.api.main import _OWN_PAGE_FETCH_SITES
+    from openexecutive.integrations.erpnext_card_authority import annotate as who_submits
+
+    # Who may submit each draft in ERPNext, worked out once a card, as its
+    # approver looks; only while who decides is read from ERPNext's rules.
+    # Never for another site's page (a no-cors fetch could spend the
+    # person's reads): only this site's own pages, or no fetch metadata.
+
+    site = request.headers.get("sec-fetch-site")
+    if site is None or site.strip().lower() in _OWN_PAGE_FETCH_SITES:
+        await who_submits(person, found, api_caller.caller(request))
     listed = _listed(found)
     _add_promises(person, listed, api_caller.caller(request))
     return DraftCardsOut(cards=listed)
