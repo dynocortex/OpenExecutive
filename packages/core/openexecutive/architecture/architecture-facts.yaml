@@ -12608,9 +12608,10 @@ integrations:
     them accepts (erpnext_caller.draft_check_for_approver; the card's view
     and fingerprint are that check's, never the tapper's read; each such
     check writes an erpnext_credit_approver_checked audit row private to the
-    principal, since how a colleague's check went isn't the tapper's to
-    read, as erpnext_sod_all's routed checks are, and a refused one isn't repeated for the same tapper, approver
-    and customer for APPROVER_COOL_S, 10 minutes); each gate read again after
+    principal, as erpnext_sod_all's routed checks are (how a colleague's
+    check went isn't the tapper's to read), and a refused one isn't
+    repeated for the same tapper, approver and customer for
+    APPROVER_COOL_S, 10 minutes); each gate read again after
     every await. Nobody -> NOBODY_BOTH, the rules unread
     -> RULES_UNREAD: no card either way, never People's gate alone. A demo
     tapper's raise goes as before (to the principal); the caps are checked
@@ -12673,9 +12674,9 @@ integrations:
     every route that leaves no card counts towards FAILED_PER_TURN; a
     card without the figures to re-check by (decide) isn't left.
   party_links: |
-    people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; not live
-    until party_domains is pinned, live() = switch on and "party_domains"
-    in TOOL_DIGESTS). Contract: oe_connector's party_domains_vector.json,
+    people/party_links.py (ERPNEXT_PARTY_LINKS off|principal|all; live() =
+    switch on and "party_domains" in TOOL_DIGESTS, pinned at 07b6f40a with
+    dynocortex/oe_connector#690, TOOLS_DIGEST f3186ef5, 37 tools). Contract: oe_connector's party_domains_vector.json,
     byte-copied to tests/fixtures/erpnext/ (blob 57b60209, with the
     refusals list). The read: erpnext_caller.party_domains_as (Home's
     marker slot, _home_read, HOME_READ_TOOLS), code-built arguments
@@ -12727,6 +12728,21 @@ integrations:
     matched); prune (scheduler hook, every 6 h) stales the links of a list
     left unread and drops old read rows; the fixture loader's people reset
     clears the three tables.
+    Uses: GET /today adds refresh_after_home(caller id, api caller) as a
+    FastAPI background task (after the response). labels(person,
+    addresses) for the speaker's own Act as me mail reads
+    (mail_read_tools _party_labels, in a worker thread with a 5 s
+    timeout, never under AS_CREATOR), returning labels by address, at most
+    ADDRESSES_MAX (25) distinct addresses looked at, in_use and the own
+    domains read once (match(..., own=, checked=True)): search_my_email
+    sets `party` on each thread whose sender was authenticated (and only
+    it); read_my_email gives party_labels [{messages: [numbers], ...}] for
+    authenticated messages not the speaker's own. Each label: {party
+    (wrap_untrusted, source erpnext), kind, matched: by web domain |
+    confirmed} or, with several parties, {parties, matched: no single
+    one}; LABEL_NOTE says anything without one is unproven. my_calendar
+    is never labelled (its addresses are the event author's). Home's
+    _ready reads due() before the claim's write.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail

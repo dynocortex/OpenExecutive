@@ -515,6 +515,11 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
             else:
                 writer.pinned.mail_verified.pop(entry["thread_id"], None)
         _note_senders(writer, [t["from"] for t in threads])
+        # Each label on the very thread whose sender was authenticated.
+        found = await _party_labels(writer, [address for _entry, address in listed if address])
+        for entry, address in listed:
+            if address and address in found:
+                entry["party"] = found[address]
         if not threads:
             return json.dumps({
                 "status": "not_found",
@@ -523,7 +528,8 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
                     if query else f"Nothing reached their inbox in the last {days} days."
                 ),
             })
-        return json.dumps({"status": "ok", "threads": threads, "note": _DATA_NOTE})
+        labelled = any("party" in entry for entry in threads)
+        return json.dumps({"status": "ok", "threads": threads, "note": _DATA_NOTE + _labels_note(labelled)})
 
     return await _run(SEARCH_MY_EMAIL, ("searches", SEARCHES_PER_TURN, "searches"), read)
 
@@ -611,6 +617,7 @@ async def handle_read_my_email(tool_input: dict[str, Any]) -> str:
         if messages:  # a thread that is only their draft is not mail they read
             _remember_read(writer, thread.id, messages[0])
         _note_senders(writer, [_sender(m) for m in shown])
+        labelled = await _message_labels(writer, shown, first)
         shown = shown + drafts
         return json.dumps({
             "status": "ok",
@@ -622,7 +629,8 @@ async def handle_read_my_email(tool_input: dict[str, Any]) -> str:
             "thread": _render_thread(shown, first, writer.email),
             "attachments": await _attachment_list(writer.mailbox, shown, first),
             "link": mailbox_link(writer.email, thread_id=thread.id, message_id=shown[-1].id),
-            "note": _DATA_NOTE + _YOURS_NOTE,
+            **({"party_labels": labelled} if labelled else {}),
+            "note": _DATA_NOTE + _YOURS_NOTE + _labels_note(bool(labelled)),
         })
 
     return await _run(
@@ -942,6 +950,57 @@ async def handle_my_calendar(tool_input: dict[str, Any]) -> str:
         return json.dumps(out)
 
     return await _run(MY_CALENDAR, ("searches", SEARCHES_PER_TURN, "searches"), read, switched_on)
+
+
+def _own(message: Any, email: str) -> bool:
+    from openexecutive.delegation.threads import mine
+
+    try:
+        return bool(mine(message, email))
+    except Exception:
+        return True
+
+
+_LABELS_TIMEOUT_S = 5.0
+
+
+async def _party_labels(writer: Any, addresses: list[str]) -> dict[str, dict[str, Any]]:
+    """Labels by address from the speaker's own party links, for addresses
+    the mail service authenticated (the bare address code already holds,
+    never a display string), or {}: never in a workflow's read of its
+    creator's mailbox (nobody watches it). The calendar gets none: its
+    addresses are whatever each event's author wrote."""
+    from openexecutive.people import party_links
+
+    if AS_CREATOR.get() is not None or not addresses:
+        return {}
+    try:
+        # SQLite reads: in a worker thread, so the turn's loop never waits.
+        return await asyncio.wait_for(
+            asyncio.to_thread(party_links.labels, writer.person, addresses), timeout=_LABELS_TIMEOUT_S,
+        )
+    except Exception:
+        logger.warning("party labels failed", exc_info=True)
+        return {}
+
+
+async def _message_labels(writer: Any, shown: list[Any], first: int) -> list[dict[str, Any]]:
+    """For a thread: each label with the message numbers it was proven for
+    (authenticated, not the speaker's own)."""
+    proven: dict[str, list[int]] = {}
+    for i, m in enumerate(shown, first):
+        if getattr(m, "sender_authenticated", False) is True and not _own(m, writer.email):
+            address = _verified(m.from_addr, True)
+            if address:
+                proven.setdefault(address, []).append(i)
+    found = await _party_labels(writer, list(proven))
+    return [{"messages": proven[a], **label} for a, label in found.items()]
+
+
+def _labels_note(labelled: bool) -> str:
+    from openexecutive.people.party_links import LABEL_NOTE
+
+    return " " + LABEL_NOTE if labelled else ""
 
 
 _NO_LINKS = (

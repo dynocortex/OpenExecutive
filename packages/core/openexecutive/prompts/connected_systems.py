@@ -272,7 +272,6 @@ ERPNEXT_WITHHELD_AWAITING_PIN: frozenset[str] = frozenset({
     "erpnext__find_parties",
     "erpnext__party_activity",
     "erpnext__party_brief",
-    "erpnext__party_domains",
     "erpnext__rule_check",
 })
 
@@ -531,7 +530,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "ace644ad12ae12eff19c41973c0cde592dac8d2a131d92bb91724aa179154d41"
+ERPNEXT_ARGS_WRITTEN_FOR = "f3186ef5df3aa57270d8653f5e39cd8de9f027a7e3a57215d44909df1abd9063"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
