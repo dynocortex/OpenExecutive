@@ -20,7 +20,7 @@ from urllib.parse import unquote
 from openexecutive.api.caller_signing import load_private_key
 from openexecutive.config import Settings, get_settings, mcp_config_file_present
 from openexecutive.memory import drive_reads
-from openexecutive.orchestrator import erpnext_caller
+from openexecutive.orchestrator import erpnext_caller, url_gate
 from openexecutive.orchestrator.erpnext_caller import ErpnextCaller
 from openexecutive.people.identity import RosterAllow
 from openexecutive.utils.html_tags import strip_tags
@@ -702,6 +702,54 @@ def _refuse(tool: str, field: str, shown: str, *, reason: str) -> str:
         details={"tool": tool, "field": field, "address": shown},
     )
     return json.dumps({"error": reason})
+
+
+_RUNTIME_SERVER_REFUSED = (
+    "load_mcp_server is not available here: a tool server is connected by this install's operator, who "
+    "lists the tools it may use. Do not retry; say so."
+)
+_UNKNOWN_SERVER_REFUSED = (
+    "{tool} is not available here: no tool server this install connects is named that. Do not retry; "
+    "say it can't be used here."
+)
+_URL_TOOL_REFUSED = (
+    "{tool} is not available here: it isn't on the read-only list this install's operator set for "
+    "that server. Do not retry; say it can't be used here."
+)
+
+
+def _refuse_url_tool(tool: str, verdict: url_gate.Verdict) -> str:
+    """Refuse a URL server's tool the read-only gate doesn't let through,
+    audited as ``mcp_url_tool_not_allowed`` with the server and the tool."""
+    from openexecutive.audit import log_event as audit_log
+
+    logger.warning("refused a URL server's tool: server=%s tool=%s (%s)", verdict.server, tool, verdict.refused)
+    if verdict.server is None:
+        # A name no configured server fits, or more than one: no list was
+        # consulted, so the model is told so, in words of its own.
+        audit_log(
+            "mcp_url_tool_not_allowed",
+            f"Refused {tool}: no single configured tool server is named that",
+            actor="mcp_gateway",
+            details={"server": None, "tool": tool, "reason": verdict.refused},
+        )
+        return json.dumps({"error": _UNKNOWN_SERVER_REFUSED.format(tool=tool)})
+    audit_log(
+        "mcp_url_tool_not_allowed",
+        f"Refused {tool}: not on its server's read-only list",
+        actor="mcp_gateway",
+        details={"server": verdict.server, "tool": tool, "reason": verdict.refused},
+    )
+    return json.dumps({"error": _URL_TOOL_REFUSED.format(tool=tool)})
+
+
+def _record_url_listing(text: object) -> None:
+    """Note each gated server's tool names as this search returned them: the
+    spelling a call goes out under (url_gate.record)."""
+    from openexecutive.workflows.tool_catalog import parse_search_results
+
+    if isinstance(text, str):
+        url_gate.record([t.name for t in parse_search_results(text)])
 
 
 _ERPNEXT_PREFIX = "erpnext__"
@@ -4532,10 +4580,16 @@ def _drop_blocked_tools(text: object) -> Any:
             # the call is refused anyway, so the model needn't read it.
             or (is_erpnext_write(normalized) and normalized not in ERPNEXT_DRAFT_TOOLS)
             or name in changed
+            # A URL server's tool off its read-only list (url_gate).
+            or not url_gate.offered(name)
         )
 
     if not isinstance(text, str):
         return text
+    if url_gate.active():
+        # A block whose header the catalog can't parse would otherwise ride
+        # along unfiltered, its server's description with it.
+        text = url_gate.drop_unreadable_blocks(text)
     if not any(blocked(t.name) for t in parse_search_results(text)):
         return text
     return filter_search_results(text, lambda name: not blocked(name))
@@ -4878,6 +4932,9 @@ class MCPGateway:
         await self._session.__aenter__()
         await self._session.initialize()
         self.server_names = tuple(configured_server_names(config_path))
+        # The read-only gate's policies, from the same file at every start
+        # (a client slot's restore lands here on the next start).
+        url_gate.configure(config_path)
         logger.info("MCPGateway started — config=%s", config_path)
 
     async def close(self) -> None:
@@ -4922,7 +4979,9 @@ class MCPGateway:
             return self._session
 
     async def search_tools(self, tool_input: dict[str, Any]) -> str:
-        return _drop_blocked_tools(await self._search(tool_input))
+        text = await self._search(tool_input)
+        _record_url_listing(text)
+        return _drop_blocked_tools(text)
 
     async def _search(self, tool_input: dict[str, Any]) -> str:
         """``search_tools`` as extensible-mcp answered it, blocked tools and
@@ -5167,6 +5226,17 @@ class MCPGateway:
         arguments = parse_call_arguments(tool_input.get("arguments", {}))
         tool_name = tool_input.get("name", "")
         normalized = _normalize_tool_name(tool_name)
+        # The read-only gate for URL servers (url_gate), before anything else
+        # can reach the server: a listed name goes out under the server's own
+        # spelling from the latest search, never the model's; every other
+        # tool of a gated server is refused, at every level.
+        gate = url_gate.check(normalized)
+        if gate.governed:
+            if gate.refused is not None:
+                return _refuse_url_tool(str(tool_name)[:200], gate)
+            if gate.name is not None and gate.name != tool_name:
+                tool_input = {**tool_input, "name": gate.name}
+                tool_name = gate.name
         # A supplier's agent (integrations.erpnext_a2a) reaches its own
         # documents' tools and nothing else.
         from openexecutive.prompts.connected_systems import ERPNEXT_SUPPLIER_TOOLS
@@ -5774,6 +5844,11 @@ class MCPGateway:
 
         if (refused := outside_reach_refusal("load_mcp_server")) is not None:
             return refused
+        # A server loaded at runtime has no read-only list, so the read-only
+        # gate for URL servers (url_gate) would refuse every tool it has:
+        # loading one is refused instead, before any connection is made.
+        if url_gate.configured():
+            return json.dumps({"error": _RUNTIME_SERVER_REFUSED})
         session = self._require_session()
         url: str = tool_input["url"]
         if not url.startswith("https://"):
