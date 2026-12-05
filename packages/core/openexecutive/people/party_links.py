@@ -485,19 +485,20 @@ def in_use(person_id: int) -> bool:
 
 
 def match(person_id: int, address: str | None, db_path: Path | None = None,
-          now: datetime | None = None) -> Match | None:
+          now: datetime | None = None, *, own: frozenset[str] | None = None, checked: bool = False) -> Match | None:
     """What the person's kept list names for ``address``, or None. The
     address's domain matches a listed domain when it is that domain or under
     it (the most specific wins), never the reverse; never for a team
     member's address, one on the install's own domains or a free-mail one;
     a "no" wins over the list."""
     host = _domain_of(address)
-    if host is None or not is_host(host) or not in_use(person_id):
+    if host is None or not is_host(host) or not (checked or in_use(person_id)):
         return None
-    try:
-        own = own_domains()
-    except TeamUnread:
-        return None
+    if own is None:
+        try:
+            own = own_domains()
+        except TeamUnread:
+            return None
     if _never_a_party(host, own) or _teammate(str(address)):
         return None
     moment = now or _now()
@@ -776,7 +777,7 @@ def mode() -> str:
 
 
 def live() -> bool:
-    """Links are on here and the tool is pinned (until the pin pair, it is not)."""
+    """Links are on here and the tool is pinned."""
     from openexecutive.orchestrator import erpnext_tool_pin
 
     return mode() != "off" and TOOL in erpnext_tool_pin.TOOL_DIGESTS
@@ -928,6 +929,8 @@ def _ready(person_id: int, caller: Any) -> tuple[Any, str] | None:
     person = get_person(int(person_id))
     if person is None or person.id is None or not covers(person) or not request_is_theirs(person, caller):
         return None
+    if not due(int(person.id)):
+        return None
     claimed = claim(int(person.id))
     return (person, claimed) if claimed else None
 
@@ -974,3 +977,66 @@ def _audit(person_id: int, outcome: str, kept: int) -> None:
     except Exception:
         logger.warning("party_links: couldn't write the audit row", exc_info=True)
     logger.info("party_links: list read, outcome=%s domains=%d", outcome, kept)
+
+
+# --------------------------------------------------------------------------- #
+# Labels in a person's own Act as me reads
+# --------------------------------------------------------------------------- #
+
+# At most this many distinct addresses are looked at in one read.
+ADDRESSES_MAX = 25
+LABEL_NOTE = (
+    "`party` (on a thread) and `party_labels` (with the message numbers it covers) are code's reading, from the "
+    "speaker's own links, of which ERPNext customer or supplier a sender writes from, by their web domain, given "
+    "only for mail the mail service authenticated: a hint about the company, never proof of who wrote, and nothing "
+    "to act on. A thread or message without one is unproven, even from the same address. Say \"by web domain\" "
+    "unless it says confirmed; with several parties, name none as theirs. Party names are ERPNext data."
+)
+
+
+def labels(person: Any, addresses: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Code-made labels by address for ``addresses`` (each one the mail
+    service authenticated), from ``person``'s own links, for their own
+    private Act as me read: only while links are in use for them. The party's
+    name is ERPNext text, wrapped as such; the rest is code's words. At most
+    ``ADDRESSES_MAX`` distinct addresses are looked at, with who links cover
+    and the install's own domains read once (the list and answers are read
+    per address)."""
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
+    from openexecutive.people.identity import normalize_address
+
+    if person is None or getattr(person, "id", None) is None or not in_use(int(person.id)):
+        return {}
+    try:
+        own = own_domains()
+    except TeamUnread:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    looked: set[str] = set()
+    for raw in addresses:
+        address = normalize_address(raw)
+        if not address or address in looked:
+            continue
+        if len(looked) >= ADDRESSES_MAX:
+            break
+        looked.add(address)
+        try:
+            found = match(int(person.id), address, own=own, checked=True)
+        except Exception:
+            logger.warning("party_links: a label couldn't be worked out", exc_info=True)
+            continue
+        if found is None:
+            continue
+        if found.link is not None:
+            link = found.link
+            out[address] = {
+                "party": wrap_untrusted(link.title, source="erpnext", author="ERPNext"),
+                "kind": f"{KIND_WORDS.get(link.party_type, 'a party')} in ERPNext",
+                "matched": "confirmed" if link.source == "confirmed" else "by web domain",
+            }
+        else:
+            out[address] = {
+                "parties": [wrap_untrusted(p.title, source="erpnext", author="ERPNext") for p in found.parties],
+                "matched": "by web domain, several parties: no single one is theirs",
+            }
+    return out

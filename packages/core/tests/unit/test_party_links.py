@@ -537,3 +537,9 @@ def test_no_alert_score_credit_or_collections_code_reads_links() -> None:
         files = [place] if place.is_file() else list(place.rglob("*.py")) if place.exists() else []
         for path in files:
             assert "party_links" not in path.read_text("utf8"), path
+
+
+def test_party_domains_is_pinned_at_oe_connectors_definition() -> None:
+    assert erpnext_tool_pin.TOOL_DIGESTS[pl.TOOL] == "07b6f40adea43053c9e3f18d36e085c8e231ce021fa44c524945ef5f1b823104"
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
