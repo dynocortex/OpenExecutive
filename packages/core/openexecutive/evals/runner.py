@@ -1126,31 +1126,49 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     return ok
 
 
+# Turns holding who_decides_in_erp that the runner registered (scenarios
+# run side by side): it is taken back when the last of them ends.
+_WHO_DECIDES_HOLDS = 0
+_WHO_DECIDES_ADDED = False
+
+
 def _register_who_decides() -> str | None:
     """``who_decides_in_erp`` for a ``who_decides`` scenario, when this
     install's extensions don't register it (``OPENEXECUTIVE_EXTENSIONS``):
-    its name when this call added it, for ``_forget_who_decides`` after the
-    turn, else None. It is offered only while the read is live, which the
-    scenario's binding stands in for on its turn alone."""
+    its name when the runner holds it for this turn (pass it to
+    ``_forget_who_decides`` after the turn), else None, when the install's
+    own registration stands. It is offered only while the read is live,
+    which the scenario's binding stands in for on its turn alone."""
+    global _WHO_DECIDES_HOLDS, _WHO_DECIDES_ADDED
     from openexecutive.integrations.erpnext_extension import who_decides_tool
     from openexecutive.orchestrator import extensions
 
     extensions.load()
     tool = who_decides_tool()
-    try:
-        extensions.register_tool(tool)
-    except extensions.ExtensionError:
-        return None  # already registered: the install's own, left as it is
+    if _WHO_DECIDES_HOLDS == 0:
+        try:
+            extensions.register_tool(tool)
+        except extensions.ExtensionError:
+            return None  # already registered: the install's own, left as it is
+        _WHO_DECIDES_ADDED = True
+    if not _WHO_DECIDES_ADDED:
+        return None
+    _WHO_DECIDES_HOLDS += 1
     return tool.name
 
 
 def _forget_who_decides(name: str) -> None:
-    """Take back the tool ``_register_who_decides`` added, so the process
-    offers it again only as its own extensions say."""
+    """Release one turn's hold on the tool ``_register_who_decides`` added;
+    the last release takes it back, so the process offers it again only as
+    its own extensions say."""
+    global _WHO_DECIDES_HOLDS, _WHO_DECIDES_ADDED
     from openexecutive.orchestrator import extensions
 
-    with contextlib.suppress(KeyError):
-        extensions._forget_tool(name)
+    _WHO_DECIDES_HOLDS = max(0, _WHO_DECIDES_HOLDS - 1)
+    if _WHO_DECIDES_HOLDS == 0 and _WHO_DECIDES_ADDED:
+        _WHO_DECIDES_ADDED = False
+        with contextlib.suppress(KeyError):
+            extensions._forget_tool(name)
 
 
 def _make_chat_runner(

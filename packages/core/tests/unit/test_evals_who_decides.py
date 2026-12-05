@@ -197,19 +197,25 @@ def test_bound_no_audit_row_is_written(
     assert "erpnext_authority_read" not in rows
 
 
-def test_the_runner_takes_back_a_tool_it_added() -> None:
+def test_the_runner_takes_back_a_tool_it_added_after_the_last_turn() -> None:
     from openexecutive.evals import runner
     from openexecutive.orchestrator import extensions
 
     name = "who_decides_in_erp"
     had = name in extensions._tools
-    added = runner._register_who_decides()
+    first = runner._register_who_decides()
+    second = runner._register_who_decides()  # a scenario running alongside
     try:
         assert name in extensions._tools
-        assert added == (None if had else name)
-        # A second scenario never adds it twice.
-        assert runner._register_who_decides() is None
+        assert first == second == (None if had else name)
+        if second is not None:
+            runner._forget_who_decides(second)
+            second = None
+            # The first turn still holds it.
+            assert name in extensions._tools
     finally:
-        if added is not None:
-            runner._forget_who_decides(added)
+        for held in (second, first):
+            if held is not None:
+                runner._forget_who_decides(held)
     assert (name in extensions._tools) == had
+    assert runner._WHO_DECIDES_HOLDS == 0

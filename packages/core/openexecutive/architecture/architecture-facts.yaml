@@ -251,7 +251,8 @@ caching:
         EXECUTIVE_ADVICE_ADDENDUM after the identity (followed by the
         constant WHO_DECIDES_ADDENDUM while integrations.erpnext_who_decides
         .live(): ERPNEXT_ROLE_READS and may_decide in the pin, both fixed
-        per process), and every core
+        per process outside an eval's who_decides turn, whose stand-in
+        counts as on), and every core
         specialist's prompt ends with SPECIALIST_ADVICE_ADDENDUM (never
         the internal helpers). On money, tax, law and credit, and on
         spending someone approves (supplier timing, a budget overrun,
