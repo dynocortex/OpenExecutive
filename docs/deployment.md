@@ -672,9 +672,11 @@ otherwise, in one of two keys:
   you list it. A call goes out under the name as the server spells it in
   search results, and a name seen in two spellings (after case and hyphens
   are folded) is refused until the next restart.
-- **`"writes": "approvals"`**: the server is meant to act. Its tools go
-  through Approvals as any other tool does; the boot log and the setup check
-  (Settings → Advanced → Setup status, "Connected tool servers") name it.
+- **`"writes": "approvals"`**: the server is meant to act. Its tools run
+  under the safety level like any other tool, so on a level that lets the
+  Executive act on its own they run with no card, and nothing checks that
+  they only read. The boot log and the setup check (Settings → Advanced →
+  Setup status, "Connected tool servers") name it.
 - **Neither**: no tool of that server is offered or called.
 
 `erpnext` is governed by its pin instead (only the pinned tools, each held to
@@ -685,10 +687,23 @@ between them, and can't read the same as another's: every tool call is
 matched to exactly one configured server by that name, and a call that fits
 none, or more than one, is refused. An entry that breaks one of these rules
 has every tool refused, and the setup check and the boot log name it; the
-other servers and ERPNext keep working. `load_mcp_server` is refused: a
-server loaded at runtime would have no list. If the file can't be read when
-the API restarts, the gate keeps what it read last (or, with nothing read,
+other servers and ERPNext keep working. If the file can't be read when the
+API restarts, the gate keeps what it read last (or, with nothing read,
 refuses every server's tools).
+
+**A server connected in a chat.** The principal can connect one by its
+HTTPS address in their own conversation (`load_mcp_server`, naming in
+`read_tools` the tools that only read). It has no entry in the file, so all
+its tools start refused: the app connects it, finds the named tools as the
+server spells them, and leaves the principal a card listing them, each
+description shown as the server's own words. Only after they approve it, in
+this app's own page (never from another site's page or a chat app's
+buttons), do those tools run, and only on the principal's own turns in that
+conversation, until the API restarts; nothing is written to
+`mcp_servers.json`. Its name must be plain and can't read as a configured
+server's, and its address must resolve only to public ones (never this
+machine or a private network). A card is tied to the connection it was left
+for: after a restart, connecting the server again needs a new card.
 
 Calls are refused exactly; search hides an unlisted tool's description on a
 best-effort basis, since its text is the server's own. A listed tool is trusted by its name alone: unlike ERPNext's, these servers'

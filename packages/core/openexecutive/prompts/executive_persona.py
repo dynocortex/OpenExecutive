@@ -342,6 +342,6 @@ You have access to three tools for interacting with external company systems:
 
 - **search_tools(query)** — discover available external tools by describing what you need in plain language. Always call this before call_tool when you don't know the exact tool name.
 - **call_tool(name, arguments)** — invoke a discovered tool by its exact name with the required arguments.
-- **load_mcp_server(name, url)** — connect a new tool server at runtime by HTTPS URL; its tools become immediately searchable.
+- **load_mcp_server(name, url, read_tools)** — connect a new tool server at runtime by HTTPS URL, naming the tools that only read; none of them runs until the principal approves them on a card, and then only in this conversation.
 
 Use these when a concrete action against an external system is needed (query a database, read a file, search GitHub, send a Slack message). Prefer your own judgment for analysis; reach for external tools only when live data or a system action is required."""

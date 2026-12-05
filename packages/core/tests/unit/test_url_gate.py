@@ -130,7 +130,7 @@ def test_extensible_mcp_is_pinned_where_it_ignores_the_gates_keys() -> None:
     so read_only_tools and writes pass it by. A new pin must be checked for
     that again (does it read or reject unknown keys? does it still take a
     url with no command as a URL server?) before this moves."""
-    assert gw_module._EXTENSIBLE_MCP_REV == "9ddd6d9cf667688e6fa9ae9832dd5b838761bd25"
+    assert gw_module._EXTENSIBLE_MCP_REV == "07ab84709268c6c5237dd543fe24e95680f668b3"
 
 
 def test_a_failed_read_keeps_the_last_gate_or_refuses_everything(tmp_path: Path) -> None:
@@ -417,3 +417,18 @@ def test_a_blank_tool_name_never_borrows_a_neighbours_standing(
     verdict = url_gate.check(url_gate._normalize(proxied))
     assert verdict.governed and verdict.refused is not None
     assert not url_gate.offered(proxied)
+
+
+def test_each_refusal_says_why_in_words_of_its_own(tmp_path: Path, audit: list[Any]) -> None:
+    _configure(tmp_path, read_only_tools=["get_issue", "list_issues"])
+    gateway, sent = _gateway()
+    # Listed but not yet searched: search first, nothing final about it.
+    out = json.loads(_call(gateway, "issues__get_issue"))["error"]
+    assert "search for it first" in out and "read-only list" not in out and "Do not retry" not in out
+    # Two spellings of one listed name: neither is used.
+    url_gate.record(["issues__list_issues"])
+    url_gate.record(["issues__List-Issues"])
+    out = json.loads(_call(gateway, "issues__list_issues"))["error"]
+    assert "two tools whose names read the same" in out and "read-only list" not in out
+    sent.assert_not_called()
+    assert [row[1]["reason"] for row in audit] == ["not-in-listing", "name-collision"]

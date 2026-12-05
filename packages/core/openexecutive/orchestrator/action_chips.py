@@ -285,7 +285,7 @@ def summarize_action(
     if (
         parsed is not None
         and parsed.get("status") == "waiting_for_approval"
-        and tool_name not in ("propose_actions", "do_in_app", "save_workflow")
+        and tool_name not in ("propose_actions", "do_in_app", "save_workflow", "load_mcp_server")
         and not extension
     ):
         # Held for someone's approval (a team member's send or change, the
@@ -631,8 +631,13 @@ def summarize_action(
         payload["target"] = integration or None
     elif tool_name == "load_mcp_server":
         url = tool_input.get("url", "")
-        payload["summary"] = f"Connected MCP server: {url}" if url else "Connected MCP server"
+        decision_id = (parsed or {}).get("decision_id")
+        if (parsed or {}).get("status") != "waiting_for_approval" or not isinstance(decision_id, int)                 or isinstance(decision_id, bool):
+            return None
+        # Connected, nothing of it runs yet: its card waits on its own page.
+        payload["summary"] = f"Waiting for your OK: tools of {(parsed or {}).get('server') or 'a server'}"
         payload["target"] = url or None
+        payload["link"] = f"/cards/{decision_id}"
     elif tool_name == "do_in_app":
         status = (parsed or {}).get("status")
         if status == "done":
