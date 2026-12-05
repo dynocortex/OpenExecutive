@@ -287,6 +287,12 @@ async def prepare(alert: Any, *, caller: Any) -> tuple[int, bool]:
     except _Waiting as waiting_card:
         return waiting_card.decision_id, False
     doctype, raw_fields, why = draft_for(suggestion, email)
+    from openexecutive.integrations import erpnext_sod_all
+
+    if erpnext_sod_all.routes(doctype, "create"):
+        # Separation of duties `all`: a person's own draft goes to someone
+        # else, which only the chat routes; a tap leaves none.
+        raise refused(409, "routed_only", erpnext_sod_all.ASKED_THERE)
     fields = drafts.check_fields(doctype, raw_fields)
     if isinstance(fields, str):
         raise refused(409, "not_offered", f"ERP {doctype} drafts aren't offered here: {fields}")
