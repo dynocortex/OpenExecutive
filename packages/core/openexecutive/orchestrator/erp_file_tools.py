@@ -115,6 +115,12 @@ REFUSAL_WORDS: dict[str, str] = {
     "bad_chunk": "chunk is a whole number from 0 to {last}.",
     "two_tables": "A file's rows follow one child table at most; {first} and {second} are two.",
     "not_a_person": "export_rows is a person's own export, from OpenExecutive's export code (purpose export).",
+    # The call's arguments in none of the three shapes, or a mix: this side's
+    # own checks hold the shapes, so a failed read (no words of its own).
+    "wrong_shape": (
+        "export_rows takes doctype and fields (with filters and order_by), report_name and filters (with "
+        "columns), or export_id and chunk."
+    ),
 }
 
 

@@ -1679,9 +1679,8 @@ def files_mode() -> str:
 
 
 def export_awaiting_pin() -> bool:
-    """Whether ``export_rows`` still waits for its pin pair: no digest for it
-    in the pin. Until the pair lands nothing of a file reaches the ERP, and
-    ``erp_file`` is offered nowhere. Fails closed."""
+    """Whether ``export_rows`` has no digest in the pin: then nothing of a
+    file reaches the ERP, and ``erp_file`` is offered nowhere. Fails closed."""
     try:
         from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
 
@@ -1834,7 +1833,7 @@ def export_turn(session: Any) -> bool:
 
     - ``ERPNEXT_FILES`` is on (for the principal alone under "principal"),
       per-person access is (``ERPNEXT_CALLER_PRIVATE_KEY``), and
-      ``export_rows``' pin pair has landed;
+      ``export_rows`` is pinned;
     - no route turn and no code marker but its own (``export_run``) is
       bound, and the call isn't a script's or a workflow's;
     - the session is attended, and is none of: ERPNext's panel, a host

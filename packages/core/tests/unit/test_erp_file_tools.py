@@ -177,7 +177,7 @@ def _keep(owner: int, *, as_of: str | None = None, data: bytes | None = None, na
 def test_the_vector_is_the_agreed_copy() -> None:
     plain = VECTOR_FILE.read_bytes().replace(b"\r\n", b"\n")
     blob = hashlib.sha1(b"blob %d\0" % len(plain) + plain).hexdigest()  # noqa: S324 — git's id
-    assert blob == "fbf8c669291b35e62e3c787e0a8ae9ecc5a95103"
+    assert blob == "431ea0143a341680e742625e0191b78ab95ba110"
 
 
 def test_this_side_holds_the_shared_contract() -> None:
@@ -187,14 +187,26 @@ def test_this_side_holds_the_shared_contract() -> None:
     assert tuple(VECTOR["sources"]["reports"]) == erp_file_tools.EXPORT_REPORTS
     assert VECTOR["max_bytes"] == erpnext_caller.EXPORT_MAX_BYTES
     assert VECTOR["chunk_bytes"] == erpnext_caller.EXPORT_CHUNK_BYTES
-    doctype, report, chunk = VECTOR["arguments"]["oneOf"]
-    assert set(doctype["properties"]) == erpnext_caller._EXPORT_DOCTYPE_KEYS
-    assert set(report["properties"]) == erpnext_caller._EXPORT_REPORT_KEYS
-    assert set(chunk["properties"]) == erpnext_caller._EXPORT_CHUNK_KEYS
-    assert doctype["properties"]["fields"]["maxItems"] == erpnext_caller.EXPORT_FIELDS_MAX
-    assert report["properties"]["columns"]["maxItems"] == erpnext_caller.EXPORT_FIELDS_MAX
-    assert doctype["properties"]["doctype"]["maxLength"] == erpnext_caller.EXPORT_TEXT_MAX
-    assert chunk["properties"]["export_id"]["pattern"] == f"^{erpnext_caller.EXPORT_ID.pattern}$"
+    # One flat object schema; the three shapes are named beside it, and this
+    # side's own checks hold them.
+    schema = VECTOR["arguments"]
+    assert schema["type"] == "object" and schema["additionalProperties"] is False
+    assert not {"oneOf", "anyOf", "allOf", "required"} & set(schema)
+    props = schema["properties"]
+    doctype, report, chunk = VECTOR["shapes"]
+    for shape, keys in (
+        (doctype, erpnext_caller._EXPORT_DOCTYPE_KEYS),
+        (report, erpnext_caller._EXPORT_REPORT_KEYS),
+        (chunk, erpnext_caller._EXPORT_CHUNK_KEYS),
+    ):
+        assert set(shape["required"]) | set(shape["optional"]) == keys
+    assert set(props) == (
+        erpnext_caller._EXPORT_DOCTYPE_KEYS | erpnext_caller._EXPORT_REPORT_KEYS | erpnext_caller._EXPORT_CHUNK_KEYS
+    )
+    assert props["fields"]["maxItems"] == erpnext_caller.EXPORT_FIELDS_MAX
+    assert props["columns"]["maxItems"] == erpnext_caller.EXPORT_FIELDS_MAX
+    assert props["doctype"]["maxLength"] == erpnext_caller.EXPORT_TEXT_MAX
+    assert props["export_id"]["pattern"] == f"^{erpnext_caller.EXPORT_ID.pattern}$"
     for refusal in VECTOR["refusals"]:
         assert erp_file_tools.REFUSAL_WORDS[refusal["case"]] == refusal["words"]
         filled = refusal["words"].replace("{", "").replace("}", "")
@@ -285,22 +297,33 @@ def test_the_tool_offers_exactly_the_vectors_sources() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_export_rows_waits_for_its_pin_pair_and_the_pin_is_unchanged() -> None:
-    # Until the pin pair: unpinned, withheld and listed as awaiting its pin;
-    # the pair adds its digest and takes it off the awaiting list together.
-    assert "export_rows" not in erpnext_tool_pin.TOOL_DIGESTS
-    assert EXPORT_TOOL in cs.ERPNEXT_WITHHELD_TOOLS and EXPORT_TOOL in cs.ERPNEXT_WITHHELD_AWAITING_PIN
-    assert erpnext_caller.export_awaiting_pin()
+def _unpin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As before its pin pair: no digest, and on the awaiting list."""
+    pins = {k: v for k, v in erpnext_tool_pin.TOOL_DIGESTS.items() if k != "export_rows"}
+    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", pins)
+    monkeypatch.setattr(cs, "ERPNEXT_WITHHELD_AWAITING_PIN", cs.ERPNEXT_WITHHELD_AWAITING_PIN | {EXPORT_TOOL})
 
 
-def test_the_gate_lifts_only_with_the_pin(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", {**erpnext_tool_pin.TOOL_DIGESTS, "export_rows": "e" * 64})
+def test_export_rows_is_pinned_at_oe_connectors_definition() -> None:
+    # Withheld, off the awaiting list, and pinned: the pair took both together.
+    assert erpnext_tool_pin.TOOL_DIGESTS["export_rows"] == (
+        "8d9d6387329d9427bae78f4e2d49a79dea1f005035082ed2a77eaefca109bca1"
+    )
+    assert EXPORT_TOOL in cs.ERPNEXT_WITHHELD_TOOLS and EXPORT_TOOL not in cs.ERPNEXT_WITHHELD_AWAITING_PIN
     assert not erpnext_caller.export_awaiting_pin()
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(erpnext_tool_pin.TOOL_DIGESTS) == erpnext_tool_pin.TOOLS_DIGEST
+
+
+def test_the_gate_holds_without_the_pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    _unpin(monkeypatch)
+    assert erpnext_caller.export_awaiting_pin()
 
 
 def test_before_the_pin_pair_nothing_is_offered_or_reaches_the_erp(
     erp: FakeErpnext, roster: SimpleNamespace, store: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _unpin(monkeypatch)
     monkeypatch.setenv("ERPNEXT_FILES", "all")
     session = _owner_turn(roster)
     assert not erp_file_tools.offered(session)
