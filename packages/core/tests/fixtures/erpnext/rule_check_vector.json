@@ -2,12 +2,12 @@
 	"_comment": "The contract between oe_connector and OpenExecutive for rule_check and propose_rule's Authorization Rule kind: a person's proposed approval limit, checked as them before a card is left, and proposed when they approve the card. Both repos' tests read this file; a change here changes both. rule_check writes nothing. Amounts are in the company's currency, rounded to 2 decimals as ERPNext stores them. Dates are the site's own local date. The preview counts submitted documents the person may read; it names no party, document or person. The bands name roles only; an approving user is counted as a particular person, never named. A finding is a code with fixed words ({...} filled as plain text); refusals block the card, notes don't. The fingerprint covers the cleaned rule and the evidence, never the preview. A refusal arrives as a tool error with exactly its words; words marked with_pin_pair come from the caller layer once the tool is served. rule_check's refusals come two ways: finding_codes as findings of kind refusal, with ok false and the rest of the result present; error_codes as a tool error with no result. ok is false exactly when a finding of kind refusal is present. {date} and {again} are the site's local date as YYYY-MM-DD. bands' to null means no upper bound; particular_people counts the distinct users a rule names as its approving user instead of a role. preview.share is matching over submitted, a 0-1 fraction rounded to 3 decimals (null when nothing was submitted). asker.other_system_managers counts the company's deciders other than the asker: enabled System Users holding System Manager who may read the company, never Administrator, the service user or a job's user. propose_rule checks everything again before writing: any rule_check refusal, finding or error, comes back as a tool error with the same words, and changed when the fingerprint moved.",
 	"tools": [
 		"rule_check",
-		"propose_rule"
+		"propose_approval_rule"
 	],
 	"caller": {
 		"kind": "user",
 		"purpose": "rule",
-		"_note": "a person's own signed caller from OpenExecutive's code, never a model turn; refused for phase 1, service, supplier and watch callers. propose_rule's Bank Transaction Rule kind stays the bank-rules job's alone."
+		"_note": "a person's own signed caller from OpenExecutive's code, never a model turn; refused for phase 1, service, supplier and watch callers. propose_rule stays the bank-rules job's alone and is not this card's."
 	},
 	"transactions": [
 		"Sales Order",
@@ -227,51 +227,35 @@
 			]
 		}
 	},
-	"propose_rule": {
+	"propose_approval_rule": {
 		"arguments": {
 			"type": "object",
 			"properties": {
-				"kind": {
-					"enum": [
-						"Authorization Rule"
-					]
-				},
 				"company": {
 					"type": "string",
 					"minLength": 1,
 					"maxLength": 140
 				},
-				"rule": {
-					"type": "object",
-					"properties": {
-						"transaction": {
-							"enum": [
-								"Sales Order",
-								"Purchase Order",
-								"Quotation",
-								"Delivery Note",
-								"Sales Invoice",
-								"Purchase Invoice",
-								"Purchase Receipt"
-							]
-						},
-						"at_or_above": {
-							"type": "number",
-							"exclusiveMinimum": 0,
-							"maximum": 1000000000
-						},
-						"approving_role": {
-							"type": "string",
-							"minLength": 1,
-							"maxLength": 140
-						}
-					},
-					"required": [
-						"transaction",
-						"at_or_above",
-						"approving_role"
-					],
-					"additionalProperties": false
+				"transaction": {
+					"enum": [
+						"Sales Order",
+						"Purchase Order",
+						"Quotation",
+						"Delivery Note",
+						"Sales Invoice",
+						"Purchase Invoice",
+						"Purchase Receipt"
+					]
+				},
+				"at_or_above": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1000000000
+				},
+				"approving_role": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
 				},
 				"expected_fingerprint": {
 					"type": "string",
@@ -279,9 +263,10 @@
 				}
 			},
 			"required": [
-				"kind",
 				"company",
-				"rule",
+				"transaction",
+				"at_or_above",
+				"approving_role",
 				"expected_fingerprint"
 			],
 			"additionalProperties": false
@@ -301,6 +286,10 @@
 			{
 				"code": "bad_fingerprint",
 				"words": "expected_fingerprint is the fingerprint rule_check gave, 64 hex characters."
+			},
+			{
+				"code": "wrong_arguments",
+				"words": "propose_approval_rule takes company, transaction, at_or_above, approving_role and expected_fingerprint."
 			}
 		],
 		"_note": "Besides these, every rule_check refusal (finding_codes and error_codes, caps included) comes back as a tool error with the same words, checked again before anything is written."
@@ -316,7 +305,7 @@
 	"caller_refusals": [
 		{
 			"code": "not_a_rule_turn",
-			"words": "rule_check and a person's propose_rule run only from an approval-limit card in OpenExecutive (purpose rule).",
+			"words": "rule_check and propose_approval_rule run only from an approval-limit card in OpenExecutive (purpose rule).",
 			"with_pin_pair": true
 		}
 	]

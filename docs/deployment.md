@@ -1736,7 +1736,7 @@ withheld from every turn.
    own submits, split documents), and that another System Manager turns it on.
    One a turn, three waiting, three days.
 4. Their tap, in this app's own page or frame (never the desk's page, never
-   a chat app's buttons), makes one `propose_rule` call exactly as stored,
+   a chat app's buttons), makes one `propose_approval_rule` call exactly as stored,
    signed as them with `purpose: "rule"` and the check's fingerprint. If
    another rule, the role or the setting moved since, the ERP proposes
    nothing and the card closes with that reason.
@@ -1767,9 +1767,8 @@ Manager other than the asker to enable it.
 **On OpenExecutive:**
 
 - `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
-  oe_connector version that serves `rule_check` and the person's kind of
-  `propose_rule`. Until this install pins both, nothing reaches the ERP
-  ("has not pinned").
+  oe_connector version that serves `rule_check` and `propose_approval_rule`.
+  With either unpinned, nothing reaches the ERP ("has not pinned").
 - `ERPNEXT_APPROVAL_RULES=true`, then restart the API.
 
 **Going live:** oe_connector's release and this one with the kind unlisted

@@ -37,7 +37,7 @@ differently closes it and leaves a new one.
 
 **Approving** (``approve``, from ``POST /decisions/{id}/approve``): the card's
 person on this app's own page or frame (never a host origin's page), verified
-as them; the card claimed first so it runs once; then one ``propose_rule`` call
+as them; the card claimed first so it runs once; then one ``propose_approval_rule`` call
 exactly as stored, inside ``erpnext_caller.rule_card_run``, signed as them with
 ``purpose: "rule"`` and the card's fingerprint. oe_connector checks it all
 again and refuses ``changed`` when the fingerprint moved; the card then
@@ -113,8 +113,11 @@ _ERROR_WORDS: dict[str, str] = {
         "Ask again for a new card."
     ),
     "bad_fingerprint": "expected_fingerprint is the fingerprint rule_check gave, 64 hex characters.",
+    "wrong_arguments": (
+        "propose_approval_rule takes company, transaction, at_or_above, approving_role and expected_fingerprint."
+    ),
     "not_a_rule_turn": (
-        "rule_check and a person's propose_rule run only from an approval-limit card in OpenExecutive "
+        "rule_check and propose_approval_rule run only from an approval-limit card in OpenExecutive "
         "(purpose rule)."
     ),
 }
@@ -737,14 +740,13 @@ def _digest(person_id: int, args: dict[str, Any]) -> str:
 
 
 def propose_arguments(checked: Checked) -> dict[str, Any]:
-    """``propose_rule``'s arguments for the card, exactly as the approval
-    sends them (the vector's shape for the Authorization Rule kind)."""
-    from openexecutive.orchestrator.erpnext_caller import RULE_KIND
-
+    """``propose_approval_rule``'s arguments for the card, exactly as the
+    approval sends them (the vector's shape)."""
     return {
-        "kind": RULE_KIND,
         "company": checked.company,
-        "rule": {"transaction": checked.transaction, "at_or_above": checked.value, "approving_role": checked.role},
+        "transaction": checked.transaction,
+        "at_or_above": checked.value,
+        "approving_role": checked.role,
         "expected_fingerprint": checked.fingerprint,
     }
 
@@ -1071,6 +1073,7 @@ _CLOSED_SAYS: dict[str, str] = {
     "amount": "The amount isn't one the ERP takes, so the card is closed.",
     "currency": "The amount isn't in the company's currency, so the card is closed.",
     "bad_fingerprint": "This card can't be carried out, so it is closed. Ask again for a new card.",
+    "wrong_arguments": "This card can't be carried out, so it is closed. Ask again for a new card.",
     "not_a_rule_turn": "The ERP didn't take this card's call, so it is closed. Ask again for a new card.",
 }
 
@@ -1114,19 +1117,19 @@ def _person_for(instance: Any, caller: Any, resolver: int | None) -> tuple[Any, 
 
 
 def _stored_arguments(instance: Any, payload: dict[str, Any], email: str) -> dict[str, Any]:
-    """The card's ``propose_rule`` call as stored, held to the vector's shape
-    and to the card; raises ``ApproveRefused``."""
-    from openexecutive.orchestrator.erpnext_caller import PROPOSE_RULE_TOOL, rule_arguments_refusal
+    """The card's ``propose_approval_rule`` call as stored, held to the
+    vector's shape and to the card; raises ``ApproveRefused``."""
+    from openexecutive.orchestrator.erpnext_caller import APPROVAL_RULE_TOOL, rule_arguments_refusal
 
     args = payload.get("arguments")
     key = payload.get("card_key")
     asked_by = payload.get("asked_by")
     if (
-        not isinstance(args, dict) or rule_arguments_refusal(PROPOSE_RULE_TOOL, args) is not None
+        not isinstance(args, dict) or rule_arguments_refusal(APPROVAL_RULE_TOOL, args) is not None
         or args.get("expected_fingerprint") != payload.get("fingerprint")
         or payload.get("digest") != _digest(int(instance.approver_person_id), {
-            "company": args["company"], "transaction": args["rule"]["transaction"],
-            "at_or_above": args["rule"]["at_or_above"], "approving_role": args["rule"]["approving_role"],
+            "company": args["company"], "transaction": args["transaction"],
+            "at_or_above": args["at_or_above"], "approving_role": args["approving_role"],
         })
         or not isinstance(key, str) or not _KEY_RE.fullmatch(key) or key != instance.idempotency_key
     ):
@@ -1203,7 +1206,7 @@ async def _carry_out(
     raw: Any = None
     try:
         with erpnext_caller.rule_card_run(args, person, caller=caller):
-            raw = await _call(erpnext_caller.PROPOSE_RULE_TOOL, args)
+            raw = await _call(erpnext_caller.APPROVAL_RULE_TOOL, args)
     except erpnext_caller.RuleCallRefused as refused:
         release_claim(instance.id)
         logger.info("erpnext_rules: card %d's proposal wasn't made (%s)", instance.id, refused.reason)
