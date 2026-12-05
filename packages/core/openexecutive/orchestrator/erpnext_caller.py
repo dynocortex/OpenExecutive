@@ -2353,10 +2353,10 @@ def _rule_turn_refusal(email: str) -> str | None:
 
 def _rule_purpose_refusal(caller: ErpnextCaller, tool: str, arguments: dict[str, Any]) -> str | None:
     """``mint``'s own check before it signs ``purpose: "rule"``, whatever the
-    gateway decided: a ``user``, ``rule_check`` or ``propose_rule`` of the
-    Authorization Rule kind with the vector's arguments, never on a route
-    turn, in a script or a workflow, or beside another marker, with the
-    switch on and the pin pair landed, inside the rule marker for exactly
+    gateway decided: a ``user``, ``rule_check`` or ``propose_approval_rule``
+    with the vector's arguments, never on a route turn, in a script or a
+    workflow, or beside another marker, with the switch on and both tools
+    pinned, inside the rule marker for exactly
     this call and this caller, with the person read again from People; on
     the turn, the turn read again from the session and the stores; on the
     card, no turn at all."""
