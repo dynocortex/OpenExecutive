@@ -55,6 +55,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "draft_stock_transfer": "bf965d56a70bb804bc657d4e2fbcdd4bf520af2640e9cef201ce127325de3230",
     "draft_todo": "b58accc1a3c980babf5fbc08c0696bcbdb590618287e2e85528a45554994106b",
     "draft_update": "e1508efc4843b8d36ea5f2fb45c5e8c2ddc337bb3dcd470fa93485f333ce2b9f",
+    "export_rows": "8d9d6387329d9427bae78f4e2d49a79dea1f005035082ed2a77eaefca109bca1",
     "find_parties": "9024f1f1aa8a965a7a0ca526886d28213ed38208432e9fc8031ad27ef4ad817d",
     "get_record": "4d486bf8e9cc6afce155b722b3565f4908563b4580838722a3ee7d28841c3698",
     "list_records": "11b5293628e6c26937a4b8c568231f1bec8e41b977de0a05675fa492aa34f387",
@@ -75,7 +76,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "699eb3eb326ed7db0fb814ee21d30b4798af90ab6e2bcb851b4a4a213d6f731c"
+TOOLS_DIGEST = "f9820001bc0bd3f61ef560c3fb76447aedf27141812da17040c59d16ae784d9e"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from

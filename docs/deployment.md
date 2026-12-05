@@ -1695,7 +1695,7 @@ person's ERPNext roles need the Export right on what they export.
 **On OpenExecutive:**
 
 - `ERPNEXT_CALLER_PRIVATE_KEY` set, and the pin as released with the
-  oe_connector version that serves the tool. Until this install pins it, the
+  oe_connector version that serves the tool. With `export_rows` unpinned, the
   tool is offered nowhere and `export_rows` is refused ("has not pinned").
 - `ERPNEXT_FILES=principal` (or `all`), then restart the API.
 

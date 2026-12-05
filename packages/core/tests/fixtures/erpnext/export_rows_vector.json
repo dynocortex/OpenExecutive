@@ -7,88 +7,57 @@
 		"_note": "a person's own signed caller, from OpenExecutive's export code only; refused for phase 1, service, supplier and watch callers and a demo user"
 	},
 	"arguments": {
-		"oneOf": [
-			{
-				"type": "object",
-				"properties": {
-					"doctype": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 140
-					},
-					"fields": {
-						"type": "array",
-						"items": {
-							"type": "string",
-							"minLength": 1,
-							"maxLength": 140
-						},
-						"minItems": 1,
-						"maxItems": 30
-					},
-					"filters": {
-						"type": [
-							"object",
-							"array"
-						]
-					},
-					"order_by": {
-						"type": "string",
-						"maxLength": 140
-					}
-				},
-				"required": [
-					"doctype",
-					"fields"
-				],
-				"additionalProperties": false
+		"type": "object",
+		"properties": {
+			"doctype": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 140
 			},
-			{
-				"type": "object",
-				"properties": {
-					"report_name": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 140
-					},
-					"filters": {
-						"type": "object"
-					},
-					"columns": {
-						"type": "array",
-						"items": {
-							"type": "string",
-							"minLength": 1,
-							"maxLength": 140
-						},
-						"maxItems": 30
-					}
+			"fields": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
 				},
-				"required": [
-					"report_name",
-					"filters"
-				],
-				"additionalProperties": false
+				"minItems": 1,
+				"maxItems": 30
 			},
-			{
-				"type": "object",
-				"properties": {
-					"export_id": {
-						"type": "string",
-						"pattern": "^[A-Za-z0-9_-]{22,64}$"
-					},
-					"chunk": {
-						"type": "integer",
-						"minimum": 0
-					}
+			"filters": {
+				"type": [
+					"object",
+					"array"
+				]
+			},
+			"order_by": {
+				"type": "string",
+				"maxLength": 140
+			},
+			"report_name": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 140
+			},
+			"columns": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 140
 				},
-				"required": [
-					"export_id",
-					"chunk"
-				],
-				"additionalProperties": false
+				"maxItems": 30
+			},
+			"export_id": {
+				"type": "string",
+				"pattern": "^[A-Za-z0-9_-]{22,64}$"
+			},
+			"chunk": {
+				"type": "integer",
+				"minimum": 0
 			}
-		]
+		},
+		"additionalProperties": false
 	},
 	"max_rows": 50000,
 	"max_bytes": 20971520,
@@ -262,6 +231,11 @@
 			"words": "A file's rows follow one child table at most; {first} and {second} are two."
 		},
 		{
+			"case": "wrong_shape",
+			"words": "export_rows takes doctype and fields (with filters and order_by), report_name and filters (with columns), or export_id and chunk.",
+			"_note": "any argument set that is none of the three shapes, mixes them, or leaves one half-filled; the report's filters must be an object"
+		},
+		{
 			"case": "not_a_person",
 			"words": "export_rows is a person's own export, from OpenExecutive's export code (purpose export).",
 			"with_pin_pair": true
@@ -290,5 +264,37 @@
 				"masked": false
 			}
 		]
-	}
+	},
+	"shapes": [
+		{
+			"start_from": "doctype",
+			"required": [
+				"doctype",
+				"fields"
+			],
+			"optional": [
+				"filters",
+				"order_by"
+			]
+		},
+		{
+			"start_from": "report",
+			"required": [
+				"report_name",
+				"filters"
+			],
+			"optional": [
+				"columns"
+			],
+			"filters": "object"
+		},
+		{
+			"fetch": "chunk",
+			"required": [
+				"export_id",
+				"chunk"
+			],
+			"optional": []
+		}
+	]
 }
