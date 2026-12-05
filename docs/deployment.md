@@ -890,11 +890,11 @@ multiply and a search can miss the page opened on another worker. Run one
 API worker, or move them to shared storage first.
 
 The two tools, `party_brief` and `find_parties`, are oe_connector's
-(`oe_connector_party_brief: 1` in its site config) and come with their own
-pin pair (`orchestrator/erpnext_tool_pin.py`, from `bench
-oe-connector-tool-digests`). Until this install pins them, Prepare answers
-that the ERP doesn't share briefs here yet and calls nothing; with them off on
-the site, it says the ERP doesn't share briefs.
+(`oe_connector_party_brief: 1` in its site config) and are pinned in
+`orchestrator/erpnext_tool_pin.py` (from `bench oe-connector-tool-digests`).
+With either tool unpinned, Prepare answers that the ERP doesn't share briefs
+here and calls nothing; with them off on the site, the ERP refuses and
+Prepare gives the same answer.
 
 **ERPNext alerts (phase 3).** oe_connector can raise alerts on the
 principal's board: a receivable overdue past a threshold, stock below its
