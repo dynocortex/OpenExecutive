@@ -44,10 +44,21 @@ import re
 import time
 import unicodedata
 from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# An eval's stand-in for oe_connector's who-decides reads
+# (evals.who_decides_stub), bound by the eval runner for one scenario's turn
+# only, for who_decides_in_erp alone: it stands in for ERPNEXT_ROLE_READS
+# and the caller key in that tool's lookups (use "who_decides"), answering
+# may_decide, describe_doctype and the company's currency itself, so that
+# turn reaches no ERPNext. Every other use while it is bound gets "off"
+# (routing, the credit raise and a card's line never act on a stand-in's
+# verdict), and role_reads_on() stays the switch's alone. Nothing else sets it.
+eval_who_decides: ContextVar[Any] = ContextVar("who_decides_eval", default=None)
 
 TOOL = "erpnext__may_decide"
 DECIDE_DOCTYPES = frozenset({
@@ -273,7 +284,11 @@ async def may_decide(
     from openexecutive.orchestrator import erpnext_caller
     from openexecutive.people.store import get_person
 
-    if not role_reads_on():
+    case = eval_who_decides.get()
+    if case is not None and use != "who_decides":
+        # A stand-in's verdict is for who_decides_in_erp's answer only.
+        return Verdict("", fallback="off")
+    if not (role_reads_on() or case is not None):
         return Verdict("", fallback="off")
     if not all(isinstance(v, str) for v in (doctype, company, action, use, expected_currency)):
         return Verdict("", fallback="error")
@@ -281,7 +296,9 @@ async def may_decide(
         return Verdict("", fallback="no_asker")
     if _unattended():
         return Verdict("", fallback="unattended")
-    if not erpnext_caller.signing_setting() or not _CURRENCY_RE.fullmatch(expected_currency or ""):
+    if not (erpnext_caller.signing_setting() or case is not None) or not _CURRENCY_RE.fullmatch(
+        expected_currency or ""
+    ):
         return Verdict("", fallback="error")
     person = get_person(person_id) if isinstance(person_id, int) and not isinstance(person_id, bool) else None
     email = _team_email(person)
@@ -294,21 +311,26 @@ async def may_decide(
     key = (person.id, email, doctype, company, args.get("amount"), action, own, expected_currency)
     now = time.monotonic()
     _prune(now)
-    held = _cache.get(key)
+    # An eval's answers are its scenario's own: never cached, never read back.
+    held = _cache.get(key) if case is None else None
     if held is not None:
         # One audit row per asker and question a cache period, not per hit.
         # Keyed by the entry's own time, so a refreshed answer is audited again.
         if _hits_audited.get((asker_id, key)) != held[0]:
             _hits_audited[(asker_id, key)] = held[0]
-            _audit(use, asker_id, person_id, args, held[1])
+            _audit(use, asker_id, person_id, args, held[1])  # never an eval's: it isn't cached
         return held[1]
     if not _room(asker_id, now):
         # Counted in the log, not audited: a flood can't bury the audit log.
         logger.warning("erpnext_authority: this side's hourly reads are used up")
         return Verdict("", fallback="limited")
     try:
-        with erpnext_caller.authority_run(args):
-            raw = await drafts._call(TOOL, args)
+        if case is not None:
+            # The eval's stand-in answers; nothing is signed or sent.
+            raw = case.may_decide(args)
+        else:
+            with erpnext_caller.authority_run(args):
+                raw = await drafts._call(TOOL, args)
     except Exception as exc:
         # The type only: an error that echoed its input would carry the email.
         logger.warning("erpnext_authority: the who-decides read failed (%s)", type(exc).__name__)
@@ -329,10 +351,12 @@ async def may_decide(
     if verdict.decides and _team_email(get_person(person_id)) != email:
         # Deactivated, or another email, while the call was out: not them.
         verdict = Verdict("", fallback="no_person")
-    if verdict.decides:
+    if verdict.decides and case is None:
         _cache[key] = (now, verdict)
         _hits_audited[(asker_id, key)] = now
-    _audit(use, asker_id, person_id, args, verdict)
+    if case is None:
+        # A stand-in's verdict is no ERPNext read: no audit row.
+        _audit(use, asker_id, person_id, args, verdict)
     return verdict
 
 

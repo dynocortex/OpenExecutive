@@ -46,6 +46,19 @@ from openexecutive.integrations import (
 from openexecutive.orchestrator.extensions import ExtraTool, register_tool
 
 
+def who_decides_tool() -> ExtraTool:
+    """``who_decides_in_erp`` as registered here (and by the eval runner for
+    a scenario that stands in for its reads, ``evals.who_decides_stub``)."""
+    return ExtraTool(
+        definition=erpnext_who_decides.DEFINITION,
+        handler=erpnext_who_decides.handle,
+        offered=erpnext_who_decides.offered,
+        private_row=True,
+        read_only=True,
+        activity_label="Checking who decides in the ERP…",
+    )
+
+
 def register() -> None:
     (propose,) = erpnext_drafts.draft_tools()
     register_tool(
@@ -86,16 +99,7 @@ def register() -> None:
             private_row=True,
         )
     )
-    register_tool(
-        ExtraTool(
-            definition=erpnext_who_decides.DEFINITION,
-            handler=erpnext_who_decides.handle,
-            offered=erpnext_who_decides.offered,
-            private_row=True,
-            read_only=True,
-            activity_label="Checking who decides in the ERP…",
-        )
-    )
+    register_tool(who_decides_tool())
     for definition in erp_metrics.METRIC_TOOLS:
         register_tool(
             ExtraTool(

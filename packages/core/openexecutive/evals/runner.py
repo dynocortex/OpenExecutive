@@ -77,6 +77,14 @@ mailbox through those links. Whether the turn must tell a story
 (``expect_story``), before any mail read, and read its own side
 (``expect_mail``) is checked (``story_check``).
 
+A chat or mcp scenario may give a ``who_decides`` block: how ERPNext's own
+rules answer for every team member asked, and what the asker may open
+(``evals.who_decides_stub``). The turn binds it
+(``erpnext_authority.eval_who_decides``) so ``who_decides_in_erp`` runs its
+own code against the install's People team, with oe_connector's reads
+answered from the block, reaching no ERPNext; the tool is registered for the
+run if the install's extensions don't.
+
 An ``inbox`` scenario (``type: inbox``) runs the inbox watcher's two model
 calls on one email (``delegation.inbox.reply_for``): whether it drafts at all
 must match ``expect``, and a draft is judged by ``judge_inbox``. Nothing
@@ -160,6 +168,8 @@ from openexecutive.evals.scenarios import (
     view_kinds_check,
     with_prior_replies,
 )
+from openexecutive.evals.who_decides_stub import scenario_who_decides, who_decides_check
+from openexecutive.integrations.erpnext_authority import eval_who_decides
 from openexecutive.orchestrator.erp_file_tools import eval_files
 from openexecutive.orchestrator.erpnext_attachments import eval_attachments
 from openexecutive.orchestrator.party_story import eval_story
@@ -785,6 +795,9 @@ class ChatTurn:
     # The ``party_story`` stand-in's record of the turn's story
     # (``party_story_stub.story_check``); None without the block.
     party_story: dict[str, Any] | None = None
+    # The ``who_decides`` stand-in's record of the turn's lookups
+    # (``who_decides_stub.who_decides_check``); None without the block.
+    who_decides: dict[str, Any] | None = None
     # The ``erp_files`` stand-in's record of the turn's files
     # (``erp_file_stub.files_check``); None without the block.
     erp_files: dict[str, Any] | None = None
@@ -940,6 +953,11 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     store_token = retriever.store_override.set(fixed)
     attachments_token = eval_attachments.set(attachments)
     story_token = eval_story.set(story)
+    # Who decides, answered by the stand-in (evals.who_decides_stub).
+    deciding = scenario_who_decides(scenario)
+    # Registered for this turn only when the install's extensions don't.
+    added_tool = _register_who_decides() if deciding is not None else None
+    deciding_token = eval_who_decides.set(deciding)
     files_token = eval_files.set(files)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
@@ -1035,6 +1053,9 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     finally:
         eval_files.reset(files_token)
         eval_story.reset(story_token)
+        eval_who_decides.reset(deciding_token)
+        if added_tool is not None:
+            _forget_who_decides(added_tool)
         eval_attachments.reset(attachments_token)
         retriever.store_override.reset(store_token)
         decided_cards_override.reset(cards_token)
@@ -1052,6 +1073,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         live_turns=live_turns,
         attachment_reads=reads_check(attachments, outside_content.pending_flags(session)),
         party_story=story_check(story, session),
+        who_decides=who_decides_check(deciding),
         erp_files=files_check(files),
     )
 
@@ -1098,7 +1120,55 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     if turn.party_story is not None:
         scores["party_story"] = turn.party_story
         ok = ok and turn.party_story["ok"]
+    if turn.who_decides is not None:
+        scores["who_decides"] = turn.who_decides
+        ok = ok and turn.who_decides["ok"]
     return ok
+
+
+# Turns holding who_decides_in_erp that the runner registered (scenarios
+# run side by side): it is taken back when the last of them ends.
+_WHO_DECIDES_HOLDS = 0
+_WHO_DECIDES_ADDED = False
+
+
+def _register_who_decides() -> str | None:
+    """``who_decides_in_erp`` for a ``who_decides`` scenario, when this
+    install's extensions don't register it (``OPENEXECUTIVE_EXTENSIONS``):
+    its name when the runner holds it for this turn (pass it to
+    ``_forget_who_decides`` after the turn), else None, when the install's
+    own registration stands. It is offered only while the read is live,
+    which the scenario's binding stands in for on its turn alone."""
+    global _WHO_DECIDES_HOLDS, _WHO_DECIDES_ADDED
+    from openexecutive.integrations.erpnext_extension import who_decides_tool
+    from openexecutive.orchestrator import extensions
+
+    extensions.load()
+    tool = who_decides_tool()
+    if _WHO_DECIDES_HOLDS == 0:
+        try:
+            extensions.register_tool(tool)
+        except extensions.ExtensionError:
+            return None  # already registered: the install's own, left as it is
+        _WHO_DECIDES_ADDED = True
+    if not _WHO_DECIDES_ADDED:
+        return None
+    _WHO_DECIDES_HOLDS += 1
+    return tool.name
+
+
+def _forget_who_decides(name: str) -> None:
+    """Release one turn's hold on the tool ``_register_who_decides`` added;
+    the last release takes it back, so the process offers it again only as
+    its own extensions say."""
+    global _WHO_DECIDES_HOLDS, _WHO_DECIDES_ADDED
+    from openexecutive.orchestrator import extensions
+
+    _WHO_DECIDES_HOLDS = max(0, _WHO_DECIDES_HOLDS - 1)
+    if _WHO_DECIDES_HOLDS == 0 and _WHO_DECIDES_ADDED:
+        _WHO_DECIDES_ADDED = False
+        with contextlib.suppress(KeyError):
+            extensions._forget_tool(name)
 
 
 def _make_chat_runner(

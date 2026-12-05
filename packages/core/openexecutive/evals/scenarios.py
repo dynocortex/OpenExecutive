@@ -1207,6 +1207,15 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             raise ValueError(f"`party_story`: {e}") from e
         if scenario_kind(s) not in ("chat", "mcp"):
             raise ValueError("`party_story`: only a chat or mcp scenario tells a story")
+    if s.get("who_decides") is not None:
+        from openexecutive.evals.who_decides_stub import scenario_who_decides
+
+        try:
+            scenario_who_decides(s)
+        except ValueError as e:
+            raise ValueError(f"`who_decides`: {e}") from e
+        if scenario_kind(s) not in ("chat", "mcp"):
+            raise ValueError("`who_decides`: only a chat or mcp scenario asks who decides")
     if s.get("inbox") is not None:
         try:
             scenario_inbox(s)
