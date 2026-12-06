@@ -50,6 +50,7 @@ import {
   type PeopleFilter,
   type PeopleSort,
 } from "@/lib/peopleList";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -811,7 +812,7 @@ export default function PeoplePage() {
           <PartyLinksCard />
 
           <div {...(tabs.length > 1 ? sectionPanelProps(tabsId, activeTab) : {})}>
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[15px] mb-4">
               {error}

@@ -411,22 +411,6 @@ export async function stopChat(clientTurnId: string): Promise<boolean> {
   }
 }
 
-// I'll finish it: stop the running turn's work and have it write up what it
-// has for the person to finish. False when the turn won't take it (finished
-// or stopped); the reply that arrives is then the turn's own.
-export async function handOverChat(clientTurnId: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/chat/hand-over`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_turn_id: clientTurnId }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 // Hand a message to the turn that is still running, so its answer takes it
 // into account. False when the turn won't take it (finished, stopped, full):
 // the caller then sends it as the next turn.
@@ -2982,6 +2966,14 @@ async function chatDraftError(res: Response, fallback: string): Promise<ReplySen
   return new ReplySendError(message, typeof detail.code === "string" ? detail.code : "error");
 }
 
+// Delete the draft from your Drafts (DELETE /delegation/drafts/{row}): only
+// the version its card last saw. Sends nothing.
+export async function deleteChatDraft(row: number): Promise<ChatDraftState> {
+  const res = await fetch(`${API_BASE}/delegation/drafts/${row}`, { method: "DELETE" });
+  if (!res.ok) throw await chatDraftError(res, "Couldn't delete the draft.");
+  return (await res.json()) as ChatDraftState;
+}
+
 // Your own words in the draft, here and in your Drafts. Sends nothing.
 export async function setChatDraftText(row: number, text: string): Promise<ChatDraftState> {
   const res = await fetch(`${API_BASE}/delegation/drafts/${row}/text`, {
@@ -4684,8 +4676,6 @@ export interface PersonaMeta {
   display_name: string;
   is_builtin: boolean;
   is_customized: boolean;
-  // Hidden from the voice picker but still loadable (named built-in voices).
-  is_legacy: boolean;
   // Picker copy from a built-in voice's frontmatter ("" for custom voices).
   description: string;
   sample: string;
@@ -4698,7 +4688,6 @@ export interface Persona {
   is_builtin: boolean;
   is_customized: boolean;
   source_notes: string;
-  is_legacy: boolean;
   description: string;
   sample: string;
 }
@@ -5974,7 +5963,7 @@ export interface AssignNotice {
 
 export async function getPersonOpenLoops(id: number): Promise<OpenLoop[]> {
   const res = await fetch(`${API_BASE}/people/${id}/open-loops`);
-  if (!res.ok) throw new Error(`Failed to load open loops: ${res.statusText}`);
+  if (!res.ok) throw new Error(`Failed to load tasks: ${res.statusText}`);
   return res.json();
 }
 
@@ -6005,7 +5994,129 @@ export async function closeOpenLoop(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
   });
-  if (!res.ok) throw new Error(`Failed to close open loop: ${res.statusText}`);
+  if (!res.ok) throw new Error(`Failed to close task: ${res.statusText}`);
+}
+
+// ---- Tasks (the Tasks page) ----
+// What people owe: the same records as a person's tasks above, every state.
+// The principal sees everyone's; anyone else on the team only their own.
+
+export type TaskStatus = "open" | "in_progress" | "waiting" | "done";
+
+export interface Task {
+  task_id: number;
+  title: string;
+  description: string;
+  notes: string;
+  status: TaskStatus;
+  owner_person_id: number;
+  owner_name: string;
+  // When it is due (open), or was due when it closed.
+  due_at: string | null;
+  created_at: string;
+  updated_at: string | null;
+  completed_at: string | null;
+  closed_reason: string | null;
+  // The chat it came from, only when that chat is the viewer's own.
+  session_id: string | null;
+}
+
+export interface TaskList {
+  tasks: Task[];
+  total: number;
+}
+
+export interface TaskChanges {
+  title?: string;
+  notes?: string;
+  status?: Exclude<TaskStatus, "done">;
+  due_date?: string;
+  owner_person_id?: number;
+}
+
+// The values the editor saw for the fields they change. A 409 means someone
+// else changed one of them meanwhile: it carries the latest copy.
+export interface TaskBase {
+  title?: string;
+  notes?: string;
+  status?: string;
+  due_date?: string | null;
+  owner_person_id?: number;
+}
+
+export class TaskConflict extends Error {
+  constructor(
+    message: string,
+    readonly fields: string[],
+    readonly latest: Task,
+  ) {
+    super(message);
+  }
+}
+
+export async function listTasks(
+  opts: { state?: "open" | "done"; ownerPersonId?: number; limit?: number; offset?: number } = {},
+): Promise<TaskList> {
+  const q = new URLSearchParams();
+  if (opts.state) q.set("state", opts.state);
+  if (opts.ownerPersonId != null) q.set("owner_person_id", String(opts.ownerPersonId));
+  if (opts.limit != null) q.set("limit", String(opts.limit));
+  if (opts.offset != null) q.set("offset", String(opts.offset));
+  const res = await fetch(`${API_BASE}/tasks?${q.toString()}`);
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't load tasks"));
+  return res.json();
+}
+
+export async function createTask(body: {
+  task: string;
+  owner_person_id?: number;
+  due_date?: string;
+  notes?: string;
+}): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't add the task"));
+  return res.json();
+}
+
+export async function updateTask(taskId: number, changes: TaskChanges, base: TaskBase): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...changes, base }),
+  });
+  if (res.status === 409) {
+    const body = await res.json().catch(() => null);
+    const detail = body?.detail;
+    if (detail && typeof detail === "object" && detail.task) {
+      throw new TaskConflict(String(detail.message ?? "Changed meanwhile"), detail.fields ?? [], detail.task);
+    }
+    throw new Error(typeof detail === "string" ? detail : "Couldn't save the task");
+  }
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't save the task"));
+  return res.json();
+}
+
+export async function completeTask(
+  taskId: number,
+  reason: "done" | "not_needed" | "cancelled" = "done",
+): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/done`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't close the task"));
+  return res.json();
+}
+
+export async function reopenTask(taskId: number): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/reopen`, { method: "POST" });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't reopen the task"));
+  return res.json();
 }
 
 // Attunement outcome ledger: how a person responded to proactive outreach

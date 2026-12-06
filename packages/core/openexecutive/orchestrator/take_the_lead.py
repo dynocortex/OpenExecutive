@@ -602,6 +602,79 @@ def _only_to_principal(tool: str, tool_input: dict[str, Any]) -> bool:
     return person is not None and bool(person.is_principal) and person.kind == "team"
 
 
+# The mail tools whose recipients are named in their arguments.
+_MAIL_SEND_TOOLS = frozenset({"google_workspace__send_gmail_message", "microsoft_365__send_mail"})
+# Their arguments that hold no recipient (normalized spelling): the text, the
+# acting account (the gateway checks it is the Executive's own), and message
+# ids, which look like addresses.
+_NOT_RECIPIENT_KEYS = frozenset({
+    "subject", "body", "bodyformat", "content", "contenttype", "usergoogleemail", "threadid", "inreplyto",
+    "references", "fromname",
+})
+
+
+def _mail_recipient_strings(value: Any, norm: Any) -> Iterator[str]:
+    """Every string in a mail send's arguments that could name a recipient.
+    A key from _NOT_RECIPIENT_KEYS is passed over only when it holds plain
+    text: Outlook's send nests the whole message, recipients included, under
+    "body", so a nested value is always walked."""
+    if isinstance(value, dict):
+        for key, v in value.items():
+            if isinstance(v, str) and norm(str(key)) in _NOT_RECIPIENT_KEYS:
+                continue
+            yield from _mail_recipient_strings(v, norm)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _mail_recipient_strings(v, norm)
+    elif isinstance(value, str):
+        yield value
+
+
+def _mail_only_to_principal(tool: str, tool_input: dict[str, Any]) -> bool:
+    """Whether a mail send goes only to the principal's own
+    addresses. Mail to them reaches no one new, however many other addresses
+    its text mentions: a correction about an outside contact once waited for
+    approval because the body named that contact. Every address in any
+    argument but the text, the acting account and message ids counts as a
+    recipient, whatever its key is spelled ("Cc", "bcc", a field added later)
+    or however deep it sits (Outlook's body.message.toRecipients). Both tools
+    send only to literal addresses (Gmail's To/Cc headers, Graph's
+    emailAddress.address) and resolve no names, so a recipient always has an
+    "@" the pattern sees. Fails closed: no
+    recipient, a roster that can't be read, or an "@" the pattern doesn't
+    read as a whole address (a quoted or commented local part, a domain
+    outside ASCII) is not this, and every address a mail parser
+    (``email.utils.getaddresses``) finds must be the principal's too."""
+    from openexecutive.orchestrator.mcp_gateway import _norm_key, _normalize_tool_name
+
+    if _normalize_tool_name(str(tool or "")) not in _MAIL_SEND_TOOLS:
+        return False
+    try:
+        from email.utils import getaddresses
+
+        recipients: set[str] = set()
+        for text in _mail_recipient_strings(tool_input, _norm_key):
+            found = _EMAIL_RE.findall(text)
+            if text.count("@") != len(found):
+                return False
+            recipients.update(a.lower() for a in found)
+            # A word with no "@" in it (a name, a file name) is no address.
+            recipients.update(
+                addr.strip().lower() for _, addr in getaddresses([text]) if "@" in addr or "＠" in addr
+            )
+        if not recipients:
+            return False
+        from openexecutive.people.store import find_principal_person
+
+        principal = find_principal_person()
+    except Exception:
+        return False
+    if principal is None:
+        return False
+    own = {a.strip().lower() for a in [principal.email, *principal.email_aliases] if a and a.strip()}
+    return recipients <= own
+
+
 def _rule_hit(rules: list[Rule], text: str, recipients: list[str]) -> Hit | None:
     lowered = text.lower()
     for rule in rules:
@@ -1564,7 +1637,9 @@ _Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 async def _gated(name: str, inner: _Handler, tool_input: dict[str, Any], *, source: str, mcp: bool) -> str:
     allowed: Allowed | None = None
     try:
-        if not mcp and _only_to_principal(name, tool_input):
+        if (not mcp and _only_to_principal(name, tool_input)) or (
+            mcp and _mail_only_to_principal(name, tool_input)
+        ):
             hit = None
         else:
             lead = get(SCOPE_EXECUTIVE)

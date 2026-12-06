@@ -39,6 +39,7 @@ export const STANDALONE_PARAM = "standalone";
 export const FORWARDED_KEYS: ReadonlySet<string> = new Set([
   "add",
   "browse",
+  "card",
   "designer",
   "edit",
   "event_type",

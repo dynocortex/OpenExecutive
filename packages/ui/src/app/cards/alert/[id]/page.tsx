@@ -22,6 +22,7 @@ import {
 } from "@/lib/api";
 import type { AlertApproval } from "@/lib/approvals";
 import { BACK_TO_LIST, type Decided } from "@/lib/cardDecided";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // One of Home's proposal cards on a page of its own, by its alert id, as a
 // decision's is at /cards/<id>: what a host's frame opens to have it
@@ -124,7 +125,7 @@ export default function AlertCardPage() {
           This card isn&rsquo;t here: it may be someone else&rsquo;s, or no longer waiting.
         </p>
       ) : card === undefined ? (
-        <p className="text-sm text-fg-muted">Loading the card…</p>
+        <PageSpinner label="Loading the card" />
       ) : done && decided ? (
         <>
           <DecidedHead decided={decided.outcome} heading={decided.heading} line={done} />

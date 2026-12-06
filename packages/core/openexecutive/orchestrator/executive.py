@@ -1064,6 +1064,14 @@ def _speaker_text(memory_text: str | None, user_message: str) -> str:
     return memory_text if memory_text is not None else user_message
 
 
+def _lookup_text(memory_text: str | None, user_message: str) -> str:
+    """What the memory lookups (lessons, figures, standing facts) rank
+    against: the speaker's own words when the caller gave them, so notes put
+    before the question (a call's recap, a shared screen) don't steer them;
+    the prompt when there are none."""
+    return _speaker_text(memory_text, user_message).strip() or user_message
+
+
 def _sync_consulted_departments_to_honcho(
     consulted_specialists: list[str],
     user_message: str,
@@ -1332,6 +1340,15 @@ EMPTY_ROUND_CONTINUE_NOTE = (
 # a follow-up) and a silent end are no reason to ask for more.
 _WHOLE_REPLY_END = re.compile(r"[.!?)\]\"'*_`]\s*$")
 
+
+# Said in place of a round's results when nothing came back to put there (a
+# round the model ended on a tool call the loop had no call for). The API
+# refuses a user message with no content, which would end the whole turn
+# mid-task, after its earlier steps already ran.
+NO_RESULTS_NOTE = (
+    "Nothing came back from that step. Carry on from where you are: make the "
+    "call again if you still need it, or answer from what you have."
+)
 
 def _round_separator(tail: str, text: str) -> str:
     """What goes between the text already streamed (its last characters,
@@ -1742,18 +1759,19 @@ class Executive:
             # What this workspace asked for differently before (memory.lessons):
             # a SQLite read, off the event loop like the facts.
             lessons = await asyncio.to_thread(
-                build_lessons_block, person_id, user_message, count=not chat_replay.is_replay(session)
+                build_lessons_block, person_id, _lookup_text(memory_text, user_message),
+                count=not chat_replay.is_replay(session)
             )
             from openexecutive.memory.worked_out import build_worked_out_block
 
             worked_out = await asyncio.to_thread(
-                build_worked_out_block, person_id, user_message, session=session
+                build_worked_out_block, person_id, _lookup_text(memory_text, user_message), session=session
             )
             if standing_facts is None:
                 # A SQLite read: off the event loop, like the other context.
                 # A demo person reads what the company knows, not who said it.
                 standing_facts = await asyncio.to_thread(
-                    lambda: render_facts_for_prompt(query=user_message, attributed=not demo_turn(session))
+                    lambda: render_facts_for_prompt(query=_lookup_text(memory_text, user_message), attributed=not demo_turn(session))
                 )
             if demo_turn(session):
                 (
@@ -2018,8 +2036,11 @@ class Executive:
             # when the turn touched their mailbox).
             from openexecutive.memory.worked_out import schedule_worked_out_pass
 
-            schedule_worked_out_pass(full_response, turn_calls, session=session,
-                                     person_id=person_id, private=touched_mail)
+            # Not from a turn the person wrote nothing in (``memory_text=""``,
+            # e.g. an app's own ask): its numbers repeat what it was shown.
+            if own_text.strip():
+                schedule_worked_out_pass(full_response, turn_calls, session=session,
+                                         person_id=person_id, private=touched_mail)
 
             # Mirror the completed exchange into Honcho so its server-side
             # extraction can update the peer card. Fire-and-forget; the
@@ -2029,7 +2050,10 @@ class Executive:
             # mail, and peer and department memory are read on other people's
             # turns. Nor for a turn that touched the speaker's own mailbox, or
             # read ERPNext (the asker's own view: Session.read_erpnext).
-            if not _private_to_principal(session) and kept and not _conversation_read_erpnext(session):
+            if (
+                not _private_to_principal(session) and kept and own_text.strip()
+                and not _conversation_read_erpnext(session)
+            ):
                 from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
                 _honcho_sync(
                     speaker_text,
@@ -2207,16 +2231,17 @@ class Executive:
 
         working_style = build_style_block(person_id)
         lessons = await asyncio.to_thread(
-            build_lessons_block, person_id, user_message, count=not chat_replay.is_replay(session)
+            build_lessons_block, person_id, _lookup_text(memory_text, user_message),
+                count=not chat_replay.is_replay(session)
         )
         from openexecutive.memory.worked_out import build_worked_out_block
 
         worked_out = await asyncio.to_thread(
-            build_worked_out_block, person_id, user_message, session=session
+            build_worked_out_block, person_id, _lookup_text(memory_text, user_message), session=session
         )
         if standing_facts is None:
             standing_facts = await asyncio.to_thread(
-                lambda: render_facts_for_prompt(query=user_message, attributed=not demo_turn(session))
+                lambda: render_facts_for_prompt(query=_lookup_text(memory_text, user_message), attributed=not demo_turn(session))
             )
         if demo_turn(session):
             (
@@ -2708,13 +2733,17 @@ class Executive:
             # What it worked out — see stream_chat.
             from openexecutive.memory.worked_out import schedule_worked_out_pass
 
-            schedule_worked_out_pass(final_response, turn_calls, session=session,
-                                     person_id=person_id, private=touched_mail)
+            if own_text.strip():
+                schedule_worked_out_pass(final_response, turn_calls, session=session,
+                                         person_id=person_id, private=touched_mail)
 
         # Mirror the completed exchange into Honcho (see stream_chat for
         # rationale, and for why a turn private to the principal — or one
         # that touched the speaker's own mailbox — is not).
-        if not _private_to_principal(session) and kept and not _conversation_read_erpnext(session):
+        if (
+            not _private_to_principal(session) and kept and own_text.strip()
+            and not _conversation_read_erpnext(session)
+        ):
             from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
             _honcho_sync(
                 speaker_text,
@@ -4612,6 +4641,12 @@ class Executive:
                 yield {"type": "handing_over"}
             if iteration == max_iterations - 1 and not handing_over:
                 tool_results.append({"type": "text", "text": LAST_ROUND_NOTE})
+            if not tool_results:
+                logger.warning(
+                    "round %d ended on %s with no tool call to answer; blocks=%s",
+                    iteration, final_msg.stop_reason, [b.get("type") for b in response_content],
+                )
+                tool_results.append({"type": "text", "text": NO_RESULTS_NOTE})
             current_messages.append({"role": "user", "content": tool_results})
             # Bounded to the messages this loop appended: current_messages
             # is a shallow copy, so anything at a lower index is still owned
@@ -4811,6 +4846,14 @@ class Executive:
             # A retry that wrote nothing keeps the first reply, with the
             # line that its claim isn't confirmed (stream_chat sends it so).
             result = result.lstrip() or _kept_after_empty_rewrite(before)
+        # A card named by its number ("card 220") tells the reader nothing:
+        # name it by its headline, linked to it on Home (alerts.card_refs).
+        # Private cards only when the principal reads it alone.
+        from openexecutive.alerts.card_refs import name_cards_in_reply
+
+        result = await asyncio.to_thread(
+            name_cards_in_reply, result, session, person_id, co_present_person_ids,
+        )
         if product_words:
             from openexecutive.prompts.connected_systems import in_product_reply
 
