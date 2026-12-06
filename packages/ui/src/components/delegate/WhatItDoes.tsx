@@ -1,9 +1,10 @@
 "use client";
 
+import { useProductName } from "@/components/embed/EmbedProvider";
+import ProductName from "@/components/ProductName";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import ProductName from "@/components/ProductName";
 import SectionTabs, { sectionPanelProps } from "@/components/ui/SectionTabs";
 import {
   DELEGATION_CHANGED,
@@ -12,11 +13,11 @@ import {
   type MayDoSection,
   type WhatItMayDo,
 } from "@/lib/api";
-import { APPROVALS_HREF, AS_ME_HREF, AS_YOU_HREF } from "@/lib/reach";
+import { AS_ME_HREF, AS_YOU_HREF, HANDLE_IT_ANCHOR } from "@/lib/reach";
 import { GROUP_OF, GROUP_ORDER, changedRows, groupTitle, rowId, snapshot, type Group } from "@/lib/whatItDoes";
 import { PageSpinner } from "@/components/ui/Spinner";
 
-// What it does for you: read-only, beside the Delegate page
+// What it does for you: read-only, beside the Delegate tabs
 // (WhatItDoesPanel). With the viewer's settings right now, what goes out on
 // its own, what asks first and what it only writes, each with the setting
 // that decides it. It reloads when a setting is saved (DELEGATION_CHANGED)
@@ -25,7 +26,8 @@ import { PageSpinner } from "@/components/ui/Spinner";
 
 const TAB_LABELS: Record<MayDoSection["key"], string> = {
   as_you: "As you",
-  executive: "Executive",
+  // The product's own name on screen (OE_PRODUCT_NAME), filled in below.
+  executive: "",
   departments: "Departments",
 };
 
@@ -39,11 +41,12 @@ const GROUP_DOT: Record<Group, string> = {
 // How long a changed row stays marked.
 const CHANGED_MS = 10_000;
 
-function settingHref(setting: string): { href: string; label: string } | null {
+function settingHref(setting: string, product: string): { href: string; label: string } | null {
   if (setting === "act_as_me") return { href: AS_YOU_HREF, label: "Act as me" };
+  if (setting === "handle_it") return { href: `/delegate#${HANDLE_IT_ANCHOR}`, label: "Handle it for me" };
   if (setting === "take_the_lead") return { href: AS_ME_HREF, label: "Take the lead" };
-  if (setting === "pause") return { href: AS_ME_HREF, label: "Pause everything" };
-  if (setting === "approvals") return { href: APPROVALS_HREF, label: "Approvals" };
+  if (setting === "pause") return { href: "/settings/executive", label: product };
+  if (setting === "approvals") return { href: "/settings/executive", label: "Approvals" };
   if (setting.startsWith("department:")) {
     const slug = setting.slice("department:".length);
     return { href: `/departments/${encodeURIComponent(slug)}`, label: "Department settings" };
@@ -52,7 +55,7 @@ function settingHref(setting: string): { href: string; label: string } | null {
 }
 
 function Row({ row, changed }: { row: MayDoRow; changed: boolean }) {
-  const link = settingHref(row.setting);
+  const link = settingHref(row.setting, useProductName());
   return (
     <li
       className={`rounded-xl border bg-surface-elevated px-3.5 py-3 transition-shadow ${
@@ -128,6 +131,7 @@ export default function WhatItDoes() {
   const [data, setData] = useState<WhatItMayDo | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "hidden" | "error">("loading");
   const [active, setActive] = useState<MayDoSection["key"]>("as_you");
+  const product = useProductName();
   const [changed, setChanged] = useState<Set<string>>(() => new Set());
   const seen = useRef<Map<string, string> | null>(null);
   const clear = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -198,7 +202,7 @@ export default function WhatItDoes() {
         onChange={setActive}
         tabs={sections.map((s) => ({
           id: s.key,
-          label: TAB_LABELS[s.key],
+          label: s.key === "executive" ? product : TAB_LABELS[s.key],
           badge: s.available ? s.goes : null,
         }))}
       />

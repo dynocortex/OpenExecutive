@@ -6,48 +6,47 @@ import Icon from "@/components/Icon";
 import WhatItDoes from "@/components/delegate/WhatItDoes";
 import WhoSendsCard from "@/components/delegate/WhoSendsCard";
 
-// What it does for you, beside the Delegate page. On a wide screen it opens
-// to the right of the settings, so a change shows there as it's saved; it
-// starts closed, so Act as me and Take the lead sit side by side, and opening it is
-// remembered in this browser. On a narrow one it opens as a sheet from the
-// bottom. "Compare" holds Who writes and who sends.
+// What it does for you, beside each Delegate tab. On a wide screen it sits
+// to the right of the settings, so a change shows there as it's saved;
+// closing it is remembered in this browser. On a narrow one it opens as a
+// sheet from the bottom. "Compare" holds Who writes and who sends.
 
-const OPEN_KEY = "oe.whatItDoes.open";
+const CLOSED_KEY = "oe.whatItDoes.closed";
 
-// Open, kept in this browser. Read through useSyncExternalStore so the
-// server render (closed) and the first client render agree.
+// Closed, kept in this browser. Read through useSyncExternalStore so the
+// server render (open) and the first client render agree.
 const listeners = new Set<() => void>();
-let sessionOpen = false;
+let sessionClosed = false;
 
-function readOpen(): boolean {
+function readClosed(): boolean {
   try {
-    return window.localStorage.getItem(OPEN_KEY) === "1";
+    return window.localStorage.getItem(CLOSED_KEY) === "1";
   } catch {
-    return sessionOpen;
+    return sessionClosed;
   }
 }
 
-function writeOpen(open: boolean): void {
+function writeClosed(closed: boolean): void {
   try {
-    if (open) window.localStorage.setItem(OPEN_KEY, "1");
-    else window.localStorage.removeItem(OPEN_KEY);
+    if (closed) window.localStorage.setItem(CLOSED_KEY, "1");
+    else window.localStorage.removeItem(CLOSED_KEY);
   } catch {
     /* storage unavailable: lasts until the page reloads */
   }
-  sessionOpen = open;
+  sessionClosed = closed;
   listeners.forEach((fn) => fn());
 }
 
 export function useWhatItDoesOpen(): [boolean, (open: boolean) => void] {
-  const open = useSyncExternalStore(
+  const closed = useSyncExternalStore(
     (fn) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    readOpen,
+    readClosed,
     () => false,
   );
-  return [open, writeOpen];
+  return [!closed, (open: boolean) => writeClosed(!open)];
 }
 
 // Wide enough for the column (Tailwind's lg). Only one of the column and the
@@ -72,7 +71,7 @@ function Body() {
       <WhatItDoes />
       <details className="group mt-5 rounded-xl border border-line">
         <summary className="cursor-pointer list-none px-3.5 py-3 text-sm font-medium text-fg">
-          Watch how: as you, and as me
+          Compare Act as me, Handle it for me and Take the lead
         </summary>
         <div className="px-2 pb-2 [&>section]:mt-0">
           <WhoSendsCard />
