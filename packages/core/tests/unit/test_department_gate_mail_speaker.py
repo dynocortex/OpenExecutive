@@ -14,6 +14,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 import openexecutive.integrations.email_poller as poller
+
+# Imported before any test patches config.get_settings: a first import under
+# that patch would bind the stand-in for every later test in the process.
+import openexecutive.orchestrator.executive  # noqa: F401
 from openexecutive.memory import episodic
 from openexecutive.orchestrator import department_gate as gate
 from openexecutive.people import registry as people_registry
