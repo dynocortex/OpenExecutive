@@ -8,6 +8,7 @@ import Icon from "@/components/Icon";
 import { ChatAppPickers } from "@/components/people/ChatAppPickers";
 import { PersonContactChanges, PersonContactNote } from "@/components/people/ContactChanges";
 import { ContactPartyLinkLine } from "@/components/people/PartyLinks";
+import ReplyHabits from "@/components/people/ReplyHabits";
 import { TeamModeSwitch } from "@/components/people/TeamModeSwitch";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
 import Button from "@/components/ui/Button";
@@ -61,7 +62,7 @@ const ALL_SCOPES = [
   { value: "legal_sign", label: "Legal", hint: "Receives proposals with legal implications." },
   { value: "board_comms", label: "Board", hint: "Receives proposals before board communications." },
   { value: "meeting_scheduling", label: "Meetings", hint: "Receives the meetings it books for you." },
-  { value: "wildcard", label: "All (wildcard)", hint: "Receives anything no one else is scoped for — usually the principal." },
+  { value: "wildcard", label: "All (wildcard)", hint: "Receives anything no one else is scoped for, usually the owner." },
 ];
 
 const CHANNELS = [
@@ -874,7 +875,7 @@ export default function PersonDetailPage() {
                     <span className="text-[15px] text-fg-muted">{person.role || "No role set"}</span>
                     {person.is_principal && (
                       <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent">
-                        Principal
+                        Owner
                       </span>
                     )}
                     {contact && (
@@ -1174,6 +1175,9 @@ export default function PersonDetailPage() {
                       </li>
                     )}
                   </ul>
+                )}
+                {!editing && viewerIsPrincipal && !person.archived && !contact && (
+                  <ReplyHabits person={person} onUpdated={(p) => { setPerson(p); resetForm(p); }} />
                 )}
               </section>
 

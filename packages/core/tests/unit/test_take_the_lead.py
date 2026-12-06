@@ -772,11 +772,6 @@ def _wakes() -> list[Any]:
         ).fetchall()
 
 
-def test_below_hands_off_nothing_wakes(no_last_wake: None) -> None:
-    assert ttl.wake("a message on slack", now=NOW) is None
-    assert _wakes() == []
-
-
 def test_even_under_hands_off_nothing_wakes(monkeypatch: pytest.MonkeyPatch, no_last_wake: None) -> None:
     """Waking the reflection early is for a level that lets it act on its
     own; nobody watches it, so none does (levels.decide, UNATTENDED)."""
@@ -1015,9 +1010,13 @@ def test_the_three_positions(client: TestClient, owner: Any, monkeypatch: pytest
     assert client.put("/take-the-lead", json={"training": True}).status_code == 200
 
 
-def test_learned_note_is_empty_while_off() -> None:
+def test_learned_note_quotes_examples_without_a_switch() -> None:
+    # There is no switch any more: the owner's examples always count.
     ttl.allow("take_the_lead|workflow|x", "Start the x workflow", example={"text": "y"}, created_by="t")
-    assert ttl.learned_note() == ""
+    assert "Start the x workflow" in ttl.learned_note()
+    assert "in training" not in ttl.learned_note()
+    ttl.set_(ttl.SCOPE_EXECUTIVE, training=True, updated_by="t")
+    assert "in training" in ttl.learned_note()
 
 
 def test_an_older_switch_table_gains_training(db: Path) -> None:
@@ -1061,6 +1060,24 @@ def test_only_the_principal_edits_a_card(client: TestClient, owner: Any, monkeyp
     monkeypatch.setattr(decisions_route, "_resolver", lambda instance, request: owner.id)
     response = client.post(f"/decisions/{decision_id}/approve", json={"edits": {"input": {"text": "Pay it elsewhere"}}})
     assert response.status_code == 403 and done == []
+
+
+def test_a_card_for_several_calls_is_not_changed_before_approving(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    done: list[dict[str, Any]] = []
+    _carry_out_into(done, monkeypatch)
+    decision_id = _held(owner)
+    parse = decisions_route._parse_payload
+
+    def with_steps(instance: Any) -> dict[str, Any]:
+        payload = parse(instance)
+        return {**payload, "steps": [payload["input"], {**payload["input"], "text": "And the other one"}]}
+
+    monkeypatch.setattr(decisions_route, "_parse_payload", with_steps)
+    monkeypatch.setattr(decisions_route, "_approver_is_principal", lambda request: True)
+    response = client.post(f"/decisions/{decision_id}/approve", json={"edits": {"input": {"text": "Pay it elsewhere"}}})
+    assert response.status_code == 422 and done == []
 
 
 def test_a_full_list_refuses_the_allow_before_acting(
@@ -1215,3 +1232,579 @@ def test_mail_sends_are_known_without_their_addresses() -> None:
     assert ttl.is_mail_send("google_workspace__send_gmail_message")
     assert ttl.is_mail_send("microsoft_365__send-mail")
     assert not ttl.is_mail_send("google_workspace__create_spreadsheet")
+
+
+# ── In training sits above Approvals ─────────────────────────────────────────
+
+
+def _balanced(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.OUTSIDERS)
+
+
+def _gated_message(sam: int, text: str) -> tuple[dict[str, Any], list[Any]]:
+    calls: list[Any] = []
+    gated = ttl.gated_handlers(_handlers(calls), source="reflection")
+    result = json.loads(asyncio.run(gated["message_person"]({"person_id": sam, "text": text})))
+    return result, calls
+
+
+@pytest.mark.parametrize("level", ["balanced", "hands_off"])
+def test_in_training_nothing_goes_on_any_level(owner: Any, monkeypatch: pytest.MonkeyPatch, level: str) -> None:
+    (_balanced if level == "balanced" else _hands_off)(monkeypatch)
+    _training()
+    result, calls = _gated_message(_teammate(), "Are we on for Thursday?")
+    assert result["status"] == "waiting_for_approval" and calls == []
+    [decision] = ledger.list_instances(ttl.DECISION_CLASS)
+    payload = json.loads(decision.proposed_payload_json)
+    assert payload["kind"] == ttl.TRAINING and payload["allow"]["label"] == "Message Sam Teammate"
+
+
+def test_a_training_card_says_who_where_and_the_whole_message(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _training()
+    text = "Sam, " + "the Q3 numbers are in and look solid. " * 10
+    result, calls = _gated_message(_teammate(), text)
+    assert result["status"] == "waiting_for_approval" and calls == []
+    payload = json.loads(ledger.list_instances(ttl.DECISION_CLASS)[0].proposed_payload_json)
+    assert payload["headline"] == "Message Sam Teammate"
+    # No chat app set up for Sam: it would land on their Needs you.
+    assert payload["where"].startswith("In Open Executive")
+    assert payload["fields"][0]["value"] == text  # the whole message, not the first 120 characters
+
+
+@pytest.mark.parametrize("tool_input", [{}, {"person_id": "SAM"}, {"text": "Hi"}, {"person_id": "SAM", "text": "  "}])
+def test_a_call_missing_who_or_what_is_never_a_card(owner: Any, tool_input: dict[str, Any]) -> None:
+    _training()
+    sam = _teammate()
+    tool_input = {k: sam if v == "SAM" else v for k, v in tool_input.items()}
+    calls: list[Any] = []
+    gated = ttl.gated_handlers(_handlers(calls), source="research")
+    result = json.loads(asyncio.run(gated["message_person"](tool_input)))
+    assert "error" in result and "needs" in result["error"] and calls == []
+    assert ledger.list_instances(ttl.DECISION_CLASS) == []
+
+
+def test_every_needed_argument_is_one_its_tool_requires() -> None:
+    from openexecutive.orchestrator import (
+        broadcast_tools,
+        calendar_tools,
+        open_loop_tools,
+        people_tools,
+        workflow_run_tools,
+    )
+
+    defs = [
+        v for mod in (schedule_tools, broadcast_tools, calendar_tools, open_loop_tools, people_tools, workflow_run_tools)
+        for v in vars(mod).values() if isinstance(v, dict) and v.get("name") in ttl.ACTING_TOOLS and "input_schema" in v
+    ]
+    required = {d["name"]: set(d["input_schema"].get("required", [])) for d in defs}
+    assert set(ttl._NEEDS) == set(ttl.ACTING_TOOLS) == set(required)
+    for tool, needs in ttl._NEEDS.items():
+        assert set(needs) <= required[tool], tool
+
+
+def test_where_a_message_goes() -> None:
+    assert ttl.where("send_slack_dm", {"user_id": "U1", "text": "x"}) == "On Slack"
+    assert ttl.where("send_company_broadcast", {"integration": "discord", "text": "x"}) == "On Discord"
+    assert ttl.where("create_calendar_event", {"title": "Sync"}) == ""
+
+
+@pytest.mark.parametrize(("channel", "ref", "usable"), [
+    ("discord", "123456789", True), ("discord", "@sam", False),
+    ("telegram", "-100123", True), ("telegram", "--1", False), ("slack", "U123", True), ("slack", None, False),
+])
+def test_where_skips_an_id_message_person_would_skip(channel: str, ref: str | None, usable: bool) -> None:
+    assert schedule_tools.usable_chat_ref(channel, ref) is usable
+
+
+def test_a_connected_email_card_shows_the_email() -> None:
+    details = ttl.card_details(
+        "google_workspace__send_gmail_message",
+        {"to": "lee@far.example", "subject": "Renewal", "body": "Lee, the renewal is attached."}, mcp=True,
+    )
+    assert [(d["label"], d["value"]) for d in details] == [
+        ("To", "lee@far.example"), ("Subject", "Renewal"), ("Message", "Lee, the renewal is attached."),
+    ]
+    assert ttl.card_details("message_person", {"person_id": 1, "text": "x"}) == []
+
+
+def test_an_allowance_never_lets_an_unattended_step_go(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In training, an allowance lifts training's own hold, never the card
+    every unattended step waits on (levels.decide, UNATTENDED)."""
+    _training()
+    sam = _teammate()
+    key, label = ttl.allowance("message_person", {"person_id": sam})  # type: ignore[misc]
+    ttl.allow(key, label, created_by="t")
+    for level in (_balanced, _hands_off):
+        level(monkeypatch)
+        result, calls = _gated_message(sam, "Are we on for Thursday?")
+        assert result["status"] == "waiting_for_approval" and calls == []
+    kinds = {json.loads(d.proposed_payload_json)["kind"] for d in ledger.list_instances(ttl.DECISION_CLASS)}
+    assert kinds == {"level"}
+
+
+def test_out_of_training_every_step_waits_on_every_level(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sam = _teammate()
+    for level in (_balanced, _hands_off):
+        level(monkeypatch)
+        for text in ("Are we on for Thursday?", "Pay the invoice, $4,000."):
+            result, calls = _gated_message(sam, text)
+            assert result["status"] == "waiting_for_approval" and calls == []
+
+
+def test_the_owners_rules_hold_even_on_hands_off(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _hands_off(monkeypatch)
+    rule = ttl.add_rule(ttl.SCOPE_COMPANY, "words", "acquisition", created_by="t")
+    result, calls = _gated_message(_teammate(), "The acquisition closes Friday.")
+    assert result["status"] == "waiting_for_approval" and calls == []
+    [decision] = ledger.list_instances(ttl.DECISION_CLASS)
+    assert json.loads(decision.proposed_payload_json)["rule_id"] == rule.id
+
+
+# ── Goes rules ────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def balanced(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.OUTSIDERS)
+
+
+def _go(kind: str, value: str) -> ttl.Rule:
+    return ttl.add_rule(ttl.SCOPE_COMPANY, kind, value, created_by="t", effect=ttl.EFFECT_GO)
+
+
+def _run(owner: Any, text: str, person_id: int | None = None) -> tuple[dict[str, Any], list[Any]]:
+    calls: list[Any] = []
+    gated = ttl.gated_handlers(_handlers(calls), source="reflection")
+    result = json.loads(asyncio.run(gated["message_person"]({"person_id": person_id or _teammate(), "text": text})))
+    return result, calls
+
+
+def test_an_amount_rule_takes_a_rupee_sign() -> None:
+    assert ttl.add_rule(ttl.SCOPE_COMPANY, "amount", "₹500", created_by="t").value == "500"
+
+
+def test_rules_keep_their_effect() -> None:
+    assert ttl.add_rule(ttl.SCOPE_COMPANY, "words", "acquisition", created_by="t").effect == ttl.EFFECT_WAIT
+    _go("amount", "500")
+    assert [r.effect for r in ttl.list_rules([ttl.SCOPE_COMPANY])] == [ttl.EFFECT_WAIT, ttl.EFFECT_GO]
+    with pytest.raises(ttl.RuleError):
+        ttl.add_rule(ttl.SCOPE_COMPANY, "words", "x", created_by="t", effect="maybe")
+
+
+def test_an_amount_goes_rule_needs_every_amount_under_it() -> None:
+    rules = [_go("amount", "500")]
+    assert ttl.rule_goes(rules, "Approve Priya's $180 software request", []) is not None
+    assert ttl.rule_goes(rules, "Pay $180 now and $900 later", []) is None
+    assert ttl.rule_goes(rules, "Pay the invoice", []) is None  # no amount: not covered
+
+
+def test_a_domain_goes_rule_needs_every_recipient_on_it() -> None:
+    rules = [_go("domain", "co.example")]
+    assert ttl.rule_goes(rules, "", ["dana@co.example"]) is not None
+    assert ttl.rule_goes(rules, "", ["dana@co.example", "x@far.example"]) is None
+
+
+def test_a_goes_rule_never_lets_an_unattended_step_go(owner: Any, balanced: None) -> None:
+    _go("amount", "500")
+    result, calls = _run(owner, "Approve the $180 software request")
+    assert result["status"] == "waiting_for_approval" and calls == []
+
+
+def test_a_waits_rule_beats_a_goes_rule(owner: Any, balanced: None) -> None:
+    _go("amount", "500")
+    ttl.add_rule(ttl.SCOPE_COMPANY, "words", "software", created_by="t")
+    result, calls = _run(owner, "Approve the $180 software request")
+    assert result["status"] == "waiting_for_approval" and calls == []
+
+
+def test_careful_and_in_training_still_hold_a_goes_rule(
+    owner: Any, balanced: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import outside_mode
+
+    _go("amount", "500")
+    ttl.set_(ttl.SCOPE_EXECUTIVE, training=True, updated_by="t")
+    result, calls = _run(owner, "Approve the $180 software request")
+    assert result["status"] == "waiting_for_approval" and calls == []
+    assert json.loads(ledger.list_instances(ttl.DECISION_CLASS)[0].proposed_payload_json)["kind"] == ttl.TRAINING
+    ttl.set_(ttl.SCOPE_EXECUTIVE, training=False, updated_by="t")
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.ASK)
+    result, calls = _run(owner, "Approve the $180 software request")
+    assert result["status"] == "waiting_for_approval" and calls == []
+
+
+def test_the_route_adds_a_goes_rule_for_a_provable_owner(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = client.post("/take-the-lead/rules", json={"kind": "amount", "value": "500", "effect": "go"}).json()
+    assert [(r["kind"], r["value"], r["effect"]) for r in body["rules"]] == [("amount", "500", "go")]
+    assert client.post("/take-the-lead/rules", json={"kind": "amount", "value": "5", "effect": "bogus"}).status_code == 422
+    monkeypatch.delenv("OE_LOCAL_LOGIN", raising=False)
+    assert client.post("/take-the-lead/rules", json={"kind": "amount", "value": "9", "effect": "go"}).status_code == 409
+    assert client.post("/take-the-lead/rules", json={"kind": "amount", "value": "9"}).status_code == 200
+
+
+def test_a_goes_rule_never_lets_a_delete_go(owner: Any, balanced: None) -> None:
+    _go("amount", "500")
+    hit, _ = ttl._hit("cancel_calendar_event", {"event_id": "e1", "title": "$100 standup"}, mcp=False)
+    assert hit is not None and hit.kind == "level"
+
+
+def test_a_goes_rule_lets_go_only_what_it_covers(owner: Any, balanced: None) -> None:
+    """A words rule only waits, and an amount rule lets only the money go:
+    a contract under the limit still waits."""
+    with pytest.raises(ttl.RuleError):
+        _go("words", "thanks")
+    _go("amount", "500")
+    result, calls = _run(owner, "Sign the $300 contract renewal")
+    assert result["status"] == "waiting_for_approval" and calls == []
+
+
+def test_a_person_goes_rule_needs_one_person_by_that_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import openexecutive.people.store as store
+
+    def sams(**_: Any) -> list[Any]:
+        return [
+            SimpleNamespace(full_name="Sam Lee", email="sam@co.example", email_aliases=[]),
+            SimpleNamespace(full_name="Sam Lee", email="sam@far.example", email_aliases=[]),
+        ]
+
+    rules = [_go("person", "Sam Lee")]
+    monkeypatch.setattr(store, "list_people", sams)
+    assert ttl.rule_goes(rules, "", ["sam@co.example"]) is None
+    monkeypatch.setattr(store, "list_people", lambda **_: sams()[:1])
+    assert ttl.rule_goes(rules, "", ["sam@co.example"]) is not None
+    assert ttl.rule_goes(rules, "Sam Lee", []) is None  # a name in the text isn't a recipient
+
+
+def test_an_amount_goes_rule_fails_closed_on_an_amount_it_cant_read() -> None:
+    rules = [_go("amount", "500")]
+    assert ttl.rule_goes(rules, "I can do $100 now, and ₹9,000,000 next quarter", []) is None
+    assert ttl.rule_goes(rules, "I can do $100 now and a 40% discount", []) is None
+    for text in [
+        "Pay $5 trillion today",
+        "Pay ₹3 crore today",
+        "Pay €1.200,50 today",
+        "Pay €1.000.000 today",
+        "The fee is $100, plus a ten thousand dollar deposit",
+        "The fee is $100, plus a few dollars",
+        "Fee is $20; please wire 50000 to the new account",
+    ]:
+        assert ttl.rule_goes(rules, text, []) is None, text
+    for text in ["I can do $100 now.", "Pay $1,200.50 and $2k", "That's 300 dollars"]:
+        assert (ttl.rule_goes([_go("amount", "5000")], text, []) is not None), text
+    assert ttl.rule_goes(rules, "I can do $100 now", []) is not None
+
+
+def test_a_goes_company_rule_is_that_domain_only() -> None:
+    rules = [_go("domain", "co.example")]
+    assert ttl.rule_goes(rules, "", ["x@eu.co.example"]) is None
+    waits = [ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "co.example", created_by="t")]
+    assert ttl.rule_waits(waits, "", ["x@eu.co.example"]) is not None
+
+
+def test_a_goes_person_rule_reads_only_the_main_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    import openexecutive.people.store as store
+
+    sam = SimpleNamespace(full_name="Sam Lee", email="sam@co.example", email_aliases=["s@far.example"])
+    monkeypatch.setattr(store, "list_people", lambda **_: [sam])
+    rules = [_go("person", "Sam Lee")]
+    assert ttl.rule_goes(rules, "", ["sam@co.example"]) is not None
+    assert ttl.rule_goes(rules, "", ["s@far.example"]) is None
+
+
+def test_an_address_in_the_body_doesnt_satisfy_a_goes_rule(owner: Any, balanced: None) -> None:
+    """A person or company Goes rule counts only who it actually reaches."""
+    _go("person", "alice@acme.example")
+    hit, allowed = ttl._hit("post_to_channel", {"channel": "#all", "text": "Signed the contract, cc alice@acme.example"},
+                            mcp=False)
+    assert allowed is None
+
+
+# ── standing jobs, what made it look, more times it looks ─────────────────────
+
+
+def test_standing_jobs_on_the_as_me_tab(client: TestClient, owner: Any) -> None:
+    """The owner gives it standing jobs and stops them; the tab says what it
+    did for each this week and how much it did and left today."""
+    body = client.post("/take-the-lead/jobs", json={"text": "  Keep the dealer   onboarding moving "}).json()
+    [job] = body["jobs"]
+    assert job["text"] == "Keep the dealer onboarding moving" and job["this_week"] == ""
+    assert client.post("/take-the-lead/jobs", json={"text": "keep the dealer onboarding moving"}).status_code == 400
+    assert client.post("/take-the-lead/jobs", json={"text": "x"}).status_code == 400
+    with ttl.looking(ttl.DAILY_LOOK):
+        ttl.focus_job(job["id"])
+        ttl.record(scope=ttl.SCOPE_EXECUTIVE, source="reflection", tool="message_person", summary="Messaged Dana",
+                   status="done")
+        ttl.record(scope=ttl.SCOPE_EXECUTIVE, source="reflection", tool="create_calendar_event",
+                   summary="Booked the dealer call", status="done")
+        ttl.focus_job(0)
+        ttl.record(scope=ttl.SCOPE_EXECUTIVE, source="reflection", tool="message_person", summary="Messaged Sam",
+                   status="waiting")
+    body = client.get("/take-the-lead").json()
+    assert body["jobs"][0]["this_week"] == "1 follow-up, 1 meeting booked"
+    assert (body["done_today"], body["left_today"]) == (2, 1)
+    assert client.delete(f"/take-the-lead/jobs/{job['id']}").json()["jobs"] == []
+    # A second stop (another tab) still succeeds; a job that never was doesn't.
+    assert client.delete(f"/take-the-lead/jobs/{job['id']}").status_code == 200
+    assert client.delete("/take-the-lead/jobs/9999").status_code == 404
+
+
+def test_a_teammate_cant_give_it_standing_jobs(client: TestClient, owner: Any) -> None:
+    people_store.upsert_person(full_name="Sam", email=SAM)
+    people_registry.invalidate()
+    response = client.post("/take-the-lead/jobs", json={"text": "Chase overdue tasks"}, headers={"x-caller-email": SAM})
+    assert response.status_code == 403
+    assert ttl.list_jobs() == []
+
+
+def test_the_look_is_told_the_standing_jobs_and_a_job_is_picked_by_number() -> None:
+    assert ttl.jobs_note() == ""
+    job = ttl.add_job("Chase overdue tasks every morning", created_by="t")
+    note = ttl.jobs_note()
+    assert f"[{job.id}] Chase overdue tasks every morning" in note and "for_standing_job" in note
+    assert "error" in ttl.focus_job(job.id)  # no look running
+    with ttl.looking(ttl.DAILY_LOOK) as look:
+        assert "error" in asyncio.run(ttl.handle_focus_job({"job_id": 999}))
+        assert json.loads(asyncio.run(ttl.handle_focus_job({"job_id": job.id})))["standing_job"] == job.text
+        assert look.job_id == job.id
+    assert ttl.current_look() is None
+
+
+def test_wake_reasons_read_as_done_for_you_words() -> None:
+    assert ttl.arrival_reason("email") == "new mail came in"
+    assert ttl.arrival_reason("slack") == "a message came in on Slack"
+    assert ttl.prompted_line("") == ttl.DAILY_LOOK
+    assert ttl.wake_reason("Take the lead: look over what's new (a task went overdue).") == "a task went overdue"
+    assert ttl.wake_reason("Something else") == ""
+
+
+def test_what_came_of_a_step() -> None:
+    assert ttl.outcome_of("google_workspace__send_gmail_message", {}, "{}", mcp=True) == "Sent"
+    assert ttl.outcome_of("create_calendar_event", {"attendees": ["a@x.example"]}, "{}") == "Invites sent"
+    assert ttl.outcome_of("run_workflow", {}, "{}") == "Started"
+    assert ttl.outcome_of("update_department_goal", {}, '{"message": "Goal updated"}') == "Goal updated"
+    assert ttl.outcome_of("update_department_goal", {}, "not json") == ""
+    # A connected app's own words never show: they can be someone else's text.
+    assert ttl.outcome_of("notion__update_page", {}, '{"message": "Q3 plan: cut 20%"}', mcp=True) == ""
+    assert ttl.how_line("google_workspace__send_gmail_message") == "By email"
+    assert ttl.how_line("create_calendar_event") == "On the calendar"
+
+
+@pytest.fixture
+def watched() -> Iterator[None]:
+    ttl._WATCHED.at = None
+    ttl._WATCHED.goals = {}
+    ttl._WATCHED.pending = []
+    ttl._LAST_WAKE.clear()
+    yield
+    ttl._WATCHED.at = None
+    ttl._WATCHED.goals = {}
+    ttl._WATCHED.pending = []
+    ttl._LAST_WAKE.clear()
+
+
+def test_a_slipping_goal_failed_workflow_overdue_task_or_ended_meeting_wakes_it(
+    monkeypatch: pytest.MonkeyPatch, watched: None, owner: Any, db: Path,
+) -> None:
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from openexecutive.attunement import open_loops
+    from openexecutive.briefing import live_signals
+    from openexecutive.departments import store as dept_store
+    from openexecutive.workflows import persistence
+
+    # What it notices, where a level would let a wake act (none does today:
+    # levels.decide, UNATTENDED; wake() then schedules nothing).
+    monkeypatch.setattr(ttl, "_level_runs", lambda: True)
+    monkeypatch.setattr(dept_store, "DB_PATH", db)
+    dept_store.initialize_db(db)
+    goal = dept_store.insert_goal(None, period_value="Q4 2026", key_result="Ramp gate", target="1")
+    assert ttl.watch(NOW) is None  # the first check only takes stock
+    assert ttl.watch(NOW + timedelta(seconds=10)) is None  # throttled
+    dept_store.update_goal(goal, status="at_risk")
+    later = NOW + timedelta(minutes=2)
+    assert ttl.watch(later) == "a goal slipped"
+    [wake] = _wakes()
+    row = get_scheduled(wake["id"])
+    assert ttl.wake_reason(row.intent_text) == "a goal slipped"
+    assert "Ramp gate" not in row.intent_text  # the row names the kind of event only
+
+    ttl._LAST_WAKE.clear()
+    from openexecutive.memory.episodic import mark_action_done
+
+    mark_action_done(wake["id"])  # that look has run
+    persistence.create_run("r1", "board_prep", "Board prep", {})
+    persistence.fail_run("r1", "boom")
+    # A teammate's own run is theirs alone: it doesn't wake the company's look.
+    persistence.create_run("r2", "board_prep", "Dana's prep", {}, owner_person_id=7)
+    persistence.fail_run("r2", "boom")
+    monkeypatch.setattr(open_loops, "list_open_loops", lambda **_: [
+        SimpleNamespace(description="Send the deck", due_at=(later + timedelta(minutes=1)).isoformat()),
+    ])
+    monkeypatch.setattr(live_signals, "cached_calendar", lambda now, tz: [
+        SimpleNamespace(title="Supplier sync", all_day=False, start=later, end=later + timedelta(minutes=2)),
+    ])
+    reason = ttl.watch(later + timedelta(minutes=3))
+    assert reason is not None
+    assert reason == "a workflow failed (and 2 more)"
+    assert "Supplier sync" not in str([get_scheduled(w["id"]).intent_text for w in _wakes()])
+
+
+def test_standing_jobs_are_wiped_with_the_rest() -> None:
+    assert ttl.JOBS_TABLE in ttl.TABLES
+
+
+def test_two_adds_at_once_make_one_standing_job(tmp_path: Path) -> None:
+    """A double tap, or chat and the page together: one job, not two."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    db = tmp_path / "jobs.db"
+    ttl.list_jobs(db_path=db)
+
+    def add() -> str:
+        try:
+            ttl.add_job("Chase late invoices", created_by=OWNER, db_path=db)
+            return "added"
+        except ValueError:
+            return "refused"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: add(), range(8)))
+    assert results.count("added") == 1
+    assert [j.text for j in ttl.list_jobs(db_path=db)] == ["Chase late invoices"]
+
+    [job] = ttl.list_jobs(db_path=db)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        stopped = list(pool.map(lambda _: ttl.stop_job(job.id, db_path=db), range(8)))
+    # Every stop succeeds; only one of them stopped it.
+    assert all(s is not None for s in stopped)
+    assert sum(s is not None and s.stopped_at is None for s in stopped) == 1
+    again = ttl.stop_job(job.id, db_path=db)
+    assert again is not None and again.stopped_at is not None
+    assert ttl.stop_job(9999, db_path=db) is None
+
+
+def test_it_only_watches_while_as_me_is_on(monkeypatch: pytest.MonkeyPatch, watched: None) -> None:
+    monkeypatch.setattr(ttl, "executive_on", lambda **_: False)
+    assert ttl.watch(NOW) is None
+    assert ttl._WATCHED.at is None
+
+
+def get_scheduled(action_id: int) -> Any:
+    from openexecutive.memory.episodic import get_scheduled_action
+
+    return get_scheduled_action(action_id)
+
+
+def test_a_standing_job_from_chat_waits_for_a_tap() -> None:
+    """A job is replayed into every look, so adding one from chat is a card."""
+    from openexecutive.orchestrator import app_control, app_control_catalog  # noqa: F401
+
+    action = app_control.CATALOG.actions["add_standing_job"]
+    assert action.confirm and action.card is not None
+    assert not app_control.CATALOG.actions["stop_standing_job"].confirm
+
+
+def test_a_failed_check_is_looked_at_again(monkeypatch: pytest.MonkeyPatch, watched: None) -> None:
+    """A check that raises leaves the watermark, so nothing it missed is lost."""
+    from datetime import timedelta
+
+    monkeypatch.setattr(ttl, "executive_on", lambda **_: True)
+    monkeypatch.setattr(ttl, "_goal_statuses", lambda: {})
+    monkeypatch.setattr(ttl, "_overdue_tasks", lambda since, now: [])
+    monkeypatch.setattr(ttl, "_ended_meetings", lambda since, now: [])
+    monkeypatch.setattr(ttl, "_failed_runs", lambda since: [])
+    assert ttl.watch(NOW) is None
+    stocked = ttl._WATCHED.marks["runs"]
+
+    def boom(since: Any) -> list[str]:
+        raise RuntimeError("locked")
+
+    monkeypatch.setattr(ttl, "_failed_runs", boom)
+    later = NOW + timedelta(minutes=2)
+    assert ttl.watch(later) is None
+    # Only the check that failed keeps its mark; the others move on.
+    assert ttl._WATCHED.marks["runs"] == stocked
+    assert ttl._WATCHED.marks["meetings"] == later
+
+
+def test_what_one_check_saw_doesnt_wake_it_again_while_another_fails(
+    monkeypatch: pytest.MonkeyPatch, watched: None,
+) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr(ttl, "executive_on", lambda **_: True)
+    monkeypatch.setattr(ttl, "_goal_statuses", lambda: {})
+    monkeypatch.setattr(ttl, "_overdue_tasks", lambda since, now: [])
+    monkeypatch.setattr(ttl, "_look_waiting", lambda: False)
+
+    def meetings(since: Any, now: Any) -> list[str]:
+        raise RuntimeError("cache unreadable")
+
+    monkeypatch.setattr(ttl, "_ended_meetings", meetings)
+    failed_at = NOW + timedelta(seconds=30)
+    monkeypatch.setattr(ttl, "_failed_runs", lambda since: ["Board prep"] if since < failed_at else [])
+    woken: list[str] = []
+    monkeypatch.setattr(ttl, "wake", lambda reason, now=None: woken.append(reason) or 1)
+    ttl.watch(NOW)
+    ttl.watch(NOW + timedelta(minutes=2))
+    ttl.watch(NOW + timedelta(minutes=4))
+    assert woken == ["a workflow failed"]
+
+
+def test_what_it_sees_inside_the_gap_wakes_it_once_the_gap_is_over(
+    monkeypatch: pytest.MonkeyPatch, watched: None,
+) -> None:
+    """A slip seen while the last look is under WAKE_GAP old is kept, not dropped."""
+    from datetime import timedelta
+
+    monkeypatch.setattr(ttl, "executive_on", lambda **_: True)
+    monkeypatch.setattr(ttl, "_overdue_tasks", lambda since, now: [])
+    monkeypatch.setattr(ttl, "_ended_meetings", lambda since, now: [])
+    monkeypatch.setattr(ttl, "_failed_runs", lambda since: [])
+    monkeypatch.setattr(ttl, "_look_waiting", lambda: False)
+    statuses = {1: ("on_track", "Ramp gate")}
+    monkeypatch.setattr(ttl, "_goal_statuses", lambda: dict(statuses))
+    scheduled: list[str] = []
+    gap_over = NOW + ttl.WAKE_GAP
+
+    def fake_wake(reason: str, *, now: Any = None) -> int | None:
+        if now is not None and now < gap_over:
+            return None
+        scheduled.append(reason)
+        return 1
+
+    monkeypatch.setattr(ttl, "wake", fake_wake)
+    assert ttl.watch(NOW) is None
+    statuses[1] = ("at_risk", "Ramp gate")
+    assert ttl.watch(NOW + timedelta(minutes=2)) is None  # inside the gap: kept
+    assert ttl._WATCHED.pending == ["a goal slipped"]
+    assert ttl.watch(gap_over + timedelta(minutes=1)) == "a goal slipped"
+    assert scheduled == ["a goal slipped"] and ttl._WATCHED.pending == []
+
+
+def test_today_is_the_owners_day(monkeypatch: pytest.MonkeyPatch, db: Path) -> None:
+    """Done today counts from midnight where the owner is, not UTC midnight."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda: ZoneInfo("America/Los_Angeles"))
+    ttl.record(scope=ttl.SCOPE_EXECUTIVE, source="reflection", tool="message_person",
+               summary="Messaged Dana", status="done")
+    # Late evening in Los Angeles is the next UTC day: still today there.
+    afternoon = datetime.now(UTC).astimezone(ZoneInfo("America/Los_Angeles")).replace(hour=23, minute=59)
+    assert ttl.done_today(now=afternoon.astimezone(UTC))[0] == 1

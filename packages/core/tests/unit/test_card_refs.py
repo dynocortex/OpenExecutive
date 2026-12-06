@@ -245,3 +245,15 @@ def test_a_reply_with_others_present_names_only_what_each_may_see(
     group = SimpleNamespace(origin_channel="slack", private_chat=False)
     assert "Ana's review" in card_refs.name_cards_in_reply(f"card {routed}", group, 1, None)
     assert card_refs.name_cards_in_reply(f"card {routed}", group, 1, [1, 2]) == "that card"
+
+
+def test_a_link_to_a_card_is_not_renamed(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "John asked about the budget. [Answer](https://app.example.com/?card=4)"
+    assert card_refs._MENTION.search(text) is None
+
+
+
+def test_write_up_url_links_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: "https://app.example.com")
+    assert card_refs.write_up_url("run:r1") == "https://app.example.com/artifacts/run%3Ar1"
+    assert card_refs.write_up_url("") == ""

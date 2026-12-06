@@ -208,7 +208,7 @@ async def handle_propose_actions(tool_input: dict[str, Any]) -> str:
                     for r in results
                 ],
                 "note": (
-                    "Their settings (Handle it for me) let these go without a tap, so they were carried out now. "
+                    "Their settings (Approvals) let these go without a tap, so they were carried out now. "
                     "Tell them what happened."
                 ),
             })

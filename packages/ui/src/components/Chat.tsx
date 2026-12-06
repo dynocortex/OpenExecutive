@@ -73,6 +73,8 @@ import {
 } from "@/lib/queuedMessages";
 import { afterCodeFill, afterInput, afterRestore, sendTyped } from "@/lib/composerOrigin";
 import { newClientTurnId } from "@/lib/turn-id";
+import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
+import type { RepeatOffer } from "@/lib/api";
 import { turnStatus } from "@/lib/turnStatus";
 import { isNearBottom, lastUserIndex, pinScrollTop, pinSpacerHeight } from "@/lib/chatPin";
 
@@ -158,6 +160,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setInput(text);
     composerFromCodeRef.current = afterCodeFill(text);
   }
+  // While the mic listens: what the box held when it started (the heard
+  // words go after it), and the browser's guess at the latest words, drawn
+  // tinted after the box's text until they settle.
+  const dictationBaseRef = useRef<string | null>(null);
+  const [dictating, setDictating] = useState(false);
+  const [heardPending, setHeardPending] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const { isStopping, beginTurn, stop: handleStop, serverAcknowledgedStop, endTurn } =
     useStoppableTurn();
@@ -166,6 +174,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // Inline action chips that arrived for the in-flight assistant message.
   // Reset on every turn; frozen onto the message at `done` event time.
   const [streamingActions, setStreamingActions] = useState<ActionTaken[]>([]);
+  // An offer to do what they keep asking for on a schedule, under the reply
+  // to the repeated ask (workflows/repeat_asks.py). Gone once answered or
+  // when they send the next message; it stays on Workflows until answered.
+  const [repeatOffer, setRepeatOffer] = useState<{ offer: RepeatOffer; sessionId?: string } | null>(null);
   // Replies this browser saw finish, by row id: the window the "Memory
   // updated" chip under each looks in; `memorySeen` keeps a change on one
   // chip only.
@@ -632,6 +644,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     const turnSince = new Date(Date.now() - 30_000).toISOString();
     setStreamingContent("");
     setStreamingActions([]);
+    setRepeatOffer(null);
     setIsConsulting(false);
     setActivityLabel(null);
     setTurnSteps([]);
@@ -751,6 +764,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         } else if (item.type === "action_taken") {
           turnActions.push(item);
           setStreamingActions([...turnActions]);
+        } else if (item.type === "repeat_offer") {
+          setRepeatOffer({ offer: item.offer, sessionId: item.session_id });
         } else if (item.type === "sources") {
           turnSources = answerSourcesFrom(item);
         } else if (item.type === "held_steps") {
@@ -999,6 +1014,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // Enter and the Send button: an edit replaces the last turn.
   function submit() {
     if (redoing) return;
+    // The mic is still listening or writing it out: stop it first.
+    if (dictating) return;
     // One turn at a time in a shared chat: wait for someone else's to end.
     if (!editing && !isLoading && liveRef.current.turn) return;
     if (editing) void sendEdit();
@@ -1044,7 +1061,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     });
   }
 
-  const showFollowup = Boolean(followup) && !input && !isLoading && !live.turn;
+  const showFollowup = Boolean(followup) && !input && !isLoading && !live.turn && !dictating;
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // Tab / → take the suggestion only while the box is empty; otherwise
@@ -1455,6 +1472,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               )}
             </>
           )}
+          {repeatOffer && !isLoading && (!repeatOffer.sessionId || repeatOffer.sessionId === sessionId) && (
+            <RepeatOfferCard
+              offer={repeatOffer.offer}
+              onDone={() => setRepeatOffer(null)}
+              className="mb-8 sm:ml-12"
+            />
+          )}
           <div ref={bottomRef} />
         </div>
         <div ref={spacerRef} aria-hidden="true" />
@@ -1594,6 +1618,15 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   {followup}
                 </div>
               )}
+              {dictating && heardPending && (
+                <div
+                  aria-hidden
+                  className="col-start-1 row-start-1 pointer-events-none text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words max-h-40 overflow-hidden"
+                >
+                  <span className="text-transparent">{input ? `${input} ` : ""}</span>
+                  <span className="text-fg-muted bg-accent/15 rounded">{heardPending}</span>
+                </div>
+              )}
               <textarea
                 ref={textareaRef}
                 value={input}
@@ -1602,8 +1635,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 // the person never typed (lib/composerOrigin.ts).
                 autoComplete="off"
                 onKeyDown={handleKeyDown}
+                readOnly={dictating}
                 placeholder={
-                  isLoading
+                  dictating
+                    ? heardPending
+                      ? ""
+                      : "Listening… start talking"
+                    : isLoading
                     ? WORKING_PLACEHOLDER
                     : blockedBy
                       ? `${product} is answering ${blockedBy}…`
@@ -1622,8 +1660,19 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
             {!isLoading && (
               <MicButton
                 disabled={Boolean(blockedBy)}
+                onLive={(settled, pending) => {
+                  if (dictationBaseRef.current === null) dictationBaseRef.current = input;
+                  setDictating(true);
+                  setInput(joinDictation(dictationBaseRef.current, settled));
+                  setHeardPending(pending);
+                }}
                 onText={(text) => {
-                  setInput((prev) => joinDictation(prev, text));
+                  // The written-out words replace the live ones.
+                  const base = dictationBaseRef.current;
+                  dictationBaseRef.current = null;
+                  setDictating(false);
+                  setHeardPending("");
+                  setInput((prev) => joinDictation(base ?? prev, text));
                   setFileError(null);
                   textareaRef.current?.focus();
                 }}
@@ -1649,8 +1698,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 onClick={submit}
                 disabled={
                   editing
-                    ? !input.trim() || redoing
-                    : Boolean(blockedBy) || (!input.trim() && pendingFiles.length === 0)
+                    ? dictating || !input.trim() || redoing
+                    : dictating || Boolean(blockedBy) || (!input.trim() && pendingFiles.length === 0)
                 }
                 aria-label={isLoading ? "Add to what it's working on" : editing ? "Send edited message" : "Send message"}
                 className="flex-shrink-0 w-11 h-11 rounded-xl bg-accent-strong hover:bg-accent-strong/90 disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center cursor-pointer"

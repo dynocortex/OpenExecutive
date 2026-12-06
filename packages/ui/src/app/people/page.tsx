@@ -66,7 +66,7 @@ const ALL_SCOPES = [
   { value: "legal_sign", label: "Legal", hint: "Receives proposals with legal implications." },
   { value: "board_comms", label: "Board", hint: "Receives proposals before board communications." },
   { value: "meeting_scheduling", label: "Meetings", hint: "Receives the meetings it books for you." },
-  { value: "wildcard", label: "All (wildcard)", hint: "Receives anything no one else is scoped for — usually the principal." },
+  { value: "wildcard", label: "All (wildcard)", hint: "Receives anything no one else is scoped for, usually the owner." },
 ];
 
 const CHANNELS = ["any", "slack", "discord", "telegram", "email"];
@@ -134,7 +134,7 @@ function PersonRow({
             </span>
             {person.is_principal && (
               <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent">
-                Principal
+                Owner
               </span>
             )}
             <DirectoryBadge person={person} candidate={candidate} />

@@ -36,7 +36,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 @pytest.mark.parametrize("reason", sorted(
     levels.REASONS - {
         levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED, levels.URL_FETCH,
-        levels.OWN_MAIL, levels.PRIVATE,
+        levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.PRIVATE,
     }
 ))
 def test_hands_off_runs_every_noticed_step(reason: str) -> None:
@@ -108,15 +108,14 @@ def test_hands_off_is_hands_off_where_the_surface_proves_the_owner(
 @pytest.mark.parametrize("session", [
     Session(from_web_chat=True, web_caller_signed_in=True),
     Session(origin_channel="email", email_from="ceo@example.com"),
-    Session(origin_channel="google_chat", gate_sender_person_id=1),
+    Session(origin_channel="google_chat"),
     Session(origin_channel="slack"),
-    Session(gate_sender_person_id=99),
 ])
 def test_a_channel_turn_the_surface_didnt_prove_runs_balanced(
     monkeypatch: pytest.MonkeyPatch, session: Session
 ) -> None:
-    """Mail Gmail's DMARC check didn't tie to the owner, Google Chat (whose
-    sender is unverified) and any channel turn without a verified principal
+    """Mail Gmail's DMARC check didn't tie to the owner, a Google Chat
+    sender off People, and any channel turn without a verified principal
     are never Hands-off (the security review of the Nov 2026 sync)."""
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     assert outside_mode.for_turn(session) == outside_mode.OUTSIDERS
@@ -263,7 +262,7 @@ def test_the_owners_own_ai_app_follows_their_level(monkeypatch: pytest.MonkeyPat
     assert outside_mode.for_turn(own) == outside_mode.OUTSIDERS
 
 
-@pytest.mark.parametrize("reason", [levels.OWN_MAIL, levels.PRIVATE])
+@pytest.mark.parametrize("reason", [levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.PRIVATE])
 def test_mail_read_and_private_turn_steps_are_a_card_on_hands_off_too(reason: str) -> None:
     """A hard rule (orchestrator.hard_rules, mail_read_and_private_turns):
     after the owner's mail is read, the posts to everyone and roster changes,
@@ -271,3 +270,34 @@ def test_mail_read_and_private_turn_steps_are_a_card_on_hands_off_too(reason: st
     for the owner to approve, never run on Hands-off alone."""
     assert levels.decide(reason, mode=outside_mode.TRUST) == levels.CARD
 
+
+
+def test_hold_many_is_one_card_for_them_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import department_gate
+
+    seen: dict[str, Any] = {}
+
+    def fake_hold(requester: Any, tool: str, tool_input: dict[str, Any], verdict: Any, **kw: Any) -> int:
+        seen.update(input=tool_input, more=kw.get("more"))
+        return 7
+
+    monkeypatch.setattr(department_gate, "hold", fake_hold)
+    steps = [{"file_id": f"f{n}"} for n in range(3)]
+    with set_session(Session(from_web_chat=True)):
+        result = json.loads(levels.hold_many("google_workspace__update_drive_file", steps, mcp=True,
+                                             reason=levels.OWN_MAIL))
+    assert result["decision_instance_id"] == 7 and "one tap does them all" in result["message"]
+    assert seen == {"input": steps[0], "more": steps[1:]}
+
+
+def test_the_card_says_when_a_mail_read_was_flagged() -> None:
+    from openexecutive.orchestrator import outside_content
+
+    state = outside_content.begin_turn(Session(), user_message="redo the draft")
+    try:
+        assert levels.mail_reason() == levels.OWN_MAIL
+        state.flags.append((outside_content.MAIL, ("forward_or_share",), ""))
+        assert levels.mail_reason() == levels.MAIL_FLAGGED
+        assert "instructions" in levels._WHY[levels.MAIL_FLAGGED]
+    finally:
+        outside_content.end_turn(state)

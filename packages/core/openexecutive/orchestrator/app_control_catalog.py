@@ -633,11 +633,11 @@ _SETTINGS: dict[str, str] = {
     "delivery": "How messages arrive (instant or digest)",
     "urgent_through": "Let urgent things through quiet hours",
     "act_as_me": "Act as me",
-    "inbox_drafts": "Draft replies to my inbox",
-    "handle_it": "Handle it for me",
+    "inbox_drafts": "Draft replies to your inbox",
 }
-# Turning these on lets the Executive send as the person or act on its own.
-_WIDENING = frozenset({"act_as_me", "handle_it"})
+# Turning these on lets the Executive write as the person, or (inbox
+# replies, where Approvals lets them go) send as them.
+_WIDENING = frozenset({"act_as_me", "inbox_drafts"})
 
 
 async def _find_settings(request: Any) -> list[Item]:
@@ -658,7 +658,7 @@ async def _find_settings(request: Any) -> list[Item]:
         d = await delegation.get_delegation(request)
         state = d.model_dump()
         items.append(Item(id="act_as_me", title=_SETTINGS["act_as_me"], detail="on" if state.get("enabled") else "off"))
-        items += [Item(id=k, title=_SETTINGS[k]) for k in ("inbox_drafts", "handle_it")]
+        items.append(Item(id="inbox_drafts", title=_SETTINGS["inbox_drafts"]))
     except Exception:
         pass
     return items
@@ -706,10 +706,8 @@ async def _change_setting(request: Any, setting: str, value: str) -> str:
     on = _on(value)
     if setting == "act_as_me":
         await delegation.update_delegation(request, delegation.DelegationUpdate(enabled=on))
-    elif setting == "inbox_drafts":
-        await delegation.update_delegation_inbox(request, delegation.InboxUpdate(enabled=on))
     else:
-        await delegation.update_delegation_handle_it(request, delegation.HandleItUpdate(enabled=on))
+        await delegation.update_delegation_inbox(request, delegation.InboxUpdate(enabled=on))
     return f"Turned {label} {'on' if on else 'off'}"
 
 
@@ -727,6 +725,36 @@ async def _check_inbox(request: Any, item_id: str, value: str) -> str:
 
     await delegation.check_delegation_inbox(request)
     return "Started checking your inbox"
+
+
+# --------------------------------------------------------------------------- #
+# Standing jobs (Delegate, Take the lead): things the owner asked it to keep doing
+# --------------------------------------------------------------------------- #
+
+
+async def _find_jobs(request: Any) -> list[Item]:
+    from openexecutive.api.routes import take_the_lead as lead_route
+
+    out = await _call(lead_route.get_take_the_lead, request)
+    return [Item(id=str(j.id), title=j.text, detail=j.this_week) for j in out.jobs]
+
+
+async def _add_job(request: Any, item_id: str, value: str) -> str:
+    from openexecutive.api.routes import take_the_lead as lead_route
+
+    await _call(lead_route.add_job, request, lead_route.JobIn(text=value))
+    return f"Added the standing job {_q(' '.join(value.split()))}"
+
+
+async def _stop_job(request: Any, job_id: str, value: str) -> str:
+    from openexecutive.api.routes import take_the_lead as lead_route
+
+    try:
+        number = int(job_id)
+    except ValueError as exc:
+        raise Refused("That isn't one of the standing jobs.") from exc
+    await _call(lead_route.stop_job, request, number)
+    return "Stopped the standing job"
 
 
 # --------------------------------------------------------------------------- #
@@ -764,6 +792,8 @@ _KINDS = (
     Kind("skill", "skill", _find_skills, principal_only=True),
     Kind("setting", "setting", _find_settings),
     Kind("inbox", "inbox", _nothing, no_item=True),
+    Kind("standing_job", "standing job (something Take the lead keeps doing)", _find_jobs, principal_only=True),
+    Kind("new_standing_job", "new standing job", _nothing, principal_only=True, no_item=True),
 )
 
 _ACTIONS = (
@@ -839,8 +869,14 @@ _ACTIONS = (
     # Settings
     Action("change_setting", "setting",
            "Change one of the person's own settings: quiet_hours (start-end or off), delivery "
-           "(instant or digest), urgent_through, act_as_me, inbox_drafts, handle_it (on or off)",
+           "(instant or digest), urgent_through, act_as_me, inbox_drafts (on or off)",
            _change_setting, confirm=_setting_needs_tap, value="the new value", card="Set {title} to {value}"),
+    # Standing jobs: each step for one still goes through Approvals.
+    Action("add_standing_job", "new_standing_job",
+           "Give Take the lead a standing job, something to keep doing in its own name (use id \"new\")",
+           _add_job, confirm=True, value="what to keep doing, in the person's words",
+           card="Give Take the lead the standing job: {value}"),
+    Action("stop_standing_job", "standing_job", "Stop a standing job", _stop_job),
     Action("check_inbox_now", "inbox", "Check the person's inbox for emails to draft replies to now (use id \"inbox\")",
            _check_inbox),
 )

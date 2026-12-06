@@ -1,13 +1,16 @@
 """Handle it for me: the inbox watcher sends some replies on its own.
 
-**The switch.** A third switch under Act as me, after "Draft replies to my
-inbox" (``delegation_handle_it``, one row per person, absent means off). It
-has no dial of its own: Approvals decides (``orchestrator.outside_mode``,
-``approvals_hold``). On Careful every reply waits on a card, since any
-outside read waits there; on Balanced and Hands-off a reply goes on its own
-unless one of the checks below holds it; below Hands-off that includes a
-reply to someone they don't know (``stranger``). On every level the last
-look (``injection_check``) holds anything it flags.
+**No switch of its own.** It is on whenever Act as me writes replies to the
+person's inbox (``delegation.settings.is_enabled`` and the inbox watcher,
+``delegation.inbox.get_watch``): one setting, What it writes as you, on the
+Delegate page. Whether a reply then goes on its own is Approvals' alone
+(``orchestrator.outside_mode``, ``approvals_hold``): on Careful every reply
+waits on a card, since any outside read waits there; on Balanced and
+Hands-off a reply goes on its own unless one of the checks below holds it;
+below Hands-off that includes a reply to someone they don't know
+(``stranger``). On every level the last look (``injection_check``) holds
+anything it flags. ``delegation_handle_it`` (one row per person) is kept
+for what was sent, not read as a switch any more.
 
 Every other email waits on a card for the person to tap Send, as it did
 before. Only the person turns it on, from a session the API knows is theirs
@@ -23,28 +26,39 @@ with the reason recorded.
 
 **What it refuses.** Every one of these keeps the reply on a card:
 
-- it's off, or Approvals is on Careful, or signed sign-ins are off on a
-  server (nothing would tie the switch to the person);
+- Act as me doesn't write replies to their inbox, or Approvals is on
+  Careful, or signed sign-ins are off on a server (nothing would tie the
+  sends to the person);
 - Gmail couldn't authenticate the sender;
 - the classifier wasn't sure enough (``MIN_CONFIDENCE``), or the email
   isn't one of the kinds that need a reply;
 - the reply goes to anyone the email didn't already go to;
 - the reply is longer than ``MAX_BODY_CHARS``;
+- one of the owner's Waits rules (Delegate → Approvals → Your rules,
+  ``take_the_lead.rule_waits``) matches, on every level;
 - below Hands-off, the email or the reply touches money, contracts,
   credentials and the like (``SENSITIVE``), or the reply carries a link or
-  an amount (``content_hold``);
+  an amount (``content_hold``), unless a Goes rule
+  (``take_the_lead.rule_goes``) covers it. A link still waits;
 - the draft carries a flag other than ``ALLOWED_FLAGS`` (they asked whether
   it's an AI, recipients were trimmed, the draft names the Executive
   (``names_the_executive``), ...). The Executive merely being on the email
   (``executive_on_thread``) is fine: it is never a recipient of the reply;
+- the reply leaves something for the person to answer (an open question on
+  its card with no answer yet, ``leaves_questions``), checked at send time
+  (``reply_send.send_on_its_own``), after any work the Executive did first;
 - it already sent one in this thread in the last day, or the last thing the
   person "said" in this thread was itself sent on its own;
 - the day's limit (``DELEGATION_HANDLE_IT_MAX_SENDS_PER_DAY``) is reached;
 - after all of these pass, the last look (``injection_check``) finds the
   email trying to steer an assistant, or can't tell.
 
-Never sent on its own: anything with an attachment (the watcher's drafts
-have none) or a new recipient.
+Never sent on its own: a reply to a new recipient. A reply the Executive
+rewrote after doing what the email asked (``delegation.card_work``), files
+and all, is checked again here once that work is on its card, with its new
+words (``content_hold``), and goes on its own only when they pass and the
+email came from someone they know (``KNOWN_RELATIONS``): what the work made
+for anyone else waits for them (``work_stranger``), on every level.
 
 **Meeting invites.** It also accepts a meeting invite on its own
 (``delegation.invites``, never a decline) from someone the person knows,
@@ -111,6 +125,19 @@ SENSITIVE = (
     "resignation", "salary", "secret", "secrets", "settlement", "social security", "ssn",
     "subpoena", "term sheet", "terminate", "termination", "token", "tokens", "wire",
 )
+# The money words: an amount Goes rule covers them, a words one doesn't.
+MONEY_WORDS = frozenset({
+    "bank", "budget", "discount", "invoice", "invoices", "paid", "pay", "payment", "payments", "payroll",
+    "price", "prices", "pricing", "quote", "refund", "wire",
+})
+# Never sent on its own below Hands-off, whatever a Goes rule says.
+CREDENTIALS = (
+    "access token", "api key", "credentials", "login", "passcode", "password", "passwords", "secret",
+    "secrets", "social security", "ssn", "token", "tokens",
+)
+_CREDENTIALS_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in CREDENTIALS) + r")\b", re.IGNORECASE,
+)
 _SENSITIVE_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in SENSITIVE) + r")\b", re.IGNORECASE,
 )
@@ -121,6 +148,9 @@ _LINK_RE = re.compile(
     r"|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|io|co|ly|ai|app|dev|me|info|biz|us|uk|link|xyz|gl|to|site|online)\b)",
     re.IGNORECASE,
 )
+# An email address (a signature's, say) is not a link: its domain alone would
+# read as a bare host, so addresses are taken out before looking for links.
+_EMAIL_RE = re.compile(r"(?:mailto:)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
 _AMOUNT_RE = re.compile(
     r"[$€£¥₹]\s*\d|\d\s*%|\b\d[\d,.]*\s*(?:usd|eur|gbp|dollars?|euros?|pounds?|percent)\b",
     re.IGNORECASE,
@@ -129,7 +159,9 @@ _AMOUNT_RE = re.compile(
 # What each refusal tells the person on the card.
 REASONS: dict[str, str] = {
     "level": "Approvals is on Careful, so what it would send as you waits for you.",
-    "off": "Handle it for me is off.",
+    # In training (delegation.training): only people they allowed.
+    "training": "In training: you haven't let it send to them on its own yet.",
+    "off": "Sending on its own is off.",
     "signing_off": "Sending on its own needs signed sign-ins on this server.",
     "sender_unverified": "Your mail service couldn't confirm who sent it.",
     "unsure": "It wasn't sure enough this needs only a simple reply.",
@@ -137,6 +169,7 @@ REASONS: dict[str, str] = {
     "recipients": "The reply would go to someone the email didn't.",
     "long": "The reply is longer than the ones it sends on its own.",
     "flagged": "Something about the draft needs your eye.",
+    "questions": "It left something for you to answer, so it waits for you.",
     "thread_recent": "It already replied on its own in this conversation today.",
     "in_a_row": "Its last message in this conversation was sent on its own too.",
     "daily_limit": "Today's limit of replies sent on its own is reached.",
@@ -145,16 +178,30 @@ REASONS: dict[str, str] = {
     "suspicious": "The email reads like it's trying to give an assistant instructions.",
     # Found just before sending (reply_send.send_on_its_own).
     "draft_changed": "You changed the draft in your mailbox, so it's yours to send.",
-    "handle_it_off": "Handle it for me was off by the time it came to send.",
+    "handle_it_off": "Sending on its own was off by the time it came to send.",
+    # After the Executive did what the email asked (delegation.card_work).
+    "work_unfinished": "I couldn't finish what they asked, so it waits for you.",
+    "work_theirs": "What they asked is yours to do, so this waits for you.",
+    "work_stranger": "I did what they asked, and they aren't in your People, so it waits for you to look.",
     # Meeting invites (delegation.invites).
     "stranger": "Below Hands-off it acts on its own only for people you know.",
     "sensitive": "Below Hands-off, mail about money, contracts, passwords and the like waits for you.",
     "link": "Below Hands-off, a reply with a link waits for you.",
     "amount": "Below Hands-off, a reply with an amount waits for you.",
+    "rule": "One of your rules says this waits for you.",
     "clash": "It clashes with something already on your calendar.",
     "calendar_unread": "It couldn't check your calendar for clashes, so it asked instead.",
-    "calendar_write": "Your calendar sign-in can't answer invites yet. Connect it again under Read my calendar.",
+    "calendar_write": "Your calendar sign-in can't answer invites yet. Connect it again under Read your calendar.",
 }
+
+
+def leaves_questions(payload: dict[str, Any]) -> bool:
+    """Whether the reply on this card leaves the person something to answer:
+    an open question with no answer on the card yet. Such a reply never goes
+    on its own; it waits on Home for them."""
+    from openexecutive.delegation.answers import questions_for
+
+    return any(q["text"].strip() and not q["answer"].strip() for q in questions_for(payload))
 
 
 def person_level(person_id: int | None, *, db_path: Path | None = None) -> str:
@@ -193,26 +240,78 @@ def hands_off(*, db_path: Path | None = None, person_id: int | None = None) -> b
 
 
 def content_hold(
-    *texts: str, link_texts: tuple[str, ...] = (), db_path: Path | None = None, below_hands_off: bool | None = None,
-    person_id: int | None = None,
+    *texts: str, link_texts: tuple[str, ...] = (), recipients: tuple[str, ...] = (),
+    db_path: Path | None = None, below_hands_off: bool | None = None, person_id: int | None = None,
 ) -> str | None:
-    """Below Hands-off, why what it would send on its own touches money,
-    contracts, credentials and the like (``sensitive``), or carries a link
-    (``link``) or an amount (``amount``); None when it doesn't or on
-    Hands-off. ``texts`` are read for topics and amounts, ``link_texts``
-    (what it would send) for links. ``below_hands_off`` is the caller's own
-    reading of the level (the turn's, say); unset, ``person_id``'s is read
-    (``person_level``)."""
+    """Why what it would send on its own must wait, or None: a Waits rule
+    (``rule``) on every level; then, below Hands-off, money, contracts,
+    credentials and the like (``sensitive``), a link (``link``) or an amount
+    (``amount``), unless a Goes rule covers it: a person or company rule
+    covers all of them, an amount rule the money (a link or credentials
+    always wait). ``texts`` are read for rules, topics and amounts,
+    ``link_texts`` (what it would send) for links and Goes amounts,
+    ``recipients`` for person and domain rules. Unreadable rules hold, on
+    Hands-off too. ``below_hands_off`` is the caller's own reading of the
+    level (the turn's, say); unset, ``person_id``'s is read (``person_level``)."""
+    from openexecutive.orchestrator import take_the_lead
+
+    going = [r.strip().lower() for r in recipients if r and r.strip()]
+    joined = "\n".join(t or "" for t in texts)
+    try:
+        rules = take_the_lead.list_rules([take_the_lead.SCOPE_COMPANY], db_path=db_path)
+    except Exception:
+        logger.warning("delegation.handle_it: couldn't read the rules — holding", exc_info=True)
+        return "rule"
+    if take_the_lead.rule_waits(rules, joined, going) is not None:
+        return "rule"
     if below_hands_off is None:
         below_hands_off = not hands_off(db_path=db_path, person_id=person_id)
     if not below_hands_off:
         return None
-    if any(_SENSITIVE_RE.search(t or "") for t in texts):
-        return "sensitive"
-    if any(_LINK_RE.search(t or "") for t in link_texts):
+    if any(_LINK_RE.search(_EMAIL_RE.sub(" ", t or "")) for t in link_texts):
         return "link"
-    if any(_AMOUNT_RE.search(t or "") for t in texts):
+    if any(_CREDENTIALS_RE.search(t or "") for t in texts):
+        return "sensitive"
+    own = "\n".join(t or "" for t in link_texts)
+    goes = take_the_lead.goes_rules(rules, joined, going, words_text=own)
+    kinds = {r.kind for r in goes}
+    if kinds & {take_the_lead.RULE_PERSON, take_the_lead.RULE_DOMAIN}:
+        return None
+    topics = {m.group(0).lower() for t in texts for m in _SENSITIVE_RE.finditer(t or "")}
+    money = {t for t in topics if re.sub(r"\s+", " ", t) in MONEY_WORDS}
+    if take_the_lead.RULE_AMOUNT not in kinds and money:
+        return "sensitive"
+    if topics - money:
+        return "sensitive"
+    if take_the_lead.RULE_AMOUNT not in kinds and any(_AMOUNT_RE.search(t or "") for t in texts):
         return "amount"
+    return None
+
+
+def in_training(person_id: int, *, db_path: Path | None = None) -> bool:
+    """Whether the person's Act as me is in training (``delegation.training``):
+    then nothing goes on its own but to people they allowed."""
+    from openexecutive.delegation import training
+
+    return training.in_training(person_id, db_path=db_path)
+
+
+def training_hold(person_id: int, addresses: list[str], *, db_path: Path | None = None) -> str | None:
+    """``"training"`` when Act as me is in training and any of ``addresses``
+    isn't allowed yet, someone with no address on file included; None when
+    it may go (not in training, or every one allowed). An unreadable
+    setting holds, as Approvals does."""
+    from openexecutive.delegation import training
+
+    try:
+        if not training.in_training(person_id, db_path=db_path, strict=True):
+            return None
+    except Exception:
+        logger.warning("delegation.handle_it: couldn't read In training — holding", exc_info=True)
+        return "training"
+    going = [a for a in addresses if a]
+    if len(going) != len(addresses) or training.all_allowed(person_id, going, db_path=db_path) is None:
+        return "training"
     return None
 
 
@@ -230,6 +329,11 @@ class HandleIt:
     enabled: bool = False
     # Set since Approvals took over from the dial (``person_level``).
     chosen: bool = False
+    # Act as me is on and it writes replies to their inbox: what lets replies
+    # go on their own, once the person has chosen to (``enabled``).
+    inbox_on: bool = False
+    # The person's own switch as stored, whatever the inbox settings.
+    switch: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -253,8 +357,15 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
 
 
 def get(person_id: int, *, db_path: Path | None = None) -> HandleIt:
-    """``person_id``'s switch. Never raises: unreadable is off."""
+    """Whether replies may go on their own for ``person_id``: Act as me is
+    on, it writes replies to their inbox (``inbox_on``), and the person
+    turned Handle it for me on since Approvals took over (``chosen``, the
+    row's ``chosen_at``). Never raises: unreadable is off."""
     try:
+        from openexecutive.delegation import inbox
+        from openexecutive.delegation.settings import is_enabled
+
+        enabled = is_enabled(person_id, db_path=db_path) and inbox.get_watch(person_id, db_path=db_path).enabled
         conn = _connect(db_path)
         try:
             row = conn.execute(
@@ -264,11 +375,14 @@ def get(person_id: int, *, db_path: Path | None = None) -> HandleIt:
         finally:
             conn.close()
     except Exception:
-        logger.warning("delegation.handle_it: couldn't read the switch — treating it as off", exc_info=True)
+        logger.warning("delegation.handle_it: couldn't read the inbox settings — treating it as off", exc_info=True)
         return HandleIt(person_id=person_id)
-    if row is None:
-        return HandleIt(person_id=person_id)
-    return HandleIt(person_id=person_id, enabled=bool(row["enabled"]), chosen=row["chosen_at"] is not None)
+    # The switch, and whether the person set it since Approvals took over:
+    # a switch left on from before (no chosen_at) is Careful until they set
+    # it again (person_level), and the page asks them to (needs_choice).
+    chosen = row is not None and row["chosen_at"] is not None
+    switch_on = row is not None and bool(row["enabled"])
+    return HandleIt(person_id=person_id, enabled=enabled and switch_on, chosen=chosen, inbox_on=enabled, switch=switch_on)
 
 
 def set_(
@@ -280,7 +394,7 @@ def set_(
 ) -> HandleIt:
     """Change ``person_id``'s switch (callers authorize first)."""
     current = get(person_id, db_path=db_path)
-    new_enabled = current.enabled if enabled is None else enabled
+    new_enabled = current.switch if enabled is None else enabled
     now = datetime.now(UTC).isoformat()
     conn = _connect(db_path)
     try:
@@ -395,9 +509,16 @@ def _refusal(
         return "off"
     if approvals_hold(db_path=db_path, person_id=person_id):
         return "level"
-    # Below Hands-off, a reply to someone they don't know waits on a card, as
-    # an invite from one does (delegation.invites).
-    if kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(db_path=db_path, person_id=person_id):
+    # In training, only when everyone the reply reaches (its sender and the
+    # others on it) was allowed; otherwise, below Hands-off, a reply to
+    # someone they don't know waits on a card, as an invite from one does
+    # (delegation.invites).
+    held = training_hold(person_id, [*reply.to, *reply.cc], db_path=db_path)
+    if held is not None:
+        return held
+    if not in_training(person_id, db_path=db_path) and kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(
+        db_path=db_path, person_id=person_id
+    ):
         return "stranger"
     if not signing_ok():
         return "signing_off"
@@ -420,7 +541,7 @@ def _refusal(
         return "flagged"
     held = content_hold(
         getattr(message, "subject", "") or "", getattr(message, "text", "") or "", reply.subject or "",
-        reply.body or "", link_texts=(reply.body or "",), db_path=db_path, person_id=person_id,
+        reply.body or "", link_texts=(reply.body or "",), recipients=(*reply.to, *reply.cc), db_path=db_path, person_id=person_id,
     )
     if held:
         return held
@@ -472,9 +593,15 @@ def _follow_up_refusal(
         return "off"
     if approvals_hold(db_path=db_path, person_id=person_id):
         return "level"
-    # Below Hands-off, a follow-up to someone they don't know waits on a card,
-    # as a reply to one does.
-    if kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(db_path=db_path, person_id=person_id):
+    # In training, only follow-ups to people they allowed, every one of them;
+    # otherwise, below Hands-off, one to someone they don't know waits on a
+    # card, as a reply to one does.
+    held = training_hold(person_id, [*reply.to, *reply.cc], db_path=db_path)
+    if held is not None:
+        return held
+    if not in_training(person_id, db_path=db_path) and kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(
+        db_path=db_path, person_id=person_id
+    ):
         return "stranger"
     if not signing_ok():
         return "signing_off"
@@ -489,7 +616,7 @@ def _follow_up_refusal(
         return "flagged"
     held = content_hold(
         getattr(sent, "subject", "") or "", reply.subject or "", reply.body or "",
-        link_texts=(reply.body or "",), db_path=db_path, person_id=person_id,
+        link_texts=(reply.body or "",), recipients=(*reply.to, *reply.cc), db_path=db_path, person_id=person_id,
     )
     if held:
         return held

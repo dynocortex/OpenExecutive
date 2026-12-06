@@ -21,7 +21,6 @@ import {
   toDecideLabel,
   highlightPieces,
   questionsLeft,
-  relationLabel,
   replyFlagLines,
   replyToChoice,
   mailboxName,
@@ -29,9 +28,11 @@ import {
   sendLeftNothing,
   sendQuestion,
   senderLine,
-  senderShort,
+  recipientNames,
 } from "@/lib/replyCards";
 import FeatureName from "@/components/FeatureName";
+import GoOnItsOwnOffer from "@/components/briefing/GoOnItsOwnOffer";
+import NextTimeTick from "@/components/NextTimeTick";
 
 // Home: the replies the Executive wrote as you for mail that needs you
 // (Delegate → Act as me → Draft replies to my inbox), shown as cards in
@@ -51,7 +52,7 @@ import FeatureName from "@/components/FeatureName";
 // you chose to keep replies in your Drafts too. Send waits until each
 // question with answers to tap is answered, or you changed the words
 // yourself, and sends it from your own mailbox after you confirm who it goes
-// to; Open in Gmail (when it's in your Drafts) and Dismiss sit beside it.
+// to; Open in Gmail (when it's in your Drafts) and Don't send sit beside it.
 // GET /delegation/replies answers only the owner, so nothing shows for
 // everyone else, on a backend without it, and when nothing is waiting.
 
@@ -83,7 +84,7 @@ export function useReplyCards() {
     }
   }, []);
 
-  const settling = (cards ?? []).some((c) => c.status === "executing");
+  const settling = (cards ?? []).some((c) => c.status === "executing" || c.working);
   useEffect(() => {
     if (!settling) return;
     const timer = setInterval(() => void refresh(), SETTLE_POLL_MS);
@@ -108,15 +109,17 @@ export const REPLIES_WAITING_TIP =
   "Mail that needs you, with a first reply written in your voice. Tap an answer " +
   "under Decide before sending to write it in, or tap Edit to change it yourself. Nothing is " +
   "sent until you tap Send. If you keep replies " +
-  "in your Drafts too, Dismiss deletes that draft unless you changed it in your mailbox. " +
+  "in your Drafts too, Don't send deletes that draft unless you changed it in your mailbox. " +
   "Only you see these.";
 
 // What the row is doing: idle, asking before sending (first or second
 // time), or waiting on the backend.
+// `allow`: Send with the "on its own next time" tick, In training (everything
+// sent as you to them, or to a follow-up's people, goes on its own after).
 type Step =
   | { kind: "idle" }
-  | { kind: "ask"; recipients: string[] }
-  | { kind: "confirm"; message: string; recipients: string[]; threadMovedOn: boolean }
+  | { kind: "ask"; recipients: string[]; allow: boolean }
+  | { kind: "confirm"; message: string; recipients: string[]; threadMovedOn: boolean; allow: boolean }
   | { kind: "busy"; label: string };
 
 // The Executive's turn in a card's conversation.
@@ -169,7 +172,6 @@ export function ReplyCardItem({
   // Being settled: Gmail didn't confirm a send. The server says so, and the
   // section reads the cards again until it's settled.
   const unconfirmed = card.status === "executing";
-  const relation = relationLabel(card.relation);
   const choice = replyToChoice(card);
   // The Reply to choice says who else was on it, so the warning doesn't.
   const warnings = replyFlagLines(choice ? card.flags.filter((f) => f !== "others_on_thread") : card.flags);
@@ -180,9 +182,11 @@ export function ReplyCardItem({
   const inMailbox = card.in_mailbox !== false;
   const who = card.from_name.trim() || card.from_email;
   const followUp = card.source === "follow_up";
+  const firstName = card.from_name.trim().split(/\s+/)[0] || card.from_email;
+  const [nextTime, setNextTime] = useState(false);
 
   const dismiss = async () => {
-    setStep({ kind: "busy", label: "Dismissing…" });
+    setStep({ kind: "busy", label: "Removing…" });
     setError(null);
     try {
       await dismissReplyCard(card.decision_id);
@@ -255,7 +259,7 @@ export function ReplyCardItem({
       setStep({ kind: "idle" });
     }
   };
-  const send = async (confirm: { recipients: string[]; thread_moved_on?: boolean }) => {
+  const send = async (confirm: { recipients: string[]; thread_moved_on?: boolean }, allow: boolean) => {
     setStep({ kind: "busy", label: "Sending…" });
     setError(null);
     try {
@@ -264,6 +268,7 @@ export function ReplyCardItem({
         {
           ...confirm,
           ...(card.caught_up_at ? { seen_caught_up_at: card.caught_up_at } : {}),
+          ...(allow ? { allow: true } : {}),
           ...(learnsStyle && keepExample ? { example: true } : {}),
         },
       );
@@ -271,18 +276,26 @@ export function ReplyCardItem({
         onDecided?.("approved");
         onGone(
           card.decision_id,
-          followUp ? `Sent your follow-up to ${who}.` : `Sent your reply to ${who}.`,
+          followUp
+            ? allow
+              ? `Sent your follow-up to ${who}. Follow-ups to them go on their own from now on.`
+              : `Sent your follow-up to ${who}.`
+            : allow
+              ? `Sent your reply to ${who}. Replies to them go on their own from now on.`
+              : `Sent your reply to ${who}.`,
         );
         return;
       }
       // The reply may have been brought up to date with newer mail since it
       // was shown: show it as it is now, beside the second question.
-      if (result.reasons.includes("thread_moved_on")) void onRefresh();
+      // Or changed from chat since it was shown.
+      if (result.reasons.includes("thread_moved_on") || result.reasons.includes("changed_in_chat")) void onRefresh();
       setStep({
         kind: "confirm",
         message: result.message,
         recipients: result.recipients,
         threadMovedOn: result.reasons.includes("thread_moved_on"),
+        allow,
       });
     } catch (err) {
       const code = err instanceof ReplySendError ? err.code : "error";
@@ -305,8 +318,10 @@ export function ReplyCardItem({
   // button; it opens on a tap, and stays open while you edit or confirm.
   const expanded = open || confirming || editing !== null || typing !== null || ask.trim() !== "";
   const gist = cardGist(card);
+  // Who the reply goes to, by name; a follow-up says nobody answered yet.
+  const toNames = recipientNames(card.draft_to?.length ? card.draft_to : [who]);
+  const toLine = followUp ? `Nobody answered your email to ${toNames}` : `To ${toNames}`;
   const toDecide = toDecideLabel(left);
-  const replyToNow = choice ? (choice.toEveryone ? choice.everyone : choice.sender) : "";
   const tappable = questions.some((q) => q.choices.length > 0);
   // Open, everything shows at once, as a conversation: what they wrote, the
   // Executive's word on the reply with what's left to decide, anything that
@@ -320,15 +335,28 @@ export function ReplyCardItem({
     .filter(({ q, i }) => q.choices.length > 0 && q.answer && !reopened.includes(i));
   const turns = card.conversation ?? [];
   const lastNote = turns.map((t) => t.kind).lastIndexOf("note");
+  const nextTimeTick = (className: string) => card.can_allow ? (
+    <NextTimeTick
+      className={className}
+      checked={nextTime}
+      disabled={busy}
+      onChange={setNextTime}
+      label={followUp ? "Send to them on its own next time" : `Send to ${firstName} on its own next time`}
+      help="Everything sent as you to them goes on its own from then on, where Approvals lets it. Undo it on Delegate."
+    />
+  ) : null;
   const askToSend = () => {
     setOpen(true);
-    setStep({ kind: "ask", recipients: card.draft_to });
+    setStep({ kind: "ask", recipients: card.draft_to, allow: Boolean(card.can_allow) && nextTime });
   };
+  // Asking before Send shows the "next time" tick too (a closed card's Send
+  // comes straight here), so what it says is read as it is now.
+  const allowNow = step.kind === "ask" ? Boolean(card.can_allow) && nextTime : confirming && step.allow;
   const dismissButton = (
-    // Dismiss is its own button, set apart on the right, so it's never
+    // Don't send is its own button, set apart on the right, so it's never
     // hunted for in a menu next to Send.
     <Button variant="ghost" className="ml-auto" onClick={() => void dismiss()} disabled={busy}>
-      Dismiss
+      Don&apos;t send
     </Button>
   );
 
@@ -451,41 +479,29 @@ export function ReplyCardItem({
         className="flex w-full cursor-pointer items-start gap-3 text-left disabled:cursor-default"
       >
         <span className="block min-w-0 flex-1">
-          <span className="mb-2 flex items-center gap-2">
-            <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
-              {followUp ? "Follow-up waiting" : "Reply waiting"}
+          <span className="flex items-baseline gap-2">
+            <FeatureName feature="act_as_me" className="shrink-0 text-[12px]" />
+            <span className="min-w-0 flex-1 text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">
+              {card.subject || "(no subject)"}
             </span>
-            <FeatureName feature="act_as_me" className="text-[12px]" />
-            {received && <span className="text-sm text-fg-subtle tabular-nums">{received}</span>}
-          </span>
-          <span className="block text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">
-            {card.subject || "(no subject)"}
+            {received && !expanded && <span className="shrink-0 text-sm text-fg-subtle tabular-nums">{received}</span>}
           </span>
           <span className="mt-1 block text-sm text-fg-muted break-words">
-            {followUp ? `Nobody answered your email to ${who}` : senderShort(card)}
-            {[relation, card.sender_verified ? "" : "Address not verified"]
-              .filter(Boolean)
-              .map((part) => ` · ${part}`)
-              .join("")}
+            {toLine}
+            {card.sender_verified ? "" : " · Address not verified"}
           </span>
           {/* Plain text: the summary is written from a stranger's email too. */}
-          {gist && <span className="mt-2 block text-[15px] leading-snug text-fg break-words">{gist}</span>}
+          {gist && !expanded && <span className="mt-2 block text-[15px] leading-snug text-fg break-words">{gist}</span>}
         </span>
-        <span className="flex shrink-0 items-center gap-1 pt-0.5 text-sm text-fg-muted">
-          <span className="hidden sm:inline">{expanded ? "Close" : "Open"}</span>
-          <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
-        </span>
+        {expanded && <span className="shrink-0 pt-0.5 text-sm font-medium text-accent">Close</span>}
       </button>
 
       {!expanded ? (
         <>
-          {(toDecide || replyToNow || warnings.length > 0) && !unconfirmed && (
+          {(toDecide || warnings.length > 0) && !unconfirmed && (
             <div className="mt-2.5 flex flex-wrap gap-2">
               {toDecide && (
                 <span className="rounded-full border border-accent/60 px-2.5 py-0.5 text-[13px] text-accent">{toDecide}</span>
-              )}
-              {replyToNow && (
-                <span className="rounded-full border border-line-strong px-2.5 py-0.5 text-[13px] text-fg-muted">{replyToNow}</span>
               )}
               {warnings.length > 0 && (
                 <span className="rounded-full border border-amber-500/50 px-2.5 py-0.5 text-[13px] text-amber-700 dark:text-amber-300">
@@ -502,20 +518,18 @@ export function ReplyCardItem({
           ) : (
             <>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                {left > 0 ? (
-                  <Button variant="primary" onClick={() => setOpen(true)} disabled={busy}>
-                    Review
-                  </Button>
-                ) : (
-                  <>
-                    <Button variant="primary" onClick={askToSend} disabled={busy}>
-                      Send
-                    </Button>
-                    <Button variant="secondary" onClick={() => setOpen(true)} disabled={busy}>
-                      Review
-                    </Button>
-                  </>
-                )}
+                {/* The same three buttons on every email card. With something
+                    left to decide, Send opens the card on it first. */}
+                <Button
+                  variant="primary"
+                  onClick={left > 0 ? () => setOpen(true) : askToSend}
+                  disabled={busy || card.working}
+                >
+                  Send
+                </Button>
+                <Button variant="secondary" onClick={() => setOpen(true)} disabled={busy}>
+                  Open
+                </Button>
                 {dismissButton}
               </div>
             </>
@@ -575,6 +589,11 @@ export function ReplyCardItem({
             </ExecBubble>
           ),
         )}
+        {card.working && (
+          <ExecBubble>
+            <p aria-live="polite">Working on what {followUp ? "you" : card.from_name.split(" ")[0] || "they"} asked…</p>
+          </ExecBubble>
+        )}
         {busy && (step.label === "Writing it in…" || step.label === "Changing it…") && (
           <p className="text-xs text-fg-subtle" aria-live="polite">Writing it into your reply…</p>
         )}
@@ -609,7 +628,7 @@ export function ReplyCardItem({
             </div>
           )}
         </div>
-        <div className="mt-1 text-xs text-fg-subtle break-words">To: {card.draft_to.join(", ")}</div>
+        <div className="mt-1 text-xs text-fg-subtle break-words" title={card.draft_to.join(", ")}>To {recipientNames(card.draft_to)}</div>
         {editing !== null ? (
           <div className="mt-1.5">
             <textarea
@@ -650,6 +669,18 @@ export function ReplyCardItem({
                   )
                 : card.draft_body}
             </p>
+            {(card.files ?? []).length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2" aria-label="Attached">
+                {(card.files ?? []).map((name) => (
+                  <li
+                    key={name}
+                    className="max-w-full truncate rounded-lg border border-line-strong bg-surface-overlay px-2.5 py-1 text-[13px] text-fg"
+                  >
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            )}
             {!unconfirmed && !confirming && (
               <button
                 type="button"
@@ -676,8 +707,8 @@ export function ReplyCardItem({
         >
           <input
             type="text"
-            aria-label="Tell me what to change"
-            placeholder="Tell me what to change…"
+            aria-label="Ask me something, or tell me what to change"
+            placeholder="Ask me something, or tell me what to change…"
             value={ask}
             maxLength={500}
             disabled={busy}
@@ -686,7 +717,7 @@ export function ReplyCardItem({
           />
           {ask.trim() && (
             <Button type="submit" variant="secondary" disabled={busy}>
-              Change
+              Go
             </Button>
           )}
         </form>
@@ -710,6 +741,13 @@ export function ReplyCardItem({
             <p className="text-sm text-amber-700 dark:text-amber-300">{step.message}</p>
           )}
           <p className="text-sm text-fg">{sendQuestion(step.recipients, mailbox, inMailbox)}</p>
+          {step.kind === "ask" && nextTimeTick("mt-2")}
+          {allowNow && (
+            <p className="mt-2 text-sm text-fg">
+              From now on, replies and follow-ups to {who} go on their own, where Approvals lets them. Careful still
+              holds everything, and your rules always wait.
+            </p>
+          )}
           {learnsStyle && (
             <label className="mt-2 flex min-h-touch items-center gap-2 text-sm text-fg">
               <input
@@ -729,6 +767,7 @@ export function ReplyCardItem({
                   step.kind === "confirm"
                     ? { recipients: step.recipients, thread_moved_on: step.threadMovedOn || undefined }
                     : { recipients: step.recipients },
+                  allowNow,
                 )
               }
             >
@@ -748,7 +787,8 @@ export function ReplyCardItem({
               : `Answer the ${left} questions above to send, or edit the words yourself.`}
           </p>
         )}
-        <div className={`${left > 0 ? "mt-2" : "mt-4"} flex flex-wrap items-center gap-2`}>
+        {nextTimeTick(left > 0 ? "mt-2" : "mt-4")}
+        <div className={`${left > 0 || card.can_allow ? "mt-2" : "mt-4"} flex flex-wrap items-center gap-2`}>
           <Button
             variant="primary"
             onClick={askToSend}
@@ -771,6 +811,9 @@ export function ReplyCardItem({
         </>
       )}
         </>
+      )}
+      {!unconfirmed && editing === null && (
+        <GoOnItsOwnOffer addresses={card.draft_to?.length ? card.draft_to : [card.from_email]} />
       )}
       {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
     </article>

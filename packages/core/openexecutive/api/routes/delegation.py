@@ -27,13 +27,14 @@ Routes:
                                     on and a calendar read that works (409
                                     calendar_not_granted when their sign-in
                                     lacks it, 503 when it can't be reached)
-  PUT    /delegation/reach        — {step}: How far it goes as you, one dial
-                                    over Act as me, the inbox watcher, Handle
-                                    it for me and its level, and Everything
-                                    (off, when_asked, inbox, careful,
-                                    balanced, bold, everything). Down turns
-                                    the higher switches off; up turns each on
-                                    through its own route and its checks
+  PUT    /delegation/reach        — {step}: What it writes as you, one dial
+                                    over Act as me and the inbox watcher
+                                    (off, when_asked, inbox; handle_it is
+                                    taken as inbox for older apps). Down turns
+                                    the higher switch off; up turns each on
+                                    through its own route and its checks.
+                                    Whether the inbox replies then go on
+                                    their own is Approvals' (delegation.handle_it)
   PUT    /delegation/inbox        — {enabled?, mailbox_drafts?}: "Draft
                                     replies to my inbox"; turning it on needs
                                     Act as me on and Gmail connected (409),
@@ -87,16 +88,6 @@ Routes:
                                     an answer (same checks and limit); the
                                     request and the Executive's line on what
                                     it changed join the card's conversation
-  PUT    /delegation/handle-it    — {enabled}: Handle it for me, the inbox
-                                    watcher sending replies, follow-ups and
-                                    invite answers on its own where Approvals
-                                    lets it (delegation.handle_it). Needs a
-                                    caller the API knows is that person
-                                    (signed sign-ins, or local login: 403 /
-                                    409 ``caller_signing_required``), and
-                                    turning it on needs Draft replies to my
-                                    inbox on (409). Turning the inbox watcher
-                                    off turns it off too
   PUT    /delegation/training     — {drafts}: keep edited drafts as how
                                     they write (delegation.training). Needs a
                                     caller the API knows is that person, but
@@ -263,7 +254,8 @@ class TeamOut(BaseModel):
 class LearnedOut(BaseModel):
     id: int
     label: str
-    # The setting it was kept under: drafts.
+    # The setting it was kept under: training (someone it may send to on
+    # its own) or drafts (how they write).
     setting: str
     # What they sent after changing a draft, kept as an example ("").
     example: str
@@ -272,21 +264,27 @@ class LearnedOut(BaseModel):
 
 
 class TrainingOut(BaseModel):
-    """Drafts in training, and the examples it kept."""
+    """Act as me in training (delegation.training): the switch, Learn from my
+    edits, and what it learned."""
 
+    # In training: nothing goes out as them on its own but to people they allowed.
+    training: bool = False
     drafts: bool
-    # The caller's own, newest first.
+    # The caller's own, newest first: who it may send to on its own
+    # (setting "training") and how they write (setting "drafts").
     learned: list[LearnedOut] = []
 
 
 class TrainingUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    training: bool | None = None
     drafts: bool | None = None
 
 
 class HandleItOut(BaseModel):
-    """Handle it for me: the switch. Approvals decides what goes."""
+    """Handle it for me: on with Draft replies to my inbox (no switch of
+    its own, delegation.handle_it). Approvals decides what goes."""
 
     enabled: bool
     # Whether this server can tie the switch to the person (signed sign-ins
@@ -439,6 +437,8 @@ class ReplyCardOut(BaseModel):
     # "follow_up": the draft chases the caller's own unanswered email.
     source: str = ""
     # Drafts in training: "Do it like this next time" is offered.
+    # In training: "Send to them on its own next time" is offered (delegation.training).
+    can_allow: bool = False
     learns_style: bool = False
     # Also in the caller's mailbox's Drafts; False: on this card alone.
     in_mailbox: bool = True
@@ -463,6 +463,10 @@ class ReplyCardOut(BaseModel):
     # When it was last brought up to date with newer mail; Send passes it
     # back as edits.seen_caught_up_at.
     caught_up_at: str = ""
+    # The Executive is doing what the email asks right now: poll until false.
+    working: bool = False
+    # The files the reply carries, by name; attached when it is sent.
+    files: list[str] = Field(default_factory=list)
 
 
 class RepliesOut(BaseModel):
@@ -541,6 +545,8 @@ class InviteCardOut(BaseModel):
     # False: their sign-in reads the calendar but can't answer invites, so the
     # card says to connect again (connect_command) instead of offering Accept.
     can_answer: bool
+    # In training: the "Accept from them on its own next time" tick.
+    can_allow: bool = False
     # Why Handle it for me left it for them, in words ("" when it was off).
     waited_because: str
     connect_command: str
@@ -556,6 +562,8 @@ class ActionCardOut(BaseModel):
     created_at: str
     why: str
     actions: list[CardActionOut]
+    # In training: "Do this on its own next time" is offered.
+    can_allow: bool = False
 
 
 class ActionCardsOut(BaseModel):
@@ -810,7 +818,7 @@ def _handle_it_out(person_id: int) -> HandleItOut:
         today = 0
     return HandleItOut(
         enabled=stored.enabled, available=handle_it.signing_ok(), sent_today=today,
-        needs_choice=stored.enabled and not stored.chosen,
+        needs_choice=stored.switch and not stored.chosen,
     )
 
 
@@ -829,7 +837,7 @@ def _training_out(person_id: int) -> TrainingOut:
     except Exception:
         logger.warning("delegation: couldn't read what Act as me learned", exc_info=True)
         learned = []
-    return TrainingOut(drafts=switches.drafts, learned=learned)
+    return TrainingOut(training=switches.training, drafts=switches.drafts, learned=learned)
 
 
 def _example_text(stored: str) -> str:
@@ -940,9 +948,6 @@ async def update_delegation_team(request: Request, body: TeamUpdate) -> Delegati
 def _set_inbox(person_id: int, enabled: bool) -> None:
     from openexecutive.delegation import inbox
 
-    if not enabled:
-        # Handle it for me sends what the watcher drafts: it goes with it.
-        _set_handle_it(person_id, enabled=False)
     before = inbox.get_watch(person_id).enabled
     if before == enabled:
         return
@@ -966,6 +971,14 @@ async def update_delegation_inbox(request: Request, body: InboxUpdate) -> Delega
     if body.enabled is None and body.mailbox_drafts is None:
         raise _refuse(422, "nothing_to_change", "Say what to change.")
     if body.enabled:
+        from openexecutive.delegation.gmail import normalize_email
+        from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
+
+        # Its replies may go on their own under Approvals, so only the
+        # person turns it on (a server without signed sign-ins sends nothing
+        # on its own anyway: handle_it.signing_ok).
+        if caller_refusal(api_caller.caller(request), normalize_email(person.email or "")) == NOT_YOURS:
+            raise _refuse(403, "not_yours", "Only you can turn on replies to your inbox.")
         if not is_enabled(person_id):
             raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
         status = await gmail_status(person.email)
@@ -1003,7 +1016,7 @@ async def check_delegation_inbox(request: Request) -> InboxOut:
     person = _caller(request)
     person_id = _person_id(person)
     if not inbox.get_watch(person_id).enabled:
-        raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
+        raise _refuse(409, "inbox_off", "Turn on Draft replies to your inbox first.")
     if inbox.scanning(person_id):
         raise _refuse(409, "in_progress", "It's checking your inbox already.")
     from openexecutive.audit import cost_caps
@@ -1398,10 +1411,20 @@ async def change_delegation_reply(request: Request, decision_id: int, body: Repl
     instance = get_decision_instance(decision_id)
     if instance is None or instance.decision_class != DECISION_CLASS or instance.approver_person_id != person_id:
         raise _refuse(404, "not_found", "That reply isn't waiting for you any more.")
+    changed: list[str] = []
     try:
         _, changed = await answers.change(
             instance, caller=api_caller.caller(request), resolver=person_id, text=body.text,
         )
+    except answers.NeedsWork:
+        # Work for the Executive's tools (reading her files, making a
+        # spreadsheet): it does it on the card, as when the email came in.
+        from openexecutive.delegation import card_work
+
+        if not card_work.start(person, decision_id, ask=body.text):
+            if card_work.running(decision_id):
+                raise _refuse(409, "busy", "I'm already working on this one.") from None
+            raise _refuse(404, "not_found", "That reply isn't waiting for you any more.") from None
     except SendRefused as refused:
         raise HTTPException(
             status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
@@ -1429,7 +1452,7 @@ def get_delegation_actions(request: Request) -> ActionCardsOut:
     return ActionCardsOut(cards=[
         ActionCardOut(
             decision_id=card.decision_id, status=card.status, created_at=card.created_at, why=card.why,
-            actions=[CardActionOut(**asdict(a)) for a in card.actions],
+            actions=[CardActionOut(**asdict(a)) for a in card.actions], can_allow=card.can_allow,
         )
         for card in found
     ])
@@ -1451,48 +1474,6 @@ def get_delegation_invites(request: Request) -> InviteCardsOut:
     return InviteCardsOut(cards=[InviteCardOut(**asdict(card)) for card in found])
 
 
-def _set_handle_it(person_id: int, *, enabled: bool) -> None:
-    from openexecutive.delegation import handle_it
-
-    before = handle_it.get(person_id)
-    if enabled == before.enabled:
-        return
-    after = handle_it.set_(person_id, enabled=enabled, updated_by=f"person:{person_id}")
-    _audit(
-        "delegation_handle_it_changed",
-        f"Handle it for me {'on' if after.enabled else 'off'} for person {person_id}",
-        {"person_id": person_id, "enabled": after.enabled},
-    )
-
-
-@router.put("/delegation/handle-it", response_model=DelegationOut)
-async def update_delegation_handle_it(request: Request, body: HandleItUpdate) -> DelegationOut:
-    from openexecutive.delegation import inbox
-    from openexecutive.delegation.gmail import normalize_email
-    from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
-
-    person = _caller(request)
-    person_id = _person_id(person)
-    refused = caller_refusal(api_caller.caller(request), normalize_email(person.email or ""))
-    if refused == NOT_YOURS:
-        raise _refuse(403, "not_yours", "Only you can change Handle it for me.")
-    # Turning it off only narrows what the watcher does, so it stays
-    # possible after the server loses signed sign-ins.
-    turning_off = body.enabled is False
-    if refused is not None and not turning_off:
-        raise _refuse(
-            409, "caller_signing_required",
-            "Handle it for me needs signed sign-ins on this server, so that nobody else can turn it on for you.",
-        )
-    if body.enabled:
-        if not is_enabled(person_id):
-            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
-        if not inbox.get_watch(person_id).enabled:
-            raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
-    _set_handle_it(person_id, enabled=body.enabled)
-    return await _state(person)
-
-
 def _set_calendar(person_id: int, enabled: bool) -> None:
     from openexecutive.delegation import calendar
 
@@ -1501,7 +1482,7 @@ def _set_calendar(person_id: int, enabled: bool) -> None:
     calendar.set_enabled(person_id, enabled, updated_by=f"person:{person_id}")
     _audit(
         "delegation_calendar_changed",
-        f"Read my calendar turned {'on' if enabled else 'off'} by person {person_id}",
+        f"Read your calendar turned {'on' if enabled else 'off'} by person {person_id}",
         {"person_id": person_id, "enabled": enabled},
     )
 
@@ -1561,12 +1542,14 @@ async def update_delegation_disclosure(request: Request, body: DisclosureUpdate)
 
 @router.put("/delegation/training", response_model=DelegationOut)
 async def update_delegation_training(request: Request, body: TrainingUpdate) -> DelegationOut:
-    """Drafts in training: keep edited drafts as how they write. Turning it
-    off only keeps less, so it needs no signed sign-in."""
+    """In training (holds everything sent as them but to people they
+    allowed) and Learn from my edits. Putting it in training, or keeping
+    less, needs no signed sign-in; leaving training or keeping more does."""
     from openexecutive.delegation import training
 
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
-    person = _signed_caller(request, narrowing=all(v is False for v in changes.values()))
+    narrowing = all(v is (k == training.TRAINING) for k, v in changes.items())
+    person = _signed_caller(request, narrowing=narrowing)
     person_id = _person_id(person)
     before = training.get(person_id)
     changed = {k: v for k, v in changes.items() if before.on(k) != v}
@@ -1614,8 +1597,10 @@ def _signed_caller(request: Request, *, narrowing: bool) -> Person:
     return person
 
 
-# How far it goes as you: one dial over Write drafts as me, Draft replies to
-# my inbox and Handle it for me. Each step adds to the one before it.
+# What it writes as you: one dial over Write drafts as me and Draft replies
+# to my inbox. Each step adds to the one before it. Whether the inbox
+# replies go on their own is Approvals' call (delegation.handle_it), not a
+# step: "handle_it" from an older app means "inbox".
 REACH_STEPS: tuple[str, ...] = ("off", "when_asked", "inbox", "handle_it")
 
 
@@ -1845,3 +1830,45 @@ def reset_delegation_voice(request: Request) -> VoiceOut:
         {"op": "reset", "person_id": person_id},
     )
     return _voice_out(saved)
+
+
+def _set_handle_it(person_id: int, *, enabled: bool) -> None:
+    from openexecutive.delegation import handle_it
+
+    before = handle_it.get(person_id)
+    if enabled == before.switch and before.chosen:
+        return
+    after = handle_it.set_(person_id, enabled=enabled, updated_by=f"person:{person_id}")
+    _audit(
+        "delegation_handle_it_changed",
+        f"Handle it for me {'on' if after.enabled else 'off'} for person {person_id}",
+        {"person_id": person_id, "enabled": after.enabled},
+    )
+
+
+@router.put("/delegation/handle-it", response_model=DelegationOut)
+async def update_delegation_handle_it(request: Request, body: HandleItUpdate) -> DelegationOut:
+    from openexecutive.delegation import inbox
+    from openexecutive.delegation.gmail import normalize_email
+    from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
+
+    person = _caller(request)
+    person_id = _person_id(person)
+    refused = caller_refusal(api_caller.caller(request), normalize_email(person.email or ""))
+    if refused == NOT_YOURS:
+        raise _refuse(403, "not_yours", "Only you can change Handle it for me.")
+    # Turning it off only narrows what the watcher does, so it stays
+    # possible after the server loses signed sign-ins.
+    turning_off = body.enabled is False
+    if refused is not None and not turning_off:
+        raise _refuse(
+            409, "caller_signing_required",
+            "Handle it for me needs signed sign-ins on this server, so that nobody else can turn it on for you.",
+        )
+    if body.enabled:
+        if not is_enabled(person_id):
+            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+        if not inbox.get_watch(person_id).enabled:
+            raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
+    _set_handle_it(person_id, enabled=body.enabled)
+    return await _state(person)

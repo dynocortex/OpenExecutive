@@ -30,6 +30,7 @@ from openexecutive.memory.episodic import (
 from openexecutive.memory.replay import CHAT_REPLAY_KIND
 from openexecutive.orchestrator.mcp_gateway import MCPGateway
 from openexecutive.scheduler.pause import is_paused
+from openexecutive.workflows import run_control
 from openexecutive.workflows.gate import ensure_workflow_event
 
 if TYPE_CHECKING:
@@ -194,6 +195,19 @@ def _maybe_send_reminders(now: datetime) -> bool:
         return maybe_send(now)
     except Exception:
         logger.exception("scheduler: reminders failed to start")
+        return False
+
+
+def _maybe_watch_for_lead(now: datetime) -> bool:
+    """Take the lead's other times to look: a goal slips, a workflow fails, a
+    meeting ends, a task goes overdue (orchestrator.take_the_lead.watch,
+    throttled there; it wakes the look like new mail). Never raises."""
+    try:
+        from openexecutive.orchestrator.take_the_lead import watch
+
+        return watch(now) is not None
+    except Exception:
+        logger.exception("scheduler: Take the lead's watch failed")
         return False
 
 
@@ -468,6 +482,8 @@ async def run_scheduler(
                 _maybe_send_reminders(now)
             with _sweep("check-mail-watches"):
                 _maybe_check_mail_watches(now)
+            with _sweep("watch-for-lead"):
+                _maybe_watch_for_lead(now)
             with _sweep("release-held"):
                 _maybe_release_held(now)
             with _sweep("push-cards"):
@@ -691,7 +707,7 @@ async def _execute_action(
                 card_id = escalate_via_alert(
                     action.department,
                     decision.assignee_person_id,
-                    summary=f"[ESCALATION] {action.intent_text[:140]}",
+                    summary=f"Urgent: {action.intent_text[:140]}",
                     body=action.intent_text,
                     suggested_action=_proposed_action_phrase(urgent=True),
                     action_key="|".join((
@@ -798,7 +814,10 @@ async def _execute_action(
             )
             workflow = DepartmentCheckInWorkflow()
             artifact = ""
-            async for event in workflow.run(inputs=wf_inputs, store=store):
+            # Stop run ends it quietly: no artifact, the cadence carries on.
+            async for event in run_control.watch(
+                run_id, workflow.run(inputs=wf_inputs, store=store), quiet=True
+            ):
                 event = ensure_workflow_event(event, site="scheduler.dept_cadence")
                 if event.type == "artifact" and event.content:
                     artifact = event.content
@@ -2598,6 +2617,7 @@ async def _send_on_plan(
             elif channel == "email":
                 error = await _email_principal(principal, text, label)
                 if error is None:
+                    await asyncio.to_thread(_remember_for_email_reply, principal, text)
                     return _sent(channel, principal.email)
                 failures.append(f"email: {error}")
             else:
@@ -2638,6 +2658,35 @@ async def _remember_in_chat(
             logger.error("scheduler: couldn't mark %s as holding ERPNext figures", session_id)
     except Exception:
         logger.exception("scheduler: couldn't save the delivery into %s", base_id)
+
+
+# A brief or digest runs longer than a DM; this keeps its items whole.
+_EMAIL_REPLY_CONTEXT_CHARS = 6000
+
+
+def _remember_for_email_reply(person: Person, text: str) -> None:
+    """Record ``text``, just emailed to ``person``, as the message their next
+    email may answer (``integrations.inbound_hydration``), the way a DM the
+    Executive sends is recorded. A chat app has it in the conversation
+    (``_remember_in_chat``); an email reply starts a turn of its own, so
+    without this "why did you do the second one?" after the evening digest
+    has nothing to point at. Keyed on their own address, so a reply from
+    anyone else never sees it. Never raises."""
+    address = (person.email or "").strip().lower()
+    if not address or not (text or "").strip():
+        return
+    try:
+        from openexecutive.memory.episodic import insert_outbound_context
+
+        insert_outbound_context(
+            channel="email",
+            channel_ref=address,
+            outbound_text=text,
+            recipient_person_id=person.id,
+            max_chars=_EMAIL_REPLY_CONTEXT_CHARS,
+        )
+    except Exception:
+        logger.exception("scheduler: couldn't record the email for its reply")
 
 
 def _sent(channel: str, to: str | None) -> PrincipalDelivery:
@@ -2702,7 +2751,7 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
             # the cadence's own runs, with no one, keep the creator
             # (chat_tools.in_workflow). Its job key names them too (_job_id).
             with as_owner, cost_caps.bind_spender(getattr(action, "created_by_person_id", None)):
-                async for event in workflow.run(inputs=wf_inputs, store=store):
+                async for event in run_control.watch(run_id, workflow.run(inputs=wf_inputs, store=store)):
                     # The pauses a scheduled run CAN take: an action step held
                     # writes (or a call its tool held for an OK), or its tool waits
                     # for something it needs. Nothing waits in-process — the run is
@@ -2738,6 +2787,9 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
                 artifact = ""  # the resumer delivers it once the owner answers
             else:
                 complete_run(run_id, artifact or "(no artifact)")
+        except run_control.RunStopped:
+            # Someone pressed Stop: the run is marked stopped, nothing to file.
+            artifact = ""
         except Exception as exc:
             logger.exception("scheduler: dynamic_workflow %r (action %d) failed", name, action.id)
             from openexecutive.workflows.persistence import run_failure_text
@@ -2847,6 +2899,7 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
         artifact = ""
         fingerprint: str | None = None
         suppressed = False
+        quiet = False
         private_to_principal = False
         read_erpnext = False
         # This run goes to the principal alone, so the brief may read what is
@@ -2855,13 +2908,16 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
 
         delivery_token = PRINCIPAL_DELIVERY.set(True)
         try:
-            async for event in workflow.run(inputs=wf_inputs, store=store):
+            async for event in run_control.watch(
+                run_id, workflow.run(inputs=wf_inputs, store=store), quiet=True
+            ):
                 event = ensure_workflow_event(event, site="scheduler.principal_brief")
                 if event.type == "artifact" and event.content:
                     artifact = event.content
                 elif event.type == "result" and event.data and event.data.get("brief_fingerprint"):
                     fingerprint = str(event.data["brief_fingerprint"])
                     suppressed = bool(event.data.get("suppressed"))
+                    quiet = bool(event.data.get("quiet"))
                     private_to_principal = bool(event.data.get("private_to_principal"))
                     read_erpnext = bool(event.data.get("read_erpnext"))
                 elif event.type == "error" and event.message:
@@ -2874,11 +2930,33 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
             or "(no artifact)",
         )
 
-        if not artifact:
+        held_text: str = ""
+        quiet_held: list[int] = []
+        if quiet and not artifact:
+            # Nothing new today (the end-of-day digest): no message, unless
+            # the principal asked to get messages in it, which then go alone.
+            held_text, quiet_held = _with_held_messages(kind, "")
+        if quiet and not artifact and not quiet_held:
+            # No outcome recorded: the last one stays, and so does the
+            # "since last brief" window, so the next digest covers this day.
+            recorded = True
+            logger.info("scheduler: %s skipped — nothing new", kind)
+            audit_log(
+                "scheduled_action",
+                f"{kind} skipped — nothing new",
+                actor="scheduler",
+                details={"phase": "skipped_quiet", "kind": kind},
+            )
+        elif not artifact and not quiet_held:
             brief_state.record_delivery_outcome(kind, reason="not_written", channel=None)
             recorded = True
         else:
             sending = True
+            # Held messages going out alone on a quiet day are not a digest,
+            # so they record no outcome, like a quiet skip.
+            held_only = bool(quiet_held)
+            if held_only:
+                recorded = True
             # Messages the principal asked to get in their brief ride along
             # as one "While you were away" block (people.held_messages).
             from openexecutive.prompts.connected_systems import in_product_reply
@@ -2888,7 +2966,10 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
             # weekly review is mostly code's rows of stored area and project
             # titles, so it goes as written.
             worded = artifact if kind in _SENT_AS_WRITTEN else in_product_reply(artifact)
-            delivered_text, held_ids = _with_held_messages(kind, worded)
+            delivered_text, held_ids = (
+                (held_text.strip(), quiet_held) if quiet_held
+                else _with_held_messages(kind, worded)
+            )
             from openexecutive.audit.erpnext_reads import DELIVERING_ERPNEXT
 
             erp_token = DELIVERING_ERPNEXT.set(read_erpnext)
@@ -2904,10 +2985,11 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 await _mark_held_sent(held_ids)
             else:
                 _unclaim_held(held_ids)
-            brief_state.record_delivery_outcome(
-                kind, reason=delivery.reason, channel=delivery.channel,
-                detail=None if ok else detail,
-            )
+            if not held_only:
+                brief_state.record_delivery_outcome(
+                    kind, reason=delivery.reason, channel=delivery.channel,
+                    detail=None if ok else detail,
+                )
             recorded = True
             if ok:
                 logger.info("scheduler: %s delivered (%s)", kind, detail)
@@ -2922,7 +3004,9 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 )
                 # Only a delivered brief advances the "since last brief"
                 # window and the unchanged-detection fingerprint.
-                if fingerprint:
+                # Held messages alone on a quiet day leave the window
+                # where it was, like a quiet skip.
+                if fingerprint and artifact:
                     brief_state.record_delivered(kind, fingerprint, artifact)
             else:
                 logger.warning("scheduler: %s NOT delivered — %s", kind, detail)
@@ -3105,7 +3189,10 @@ async def _run_take_the_lead_wake(action: ScheduledAction, now: datetime) -> Non
     assert action.id is not None
     try:
         if take_the_lead.executive_on():
-            await _reflect(now, kind=TAKE_THE_LEAD_WAKE_KIND)
+            await _reflect(
+                now, kind=TAKE_THE_LEAD_WAKE_KIND,
+                prompted_by=take_the_lead.prompted_line(take_the_lead.wake_reason(action.intent_text)),
+            )
         else:
             logger.info("scheduler: Take the lead is off — skipping the wake")
     finally:
@@ -3146,9 +3233,11 @@ async def _run_chat_review(action: ScheduledAction, now: datetime) -> None:
     await chat_review.run_scheduled(action.channel_ref, now)
 
 
-async def _reflect(now: datetime, *, kind: str) -> None:
+async def _reflect(now: datetime, *, kind: str, prompted_by: str = "") -> None:
     """One executive_reflection run, stored and audited under ``kind``.
-    Never raises."""
+    ``prompted_by`` is what made it look ("When new mail came in"), which
+    the run is told and what it does is recorded with; the daily look's
+    own line when empty. Never raises."""
     import contextlib
     import uuid
 
@@ -3176,12 +3265,17 @@ async def _reflect(now: datetime, *, kind: str) -> None:
         )
         store = ChromaDBStore(persist_directory=get_settings().vector_store_path)
         artifact = ""
-        async for event in workflow.run(inputs=wf_inputs, store=store):
-            event = ensure_workflow_event(event, site="scheduler.executive_reflection")
-            if event.type == "artifact" and event.content:
-                artifact = event.content
-            elif event.type == "error" and event.message:
-                raise RuntimeError(event.message)
+        from openexecutive.orchestrator import take_the_lead
+
+        with take_the_lead.looking(prompted_by or take_the_lead.DAILY_LOOK):
+            async for event in run_control.watch(
+                run_id, workflow.run(inputs=wf_inputs, store=store), quiet=True
+            ):
+                event = ensure_workflow_event(event, site="scheduler.executive_reflection")
+                if event.type == "artifact" and event.content:
+                    artifact = event.content
+                elif event.type == "error" and event.message:
+                    raise RuntimeError(event.message)
         complete_run(run_id, artifact or "(no artifact)")
         audit_log(
             "scheduled_action",

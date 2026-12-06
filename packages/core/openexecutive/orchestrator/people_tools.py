@@ -351,11 +351,13 @@ def _audit(tool: str, kind: str, ok: bool, summary: str, details: dict[str, Any]
 # Surfaces that verify who sent every message: the web chat (the signed-in
 # Google account, stamped by the UI proxy), and Slack / Discord (the platform's
 # own user id, over an authenticated connection). Email (an unauthenticated
-# From header), Google Chat (its sender is matched by email for the department gate only), the CLI, the MCP server
-# (unless the turn may act: `Session.mcp_client_may_act`) and unattended runs (scheduler, workflows, alert review) don't. Telegram only
-# sometimes — see `_is_verified_speaker_surface`. A channel adapter this module
-# doesn't know counts when it verified the sender itself
-# (`Session.speaker_verified`, with the `caller_person_id` it resolved).
+# From header), the CLI, the MCP server (unless the turn may act:
+# `Session.mcp_client_may_act`) and unattended runs (scheduler, workflows,
+# alert review) don't. Telegram only sometimes — see
+# `_is_verified_speaker_surface`. A channel adapter this module doesn't know
+# counts when it verified the sender itself (`Session.speaker_verified`, with
+# the `caller_person_id` it resolved), as Google Chat does for a sender on
+# People (by the Google account email on Google's signed event).
 _VERIFIED_SPEAKER_CHANNELS = frozenset({"slack", "discord"})
 
 
@@ -995,6 +997,18 @@ def _new_way_to_reach(existing: Any, tool_input: dict[str, Any], aliases: list[s
     return False
 
 
+
+def _is_store_refusal(exc: BaseException) -> bool:
+    """True for a rule the people store refuses a write with: a plain
+    ``ValueError`` or one of its named refusals. Other ``ValueError``
+    subclasses (a pydantic or JSON error, say) are faults, not refusals."""
+    from openexecutive.people import store as people_store
+
+    return type(exc) is ValueError or isinstance(
+        exc, (people_store.AddressInUseError, people_store.PrincipalContactError)
+    )
+
+
 async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
     from openexecutive.people import registry as people_registry
     from openexecutive.people import store as people_store
@@ -1158,7 +1172,14 @@ async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
         if details is not None:
             people_store.set_person_details(new_id, details, source="chat_tool")
     except Exception as exc:
-        logger.exception("upsert_person: failed")
+        if _is_store_refusal(exc):
+            # A rule the store explains (address already on someone, bad
+            # alias, too many addresses): the reason goes back to the model
+            # and the person, so it is not a fault worth an error report. The
+            # traceback stays in the log in case it ever is one.
+            logger.warning("upsert_person: refused (%s)", type(exc).__name__, exc_info=True)
+        else:
+            logger.exception("upsert_person: failed")
         # Always invalidate — a partial write (e.g. row inserted but scopes
         # failed) must not leave the registry serving stale data.
         people_registry.invalidate()
@@ -1447,7 +1468,9 @@ def _contact_note_answer(person_id: int, target_person_id: int | None) -> str | 
 
 
 async def handle_ask_about_person(input: dict[str, Any]) -> str:
-    """Query Honcho's per-person memory via the directional_chat wrapper.
+    """Query Honcho's per-person memory via the directional_chat wrapper,
+    falling back to our own stores (``memory.person_recall``) when it has
+    nothing: off, or nothing known yet.
 
     Lives here (vs. honcho_client) because it's the Anthropic tool
     *handler*: parameter coercion, error JSON shape, and clamping the
@@ -1513,6 +1536,11 @@ async def handle_ask_about_person(input: dict[str, Any]) -> str:
             target_person_id=None,
             reasoning_level=reasoning_level,
         )
+        if not answer:
+            # Peer memory off or empty: how they work, from our own stores.
+            from openexecutive.memory.person_recall import work_style
+
+            answer = work_style(person_id)
         if guard_contacts and answer and _names_a_contact((answer,)):
             return json.dumps(
                 {"person_id": person_id, "target_person_id": None,
@@ -1530,6 +1558,12 @@ async def handle_ask_about_person(input: dict[str, Any]) -> str:
         target_person_id=target_person_id,
         reasoning_level=reasoning_level,
     )
+    if not answer and target_person_id is None:
+        # Peer memory off or empty: their own notes and how they like
+        # replies, from our own stores.
+        from openexecutive.memory.person_recall import own_memory
+
+        answer = own_memory(person_id, question)
     # Empty answer is a normal outcome (Honcho disabled, no data, error
     # swallowed by the wrapper) — surface `found: false` rather than a
     # raw "" so the model knows it's an empty result, not a tool failure.

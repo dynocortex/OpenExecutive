@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1301,21 +1301,24 @@ def insert_outbound_context(
     originating_session_id: str | None = None,
     recipient_person_id: int | None = None,
     outbound_message_id: str | None = None,
+    max_chars: int = _MAX_OUTBOUND_CONTEXT_CHARS,
     db_path: Path | None = None,
 ) -> int:
     """Record an outbound DM so a later reply from this recipient can recover
     the originating conversation's context. Returns the new row id.
 
-    ``outbound_text`` is bounded to ``_MAX_OUTBOUND_CONTEXT_CHARS``. The row is
-    created ``open``; the first matched reply consumes it.
+    ``outbound_text`` is bounded to ``max_chars`` (a DM's
+    ``_MAX_OUTBOUND_CONTEXT_CHARS`` unless the caller sends something longer
+    on purpose, like a brief). The row is created ``open``; the first matched
+    reply consumes it.
     """
     if channel not in _VALID_OUTBOUND_CHANNELS:
         raise ValueError(
             f"Unknown outbound channel {channel!r} (expected one of "
             f"{sorted(_VALID_OUTBOUND_CHANNELS)})"
         )
-    if len(outbound_text) > _MAX_OUTBOUND_CONTEXT_CHARS:
-        outbound_text = outbound_text[:_MAX_OUTBOUND_CONTEXT_CHARS]
+    if len(outbound_text) > max_chars:
+        outbound_text = outbound_text[:max_chars]
     now = datetime.now(UTC).isoformat()
     with _get_conn(_resolve_db_path(db_path)) as conn:
         cursor = conn.execute(
@@ -1919,6 +1922,7 @@ def list_pending_scheduled_actions(
     limit: int = 50,
     created_by_person_id: int | None = None,
     db_path: Path | None = None,
+    kinds: Collection[str] | None = None,
 ) -> list[ScheduledAction]:
     """User-facing pending scheduled actions, soonest first.
 
@@ -1927,19 +1931,25 @@ def list_pending_scheduled_actions(
     "what's about to happen" without digging into the Scheduled Actions page.
     Excludes internal plumbing (the ``__internal__`` channel used by cadences /
     research scans / brief generators, and the ``nudge_scan`` heartbeat), the
-    same set the activity feed hides.
-
-    ``created_by_person_id`` keeps only the rows that person's turns queued,
-    and never a proactive nudge (the principal's alone).
+    same set the activity feed hides. ``kinds`` and ``created_by_person_id``
+    narrow it in the query, so ``limit`` counts only what matches; the
+    latter keeps only the rows that person's turns queued, and never a
+    proactive nudge (the principal's alone).
     """
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
     placeholders = ",".join("?" * len(_INTERNAL_ACTION_KINDS))
-    own = ""
+    where = ""
     params: list[Any] = [_INTERNAL_ACTION_CHANNEL, *_INTERNAL_ACTION_KINDS]
+    if kinds is not None:
+        wanted = sorted(kinds)
+        if not wanted:
+            return []
+        where += f"  AND kind IN ({','.join('?' * len(wanted))}) "
+        params += wanted
     if created_by_person_id is not None:
-        own = "  AND created_by_person_id = ? AND kind != 'proactive_nudge' "
+        where += "  AND created_by_person_id = ? AND kind != 'proactive_nudge' "
         params.append(created_by_person_id)
     with _get_conn(resolved) as conn:
         rows = conn.execute(
@@ -1947,7 +1957,7 @@ def list_pending_scheduled_actions(
             "WHERE status = 'pending' "
             "  AND channel != ? "
             f"  AND kind NOT IN ({placeholders}) "
-            f"{own}"
+            f"{where}"
             "ORDER BY run_at LIMIT ?",
             (*params, limit),
         ).fetchall()

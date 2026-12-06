@@ -118,6 +118,9 @@ class DepartmentBriefItem(BaseModel):
     at_risk_count: int
     off_track_count: int
     awaiting_count: int
+    # Goals still on their "on track" default that no review has looked at:
+    # the UI says "not checked yet" for them instead of "on track". Additive.
+    unchecked_count: int = 0
     # The off-track/at-risk goals themselves (worst first), capped, so the card
     # is insightful at rest. Empty for healthy/inactive departments. Additive —
     # defaults to empty so older clients and test mocks keep working.
@@ -316,6 +319,13 @@ class ProposalItem(BaseModel):
     # carries the same opaque key, so Needs you shows them as one card with a
     # box per item. None on a card that stands alone.
     group_key: str | None = None
+    # Why an Approve card waited for the reader, in their words, when the
+    # card's own text doesn't say it (a gated booking, as recorded when it
+    # was held): '' otherwise.
+    waiting_because: str = ""
+    # Who else is waiting on this card: the teammate whose ask was held for
+    # the reader's OK. Home puts these first. '' when nobody else waits.
+    waiting_on: str = ""
 
 
 def _erp_record(alert: Alert) -> ErpRecord | None:
@@ -608,6 +618,48 @@ def _group_requests(items: list[ProposalItem]) -> None:
         shared = keys.get(p.alert_id)
         if shared is not None and counts[shared] > 1:
             p.group_key = shared
+
+
+def _mark_waiting(items: list[ProposalItem]) -> None:
+    """Fill ``waiting_because`` on a gated booking's card (the reason
+    calendar_tools recorded when it held it; its text doesn't say why) and
+    ``waiting_on`` on a teammate's held ask. Reads a decision only from its
+    own card: its class and approver match. Never raises: a card without
+    them still shows."""
+    from openexecutive.memory.decision_ledger import get_decision_instances
+    from openexecutive.orchestrator import department_gate
+
+    booking_tag = "decision_class:meeting_scheduling"
+    held_tag = f"decision_class:{department_gate.DECISION_CLASS}"
+    cards = [
+        p for p in items
+        if p.decision_instance_id is not None and (booking_tag in p.topic_tags or held_tag in p.topic_tags)
+    ]
+    if not cards:
+        return
+    try:
+        instances = get_decision_instances([i for p in cards if (i := p.decision_instance_id) is not None])
+    except Exception:
+        logger.debug("today: reading held cards failed", exc_info=True)
+        return
+    for p in cards:
+        inst = instances.get(p.decision_instance_id or 0)
+        if inst is None or inst.approver_person_id != p.routed_to_person_id:
+            continue
+        try:
+            payload = json.loads(inst.proposed_payload_json or "{}")
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if inst.decision_class == "meeting_scheduling" and booking_tag in p.topic_tags:
+            p.waiting_because = str(payload.get("waiting_because") or "").strip()
+        elif inst.decision_class == department_gate.DECISION_CLASS and held_tag in p.topic_tags:
+            asker = payload.get("requested_by_person_id")
+            name = str(payload.get("requested_by") or "").strip()
+            # The reader's own ask held for their own OK: nobody else waits.
+            if isinstance(asker, int) and asker != p.routed_to_person_id and name:
+                p.waiting_on = name
 
 
 def _parse_decision_instance_id(topic_tags: list[str]) -> int | None:
@@ -973,6 +1025,37 @@ class PromiseItem(BaseModel):
     href: str
 
 
+class WatchingItem(BaseModel):
+    """One line of Home's Watching next: something the Executive is keeping
+    an eye on and when it acts on it next. ``key`` is ``action:<id>`` (a
+    follow-up or nudge it will send) or ``job:<id>`` (a standing job);
+    ``POST /today/watching/stop`` ends that one thing. ``detail`` says what
+    it does next ("I follow up with Priya Nair"), ``at`` when (ISO), which
+    the page writes as "tomorrow at 9:00 AM"."""
+
+    key: str
+    kind: Literal["follow_up", "standing_job"]
+    title: str
+    detail: str = ""
+    at: str | None = None
+
+
+class WaitingElsewhereItem(BaseModel):
+    """Something waiting on the reader that lives on another page (watch
+    suggestions on the Watch list, say): one row in Home's Needs you that
+    opens that page, so Home never calls the day quiet while it waits."""
+
+    key: str
+    title: str
+    detail: str = ""
+    count: int
+    href: str
+    # The row's button: "Review", "Look".
+    action: str
+    # The newest thing in it (ISO), for the row's age.
+    at: str = ""
+
+
 class TodayResponse(BaseModel):
     departments: list[DepartmentBriefItem]
     people: list[PersonBriefItem]
@@ -1078,6 +1161,13 @@ class TodayResponse(BaseModel):
     quiet_banner: bool = False
     handled_rows: list[HandledRow] = Field(default_factory=list)
     snooze_choices: list[SnoozeChoice] = Field(default_factory=list)
+    # Watching next (``_watching``): what it is keeping an eye on for the
+    # reader, with when it acts next. The owner sees the company's; anyone
+    # else only what they asked it to do.
+    watching: list[WatchingItem] = Field(default_factory=list)
+    # What waits on the reader on other pages (``_waiting_elsewhere``):
+    # Needs you shows one row each and the day isn't quiet while any wait.
+    waiting_elsewhere: list[WaitingElsewhereItem] = Field(default_factory=list)
 
 
 class ActivityItem(BaseModel):
@@ -1104,6 +1194,9 @@ class ActivityItem(BaseModel):
     # served, since this feed is the whole team's ("named, never quoted").
     mail_subject: str = Field(default="", exclude=True)
     mail_to: str = Field(default="", exclude=True)
+    # What Take the lead did, for Done for you only: how, what made it look, and
+    # what came of it (``_lead_line``). Never served, like the mail fields.
+    lead_line: str = Field(default="", exclude=True)
 
 
 class ActivityResponse(BaseModel):
@@ -1287,10 +1380,13 @@ def _build_today(
             slug=slug,
             title=title,
             authority_level=authority_level,
-            goal_count=len(goals),
+            goal_count=sum(1 for g in goals if g.status != "done"),
             at_risk_count=sum(1 for g in goals if g.status == "at_risk"),
             off_track_count=sum(1 for g in goals if g.status == "off_track"),
             awaiting_count=dept_awaiting.get(slug, 0) if slug else 0,
+            unchecked_count=sum(
+                1 for g in goals if g.status == "on_track" and not g.last_reviewed_at
+            ),
             attention_goals=[
                 GoalBrief(
                     key_result=g.key_result,
@@ -1473,6 +1569,7 @@ def _build_today(
     proposal_items.sort(key=lambda p: p.created_at, reverse=True)
     proposal_items.sort(key=lambda p: (0 if p.category == "action" else 1, -p.score))
     _group_requests(proposal_items)
+    _mark_waiting(proposal_items)
 
     response = TodayResponse(
         departments=dept_items,
@@ -1630,7 +1727,7 @@ _DECISION_STATUS_LABEL = {
     "rejected": "Rejected",
     "auto_no_response": "Expired (no response)",
     "reversed": "Reversed",
-    "executed": "Executed",
+    "executed": "Done",
     "failed": "Failed",
     "closed_externally": "Closed",
 }
@@ -1988,6 +2085,8 @@ def _build_activity(
     except Exception:
         logger.warning("activity: couldn't read Take the lead's rows", exc_info=True)
         led = []
+    jobs = take_the_lead.jobs_by_id() if led else {}
+    answers = _answers([(r.to_person_id, r.at) for r in led if r.to_person_id is not None])
     for row in led:
         if row.status not in ("done", "approved"):
             continue
@@ -2012,6 +2111,7 @@ def _build_activity(
             at=row.at,
             mail_subject=row.mail_subject,
             mail_to=row.mail_to,
+            lead_line=_lead_line(row, jobs, answers),
         ))
 
     # Operational alerts the Executive raised. For the rail, all statuses are
@@ -2888,6 +2988,8 @@ async def _regen_briefing_narrative_locked(
                     rendered_context=context,
                     mode=mode,
                     reader=reader,
+                    # The principal's own header only, never the company one.
+                    owner_lessons=expected_scope == narrative_cache.DEFAULT_SCOPE,
                 ),
                 # 25 s for the draft, plus the rewrite's own budget.
                 timeout=25.0 + REWRITE_TIMEOUT_S,
@@ -3108,7 +3210,9 @@ def _today_for(
         response.morning_brief = _morning_brief_today()
         response.calendar_next = _calendar_next(datetime.now(UTC))
         response.right_now = _right_now_rows()
+        response.waiting_elsewhere = _waiting_elsewhere()
     response.done_for_you = [] if no_one else _done_for_you(request, caller, datetime.now(UTC))
+    response.watching = [] if no_one else _watching(request, caller)
     waiting_promises = 0 if no_one else _attach_promises(response, caller, request)
     _attach_home_rules(
         response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz, extra_waiting=waiting_promises,
@@ -3986,7 +4090,7 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
                 title = f"{title}: {item.mail_subject}"
         rows.append(DoneRow(
             key=key, kind=item.kind, title=title[:240],
-            detail=item.detail or "", at=item.at, artifact_id=item.artifact_id,
+            detail=item.lead_line or item.detail or "", at=item.at, artifact_id=item.artifact_id,
         ))
     rows.sort(key=lambda r: _parse_aware(r.at) or datetime.min.replace(tzinfo=UTC), reverse=True)
     rows.sort(key=lambda r: 0 if r.status == "working" else 1)
@@ -3999,6 +4103,176 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
         if isinstance(row.detail, str):
             row.detail = in_product_reply(row.detail)
     return rows[:_DONE_MAX]
+
+
+def _lead_line(row: Any, jobs: dict[int, Any], answers: dict[tuple[int, str], str]) -> str:
+    """Done for you's second line for something Take the lead did: how it did it,
+    what made it look (or the standing job it was for) and what came of it.
+    "By email, as me · When new mail came in · Riley Park answered at
+    9:40 AM". Never raises."""
+    from openexecutive.orchestrator import take_the_lead
+
+    try:
+        how = take_the_lead.how_line(row.tool, to_person_id=row.to_person_id)
+        parts = [f"{how}, as me" if how else "Take the lead"]
+        job = jobs.get(row.job_id) if row.job_id is not None else None
+        if job is not None:
+            parts.append(f"For your standing job: {job.text}")
+        elif row.prompted_by:
+            parts.append(row.prompted_by)
+        answered = answers.get((row.to_person_id, row.at), "") if row.to_person_id is not None else ""
+        if answered:
+            parts.append(answered)
+        elif row.outcome:
+            parts.append(row.outcome)
+        return " · ".join(parts)
+    except Exception:
+        logger.warning("today: couldn't write Take the lead's line", exc_info=True)
+        return ""
+
+
+def _answers(sent: list[tuple[int, str]]) -> dict[tuple[int, str], str]:
+    """"Riley answered at 9:40 AM" for each (person, sent at) whose message
+    was replied to (``outbound_context`` recorded beside the send, then
+    consumed). One query for the whole feed; a message with no answer is
+    left out, and one that can't be named doesn't cost the others. Never
+    raises."""
+    from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+    from openexecutive.memory.workspace_settings import get_user_timezone
+    from openexecutive.people.store import get_person
+
+    out: dict[tuple[int, str], str] = {}
+    window = timedelta(minutes=2)
+    when = {(pid, at): _parse_aware(at) for pid, at in sent}
+    times = [t for t in when.values() if t is not None]
+    if not times:
+        return out
+    try:
+        path = _resolve_db_path(None)
+        if not path.exists():
+            return out
+        people = sorted({pid for pid, _ in when})
+        with _get_conn(path) as conn:
+            rows = conn.execute(
+                "SELECT recipient_person_id, created_at, consumed_at FROM outbound_context "
+                f"WHERE recipient_person_id IN ({','.join('?' * len(people))}) "
+                "AND created_at >= ? AND created_at <= ? AND consumed_at IS NOT NULL "
+                "ORDER BY created_at",
+                (*people, (min(times) - window).isoformat(), (max(times) + window).isoformat()),
+            ).fetchall()
+        zone = get_user_timezone()
+    except Exception:
+        logger.warning("today: couldn't read who answered", exc_info=True)
+        return out
+    replies = [(r["recipient_person_id"], _parse_aware(r["created_at"]), _parse_aware(r["consumed_at"]))
+               for r in rows]
+    # The message Take the lead sent is recorded beside its log row, so each reply
+    # belongs to the send nearest it (within the window), and to one only:
+    # two messages to Riley a minute apart, one answered, give one line.
+    matched: dict[tuple[int, str], datetime] = {}
+    for p, made, consumed in replies:
+        if made is None or consumed is None:
+            continue
+        near = [(abs(made - t), key) for key, t in when.items()
+                if key[0] == p and t is not None and abs(made - t) <= window and key not in matched]
+        if near:
+            matched[min(near)[1]] = consumed
+    names: dict[int, str] = {}
+    for (pid, at), replied in matched.items():
+        try:
+            if pid not in names:
+                person = get_person(pid)
+                names[pid] = (person.full_name or "").split()[0] if person is not None and person.full_name else "They"
+            out[(pid, at)] = f"{names[pid]} answered at {replied.astimezone(zone).strftime('%I:%M %p').lstrip('0')}"
+        except Exception:
+            logger.warning("today: couldn't name who answered", exc_info=True)
+    return out
+
+
+# Home's Watching next: the follow-ups and nudges it will send, then the
+# standing jobs, at most this many lines.
+_WATCHING_MAX = 6
+_WATCHING_KINDS = frozenset({"ad_hoc", "proactive_nudge"})
+
+
+def _next_look() -> str | None:
+    """When Take the lead looks next (its daily look, or a wake already waiting),
+    ISO; None when none is scheduled. Never raises."""
+    from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+    from openexecutive.scheduler.runner import TAKE_THE_LEAD_WAKE_KIND
+
+    try:
+        path = _resolve_db_path(None)
+        if not path.exists():
+            return None
+        with _get_conn(path) as conn:
+            row = conn.execute(
+                "SELECT run_at FROM scheduled_actions WHERE status = 'pending' AND kind IN (?, ?) "
+                "ORDER BY run_at LIMIT 1",
+                ("executive_reflection", TAKE_THE_LEAD_WAKE_KIND),
+            ).fetchone()
+        return str(row["run_at"]) if row is not None else None
+    except Exception:
+        return None
+
+
+def _watching(request: Request, caller: int | None) -> list[WatchingItem]:
+    """Watching next for this reader: the follow-ups and nudges it will
+    send (the owner sees all of them, anyone else the ones they asked for),
+    soonest first, then, for the owner while Take the lead is on, the standing
+    jobs with when it looks next. Never raises."""
+    from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.memory.episodic import list_pending_scheduled_actions
+    from openexecutive.orchestrator import take_the_lead
+    from openexecutive.people.store import list_people
+
+    try:
+        owner = _caller_is_principal_or_unclaimed(request)
+        # Standing jobs are the owner's alone, as on the Take the lead tab.
+        principal = caller_is_principal(request)
+    except Exception:
+        owner = principal = False
+    if not owner and caller is None:
+        return []
+    items: list[WatchingItem] = []
+    try:
+        names = {p.id: p.full_name for p in list_people(include_archived=True) if p.id is not None}
+        lookup = _build_channel_lookup()
+        mine = None if owner else caller
+        for action in list_pending_scheduled_actions(
+            limit=_WATCHING_MAX, kinds=_WATCHING_KINDS, created_by_person_id=mine,
+        ):
+            if action.id is None:
+                continue
+            target = names.get(action.assigned_to_person_id) if action.assigned_to_person_id else None
+            target = target or _resolve_channel_target(lookup, action.channel, action.channel_ref or "")
+            verb = "I nudge" if action.kind == "proactive_nudge" else "I follow up with"
+            items.append(WatchingItem(
+                key=f"action:{action.id}",
+                kind="follow_up",
+                title=" ".join(action.intent_text.split())[:200],
+                detail=f"{verb} {target}" if target else "I follow up",
+                at=action.run_at,
+            ))
+    except Exception:
+        logger.warning("today: reading follow-ups for Watching next failed", exc_info=True)
+    items = items[:_WATCHING_MAX]
+    if principal:
+        try:
+            if take_the_lead.executive_on():
+                look = _next_look()
+                for job in take_the_lead.list_jobs():
+                    items.append(WatchingItem(
+                        key=f"job:{job.id}",
+                        kind="standing_job",
+                        title=job.text,
+                        detail="Standing job · I look again" if look else "Standing job",
+                        at=look,
+                    ))
+        except Exception:
+            logger.warning("today: reading standing jobs for Watching next failed", exc_info=True)
+    return items[: _WATCHING_MAX + take_the_lead.JOBS_MAX]
 
 
 def _mail_names(mail_to: str, *, team_only: bool = False) -> str:
@@ -4065,10 +4339,138 @@ def _right_now_rows(now: datetime | None = None) -> list[RightNowRow]:
     ]
 
 
+# How many watch suggestions Home's row names before "and N more".
+_ELSEWHERE_NAMED = 2
+
+
+def _watch_label(target: str) -> str:
+    """A suggestion's short name: a URL's host, or the target itself."""
+    from urllib.parse import urlsplit
+
+    text = " ".join(str(target or "").split())
+    try:
+        host = urlsplit(text).hostname if "://" in text else None
+    except ValueError:  # a malformed bracketed host
+        host = None
+    if host:
+        return host.removeprefix("www.")
+    return text if len(text) <= 40 else text[:39].rstrip() + "…"
+
+
+def _named(labels: list[str]) -> str:
+    """ "a, b and 3 more" from the first few labels."""
+    seen: list[str] = []
+    for label in labels:
+        if label and label not in seen:
+            seen.append(label)
+    if not seen:
+        return ""
+    shown = seen[:_ELSEWHERE_NAMED]
+    rest = len(seen) - len(shown)
+    if rest > 0:
+        return f"{', '.join(shown)} and {rest} more"
+    return " and ".join(shown) if len(shown) == 2 else shown[0]
+
+
+def _waiting_elsewhere() -> list[WaitingElsewhereItem]:
+    """The principal's things waiting on other pages: the Watch list's
+    suggestions waiting for a yes or no. Never raises."""
+    from openexecutive.monitoring import store as monitoring_store
+
+    items: list[WaitingElsewhereItem] = []
+    try:
+        # A suggestion routed to a department head is that head's to answer
+        # (watch_policy._nudge_if_piled_up); the rest are the principal's.
+        suggestions = [
+            w for w in monitoring_store.list_pending_suggestions() if w.route_to_person_id is None
+        ]
+    except Exception:
+        logger.exception("today: reading watch suggestions failed")
+        suggestions = []
+    if suggestions:
+        n = len(suggestions)
+        items.append(
+            WaitingElsewhereItem(
+                key="watch-suggestions",
+                title=f"{n} {'thing' if n == 1 else 'things'} I'd like to watch",
+                detail=_named([_watch_label(w.target) for w in suggestions]),
+                count=n,
+                href="/watchlist",
+                action="Look",
+                at=max((w.created_at or "" for w in suggestions), default=""),
+            )
+        )
+    return items
+
+
 class DismissRowRequest(BaseModel):
     """A Right now row to clear, by the ``key`` ``GET /today`` served it with."""
 
     key: str = Field(min_length=1, max_length=200)
+
+
+class StopWatchingRequest(BaseModel):
+    """A Watching next line to stop, by the ``key`` ``GET /today`` served."""
+
+    key: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/today/watching/stop", tags=["today"])
+async def stop_watching(body: StopWatchingRequest, request: Request) -> dict[str, bool]:
+    """Stop one line of Watching next: cancel that follow-up, or stop that
+    standing job. Nothing else changes. The owner may stop any line; anyone
+    else only a follow-up they asked for. 404 when it isn't there (or isn't
+    theirs), 409 when it already ran."""
+    from openexecutive.api.routes.chat import (
+        _caller_is_principal_or_unclaimed,
+        _resolve_caller_person_id,
+    )
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.audit import log_event as audit_log
+    from openexecutive.memory.episodic import cancel_scheduled_action, get_scheduled_action
+    from openexecutive.orchestrator import take_the_lead
+
+    kind, _, raw = body.key.partition(":")
+    try:
+        item_id = int(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="That isn't there any more.") from exc
+    caller = _resolve_caller_person_id(request)
+    owner = _caller_is_principal_or_unclaimed(request)
+    if kind == "job":
+        # The owner's alone, the same check as DELETE /take-the-lead/jobs.
+        job = take_the_lead.stop_job(item_id) if caller_is_principal(request) else None
+        if job is None:
+            raise HTTPException(status_code=404, detail="That isn't there any more.")
+        if job.stopped_at is None:
+            audit_log("take_the_lead_changed", "Standing job stopped from Home", actor="user",
+                      details={"job_id": item_id})
+        return {"stopped": True}
+    if kind != "action":
+        raise HTTPException(status_code=404, detail="That isn't there any more.")
+    action = get_scheduled_action(item_id)
+    if (
+        action is None or action.kind not in _WATCHING_KINDS or action.channel == "__internal__"
+        or (not owner and (caller is None or action.created_by_person_id != caller))
+    ):
+        raise HTTPException(status_code=404, detail="That isn't there any more.")
+    result = cancel_scheduled_action(item_id)
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="That isn't there any more.")
+    if result != "cancelled":
+        # Stopped already (another tab) is a stop that worked; anything else
+        # ran or is running.
+        current = get_scheduled_action(item_id)
+        if current is not None and current.status == "cancelled":
+            return {"stopped": True}
+        raise HTTPException(status_code=409, detail="It already went out.")
+    audit_log(
+        "scheduled_action_cancelled",
+        f"Stopped from Watching next: {action.kind} #{item_id}",
+        actor="user",
+        details={"action_id": item_id, "kind": action.kind, "via": "watching_next"},
+    )
+    return {"stopped": True}
 
 
 @router.post("/today/right-now/dismiss", tags=["today"])

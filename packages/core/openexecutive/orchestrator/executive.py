@@ -55,6 +55,7 @@ from openexecutive.orchestrator import (
     outside_content,
     party_story,
     record_doc_tools,
+    reply_card_tools,
     take_the_lead,
     tool_groups,
     turn_progress,
@@ -1064,6 +1065,33 @@ def _speaker_text(memory_text: str | None, user_message: str) -> str:
     return memory_text if memory_text is not None else user_message
 
 
+def _turn_lessons(session: Session, person_id: int | None, text: str) -> str:
+    """The ``<lessons>`` body for this turn (``memory.lessons``), counted
+    under the surface the turn is on: the session's ``memory_surface`` when
+    its caller set one, an email for a turn that answers one, else a chat.
+    A turn with no single speaker (a shared call) reads the lessons of
+    ``session.lessons_person_id``, whoever the call belongs to, and is not
+    graded against them: nobody there is that person speaking alone."""
+    from openexecutive.memory import lessons as lessons_store
+
+    surface = str(getattr(session, "memory_surface", "") or "")
+    if surface not in lessons_store.SURFACES:
+        surface = (
+            lessons_store.SURFACE_EMAIL
+            if getattr(session, "origin_channel", "") == "email"
+            else lessons_store.SURFACE_CHAT
+        )
+    owner_id = getattr(session, "lessons_person_id", None)
+    shared = person_id is None and owner_id is not None
+    return lessons_store.build_lessons_block(
+        owner_id if shared else person_id,
+        text,
+        count=not chat_replay.is_replay(session),
+        surface=surface,
+        graded=not shared,
+    )
+
+
 def _lookup_text(memory_text: str | None, user_message: str) -> str:
     """What the memory lookups (lessons, figures, standing facts) rank
     against: the speaker's own words when the caller gave them, so notes put
@@ -1753,14 +1781,12 @@ class Executive:
                     reasoning_level=peer_memory_reasoning_level,
                 )
             from openexecutive.attunement.style import build_style_block
-            from openexecutive.memory.lessons import build_lessons_block
 
             working_style = build_style_block(person_id)
             # What this workspace asked for differently before (memory.lessons):
             # a SQLite read, off the event loop like the facts.
             lessons = await asyncio.to_thread(
-                build_lessons_block, person_id, _lookup_text(memory_text, user_message),
-                count=not chat_replay.is_replay(session)
+                _turn_lessons, session, person_id, _lookup_text(memory_text, user_message)
             )
             from openexecutive.memory.worked_out import build_worked_out_block
 
@@ -1821,6 +1847,7 @@ class Executive:
                 user_message=user_message,
                 attachment_blocks=attachment_blocks,
                 retrieved_context=retrieved_context,
+                own_words=memory_text,
             )
             # The answer check's sources besides ERPNext's results: what the
             # person gave, and the conversation the turn starts from.
@@ -1958,6 +1985,7 @@ class Executive:
         # loops, style, review or mirror of it (should_extract and
         # schedule_chat_notes refuse a replay session themselves).
         kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
+        repeat_offer: dict[str, Any] | None = None
         mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
 
         # Re-bind the audit ContextVars for the duration of these calls so
@@ -2031,6 +2059,19 @@ class Executive:
                 record_turn(own_text, full_response, session=session,
                             person_id=person_id, calls=turn_calls, mail=touched_mail)
 
+            # The same ask on a few different days: offer to do it on a
+            # schedule (workflows.repeat_asks), under this reply and on
+            # Workflows. Only words they typed: not a turn private to their
+            # mailbox, a host page's or a replay (``kept``), nor one whose
+            # words were composed for them (``memory_text``: a card's
+            # Approve line, a hand-off, a shared chat's or attachment's).
+            if kept and memory_text is None:
+                from openexecutive.workflows.repeat_asks import note_ask
+
+                repeat_offer = await asyncio.to_thread(
+                    note_ask, own_text, session=session, person_id=person_id, calls=turn_calls,
+                )
+
             # What it worked out (memory.worked_out): figures the reply worked
             # out from what the turn read, kept for this person alone (private
             # when the turn touched their mailbox).
@@ -2076,6 +2117,10 @@ class Executive:
                 )
             elif mail_words:
                 _sync_mail_turn_words(mail_words, person_id=person_id, session_id=session.session_id)
+
+        # Outside the turn's context block: the next step may run on another task.
+        if repeat_offer is not None:
+            yield {"type": "repeat_offer", "offer": repeat_offer, "session_id": session.session_id}
 
     async def stream_chat_with_committee(
         self,
@@ -2227,12 +2272,10 @@ class Executive:
                 reasoning_level=peer_memory_reasoning_level,
             )
         from openexecutive.attunement.style import build_style_block
-        from openexecutive.memory.lessons import build_lessons_block
 
         working_style = build_style_block(person_id)
         lessons = await asyncio.to_thread(
-            build_lessons_block, person_id, _lookup_text(memory_text, user_message),
-                count=not chat_replay.is_replay(session)
+            _turn_lessons, session, person_id, _lookup_text(memory_text, user_message)
         )
         from openexecutive.memory.worked_out import build_worked_out_block
 
@@ -2304,6 +2347,7 @@ class Executive:
             user_message=user_message,
             attachment_blocks=attachment_blocks,
             retrieved_context=retrieved_context,
+            own_words=memory_text,
         )
         # The answer check's sources besides ERPNext's (see stream_chat).
         check_turn = answer_check.current()
@@ -2694,6 +2738,7 @@ class Executive:
         # private_rows: see stream_chat — the scheduled passes copy it.
         # A replay (memory.replay) is kept nowhere — see stream_chat.
         kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
+        repeat_offer: dict[str, Any] | None = None
         mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
         with private_rows(touched_mail), cost_caps.unbind_turn():
             if should_extract(speaker_text, session=session):
@@ -2730,6 +2775,14 @@ class Executive:
                 record_turn(own_text, final_response, session=session,
                             person_id=person_id, calls=turn_calls, mail=touched_mail)
 
+            # Repeated asks — see stream_chat.
+            if kept and memory_text is None:
+                from openexecutive.workflows.repeat_asks import note_ask
+
+                repeat_offer = await asyncio.to_thread(
+                    note_ask, own_text, session=session, person_id=person_id, calls=turn_calls,
+                )
+
             # What it worked out — see stream_chat.
             from openexecutive.memory.worked_out import schedule_worked_out_pass
 
@@ -2763,6 +2816,9 @@ class Executive:
         elif mail_words:
             with private_rows(True):
                 _sync_mail_turn_words(mail_words, person_id=person_id, session_id=session.session_id)
+
+        if repeat_offer is not None:
+            yield {"type": "repeat_offer", "offer": repeat_offer, "session_id": session.session_id}
 
         # Reset audit ContextVars at normal completion. The abandoned-stream
         # case (SSE client drop mid-yield) doesn't reach here — accept that
@@ -2958,6 +3014,11 @@ class Executive:
         if not mcp_client and not replaying and erp_file_tools.offered(current_session.get()):
             delegation_tools = [*delegation_tools, *erp_file_tools.ERP_FILE_TOOLS]
             turn_handlers = {**turn_handlers, **erp_file_tools.ERP_FILE_TOOL_HANDLERS}
+        # The inbox's work turn on a reply card (delegation.card_work):
+        # update_reply_card hands back what it did, with Act as me's tools.
+        if ghostwrite_offered and reply_card_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *reply_card_tools.REPLY_CARD_TOOLS]
+            turn_handlers = {**turn_handlers, **reply_card_tools.REPLY_CARD_TOOL_HANDLERS}
         # Tools an installed extension adds (orchestrator/extensions.py): only
         # on a turn someone is in, never an unattended run or a turn private
         # to the principal, and only where each tool says it is offered.
@@ -3016,7 +3077,7 @@ class Executive:
         # Take the lead on, the reflection looks at it soon, batched.
         origin = str(getattr(current_session.get(), "origin_channel", "") or "")
         if origin and not unattended_withheld and not replaying:
-            take_the_lead.wake(f"a message on {origin}")
+            take_the_lead.wake(take_the_lead.arrival_reason(origin))
         current_messages = list(messages)
         if self._settings.enable_caching:
             system_blocks, current_messages = _apply_history_cache_marker(
@@ -3628,12 +3689,13 @@ class Executive:
                 for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
                 if tu["id"] in gate_reasons
             }
+            mail_why = levels.mail_reason() if mail_touched_uses else levels.OWN_MAIL
             for tu in mail_touched_uses:
                 # The mail read's card holds at every level: a reason noticed
                 # first that would run never stands in for it.
                 current = noticed.get(tu["id"])
                 if current is None or levels.decide(current[1], mode=turn_level) != levels.CARD:
-                    noticed[tu["id"]] = (tu, levels.OWN_MAIL)
+                    noticed[tu["id"]] = (tu, mail_why)
             for tu in outside_uses:
                 noticed.setdefault(tu["id"], (tu, levels.STRANGER if stranger else levels.OUTSIDE))
             held_uses = [
@@ -3747,6 +3809,7 @@ class Executive:
 
             event_cursor = len(debug_collector._events) if debug_collector else 0
             session_id = getattr(current_session.get(), "session_id", None)
+            to_card: dict[tuple[str, bool, str], list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
             for tu, reason in held_uses:
                 # Never dropped: the exact step goes on an Approve card for
                 # the owner, or the model is told why it didn't run.
@@ -3788,19 +3851,27 @@ class Executive:
                     },
                     private=private_turn or bool(
                         pinned_delegation is not None and pinned_delegation.touched_mail
-                    ) or reason in (levels.OWN_MAIL, levels.PRIVATE),
+                    ) or reason in (levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.PRIVATE),
                 )
                 if not can_card:
                     results_by_id[tu["id"]] = levels.not_carriable_error(label, reason)
                     continue
+                to_card.setdefault((held_tool, held_mcp, reason), []).append((tu, label, held_input))
+            # Steps of one kind held together (fourteen renames in a round)
+            # go on one card, so one Approve does them all.
+            for (held_tool, held_mcp, reason), group in to_card.items():
                 held_result = await asyncio.to_thread(
-                    levels.hold, held_tool, held_input, mcp=held_mcp, reason=reason,
-                    session=current_session.get(),
+                    levels.hold, held_tool, group[0][2],
+                    mcp=held_mcp, reason=reason, session=current_session.get(),
+                ) if len(group) == 1 else await asyncio.to_thread(
+                    levels.hold_many, held_tool, [held_input for _, _, held_input in group],
+                    mcp=held_mcp, reason=reason, session=current_session.get(),
                 )
-                results_by_id[tu["id"]] = held_result
+                for tu, _, _ in group:
+                    results_by_id[tu["id"]] = held_result
                 # The card shows under this reply (the web chat) and goes to
                 # the chat app the turn came from (Executive.chat's cards).
-                held_chip = levels.waiting_chip(held_result, label=label, iteration=iteration)
+                held_chip = levels.waiting_chip(held_result, label=group[0][1], iteration=iteration)
                 if held_chip is not None:
                     yield held_chip
             for tu in withheld_uses:
@@ -4258,7 +4329,7 @@ class Executive:
                     if pinned_delegation is not None and mail_turn_withholds(
                         probe_name, probe_input, pinned=pinned_delegation
                     ):
-                        script_reasons.append(levels.OWN_MAIL)
+                        script_reasons.append(levels.mail_reason())
                     if outside_content.read_outside() and outside_content.outside_withholds(
                         probe_name, probe_input
                     ):

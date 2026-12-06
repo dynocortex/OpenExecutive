@@ -326,8 +326,10 @@ def test_the_setup_check_shows_the_inbox_watcher(roster: SimpleNamespace, monkey
     assert owner is not None and owner.id is not None
     set_enabled(owner.id, True, updated_by="test")
     inbox.set_watch(owner.id, True, updated_by="test")
+    from openexecutive.delegation import handle_it as _chosen
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
     state, summary = _check(owner, "connected", monkeypatch)
-    assert state == "ok" and summary.endswith("Draft replies to my inbox is on.")
+    assert state == "ok" and summary.endswith("Draft replies to your inbox is on.")
     inbox._update_watch(owner.id, status="rate_limited")
     state, summary = _check(owner, "connected", monkeypatch)
     assert state == "warn" and "slow down" in summary

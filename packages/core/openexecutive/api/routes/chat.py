@@ -2044,6 +2044,13 @@ async def _chat_turn(
                     logger.info(
                         "chat.persist_skipped_deleted session_id=%s", session.session_id
                     )
+                    # The turn may have kept its ask after the delete forgot
+                    # the chat's asks: forget them again if the chat is gone.
+                    from openexecutive.memory.session_store import get_session_metadata
+                    from openexecutive.workflows import repeat_asks
+
+                    if get_session_metadata(session.session_id) is None:
+                        repeat_asks.forget_session(session.session_id)
                     return
                 if not is_first_turn:
                     update_session_timestamp(session.session_id)
@@ -3164,6 +3171,10 @@ async def _fast_json_call(
         log_model_usage(response, model=model, actor=log_tag)
         text_blocks = [b for b in response.content if getattr(b, "type", "") == "text"]
         raw = text_blocks[0].text.strip() if text_blocks else ""
+    except TimeoutError:
+        # A slow fast model, not a fault: the caller falls back.
+        logger.warning("%s: LLM call timed out", log_tag)
+        return None
     except Exception:
         logger.exception("%s: LLM call failed", log_tag)
         return None

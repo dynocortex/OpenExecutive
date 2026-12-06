@@ -1667,6 +1667,11 @@ routing:
     takes an optional `owner_person_id` (a non-archived team member, else
     refused). The duplicate check and the 8-goal cap apply to the goals
     with no department as one group.
+    A goal's status can also be `done`. Only a person sets it (the goal
+    editor, or `update_department_goal` in chat). A done goal is left out
+    of every review prompt (`department_check_in._render_goals`,
+    `goal_review._needs_review`), `persist_goal_verdicts` drops a verdict
+    on one, and `/today`'s `goal_count` leaves it out.
     Evals: `department_goal_update_005`, `department_goal_update_006`.
     `record_decision_outcome` (orchestrator/decision_tools.py, both modes)
     records how a past decision turned out. The weekly review lists up to
@@ -3437,6 +3442,17 @@ memory:
       history_* tables swap with client slots and the factory reset clears them.
 
 peer_memory:
+  when_off: |
+    Every Honcho-only use falls back to the company's own database, so
+    switching peer memory off loses no feature. ask_about_person reads
+    ``memory.person_recall`` (the asker's own Keep track notes and style
+    rules; for a teammate who shares their work style, role, departments
+    and style rules, never notes). append_department_note also writes
+    ``department_notes`` (``memory.department_notes``, newest 200 per
+    department), which a department-bound specialist's prefetch reads when
+    Honcho has nothing. The brief's person insight falls back to the shared
+    work style. Keep track of what happens is on by default for every team
+    member. The About you card reads Honcho only and hides when it is off.
   what: |
     External peer-keyed memory layer that gives the Executive durable,
     cross-channel recall at two scopes:
@@ -4360,11 +4376,11 @@ departments:
     origin_channel but email) whose sender matched no one, gated as someone
     in no department. Slack, Telegram and Discord reject unmatched senders
     before the turn, so in practice that is Google Chat. Google Chat matches
-    its sender by the Google account email on its signed event and sets
-    Session.gate_sender_person_id, read only by the gate (never
-    caller_person_id, since Google Chat is not a verified speaker surface),
-    so the principal there is not held and a teammate gets their own
-    department's authority. Email is left out: inbound senders are never
+    its sender by the Google account email on its signed event, and a sender
+    on People is the turn's caller_person_id with Session.speaker_verified,
+    as on Slack (a DM with the app is also Session.private_chat), so the
+    principal there is not held and a teammate gets their own department's
+    authority. Email is left out: inbound senders are never
     on People and the mailbox has its own recipient gates)
     wraps its sends and edits with the gate, in
     Executive._stream_agent_loop beside Take the lead's `leading` wrap:
@@ -5598,7 +5614,7 @@ scheduler:
     (`departments.authority.gate_action`), which can `execute`
     (auto_execute: dispatch), `propose` (route to an approver via alert,
     not dispatched; deferred to the approver's next available window when
-    they are outside it) or `escalate` (an urgent "[ESCALATION]" alert to
+    they are outside it) or `escalate` (an urgent "Urgent:" alert to
     the approver right away, never deferred, and NOT dispatched — the row
     is marked done and the card's "If you approve: … right away" line is
     what sends it). Because that card is the action's only trace, it is
@@ -5709,7 +5725,7 @@ today:
   module: openexecutive.api.routes.today
   endpoints:
     - "GET /today — Home's rules for the caller (briefing/home_rules.py, filled by `today._attach_home_rules`, also on /morning-brief). Moved out of the web app's lib/ so a host app's native Home (oe_connector's single-UI step 6) reads the same fields and neither UI holds the rule. Per proposal: `lane`, `card_kind` (roster_request / lead_training by the take_the_lead:training tag / held_action by decision_class:department_action / proposal) and `actions` (primary first, then discuss, then the ⋯ menu; approve only for the card's own person or the principal, as POST /alerts/{id}/approve allows; discuss and nudge carry the chat seed and memory line). On the response: `snooze_choices` in the zone the caller sees times in (`?tz=` from the client, the browser's own, then people.notifications.zone_for, then the workspace's), `needs_you_count` (their needs_you cards plus `home_rules.register_waiting_cards` counters: delegation replies and actions in api/routes/delegation.py, ERPNext drafts in api/routes/erpnext_drafts.py, each gated as its route is; a failing counter counts 0), `dismiss_older` (7 days, never a roster request), `summary` parts with counts and targets, `tiles` (team-mode Departments/People plus Across the team, Under way, Handled, Monitoring, clients; solo's own tiles stay client-side, from their own endpoints), `quiet` (board empty, nothing waiting elsewhere, no department or person waiting: Home says nothing under an empty Your decision) and `quiet_banner` (quiet, a department set up, not the first week) and `handled_rows` (one per alert: item, also, folded_in). GET /badges returns {counts} for the navigation without building the page: home (the same number as needs_you_count, from `today.needs_you_count`, which reads the board through the same `_board_alerts` and counts the same lanes and waiting cards); on the principal's own board `_board_alerts` folds private twins (`_fold_private_twins`): a shared source-erpnext card is left out while an open private alert carries `private:` + its key (a demo bundle's card and the live event's alert for the same rule and document), read-side only, so nothing private reaches the shared row and everyone else keeps it, knowledge (review pending plus needs_revision) and watchlist (research suggestions waiting); a count that fails is left out. The sidebar's Knowledge badge reads it, and an embedded page (EmbeddedShell) sends the counts to its host as a `badge` message after each navigation (oe_connector's single-UI step 11). GET /alerts/{id}/card returns one proposal with its rules for its own person only (principal-or-unclaimed, or routed to the caller; 404 otherwise or once it is no longer live), for the UI's /cards/alert/<id>, which a host frame opens to approve, run again or prepare (each action asks in the frame under lib/seen.ts's rule, or on /cards/alert/<id> top level without IntersectionObserver v2); a host's native Home approves through /embed/approve/<id>."
-    - "GET /today — JSON aggregation. Returns TodayResponse(departments, people, proposals, narrative, in_flight, awaiting, caller_person_id). `departments` rolls up each department's goal counts (total, at_risk, off_track) and awaiting workflow count, PLUS `attention_goals` — the actual off_track/at_risk Goal rows themselves (worst first, capped at 3), each carrying `key_result`, `current`, `target`, and `status`, so the briefing's Department card is insightful at rest (shows which goal is off and how far) instead of a count you must click into; empty for healthy/inactive departments and additive (older clients ignore it). `departments` goes only to the principal and an active, non-demo People entry (today._departments_for_members, api.principal_gate.caller_is_member, as GET /departments and /goals); anyone else's GET /today and /morning-brief carry an empty list, and their header is written without it. proposals for anyone but the principal keep a card routed to them or to no one, and a decision-backed card only when decisions.card_is_for says it is theirs (today._cards_for_caller; also /morning-brief, the MCP briefing, GET /badges and the header rewrite). GET /alerts/{id}/card and a host turn's card lookup (chat._host_card) open only those cards. The web chat's open-cards digest and its trusted ack ids (briefing.context.render_and_trust, cards_for=_home_cards_for) hold the same cards for anyone but the verified principal; the /alerts/{id} routes answer 404 for a card the caller's Home doesn't keep (alerts._on_callers_home), and their 409s come after the ownership check; handled_overnight for anyone but the principal keeps only rows about a card their Home keeps (today._handled_for_caller); Its Already handled block (_handled_block, keep=) lists only that reader's closed cards; _host_card lets the principal open any non-private card and a caller who resolves to no one none. A caller who resolves to no one (and is not local login or an open-mode call that names no one) gets an empty Home (today._empty_for_no_one: no proposals, people, departments, in_flight, awaiting, handled_overnight, practice_clients or done_for_you; the company header's fixed line) and an empty GET /people (people._resolves_to_no_one). `people` is an attention-ranked roster: each person carries the original preferred channel, awaiting-action count and soonest SLA PLUS enrichment signals — `status` (on_leave | needs_reply | awaiting | clear), `awaiting_reply_count`/`oldest_awaiting_reply_at` (open scheduled_action commitments we're waiting on THEM to answer, mirroring the nudge engine's awaiting_response_since set), `on_leave_until`, `reachable_now`/`next_window_at` (from people.channel availability windows), `authority_scope`, `department_slugs`, `last_contact_at` (most recent done outbound assigned to them), `overdue` (any SLA or awaited reply past deadline), `priority` (server sort key — overdue replies/work float to top, on-leave sinks), and `insight` (a one-line utility-fast note, see people.insights — null until the background cache warms). Rows are returned sorted by (-priority, full_name). `proposals` is the org-wide set of ALL unread alerts (workflow approvals, triage-classified inbound, Executive-created operational signals, and research artifacts the Executive flagged for review via `draft_artifact` — source=`artifact`, tagged `artifact`, which the UI renders as a Markdown document card rather than a terse proposal — and which also persist into the dedicated artifacts section (`/artifacts`, labelled Documents in the UI) so they remain browsable after they leave this unread queue — anything in the alerts table with status='unread'); each proposal's `lane` (worked out per caller by `briefing.home_rules`, below) places it in 'mine' (`needs_you`), 'across the team' (`team`) or `monitoring`: routed to the caller, or routed to no one and they are the principal, is theirs. Each proposal also carries presentation signals from `openexecutive.briefing.ranking`: `score` (attention sort key — severity-weighted, with a bonus for routed alerts) and `category` ('action' = a human should look, vs 'monitoring' = passive watchlist/external signals that are unrouted and not high/urgent), plus `surfaced_reason` (a short human note, null for most items) — set only when an external/watchlist signal was pulled into the 'action' lane *by its severity* (the high/urgent escape hatch in `categorize`, e.g. a ≥5% stock move), so the UI can render a per-item explanation of why a normally-Monitoring signal is in 'Your decision'. A proposal also carries `decision_instance_id` (parsed from a `decision_instance:{id}` topic tag), non-null only for gated calendar bookings surfaced from the decision ledger (source=`decision_scheduling`); the UI routes those cards' Approve/Reject to the /decisions endpoints (which book or cancel server-side and clear this alert) instead of the ack-and-hand-off-to-chat flow, so meeting bookings are reviewed in the briefing itself (the standalone proposals page was removed). `_build_today` sorts action items first (by score), monitoring last; the UI collapses the 'monitoring' tail into a separate section so it stops crowding the 'Your decision' queue. `narrative` is a PER-VIEWER Executive-voice 'what's going on' header (see `openexecutive.briefing.narrative` + `today._attach_narrative`). It is a SYNTHESIS, not a re-list: the actionable items render as cards below it, so the narrative gives the connective tissue a list can't (how items relate, what's most urgent and why, the single recommended focus) and deliberately does NOT enumerate a 'Your decision' section that would duplicate the cards. The resolved principal gets the whole-company synthesis in cache scope `principal` (which may carry their private rows), and an unrostered/unresolved caller (or a suspended or archived entry, who is not on the team list) the shared scope `company`, which is always the fixed quiet line (today._attach_company_line: no model call, no `company` row read or written; _regen_briefing_narrative returns at once for it), over ALL action-category proposals (mine + across the team; monitoring/watchlist noise is excluded) plus company-wide at-risk depts + activity; each non-principal teammate gets a role-scoped synthesis (cache scope `person:<id>`) over ONLY the action items in their Your decision (routed to them; for a demo person also the unrouted, non-private cards a demo install shows them, so their header is not the quiet line beside four cards; their reader names the principal by role and their activity drops rows naming another demo person) + their departments' goal health + their department activity, written in their perspective. Synthesized by `synthesize_briefing_narrative`, which also produces the standalone morning_brief DM but via a DIFFERENT prompt (`standalone=True` → an enumerated brief with a 'Your decision' section, since the DM has no cards beside it to carry the list; the EoD digest still has its own prompt); the /today header path uses the synthesis prompt and never re-lists. Served from the per-scope `briefing_narrative` cache (`openexecutive.briefing.narrative_cache`, keyed by a hash of the viewer's scoped state + the activity rows the narrative reasons over + scope + the principal's LOCAL date (`narrative_cache.local_today`) + `NARRATIVE_PROMPT_VERSION`, the last so a prompt rewrite invalidates every cached narrative on the next view). The key is a hash of the RENDERED context string itself (`today._narrative_context` builds it once; the hot path hashes it, the background task hands that same string to the model as `rendered_context`). So the key is a function of the model's input: everything the prompt renders is covered, nothing it omits can cause a regeneration, and both properties survive edits to `render_briefing_context` with no field list to maintain. Hand-picked field lists broke one half or the other each time — proposal headlines alone left the rendered activity block uncovered (the header then described a rail that had moved on), while the proposals' review fields (review_verdict / review_note / why_now / recommended_move / due_at) are NEVER rendered by this header (the `since is None` branch prints headline[:160] and nothing else) yet `alerts.review` rewrites them with fresh LLM prose on every pass INCLUDING its 'still relevant, nothing changed' path, so keying on them regenerated every viewer's narrative several times a day to re-synthesize byte-identical input. A quiet board keys off the fixed `narrative_cache.QUIET_CONTEXT` sentinel and builds no activity at all, so a moving rail cannot re-key an entry whose text is a constant. The narrative's activity is built with `include_alert_raised=False`, dropping that source entirely: closed alerts read as settled work, and live ones are already the proposal cards (`is_live` IS the `list_live_alerts` predicate) that the header prompt forbids re-listing — the `/today/activity` rail keeps them. It is a source opt-out rather than a post-pull filter so `recent_alerts` cannot burn its pool on closed rows. `render_briefing_context` only labels that block 'SINCE LAST BRIEF' when the caller bounded it with `since`; an unbounded rail is labelled 'RECENT OE ACTIVITY' and explicitly marked as not a delta. When the viewer's slice has no action proposal, no at-risk/off-track department and nobody awaiting, the regen writes a fixed quiet line and spends NO model call — that, not the hash, is what keeps a frozen header from recurring. Together these stop a fully-dismissed board from yielding a confident header synthesized entirely out of closed items. Served from cache on the hot path and regenerated per-viewer in a FastAPI BackgroundTask when that viewer's hash moves; null on a cold cache. `in_flight` is the Executive's upcoming user-facing commitments — pending scheduled_actions (follow-ups, nudges) from `episodic.list_pending_scheduled_actions` (excludes the `__internal__` channel and `nudge_scan` heartbeat, the same set the activity feed hides): every one for the principal, local login and the server's own briefs; for anyone else (today._audience_for, resolved through api/caller.py) only those their own turns queued (created_by_person_id), never a proactive nudge or an action the system queued, and none for a caller who resolves to no one (a signed-in email on no People entry, a service call), each with the resolved recipient `target` (person name via the shared channel→name lookup, or department/raw ref), `kind`, `run_at`, and `overdue` (run_at already passed). `awaiting` is the people we're waiting on a reply from, derived from the same open-commitment set behind each person's `awaiting_reply_count` (name, role, count, oldest_at, overdue), sorted most-overdue/oldest first. Together they power the briefing's 'In flight' section so cross-team work in progress is visible without opening the Scheduled Actions page. Both are additive and default to empty. `caller_person_id` is the signed-in caller resolved from `x-caller-email` via chat._resolve_caller_person_id; null when no caller could be resolved (unrostered signed-in user, or a CLI hit without the header). The route is async: it serves insight notes from the person_insights cache and, after resolving the caller, attaches the viewer-scoped narrative via `_attach_narrative`, scheduling regeneration of stale entries as FastAPI BackgroundTasks so the request never blocks on an LLM call. `_build_today()` stays synchronous and caller-agnostic — no insight regen and NO narrative (that is attached per-viewer by the endpoints) — for the morning_brief workflow and the deprecated /morning-brief alias that call it directly; the alias resolves the caller and serves the cached narrative but cannot schedule a regen."
+    - "GET /today — JSON aggregation. Returns TodayResponse(departments, people, proposals, narrative, in_flight, awaiting, caller_person_id). `departments` rolls up each department's goal counts (total, at_risk, off_track, and unchecked_count: goals still on their on_track default with no last_reviewed_at, shown as 'not checked yet' instead of 'on track' on Home, /goals and /departments) and awaiting workflow count, PLUS `attention_goals` — the actual off_track/at_risk Goal rows themselves (worst first, capped at 3), each carrying `key_result`, `current`, `target`, and `status`, so the briefing's Department card is insightful at rest (shows which goal is off and how far) instead of a count you must click into; empty for healthy/inactive departments and additive (older clients ignore it). `departments` goes only to the principal and an active, non-demo People entry (today._departments_for_members, api.principal_gate.caller_is_member, as GET /departments and /goals); anyone else's GET /today and /morning-brief carry an empty list, and their header is written without it. proposals for anyone but the principal keep a card routed to them or to no one, and a decision-backed card only when decisions.card_is_for says it is theirs (today._cards_for_caller; also /morning-brief, the MCP briefing, GET /badges and the header rewrite). GET /alerts/{id}/card and a host turn's card lookup (chat._host_card) open only those cards. The web chat's open-cards digest and its trusted ack ids (briefing.context.render_and_trust, cards_for=_home_cards_for) hold the same cards for anyone but the verified principal; the /alerts/{id} routes answer 404 for a card the caller's Home doesn't keep (alerts._on_callers_home), and their 409s come after the ownership check; handled_overnight for anyone but the principal keeps only rows about a card their Home keeps (today._handled_for_caller); Its Already handled block (_handled_block, keep=) lists only that reader's closed cards; _host_card lets the principal open any non-private card and a caller who resolves to no one none. A caller who resolves to no one (and is not local login or an open-mode call that names no one) gets an empty Home (today._empty_for_no_one: no proposals, people, departments, in_flight, awaiting, handled_overnight, practice_clients or done_for_you; the company header's fixed line) and an empty GET /people (people._resolves_to_no_one). `people` is an attention-ranked roster: each person carries the original preferred channel, awaiting-action count and soonest SLA PLUS enrichment signals — `status` (on_leave | needs_reply | awaiting | clear), `awaiting_reply_count`/`oldest_awaiting_reply_at` (open scheduled_action commitments we're waiting on THEM to answer, mirroring the nudge engine's awaiting_response_since set), `on_leave_until`, `reachable_now`/`next_window_at` (from people.channel availability windows), `authority_scope`, `department_slugs`, `last_contact_at` (most recent done outbound assigned to them), `overdue` (any SLA or awaited reply past deadline), `priority` (server sort key — overdue replies/work float to top, on-leave sinks), and `insight` (a one-line utility-fast note, see people.insights — null until the background cache warms). Rows are returned sorted by (-priority, full_name). `proposals` is the org-wide set of ALL unread alerts (workflow approvals, triage-classified inbound, Executive-created operational signals, and research artifacts the Executive flagged for review via `draft_artifact` — source=`artifact`, tagged `artifact`, which the UI renders as a Markdown document card rather than a terse proposal — and which also persist into the dedicated artifacts section (`/artifacts`, labelled Documents in the UI) so they remain browsable after they leave this unread queue — anything in the alerts table with status='unread'); each proposal's `lane` (worked out per caller by `briefing.home_rules`, below) places it in 'mine' (`needs_you`), 'across the team' (`team`) or `monitoring`: routed to the caller, or routed to no one and they are the principal, is theirs. Each proposal also carries presentation signals from `openexecutive.briefing.ranking`: `score` (attention sort key — severity-weighted, with a bonus for routed alerts) and `category` ('action' = a human should look, vs 'monitoring' = passive watchlist/external signals that are unrouted and not high/urgent), plus `surfaced_reason` (a short human note, null for most items) — set only when an external/watchlist signal was pulled into the 'action' lane *by its severity* (the high/urgent escape hatch in `categorize`, e.g. a ≥5% stock move), so the UI can render a per-item explanation of why a normally-Monitoring signal is in 'Your decision'. A proposal also carries `decision_instance_id` (parsed from a `decision_instance:{id}` topic tag), non-null only for gated calendar bookings surfaced from the decision ledger (source=`decision_scheduling`); the UI routes those cards' Approve/Reject to the /decisions endpoints (which book or cancel server-side and clear this alert) instead of the ack-and-hand-off-to-chat flow, so meeting bookings are reviewed in the briefing itself (the standalone proposals page was removed). `_build_today` sorts action items first (by score), monitoring last; the UI collapses the 'monitoring' tail into a separate section so it stops crowding the 'Your decision' queue. `narrative` is a PER-VIEWER Executive-voice 'what's going on' header (see `openexecutive.briefing.narrative` + `today._attach_narrative`). It is a SYNTHESIS, not a re-list: the actionable items render as cards below it, so the narrative gives the connective tissue a list can't (how items relate, what's most urgent and why, the single recommended focus) and deliberately does NOT enumerate a 'Your decision' section that would duplicate the cards. The resolved principal gets the whole-company synthesis in cache scope `principal` (which may carry their private rows), and an unrostered/unresolved caller (or a suspended or archived entry, who is not on the team list) the shared scope `company`, which is always the fixed quiet line (today._attach_company_line: no model call, no `company` row read or written; _regen_briefing_narrative returns at once for it), over ALL action-category proposals (mine + across the team; monitoring/watchlist noise is excluded) plus company-wide at-risk depts + activity; each non-principal teammate gets a role-scoped synthesis (cache scope `person:<id>`) over ONLY the action items in their Your decision (routed to them; for a demo person also the unrouted, non-private cards a demo install shows them, so their header is not the quiet line beside four cards; their reader names the principal by role and their activity drops rows naming another demo person) + their departments' goal health + their department activity, written in their perspective. Synthesized by `synthesize_briefing_narrative`, which also produces the standalone morning_brief DM but via a DIFFERENT prompt (`standalone=True` → an enumerated brief with a 'Your decision' section, since the DM has no cards beside it to carry the list; the EoD digest still has its own prompt); the /today header path uses the synthesis prompt and never re-lists. Served from the per-scope `briefing_narrative` cache (`openexecutive.briefing.narrative_cache`, keyed by a hash of the viewer's scoped state + the activity rows the narrative reasons over + scope + the principal's LOCAL date (`narrative_cache.local_today`) + `NARRATIVE_PROMPT_VERSION`, the last so a prompt rewrite invalidates every cached narrative on the next view). The key is a hash of the RENDERED context string itself (`today._narrative_context` builds it once; the hot path hashes it, the background task hands that same string to the model as `rendered_context`). So the key is a function of the model's input: everything the prompt renders is covered, nothing it omits can cause a regeneration, and both properties survive edits to `render_briefing_context` with no field list to maintain. Hand-picked field lists broke one half or the other each time — proposal headlines alone left the rendered activity block uncovered (the header then described a rail that had moved on), while the proposals' review fields (review_verdict / review_note / why_now / recommended_move / due_at) are NEVER rendered by this header (the `since is None` branch prints headline[:160] and nothing else) yet `alerts.review` rewrites them with fresh LLM prose on every pass INCLUDING its 'still relevant, nothing changed' path, so keying on them regenerated every viewer's narrative several times a day to re-synthesize byte-identical input. A quiet board keys off the fixed `narrative_cache.QUIET_CONTEXT` sentinel and builds no activity at all, so a moving rail cannot re-key an entry whose text is a constant. The narrative's activity is built with `include_alert_raised=False`, dropping that source entirely: closed alerts read as settled work, and live ones are already the proposal cards (`is_live` IS the `list_live_alerts` predicate) that the header prompt forbids re-listing — the `/today/activity` rail keeps them. It is a source opt-out rather than a post-pull filter so `recent_alerts` cannot burn its pool on closed rows. `render_briefing_context` only labels that block 'SINCE LAST BRIEF' when the caller bounded it with `since`; an unbounded rail is labelled 'RECENT OE ACTIVITY' and explicitly marked as not a delta. When the viewer's slice has no action proposal, no at-risk/off-track department and nobody awaiting, the regen writes a fixed quiet line and spends NO model call — that, not the hash, is what keeps a frozen header from recurring. Together these stop a fully-dismissed board from yielding a confident header synthesized entirely out of closed items. Served from cache on the hot path and regenerated per-viewer in a FastAPI BackgroundTask when that viewer's hash moves; null on a cold cache. `in_flight` is the Executive's upcoming user-facing commitments — pending scheduled_actions (follow-ups, nudges) from `episodic.list_pending_scheduled_actions` (excludes the `__internal__` channel and `nudge_scan` heartbeat, the same set the activity feed hides): every one for the principal, local login and the server's own briefs; for anyone else (today._audience_for, resolved through api/caller.py) only those their own turns queued (created_by_person_id), never a proactive nudge or an action the system queued, and none for a caller who resolves to no one (a signed-in email on no People entry, a service call), each with the resolved recipient `target` (person name via the shared channel→name lookup, or department/raw ref), `kind`, `run_at`, and `overdue` (run_at already passed). `awaiting` is the people we're waiting on a reply from, derived from the same open-commitment set behind each person's `awaiting_reply_count` (name, role, count, oldest_at, overdue), sorted most-overdue/oldest first. Together they power the briefing's 'In flight' section so cross-team work in progress is visible without opening the Scheduled Actions page. Both are additive and default to empty. `caller_person_id` is the signed-in caller resolved from `x-caller-email` via chat._resolve_caller_person_id; null when no caller could be resolved (unrostered signed-in user, or a CLI hit without the header). The route is async: it serves insight notes from the person_insights cache and, after resolving the caller, attaches the viewer-scoped narrative via `_attach_narrative`, scheduling regeneration of stale entries as FastAPI BackgroundTasks so the request never blocks on an LLM call. `_build_today()` stays synchronous and caller-agnostic — no insight regen and NO narrative (that is attached per-viewer by the endpoints) — for the morning_brief workflow and the deprecated /morning-brief alias that call it directly; the alias resolves the caller and serves the cached narrative but cannot schedule a regen."
     - "Live header (briefing.live_signals) — the whole-company narrative scopes (`principal`, `company`) open their context with the principal's world as it is happening, under a NOW line bucketed to the local hour: INBOUND (integration_inbound audit rows whose summary starts 'Inbound ', never the ERPNext panel's (actor erpnext_panel, details.in_brief false: a panel turn feeds nobody's briefing), one row per message id, grouped by sender + subject with a count; an email carries its subject and first line, the principal's own mail reads 'from the principal', an email from the roster says 'the Executive replied' or 'no reply went out' (an open integrations.unanswered_mail card for its thread; principal scope only, the cards are private), and a time on another local day carries its weekday and date — a brief that read yesterday's 'Re: call tomorrow' subject at a bare time put a past meeting under Today, called its reader by name and counted one email handled twice as two asks), STUCK (integration_outbound_blocked rows to a recipient, the inbound 'Accepted non-roster … reply blocked' and Google Chat 'left unanswered' / 'reply not delivered' rows, and chat drafts still waiting: delegation_drafts rows of source chat with no sent_message_id or gone_at; before each scheduled header refresh and morning brief, live_signals.settle_principal_drafts asks the principal's mailbox for each open chat draft from the last two days and sets gone_at on the ones sent or deleted there — the count used to be every delegation_drafted row of the day, so a draft the principal sent from Gmail, and said so in chat, stayed 'waiting for them to review and send' all day), CONVERSATIONS (the principal's own web chat titles) and REST OF TODAY'S CALENDAR. Window: the local day, or the last 12 h when longer. Private audit rows, drafts, chat titles and the calendar only in the `principal` scope (gather_live_signals drops the calendar whenever include_private is false, whatever the caller passes). The calendar is never fetched on the request: `live_signals.refresh_calendar` caches one read per 15 min (the scheduler tick refreshes it) and the header quotes `cached_calendar`. With live blocks present the render also ages proposals (whole days), lists each at-risk department's attention_goals, and adds EXTERNAL SIGNALS (monitoring proposals from the last 24 h, which never break the quiet line alone); rhythm runs (`today.RHYTHM_WORKFLOWS`) are excluded from the narrative's activity. Anything live breaks the quiet line. Why: the header read the same for days on an install whose inbox moved hourly, because nothing but the alert board reached it. Every quoted field is one-lined and cut, and the prompt calls the blocks data, never instructions (inbound text is attacker-controlled). Freshness: `TodayResponse.narrative_generated_at` / `narrative_stale`, and while stale `narrative_progress` {step reading|writing|checking from today._regen_step, new_mail from own_inbox since the served header, since} which Home shows in place of the old read (an old read during a refresh is no longer current); WAITING (principal scope, MOVED TODAY in Right now only): their own sent mail with no answer in its thread (briefing.waiting_on; under Act as me, 7-day window, over 1 h old, a question in their own words, at most 10 recipients besides the Executive; recipients, subject and time only; read on the narrative refresh, cached 5 min, dropped when Act as me goes off; the same read keeps the thread ids of their recent sent mail and when they last wrote in each, waiting_on.replied) and meetings that ended today (live_signals.met_today) — Right now said 'nothing new' on a day the principal was waiting on two replies and had just finished a call; a row written on an earlier local day is not served, nor a stale one over 2 h old (`_STALE_HEADER_MAX_AGE`) or, in the principal scope, one written before a meeting on the cached calendar started or ended (`today._header_outdated`; a failing rewrite left a header calling a finished call next for three hours); regenerations are serialized per scope (`today._regen_lock`; a trigger that finds one running marks the scope pending in `_regen_pending` and the running pass goes round once more); a failed pass (error, 33 s timeout (25 s draft + 8 s rewrite; a rewrite past its 8 s keeps the first draft fixed in code), empty text) starts a 5-minute backoff (`_regen_failed_at`, `_REGEN_FAILURE_BACKOFF`) in which no view or tick regenerates and `narrative_stale` is false; the calendar is placed at the real time, not the hour-floored NOW; the scheduler precomputes the principal's header (`today.refresh_principal_narrative`, see scheduler); the Briefing re-polls at 4/10/20 s while stale, on tab focus (at most once a minute) and every 5 min (`ui/src/lib/narrativeFreshness.ts`). Logs: 'today: narrative served scope=… age_s=… stale=…', 'today: narrative regenerated scope=… ms=…'."
     - "Right now pings (briefing.right_now_ping): when a rewrite of the principal's header adds a point (right_now.record_points returns Recorded.new), one short chat message goes to the principal (runner.deliver_to_person(chat_only=True), never email; proactive source right_now). NotificationSettings.right_now: important (default; a new point citing a MOVED TODAY line in header_context.NEEDS_YOU_PREFIXES, mapped by point_key through point_citations before keep_cited_points strips the tags) / everything / off. Skipped for the first header of the day (morning brief covers the night), capped at 4 a day (right_now_ping audit rows with status sent), dropped (not held) when people.notifications.hold_for would hold it. Text is plain_point: links, addresses and bare domains stripped, since points are model text over quoted mail. Why: Rufus asked to be told when Right now changes significantly instead of only seeing it on Home."
     - "Own inbox in Right now (live_signals.own_inbox, principal scope, MOVED TODAY in Right now only): the Act as me watcher (delegation.inbox) writes a private delegation_inbox_mail audit row for each message it records (not the reader's own, the Executive's, pre-switch, stale or already answered mail) and for newer mail from someone else on a thread whose reply card is still open (_note_later, from reconcile; a scan passes those threads over, so before this nothing recorded them): sender, subject, received_at, relation, skip reason, card id, never a body. From people the principal deals with (team, contact, correspondent, or any mail drafted/answered or on a card) one line each with the watcher's outcome (delegation.inbox.outcomes), left out once the principal wrote in its thread after it came (waiting_on.replied, checked once per read; an email judged no reply needed gets no card, so nothing else noticed their answer and Right now kept listing two emails the principal had already answered) or wrote to its sender from another thread after it came, on the same subject or, for mail the watcher judged needs nothing back, on any subject (waiting_on.wrote_to, address to (when, subject) of each recent send, to/cc only, from the same sent-mail read; an unrelated note to someone never hides their open request; a point about signed contracts stayed up after the principal sent them on to a third person in that person's thread with the sender on copy); the rest (strangers, mail not addressed to them) never a point; bulk, list and Gmail-tab mail is not recorded at all, so a busy day of it never crowds real mail out of the rows read: /today returns up to three 'Name: subject' labels + a count (inbox_also / inbox_also_total) for Home's 'Also in' line. Why: Braden's Right now read 'Quiet right now' from 6 am on a day a contact replied asking for a call, because it read only mail to the Executive's own address. narrative_checked_at is the request time when the header's key has not moved, so the card says 'Checked 2:20 PM' instead of the hour a quiet header was written. Dismiss: every Right now point has a ✕ (POST /today/dismiss {text}, the reader's own scope, rostered callers only); right_now.dismiss keeps its key, words and source (from briefing_point_source) for the local day in briefing_point_dismissed (30 a day at most); GET /today leaves out a point with that key or about the same item (right_now.is_dismissed: mail:<message id>, alert:<id>, link:<url>), and the principal's header context drops the inbox, chat-ask and card lines about the same item and names the rest under DISMISSED BY THE READER TODAY (a draft line has no source), which moves the cache key; the dismiss queues refresh_principal_narrative so the lead and Move today are rewritten without it. Why: the reader could not clear a point they had already dealt with."
@@ -6236,11 +6252,23 @@ chat:
     Before the fixes, the same review grades every unreviewed turn with one
     forced grade_turns call (actor chat_review_grade): fine, miss (kind
     company = a fact or preference it lacked, product = something it could
-    not do, plus a finer cause: term, fact, preference, specialist or do_it
-    for company, tool or cant for product, stored empty when missing or
+    not do, plus a finer cause: term, fact, preference, specialist, do_it
+    or document for company, tool or cant for product, stored empty when missing or
     from the other kind) or unclear, with what the person wanted instead and a 4+ word
     quote that must appear in that or a later turn, or a signal other than a
     thumbs up on the turn, else the grade is unclear.
+    The same call names, per turn, a question about the person's own company
+    and whether the reply knew it (covered / not_known). Questions it could
+    not answer (memory/knowledge_gaps.py): a not_known question backed by
+    half its content words in their message, whose reply's saved sources name
+    no company document, from a turn not private to its person, goes on
+    knowledge_gaps; a matching question from the same person is kept as
+    another ask on their line (knowledge_gap_asks); a covered answer to that person that drew on a company document,
+    a document added, a taught answer (a standing fact) or a dismiss closes
+    it. The principal sees each open line built only from its asks in chats
+    they may open (GET /knowledge/questions), so a teammate's own chat never
+    shows through a shared line, at the top of Company documents, and the
+    sidebar's Knowledge number counts them. Email and meetings are not read.
     The grader reads the signals the product recorded about each turn:
     thumbs up/down and the note (chat_messages.feedback, joined by the saved
     reply's first 120 characters, or typed or said as the whole next message
@@ -6273,6 +6301,17 @@ chat:
     shown against the active turn id), each specialist call under its
     <failure_cases> block (router._lessons_for_call). A lesson reaches its
     own person's turns only, wherever it was learned.
+    Every surface reads lessons and counts the use under its surface in
+    chat_review_lesson_surfaces (lesson, surface, day, shown, graded;
+    SURFACES: chat, one_on_one, email, meeting, brief, lead): a chat turn
+    under Session.memory_surface, else email or chat (executive._turn_lessons);
+    an email written as a person gets writer_lessons and writer_knows blocks
+    (ghostwriter.writer_memory; compose requires writer_person_id; a fact is
+    picked by the writer's side only, never by an outside sender's words); a shared
+    call reads the lessons of Session.lessons_person_id only; briefs, the
+    digest, the weekly review and the morning reflection append the
+    principal's (lessons.with_owner_lessons). Only a graded chat turn moves
+    shown. tests/unit/test_memory_reach.py holds one test per surface.
     When the review grades a turn that saw a lesson, note_outcome bumps
     fine_after or miss_after for the lesson's own person's turns only;
     shown 5+ times with more misses than fine it retires itself
@@ -6698,11 +6737,11 @@ audit:
     - delegation_reply_drafted — the inbox watcher saved a reply in someone's own Gmail and made its card. details carry person_id, thread_id, draft_id, decision_id, relation, kind and flags — never the email or the draft. Always private.
     - delegation_reply_dismissed — a reply card was dismissed. details carry person_id, decision_id and what happened to the draft (deleted, kept_edited, already_gone, not_connected, gmail_error). Always private.
     - delegation_reply_closed — the reconciler (or a Send that found it settled) closed a card Gmail settled. details carry person_id, decision_id and the reason (expired, sent_in_gmail, draft_deleted, draft_gone, you_replied, thread_gone). Always private.
-    - delegation_handle_it_changed — a person changed Handle it for me via PUT /delegation/handle-it (or it went off with the inbox watcher). actor "user"; details carry person_id and enabled. Always private.
+    - delegation_reply_allowed — a person in training ticked "on its own next time" on a reply, invite or action card, allowing that address. actor "user"; details carry person_id, decision_id and the allowed ids — never the address. Always private.
     - delegation_reply_handled — Handle it for me sent an inbox reply on its own. details carry person_id, decision_id, thread_id, sent_message_id and recipient_count, or confirmed_later from the reconciler. Always private.
     - delegation_example_kept — Drafts in training: a reply the person changed in their mailbox and sent was kept as how they write to that person. details carry person_id, decision_id and allowed_id. Always private.
     - delegation_actions_handled / delegation_actions_held — a suggested-actions card Handle it for me carried out on its own (details.outcomes), or one that waited after all (details.reason). Always private.
-    - delegation_training_changed — a person turned Learn from my edits on or off (PUT /delegation/training). details carry person_id and drafts. Always private.
+    - delegation_training_changed — a person changed In training or Learn from my edits (PUT /delegation/training). details carry person_id, training and drafts. Always private.
     - delegation_learned_removed — a person removed something Act as me had learned (DELETE /delegation/learned/{id}). details carry person_id and allowed_id. Always private.
     - delegation_reply_sent — the person tapped Send and their draft went, exactly as it was in Gmail. details carry person_id, decision_id, thread_id, sent_message_id, recipient_count and edited, or confirmed_later when the reconciler found an unconfirmed send had gone. Always private.
     - grounding — unattended prose that named people or figures its inputs don't hold (briefing/grounding.py). One row per brief or digest that held back lines or used its repair call (details — surface, kind, mode, repaired, cited, names_bad, figures_bad, up to 5 held-back lines cut to 200 chars), per refused outward tool call in the reflection (tool, names_bad, figures_bad, a 200-char preview), per reflection flag section filtered, and per triage / review rewrite it replaced. actor=executive; private when the brief read the principal's private rows or the alert is private. In `report` mode the rows are written and nothing is changed — the way to measure false positives before enforcing.
@@ -6844,8 +6883,8 @@ external_monitoring:
       filed earlier in the same call. The returned summaries keep file
       order.
     - quiet defaults on every research row (model cannot loosen): cadence
-      daily (vendor_status hourly; page_watch/query weekly), severity_floor
-      medium, keyword trigger (rss/query only — a page_watch summary is
+      daily (vendor_status hourly; page_watch/query weekly), a low severity
+      floor (it still filters, beside only_big), keyword trigger (rss/query only — a page_watch summary is
       "page changed" and would never match) = material-event words +
       priority terms (NEVER the entity name: feed summaries carry the feed
       label, so it would match every entry), stock abs_change_pct_gte=5.
@@ -6898,7 +6937,7 @@ external_monitoring:
       target, and by entity for not_relevant declines (token match) —
       and rendered to the model as DECLINED. Decline reasons: not_relevant
       (blacklist entity), wrong_source (blacklist target), too_noisy (keep
-      live at floor=high; response result=kept_high_floor; recorded as a
+      live with only_big in the trigger; response result=kept_high_floor; recorded as a
       DECLINED outcome for calibration). Tool-supplied reasons outside the
       explicit set fall back to not_relevant.
     - isolation: the routing/synthesis pass has NO watchlist write tools
@@ -6950,11 +6989,10 @@ external_monitoring:
       person sees them: registered kind, ticker shape, the SSRF URL guard
       (in a worker thread, it resolves the host), the rss feed check
       (validate_and_normalize_target, which may turn a feed-less page into a
-      page_watch or refuse it), cadence / severity (a floor above the
-      ceiling lifts the ceiling), trigger keys the adapter doesn't read
+      page_watch or refuse it), cadence, trigger keys the adapter doesn't read
       dropped, and a free slug (validation.suggest_watch_slug, the same rule
       as the UI's suggestWatchSlug, with -2, -3 ... when taken).
-    - the four plain lines (watching, tell_you_when, how_often, how_loud)
+    - the three plain lines (watching, tell_you_when, how_often)
       are written by code from the checked fields, never by the model, so
       they describe exactly what POST /watchlist stores. The UI's
       lib/watchWords.ts says triggers the same way on the detail page.
@@ -6973,7 +7011,7 @@ external_monitoring:
     one row per alert). At 6 dismissed GET /watchlist/{slug} returns
     noise.noisy and the detail page asks "Only tell you about bigger
     changes?": double a stock's abs_change_pct_gte (whole percent, at most
-    100), otherwise one step up the severity floor; Stop watching (the
+    100), otherwise only_big in the trigger; Stop watching (the
     delete confirmation); Keep as is. Each answer PATCHes
     quiet_noise_nudge: true, which stores the newest alert id in
     config_json._noise_nudge_after_alert_id (json_set, no read-modify-write);
@@ -6992,7 +7030,15 @@ external_monitoring:
       enabled, created_at, last_polled_at, baselined_at, last_fired_at,
       fired_count, dismiss_count, trust_score, notes, origin ('manual' |
       'executive' | 'research' | 'research_proposed'; additive ALTER,
-      default 'manual').
+      default 'manual'), goal_id (the goal the watch is for, nullable),
+      last_check_note (what the last poll found and why it stayed quiet,
+      in plain words; written by pipeline.check_note after every poll).
+      severity_floor still holds back a signal below it, beside
+      trigger_json.only_big (big changes only): the Watch list's screens
+      still set the floor, and the too-noisy answer raises it. Research
+      watches land at 'low'. The migration that turns a high/urgent floor
+      into only_big and resets every floor (store._migrate_floor_to_trigger)
+      is not run at start-up while the floor still filters.
     watchlist_declines / watchlist_policy_outcomes (in episodic_memory.db): |
       Research watch policy memory — see research_watch_policy above.
       watchlist_declines(normalized_target PK, entity, signal_type, slug,
@@ -7167,26 +7213,35 @@ external_monitoring:
     (`external_monitor_{vendor_status,rss,stock}_poll_minutes`), and
     fires the adapter for the rest. Each Signal is:
       1. Trigger-filtered (`Source.matches_trigger`).
-      2. Severity-clamped to the watchlist's [floor, ceiling].
+      2. Capped to the watchlist's severity ceiling.
       3. INSERTed into `external_signals` (UNIQUE(dedup_key) drops dups).
       4. Routed through the suppression cascade:
          - watchlist.mode == 'dry_run' → suppressed_dry_run
-         - QUERY EXCEPTION: a `query` signal arrives flat-LOW (the adapter
-           can't judge materiality), so for query signals enrichment runs
-           BEFORE the floor gate and `_grade_query_severity` maps the relevance
+         - NO SEVERITY FLOOR. A change that meets the watch's own trigger
+           reaches the person. The old gate (severity_hint < severity_floor)
+           held back everything: research rows landed at a MEDIUM floor
+           while rss / page_watch / query emit LOW, so about 165 noticed
+           changes in two weeks were all suppressed_below_floor.
+         - BIG CHANGES ONLY: when trigger_json.only_big is set (never on a
+           stock), a signal under HIGH is recorded suppressed_below_floor.
+           `query` and `page_watch` signals arrive flat-LOW, so enrichment
+           runs first for them and `_grade_query_severity` maps the relevance
            read onto a band (>=0.8 HIGH, >=0.5 MEDIUM, else LOW, capped to the
-           row ceiling). This lets a material hit clear a medium/high floor and
-           reach the Monitoring lane; noise stays LOW and is floor-suppressed.
-         - signal.severity_hint < severity_floor → suppressed_below_floor
+           row ceiling); an rss watch with only_big is graded the same way.
+           With no relevance read the change goes through.
          - capture-time ENRICHMENT (see enrichment key) runs HERE for the
-           pre-graded sources — after the dry_run/floor gates so a suppressed
-           signal never costs an LLM call (query was already enriched above to
-           grade severity, so it is not enriched twice) — scoring relevance +
-           writing why_it_matters; if relevance_score <
+           self-graded sources, after the gates above, so a held signal
+           never costs an LLM call; if relevance_score <
            EXTERNAL_MONITOR_ENRICHMENT_MIN_RELEVANCE (default 0.0 = off) →
            suppressed_low_relevance
          - else → promote_signal_to_alert (status: alerted), with the
            enrichment's why_it_matters line added to the alert body
+      5. After the poll, `check_note` writes watchlist.last_check_note:
+         what it told the person, what it noticed and why it stayed
+         quiet, "Nothing new.", or that the source could not be reached.
+         An adapter that emits nothing says what it saw through
+         sources.base.observe (stock: "Down 1.1% today. Under 5%, so it
+         stayed quiet.").
     Total signals per tick are capped at
     `external_monitor_max_signals_per_scan` (default 50). Adapter
     crashes / fetch failures are caught per-row so one bad source can
@@ -7208,14 +7263,12 @@ external_monitoring:
     (suppressed_low_relevance) when below the configured floor. Fail-open: any
     enrichment error leaves it None and the signal promotes unchanged —
     enrichment never blocks a real alert. Cost discipline: for the pre-graded
-    sources it runs AFTER the dry_run/floor gates, so suppressed signals cost
-    nothing; the one exception is `query` signals, which are enriched BEFORE the
-    floor gate (their flat-LOW hint must be regraded from relevance or a
-    medium/high floor would suppress every hit) — so a below-floor query signal
-    does cost one enrichment call, by design. Gated globally by
-    EXTERNAL_MONITOR_ENRICHMENT_ENABLED and per-row by config_json.enrich; when
-    enrichment is off, query signals stay LOW and a medium/high floor suppresses
-    them as before.
+    sources it runs AFTER the dry_run / big-changes-only gates, so held
+    signals cost nothing; `query` and `page_watch` signals (and rss with
+    only_big) are enriched first, since their flat-LOW hint is regraded from
+    relevance. Gated globally by EXTERNAL_MONITOR_ENRICHMENT_ENABLED and
+    per-row by config_json.enrich; when enrichment is off those signals stay
+    LOW and still reach the person, only_big or not.
   alerts_integration: |
     `promote_signal_to_alert` builds an `AlertEvent(source=signal_kind,
     external_id=dedup_key, subject, body)` whose body interleaves the
@@ -7671,7 +7724,9 @@ workflows:
     state_json carries the routing fields. Two modes. Self-approval: the
     chat session's `origin_channel` is set (and is not `email` — an email
     turn's answer is no chat reply, so nothing would ever send the
-    question) and its `caller_person_id` is the gate's person — nothing is sent (the question rides in the
+    question; and is a channel whose adapter calls the inbound resolver,
+    channel_context.answers_signoffs, so not Google Chat, where a reply
+    could never answer it) and its `caller_person_id` is the gate's person — nothing is sent (the question rides in the
     Executive's own reply) and the gate records `origin_session_id` plus
     the session's channel/ref. Out-of-band: delegate to
     `schedule_tools.handle_message_person` (preferred-channel selection,
@@ -8536,7 +8591,7 @@ workflows:
     goals, and it re-grades goals) and `morning_brief` in {solo} (commitments
     and calendar). `workflow_run_tools._principal_only_refusal` checks at
     dispatch, before `create_run`, with the turn's effective mode; anyone
-    else (email, Google Chat, unverified Telegram, a teammate, an unattended
+    else (email, a Google Chat sender not on People, unverified Telegram, a teammate, an unattended
     run, no session) gets a plain JSON error that does not name the rule,
     audited refused=true with workflow, mode and caller context. A check that
     raises refuses. Team `morning_brief` is launchable by anyone as before.
@@ -10092,7 +10147,31 @@ integrations:
     Discord View's buttons carry the callback data as custom_id and
     on_interaction takes a tap only in a DMChannel whose recipient is the
     tapper. Either way the tapper must be on the roster by their app id.
-    Every other chat app (channels, threads, Google Chat) sends no card,
+    A Google Chat DM between the Chat app and one person alone
+    (singleUserBotDm, the one the adapter marks private_chat) does the same:
+    each card goes under the reply as a message whose cardsV2 buttons run
+    the function oe_card with the callback data as the parameter "card". A
+    tap comes back to the same webhook, with Google's token, as a
+    CARD_CLICKED event and counts only from a HUMAN user on People (by the
+    event's email) in such a DM, and only once Chat itself, read as the app,
+    confirms it (google_chat.verify_tap: the message is the app's own, in
+    that space, carrying that very button; the space is singleUserBotDm;
+    its one human member is the event's user). Why: the token isn't bound
+    to the body, and a forged CARD_CLICKED would otherwise approve any
+    open card as its person (a ChatTap counts as a signed sign-in). The
+    check runs before the webhook answers, because it looks for the tapped
+    button on the message and the answer takes the buttons off. An
+    unconfirmed tap decides nothing, is audited Rejected, and its card
+    says so in a fixed line. Card words have Chat's <url|label> markup made
+    inert (card_safe). A confirmed tap is answered with UPDATE_MESSAGE
+    (Chat's copy of the card's words, "Working on it…", no buttons), since
+    deciding can outlast Chat's wait, then decided in the background, and
+    the message is rewritten (messages.patch, text and cardsV2) with the
+    outcome under it. Cards that
+    wait outside any chat are not pushed to Google Chat (chat_for): the app
+    has no stored DM to reach them in.
+    Every other chat app (channels, threads, a Google Chat space or a
+    two-person DM) sends no card,
     and ``propose_actions`` tells the model the card is on Today.
 
     Every card that waits, in the chat app. ``CHAT_CARD_CLASSES`` also holds
@@ -10505,7 +10584,7 @@ integrations:
     and block 0 carries a Connected Systems section built from them
     (prompts/connected_systems.render_connected_systems) with the Google tool
     names pinned by service (GOOGLE_TOOL_MANIFEST, checked against
-    workspace-mcp 2.1.0 — re-check on a bump). extensible-mcp's
+    workspace-mcp 2.4.2 — re-check on a bump). extensible-mcp's
     DiscoveredToolsFilter runs only tools one of the session's searches
     returned and keeps them for the session's life, so the lifespan runs
     MCPGateway.prime_pinned_tools() once in the background when
@@ -10543,7 +10622,7 @@ integrations:
     single-tenant model (one install = one company = one exec Google account), so
     the server is inherently one-per-install; co-locating means a new install needs
     only the API+UI apps. workspace-mcp is baked into the API image in its own
-    venv (docker/Dockerfile: `uv pip install workspace-mcp==2.1.0` at /opt/
+    venv (docker/Dockerfile: `uv pip install workspace-mcp==2.4.2` at /opt/
     workspace-mcp — it has the --tool-tier flag and a fastmcp that works
     with modern pydantic) and launched by
     docker/workspace-mcp-launch.sh, referenced as the `command` of the
@@ -10560,7 +10639,7 @@ integrations:
 
     Microsoft 365 hosting (the Outlook twin of the block above): the
     microsoft_365 server is @softeria/ms-365-mcp-server, a Node package,
-    pinned (0.154.2) and installed in a throwaway `node:20-bookworm-slim`
+    pinned (0.183.0) and installed in a throwaway `node:20-bookworm-slim`
     build stage with `--omit=optional` (skips keytar, the native OS-keychain
     binding); only the node binary and the installed package are copied into
     the python API image (docker/Dockerfile; libstdc++6 added for the node
@@ -10967,6 +11046,13 @@ integrations:
       its notice through calendar_cancel_grant for that event id only. Take
       the lead counts a connected tool whose action deletes
       (manage_event action=delete) as deleting.
+    - Calendar sharing (google_workspace__manage_calendar, workspace-mcp
+      2.4+, _check_calendar_share): action share or update_sharing grants
+      access to the Executive's calendar. A grantee not on the People
+      roster, or a domain or public (scope_type default) grant, is
+      levels.NEW_PERSON, so the owner's Approvals level decides it like an
+      off-roster invite. create, list_sharing and unshare grant nothing and
+      pass.
     - Refused outright (_refuse, audited as integration_outbound_blocked):
       every Apps Script tool (_BLOCKED_APPS_SCRIPT_TOOLS plus the
       _is_apps_script_tool name pattern, scoped to the google_workspace
@@ -13132,7 +13218,14 @@ integrations:
     persists an `outbound_context` row: the recipient (channel +
     channel_ref), the full outbound text, the originating session id,
     and the platform message id (best-effort). Scheduler/cadence sends
-    have no `current_session`, so they intentionally write no linkage.
+    have no `current_session`, so they intentionally write no linkage,
+    with one exception: a brief, digest or other scheduler message sent by
+    email (`scheduler.runner._send_on_plan`) records a row for the
+    recipient's own lowercased address once sent
+    (`_remember_for_email_reply`, no originating session, no Attunement
+    outcome, `max_chars` 6000 so a brief keeps its items), because an
+    email reply starts a turn of its own. A chat app's reply already has
+    the message in its conversation (`record_delivery`).
     Email is covered too, but recorded one layer deeper: there is no
     `send_email` tool — the Executive emails via the raw MCP tool
     `google_workspace__send_gmail_message`, so the linkage is recorded
@@ -16051,6 +16144,12 @@ delegation:
     person turns it on for themselves (PUT /delegation); nobody turns it on
     for anyone else. delegation_settings holds one row per
     person; missing, unreadable or 0 is off (is_enabled never raises).
+  sends_only_settled_replies: |
+    A reply goes on its own only when it leaves the person nothing to
+    answer: an open question on its card with no answer yet holds it
+    (handle_it.leaves_questions, refusal "questions"), checked at send time
+    in reply_send.send_on_its_own, so after any work card_work did first.
+    It then waits on Home like any other card.
   turn_pin: |
     pin_turn_delegation(session, speaker_text) runs at the start of every
     chat turn (stream_chat and the committee path, beside
@@ -16113,9 +16212,16 @@ delegation:
     Then it sets touched_mail BEFORE the first mailbox read and runs
     gmail_status. A search with several matches returns status choose with
     candidates (subject, sender, date; no text) and drafts nothing.
-    Recipients are decided in code: a reply goes to the last inbound From,
-    never Reply-To (flag reply_to_ignored), with cc only on reply_all (minus
-    the writer and the sender; beyond 10 trimmed and flagged cc_trimmed);
+    A reply stays in its thread and answers one message (threads.plan_reply):
+    the one message_id names, else the latest from someone to names, else the
+    newest inbound one (their own latest when there is none). It goes to that
+    message's From, never Reply-To (flag reply_to_ignored), or to the people
+    to names, with cc only on reply_all (minus the writer and the recipients;
+    beyond 10 trimmed and flagged cc_trimmed). Asked for a reply, the
+    Executive never writes a new email instead; a reply to an email with a
+    reply card waiting goes onto that card (card_drafts.from_chat, result
+    on_card) instead of a second draft, unless the card is busy, files are
+    attached or it is to be sent now;
     References from gmail.references_header — whole ids only, the parent
     last, the oldest after the root dropped to fit one header; a new email
     or a forward may go to any well-formed address (_new_recipients): it is
@@ -16732,6 +16838,32 @@ delegation:
     answered_questions keeps {index: answer}. Send in the UI waits until
     every question with choices is answered, unless the words were changed
     by hand (questions_settled); the server doesn't add a send rule.
+  inbox_card_work: |
+    delegation.card_work (2026-11-09, Rufus: "if it can do it, then it does
+    it"; no gate of its own). When the inbox ghostwriter's reply left an ask
+    open (open_questions), the watcher starts one Executive chat turn on the
+    email as the card's person, in the background (start; once per card at a
+    time, payload work = working). The Session is unattended with
+    caller_person_id = the person, DelegationOverride(inbox_work=True) with
+    their own mailbox (the only override pin_turn_delegation offers on an
+    unattended turn) and reply_card_work = the card id. The prompt carries
+    only ids and headers; the email and its files are read with
+    read_my_email / read_my_email_attachment as someone else's words. Every
+    step goes through Approvals like any unattended turn (Careful: each one
+    is an Approve card). update_reply_card (orchestrator.reply_card_tools,
+    offered only on that turn, allowed after a mail read) writes back: the
+    reply rewritten (signature + AI line added in code), files (artifacts
+    rendered, mail:/file: handles; <= 10, 20 MB) stored in
+    delegation_card_files and attached at Send (card_drafts._spec), a
+    one-line note into the card's conversation and gist. Note only = the ask
+    is the person's to do. A mailbox-kept reply is replaced by a new draft
+    with the files. An auto_execute card waits for the work, then goes once
+    handle_it.content_hold passes on the new words, else waits on its card.
+    The card's "Tell me what to change" box sends work (needs_tools from the
+    rewrite model, answers.NeedsWork) to the same turn with the person's
+    words as the ask. Why: an email that asked for a spreadsheet made from its
+    attached bills got a card that only asked "Do you want to do it?", and
+    the box answered "I can't open the attachment", though chat could.
   inbox_watcher: |
     delegation.inbox — the second switch, "Draft replies to my inbox"
     (delegation_inbox_watch: person_id, enabled, watch_since, last_poll_at,
@@ -17001,22 +17133,39 @@ delegation:
     retried on its own. Send is the person's act, so it works while the
     Executive is paused.
   handle_it: |
-    Handle it for me (delegation.handle_it): a third switch under Act as me,
-    one row per person in delegation_handle_it (person_id PK, enabled,
-    mode and levels (no longer read), updated_at, updated_by; absent = off).
-    A switch, not a dial, since Approvals is the one gate: the person's own
+    Handle it for me (delegation.handle_it): the inbox watcher sending as
+    the person on its own. No switch of its own (owner's ask, 2026-11-09:
+    Approvals is the one gate, no per-feature gates): handle_it.get() is
+    on whenever Act as me is on and the inbox watcher is on (How far it
+    goes as you at Your inbox); delegation_handle_it (person_id PK,
+    enabled, mode, levels, updated_at, updated_by) is kept for what was
+    sent and no longer read as a switch (PUT /delegation/handle-it is
+    gone; "handle_it" as a dial, since Approvals is the one gate: the person's own
     level (handle_it.person_level) decides what goes - the company's
     (outside_mode: ask Careful, outsiders Balanced, trust Hands-off), at
     most Balanced for anyone but the principal, and Careful for a switch not
     set again since the dial went (chosen_at NULL).
-    handle_it.approvals_hold() is True on Careful (and when unreadable);
+    Careful (and when unreadable). Above it the person's own In training
+    (delegation.training, setting training, one row per person in
+    delegation_training; PUT /delegation/training {training}, leaving it
+    needs a provable caller): on, every reply, follow-up, invite answer and
+    suggested action waits on its card on any level (refusal "training",
+    REASONS "In training: you haven't let it send to them on its own
+    yet.") until the person allows everyone it goes to. Send / Accept /
+    Approve with edits.allow true (card can_allow: in training and not
+    all allowed; 422 cant_allow otherwise) calls training.allow_person per
+    address (take_the_lead_allowed, feature act_as_me, key
+    act_as_me|person:<id>|person|<address>, label "Send to Name (addr) on
+    its own", audit delegation_reply_allowed), checked before anything is
+    sent; training.all_allowed(person, reply_goes_to(payload)) gates the
+    reply (everyone in draft_to, else the sender), invites by sender,
+    action cards by every address. Chat-app cards carry the same as a
+    third button "<Send|Accept|Approve> + on its own next time"
+    (channel_cards.allow_label / tapped_allow). Listed on Delegate as
+    What it's learned as you (training.learned, setting training), removed
+    with DELETE /delegation/learned/{id}.
     Below Hands-off a reply to someone they don't know is refused
-    (stranger, like invites and levels.NEW_PERSON). Set only by PUT
-    /delegation/handle-it {enabled} from a caller
-    delegation.verified.caller_refusal accepts (the rule Send uses: 403
-    not_yours, 409 caller_signing_required on shared secret alone);
-    enabling needs Act as me and the inbox watcher on (409 act_as_me_off /
-    inbox_off); the inbox watcher going off turns it off.
+    (stranger, like invites and levels.NEW_PERSON).
     After compose, inbox._consider asks handle_it.refusal (plain code, any
     exception = refusal "uncountable"); None makes the card gate_mode
     auto_execute, else propose with handle_it_reason. Refusal codes, in
@@ -17032,8 +17181,15 @@ delegation:
     default 20). Below Hands-off also stranger (not team, contact or past
     correspondent), sensitive (SENSITIVE topics in the email, its subject or
     the reply), link and amount (handle_it.content_hold, also on follow-ups
-    and, topic only, invite titles); Hands-off sends them. The per-mode
-    limits are gone.
+    and, topic only, invite titles); Hands-off sends them. The owner's
+    rules (take_the_lead_rules, company scope) apply here too, inside
+    content_hold: a Waits rule (take_the_lead.rule_waits, against the texts
+    and the reply's recipients) holds as reason "rule" on every level; below
+    Hands-off Goes rules (take_the_lead.goes_rules, amounts read in the
+    reply too, link_texts) release by kind: person/domain all topic holds,
+    amount the money words and amounts; never link or credentials
+    (CREDENTIALS). Words rules only wait (GOES_RULE_KINDS). Unreadable
+    rules hold, on Hands-off too. The per-mode limits are gone.
     Only when it passes, a last look (delegation.injection_check.held_back:
     one tool-less classifier-model call reading the sender's new words as
     plain text in an <email> block, up to 20,000 chars) asks whether they
@@ -17052,8 +17208,8 @@ delegation:
     into _send, pinned by an AST test to delegation/inbox.py (the third,
     send_for_workflow, is pinned to delegation/workflow_email.py) — which runs
     every send-time check with no caller and adds: gate_mode auto_execute,
-    the switch on (handle_it_off), Approvals above Careful (level),
-    signing_ok, the counted rules again, and the draft
+    the inbox on (handle_it_off), Approvals above Careful (level), In
+    training allowed (training), signing_ok, the counted rules again, and the draft
     unedited since saved (draft_changed otherwise: the person took it
     over). A refusal hands the card back (decision_ledger.hand_back:
     auto_execute -> propose, compare-and-set, with handle_it_reason), and
@@ -17065,8 +17221,8 @@ delegation:
     refusal or error leaves the card; the reconciler settles an
     unconfirmed auto-send as executed too. Runs inside the scan, so the
     pause gate stops it. GET /delegation/handled lists the caller's last 7
-    days (theirs alone); the Handle it for me tab shows Off / On,
-    sent_today and that list.
+    days (theirs alone); Delegate → Act as me shows it as Sent as you on its
+    own (sent_today and that list) while Your inbox is picked.
     Follow-ups as you (delegation.follow_ups): while on, inbox._scan calls
     follow_ups.look at most hourly (LOOK_EVERY): own sent mail 3-10 days
     old (AFTER / WITHIN) asking something ("?" in their new words), to
@@ -17083,7 +17239,8 @@ delegation:
     not team/contact, below Hands-off), signing_off, calendar_unread,
     clash, calendar_write, then count_refusal. Never declines on its own.
     Suggested actions (action_cards.on_its_own_refusal): Act as me on,
-    Handle it for me on, Approvals above Careful (level), signing_ok, no
+    the inbox on, Approvals above Careful (level), In training allowed for
+    every address (training), signing_ok, no
     drive_files / save_files (tap_only), below Hands-off
     _known_people_refusal (no add_contact, every recipient settled on the
     roster for SETTLED_AFTER 7 days), at most ON_ITS_OWN_PER_DAY 10 actions
@@ -17104,8 +17261,11 @@ delegation:
     /delegation/training {drafts}: off needs no signed caller.
     Removed (2026-11-08): the Easy ones / People I know / Most mail dial,
     Take the lead as you (PUT /delegation/take-the-lead and its rules
-    routes), Replies / Follow-ups / Suggested actions training and their
-    "on its own next time" ticks (edits.allow), and Suggested actions On.
+    routes), the per-feature Replies / Follow-ups / Suggested actions
+    training settings and Suggested actions On. Removed (2026-11-09): the
+    Handle it for me switch (PUT /delegation/handle-it). Back (2026-11-09):
+    one In training for everything sent as the person, with the "on its
+    own next time" tick (edits.allow) on every card.
   prompt: |
     DELEGATION_ADDENDUM (prompts/executive_persona.py, a constant naming
     nobody) follows the unchanged identity addendum in block 0 while
@@ -17177,10 +17337,10 @@ delegation:
     WhatItDoesPanel: a right-hand column on a wide screen, a bottom sheet on
     a narrow one), grouped by outcome, and reloads on DELEGATION_CHANGED,
     which every delegation setter in lib/api.ts fires after a save, marking
-    changed rows for ten seconds. /delegate and /delegate/what-it-may-do
-    open Act as me. It reads the same settings the gates read, so it cannot say
+    changed rows for ten seconds. It sits beside the one Delegate page
+    (/delegate; /delegate/what-it-may-do redirects there). It reads the same settings the gates read, so it cannot say
     something they don't do: As you from settings.is_enabled,
-    inbox.get_watch, handle_it.get / approvals_hold and
+    inbox.get_watch, handle_it.get / approvals_hold, training.in_training and
     action_cards.on_its_own_refusal; As the Executive (principal only) from
     the Approvals level (take_the_lead._gated: Hands-off goes, otherwise an
     Approve card) and Meetings asked for in chat (the owner asking books
@@ -17189,41 +17349,54 @@ delegation:
     contact, anyone not on People, or no caller outside local login.
   reach: |
     How far it goes as you (ReachCard, PUT /delegation/reach {step}) is one
-    dial over the Act as me switches: off, when_asked (Write drafts as me),
-    inbox (Draft replies to my inbox) and handle_it (Handle it for me on;
-    Approvals decides what it sends).
+    dial over the Act as me switches: off, when_asked (Write drafts as me)
+    and inbox (Draft replies to my inbox); REACH_STEPS has three, and
+    "handle_it" from an older app is read as inbox. Whether an inbox reply
+    goes on its own is Approvals' call, held back by In training, not a step.
     reach_of derives the step from the stored switches; nothing new is
     stored, so every gate reads exactly what it read before. Down turns the
     switches above the step off, highest first, so no switch is ever on
     above one that's off. Up calls each switch's own route in order, so the
     mailbox and signed sign-in checks still apply, and the first refusal
-    stops at a whole step. Learn from my edits is never changed by the dial. The UI shows it as two pickers
-    (ReachCard.tsx): What it writes as you (WritesCard: off / when_asked /
-    inbox, any sending step reads as inbox) on Delegate -> Act as me, and
-    What it sends on its own (SendsCard: off saved as inbox, then the
-    handle_it step) on
-    Delegate -> Handle it for me, which opens only at inbox and says so
-    otherwise. Moving Act as me below inbox says Handle it for me stops
-    too. What it does for you links act_as_me rows to the first and handle_it
-    rows to the second.
+    stops at a whole step. Learn from my edits is never changed by the dial. The UI shows it as one picker,
+    How far it goes as you (ReachCard.tsx: Off / When you ask / Your inbox,
+    a "Now:" line from lib/reach.ts reachLine naming the level or In
+    training, the inbox watcher's status under Your inbox), in the Act as me
+    tab of the one Delegate page (app/delegate/page.tsx, three tabs named by
+    the anchors as-you / as-me / approvals (the old
+    #before-anything-goes-out still opens Approvals), picked by the
+    link's #hash via components/delegate/useDelegateTab.ts; the old tab routes and
+    /settings/act-as-me redirect to them). What it does for you links
+    act_as_me rows to it and handle_it rows to Approvals.
   surfaces: |
-    Delegate → Act as me (ActAsMeCard): the Gmail status with the connect
-    command and Check again, the Write drafts as me switch, the Draft
-    replies to my inbox switch with its status line, when it last checked
-    and Check now (the card polls GET /delegation while a check runs), and
-    How I write
+    Delegate → Act as me (ActAsMeCard, controlled by useDelegation): the
+    Gmail status with the connect command and Check again, How far it goes
+    as you (the inbox status line, when it last checked and Check now
+    under Your inbox; the card polls GET /delegation while a check runs),
+    In training with Learn from my edits (AsYouTrainingCard), Read my
+    calendar, What it's learned as you (LearnedCard: allowances and
+    writing examples), Sent as you on its own (SentCard), Let team members
+    use it, and inside the mailbox card once it's connected How I write
     (length and tone, a greeting input per audience, the sign-off and the
     habit / never lists in textareas that grow to fit, the signature with
     Refresh from Gmail and Don't add my signature — or Add my Gmail
     signature — and each exemplar quoted, with Remove examples).
     Settings → Your Executive (app/settings/executive; /settings/on-its-own
-    redirects there): the pause. Take the lead (Delegate → Take the lead)
-    lists Always asks first even while it is off, ending in Meetings asked
-    for in chat (the meeting_scheduling class mode, moved from Workspace).
-    Handle it for me (Delegate → Handle it for me) is What it sends on its
-    own (rules at Everything), then What it sent (sent today, the week's
-    list), Who it's allowed to handle (its learned items) and, under
-    Advanced, the AI line on replies it sends. Setup
+    redirects there): the pause, what it always does without asking and
+    the voice. Delegate → Take the lead (AsMeCard): On or paused (the same
+    ExecutiveRunSwitch, a Now line for the level), In training (the owner's
+    switch) with What it's learned (allowed items with Remove, suggestions
+    with Allow). Delegate → Approvals (BeforeAnythingCard):
+    OutsideContentCard (the level, read-only for anyone but the owner; its
+    note shows "Your rules change this: N go on their own, N always wait"
+    only once there are rules, lib/leadRules.ts rulesChangeLine),
+    What each level means here (APPROVALS_SENDS / APPROVALS_LEADS in
+    lib/reach.ts, one card per level for both sides), Your rules
+    (LeadRulesEditor on POST/DELETE /take-the-lead/rules: the list with a
+    Waits / Goes badge and the order they're read in, Add a rule opening
+    Always wait for me / Goes on its own, the kind and the value) and a link to
+    Settings → Your Executive. Say it was written with AI (both switches)
+    is a card on the Act as me tab. Setup
     status light your_gmail (amber while the inbox watcher is erroring,
     rate-limited or has 25 cards waiting); the API protection light says
     Send needs signed callers. The chat chip "Drafted an email as you
@@ -17255,8 +17428,37 @@ delegation:
   take_the_lead: |
     Take the lead (orchestrator.take_the_lead): the Executive's own
     background work acts, and Approvals decides each step. There is no
-    switch, training or Ask first of its own (removed 2026-11-08;
-    executive_on() is always True). unattended_toolkit and the chat
+    switch or Ask first of its own (removed 2026-11-08; executive_on() is
+    always True; Lead.enabled / ask_first are stored but unread). In
+    training (Lead.training, PUT /take-the-lead {training}, the owner's,
+    leaving it needs a provable owner; back 2026-11-09) sits above the
+    level: _hit order is the owner's Waits rules, Careful, training (a Hit
+    of kind TRAINING unless allowance()/find_allowed covers it; hold()
+    stores allow {key, label}), Hands-off runs, Goes rules let go the KINDS
+    they cover (goes_rules / goes_kinds: person and domain all but
+    DELETE_SHARE, amount MONEY; a words rule can only wait, add_rule
+    refuses a Goes one) and the rest still waits (_gated records "Your rule: <rule_text>" as the log's why),
+    Balanced holds the six KINDS.
+    Rules (take_the_lead_rules: kind person / domain / words / amount,
+    effect wait (default, the column added 2026-11-09) or go; POST
+    /take-the-lead/rules {kind, value, effect}, a Goes rule needs
+    _provably_theirs like DELETE). Waits matches loosely (any recipient, a
+    name anywhere, an amount at or over the limit). Goes is strict, since
+    it lets something go: there are recipients and every one is that
+    address, the main address of the one People entry by that name
+    (several: none; aliases don't count), or exactly @that domain (Waits
+    also takes subdomains); an amount rule
+    needs an amount in what it sends and every amount under the limit, and
+    fails closed on a percentage or a currency sign it can't parse. A delete or share
+    (DELETE_SHARE) always waits under a Goes rule. Goes only lifts the level's topic holds:
+    levels.decide's always-card reasons (STRANGER, outside content giving
+    orders, NOT_OWNER, SHARED) are decided before and never see it.
+    In training stays the last check: nothing goes out on its own while it
+    is on, Goes rules included.
+    Approve with edits.allow true calls take_the_lead.allow (feature
+    take_the_lead); SUGGEST_AFTER unchanged approvals suggest it (POST
+    /take-the-lead/learned {key}); DELETE /take-the-lead/learned/{id}
+    makes it ask again. unattended_toolkit and the chat
     loop's unattended path keep solo's booking / run_workflow /
     unrestricted message_person and wrap every acting tool (ACTING_TOOLS,
     and every MCP tool except a name that plainly reads and says nothing about acting, or one of ERPNext's
@@ -17284,9 +17486,45 @@ delegation:
     (carry_out); reject drops it. take_the_lead_log feeds Recent activity
     (kind took_the_lead, named not quoted); /today/activity adds the
     caller's own Handle it sends (sent_as_you).
-    The take_the_lead_allowed table keeps Learn from my edits' examples
-    (feature act_as_me, per person: see delegation). The older rule,
-    Ask first and training rows are no longer read.
+    The take_the_lead_allowed table also keeps Act as me's allowances and
+    Learn from my edits' examples (feature act_as_me, per person: see
+    delegation). The older per-feature Ask first rows are no longer read.
+    Standing jobs (take_the_lead_jobs; add_job / stop_job, POST and DELETE
+    /take-the-lead/jobs, or do_in_app add_standing_job / stop_standing_job,
+    principal only, at most 20): things the owner asked it to keep doing.
+    Every leading pass reads them into its user turn (jobs_note) and gets
+    for_standing_job, which sets the job on the pass's Look so the log rows
+    after it carry job_id (job_week counts them for the tab). A job is never
+    a permission: each step goes through _gated like anything else.
+    Goals the same way: with open goals, the pass's user turn lists them
+    (goals_note) and it gets for_goal, which sets goal_id on the Look so the
+    log rows after it carry goal_id (goal_rows). departments.goal_week turns
+    those rows, successful update_department_goal audit rows and
+    goal_status_review rows into the Goals page's "What I did for this goal
+    this week" (GET /goals/week, GET /goals/{id}/activity). Recorded at the
+    time, never guessed afterwards; Take the lead's steps are the owner's
+    alone. Why - Rufus asked every goal to say what was done for it.
+    Reply habits (people.reply_habits): consumed outbound_context rows give
+    each reply's channel and delay; the median reply time and the channel
+    of most quick replies are suggested on the person's page when they
+    differ enough from response_sla_hours / preferred_channel. Keep mine
+    stores the turned-down value (reply_habit_kept). Use it is a PATCH, so
+    nothing changes on its own. Why -
+    the owner asked to hand it ongoing work in plain words, with no new gate.
+    Why it looked and what came of it: _reflect binds a Look (looking) with
+    what made it look (a wake's reason from its row text, wake_reason, or
+    "Before your morning brief"); record keeps prompted_by, job_id, outcome
+    (outcome_of) and to_person_id, and Home's Done for you shows them as a
+    second line (today._lead_line, "<name> answered at" from a consumed
+    outbound_context row). More wakes: the scheduler's _maybe_watch_for_lead
+    calls take_the_lead.watch each tick (at most once a minute, only while
+    Take the lead is on, the first check only takes stock): a goal whose status got
+    worse, a workflow run that errored (not the reflection's own), a task
+    whose due time passed, a timed meeting on the cached calendar that
+    ended; one wake for all of them. Home's Watching next (GET /today
+    watching, POST /today/watching/stop) lists the pending ad_hoc and
+    proactive_nudge follow-ups (all for the owner, only their own for a
+    teammate) and the standing jobs, with Stop on each line.
   state: |
     delegation_settings, delegation_voice, delegation_voice_history,
     delegation_drafts, delegation_inbox_watch, delegation_inbox_messages,

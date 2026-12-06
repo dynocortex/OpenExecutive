@@ -242,12 +242,33 @@ def test_goal_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Test", target="T", current="C", status="on_track", db_path=db)
     dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Burn", target="<$550K", current="$612K", status="at_risk", db_path=db)
+    # A finished goal is not counted.
+    dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Close the books", target="T", current="", status="done", db_path=db)
 
     resp = _make_client().get("/today")
     assert resp.status_code == 200
     fin = next(d for d in resp.json()["departments"] if d["slug"] == "finance")
     assert fin["goal_count"] == 2
     assert fin["at_risk_count"] == 1
+
+
+def test_unchecked_count_only_goals_no_review_has_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A goal still on its on_track default with no review counts as not
+    checked yet; a reviewed one, or one someone set at risk, does not."""
+    db = tmp_path / "unchecked.db"
+    _setup_isolated_db(db, monkeypatch)
+
+    dept_store.insert_goal("finance", period_value="Q2 2026", key_result="New", target="T", current="", status="on_track", db_path=db)
+    checked = dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Checked", target="T", current="", status="on_track", db_path=db)
+    dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Burn", target="T", current="", status="at_risk", db_path=db)
+    dept_store.record_goal_review(checked, status="on_track", last_reviewed_at="2026-11-02T09:00:00+00:00", db_path=db)
+
+    resp = _make_client().get("/today")
+    fin = next(d for d in resp.json()["departments"] if d["slug"] == "finance")
+    assert fin["goal_count"] == 3
+    assert fin["unchecked_count"] == 1
 
 
 def test_attention_goals_surface_problem_goals_inline(
@@ -3407,3 +3428,215 @@ def test_held_back_page_lines_are_the_principals_alone(
     assert client.get("/today/held-back", headers={"x-caller-email": "jordan@example.com"}).json()[0][
         "lines"] == ["Call Robin about the 4% raise"]
     assert client.get("/today/held-back", headers={"x-caller-email": "sam@example.com"}).json() == []
+
+
+# ── Take the lead on Home: the result line, Watching next ─────────────────────────────
+
+
+def test_done_for_you_says_how_why_and_what_came_of_what_it_did_as_me(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row Take the lead did reads "By email, as me · When <what woke it> ·
+    Sent"; a step for a standing job names the job instead; a message to
+    someone who has answered says when."""
+    from openexecutive.orchestrator import take_the_lead
+
+    db = tmp_path / "done_line.db"
+    _setup_isolated_db(db, monkeypatch)
+    people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    riley = people_store.upsert_person(full_name="Riley Park", email="riley@example.com", db_path=db)
+    people_registry.invalidate()
+    send = "google_workspace__send_gmail_message"
+    mail = {"to": "riley@example.com", "subject": "Cell warranty terms", "body": "Hi"}
+    with take_the_lead.looking(take_the_lead.prompted_line("the goal “Ramp gate” slipped")):
+        take_the_lead.record(
+            scope=take_the_lead.SCOPE_EXECUTIVE, source="reflection", tool=send,
+            summary=take_the_lead.summarize(send, mail, mcp=True, quote=False), status="done",
+            mail=take_the_lead.mail_sent(send, mail), outcome=take_the_lead.outcome_of(send, mail, "{}", mcp=True),
+        )
+    job = take_the_lead.add_job("Keep the dealer onboarding moving", created_by="t")
+    with take_the_lead.looking(take_the_lead.DAILY_LOOK):
+        take_the_lead.focus_job(job.id)
+        take_the_lead.record(
+            scope=take_the_lead.SCOPE_EXECUTIVE, source="reflection", tool="message_person",
+            summary="Messaged Riley Park", status="done", outcome="Sent", to_person_id=riley,
+        )
+    # Riley answered the message.
+    context_id = episodic.insert_outbound_context(
+        channel="slack_dm", channel_ref="U1", outbound_text="Hi", recipient_person_id=riley,
+    )
+    episodic.mark_outbound_context_consumed(context_id)
+
+    client = _make_client()
+    rows = {
+        r["title"]: r["detail"]
+        for r in client.get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["done_for_you"]
+        if r["kind"] == "took_the_lead"
+    }
+    assert rows["Emailed Riley Park: Cell warranty terms"] == (
+        "By email, as me · When the goal “Ramp gate” slipped · Sent"
+    )
+    line = rows["Messaged Riley Park"]
+    assert "For your standing job: Keep the dealer onboarding moving" in line
+    assert "Riley answered at" in line
+    # The team's feed never carries the line.
+    feed = client.get("/today/activity", headers={"x-caller-email": "jordan@example.com"}).json()["items"]
+    assert all("lead_line" not in i for i in feed)
+    # An answer to a later message isn't credited to an earlier one.
+    from datetime import UTC as _UTC
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+
+    from openexecutive.api.routes import today as today_route
+
+    earlier = (_dt.now(_UTC) - _td(hours=1)).isoformat()
+    assert today_route._answers([(riley, earlier)]) == {}
+    # Many messages in one read: only the one answered gets a line.
+    sam = people_store.upsert_person(full_name="Sam Lee", email="sam@example.com", db_path=db)
+    episodic.insert_outbound_context(
+        channel="slack_dm", channel_ref="U2", outbound_text="Hi", recipient_person_id=sam,
+    )
+    just_now = _dt.now(_UTC).isoformat()
+    got = today_route._answers([(riley, just_now), (riley, earlier), (sam, just_now)])
+    assert list(got) == [(riley, just_now)]
+    assert got[(riley, just_now)].startswith("Riley answered at")
+    # Two sends to Riley a minute apart, one answered: one line, on the nearer send.
+    a_minute_ago = (_dt.now(_UTC) - _td(minutes=1, seconds=30)).isoformat()
+    got = today_route._answers([(riley, a_minute_ago), (riley, just_now)])
+    assert list(got) == [(riley, just_now)]
+
+
+def test_watching_next_lists_follow_ups_and_standing_jobs_and_stop_ends_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner sees every follow-up it will send and the standing jobs; a
+    teammate sees only what they asked for and can stop only that; Stop
+    cancels that one thing."""
+    from openexecutive.orchestrator import take_the_lead
+
+    db = tmp_path / "watching.db"
+    _setup_isolated_db(db, monkeypatch)
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    priya = people_store.upsert_person(full_name="Priya Nair", email="priya@example.com", db_path=db)
+    sam = people_store.upsert_person(full_name="Sam Lee", email="sam@example.com", db_path=db)
+    people_registry.invalidate()
+    soon = (datetime.now(UTC) + timedelta(hours=18)).isoformat()
+    owners = episodic.insert_scheduled_action(
+        run_at=soon, channel="slack_dm", channel_ref="U1", intent_text="Ask Priya about the partners' pre-read",
+        assigned_to_person_id=priya,
+    )
+    sams = episodic.insert_scheduled_action(
+        run_at=soon, channel="slack_dm", channel_ref="U2", intent_text="Remind Priya about the venue",
+        assigned_to_person_id=priya, created_by_person_id=sam,
+    )
+    episodic.insert_scheduled_action(  # plumbing never shows
+        run_at=soon, channel="__internal__", channel_ref="principal", intent_text="x", kind="dept_cadence",
+    )
+    job = take_the_lead.add_job("Chase overdue tasks every morning", created_by="t")
+    # Plenty of other work due sooner doesn't push the follow-ups out.
+    sooner = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    for n in range(110):
+        episodic.insert_scheduled_action(
+            run_at=sooner, channel="slack_dm", channel_ref="U9", intent_text=f"other {n}", kind="dept_cadence",
+        )
+
+    client = _make_client()
+    owner = {"x-caller-email": "jordan@example.com"}
+    lines = client.get("/today", headers=owner).json()["watching"]
+    assert [(w["key"], w["kind"]) for w in lines] == [
+        (f"action:{owners}", "follow_up"), (f"action:{sams}", "follow_up"), (f"job:{job.id}", "standing_job"),
+    ]
+    assert lines[0]["detail"] == "I follow up with Priya Nair" and lines[0]["at"] == soon
+    assert lines[2]["title"] == "Chase overdue tasks every morning"
+
+    teammate = {"x-caller-email": "sam@example.com"}
+    assert [w["key"] for w in client.get("/today", headers=teammate).json()["watching"]] == [f"action:{sams}"]
+    # Not theirs to stop.
+    assert client.post("/today/watching/stop", json={"key": f"action:{owners}"}, headers=teammate).status_code == 404
+    assert client.post("/today/watching/stop", json={"key": f"job:{job.id}"}, headers=teammate).status_code == 404
+    assert client.post("/today/watching/stop", json={"key": f"action:{sams}"}, headers=teammate).json() == {
+        "stopped": True,
+    }
+    assert episodic.get_scheduled_action(sams).status == "cancelled"  # type: ignore[union-attr]
+    # A second stop (another tab) still says stopped, never "went out".
+    assert client.post("/today/watching/stop", json={"key": f"action:{sams}"}, headers=teammate).json() == {
+        "stopped": True,
+    }
+    # Plumbing Watching next never lists can't be stopped from it.
+    plumbing = episodic.insert_scheduled_action(
+        run_at=soon, channel="__internal__", channel_ref="principal", intent_text="x", kind="ad_hoc",
+    )
+    assert client.post("/today/watching/stop", json={"key": f"action:{plumbing}"}, headers=owner).status_code == 404
+
+    assert client.post("/today/watching/stop", json={"key": f"job:{job.id}"}, headers=owner).json() == {
+        "stopped": True,
+    }
+    assert [w["key"] for w in client.get("/today", headers=owner).json()["watching"]] == [f"action:{owners}"]
+
+
+def test_today_says_why_a_booking_waits_and_who_waits_on_a_held_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gated booking's card says why it waited (as recorded when held); a
+    teammate's held ask names them, and the reader's own held ask names
+    nobody."""
+    db = tmp_path / "waiting.db"
+    _setup_isolated_db(db, monkeypatch)
+
+    def card(headline: str, decision_class: str, payload: dict[str, object]) -> None:
+        decision_id = decision_ledger.create_decision_instance(
+            decision_class=decision_class, department="ops", originating_session_id=None,
+            proposed_payload=payload, idempotency_key=None, gate_mode="propose",
+            approver_person_id=5, confidence=None, db_path=db,
+        )
+        alert_store.insert_alert(
+            source="decision",
+            external_id=f"decision:{decision_id}",
+            severity="medium",
+            headline=headline,
+            body="...",
+            topic_tags=[f"decision_instance:{decision_id}", f"decision_class:{decision_class}"],
+            routed_to_person_id=5,
+            db_path=db,
+        )
+
+    card("Approve meeting: Pricing review", "meeting_scheduling",
+         {"title": "Pricing review", "waiting_because": "Someone on your team asked for it."})
+    card("Approve meeting: Older booking", "meeting_scheduling", {"title": "Older booking"})
+    card("Sam Okafor asked the Executive to: email Northgate", "department_action",
+         {"tool": "send_email", "requested_by_person_id": 9, "requested_by": "Sam Okafor"})
+    card("Waiting for your OK: save a file", "department_action",
+         {"tool": "drive_save", "requested_by_person_id": 5, "requested_by": "Jordan Avery"})
+
+    by_headline = {p["headline"]: p for p in _make_client().get("/today").json()["proposals"]}
+    booking = by_headline["Approve meeting: Pricing review"]
+    assert booking["waiting_because"] == "Someone on your team asked for it."
+    # A booking held before the reason was recorded says nothing.
+    assert by_headline["Approve meeting: Older booking"]["waiting_because"] == ""
+    assert booking["waiting_on"] == ""
+    assert by_headline["Sam Okafor asked the Executive to: email Northgate"]["waiting_on"] == "Sam Okafor"
+    own = by_headline["Waiting for your OK: save a file"]
+    assert own["waiting_on"] == ""
+    assert own["waiting_because"] == ""
+
+
+def test_a_card_that_only_names_a_held_decision_does_not_read_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A card whose tags name someone else's held decision (not routed to
+    that decision's approver) never shows who asked for it."""
+    db = tmp_path / "forged.db"
+    _setup_isolated_db(db, monkeypatch)
+    decision_id = decision_ledger.create_decision_instance(
+        decision_class="department_action", department="ops", originating_session_id=None,
+        proposed_payload={"tool": "send_email", "requested_by_person_id": 9, "requested_by": "Sam Okafor"},
+        idempotency_key=None, gate_mode="propose", approver_person_id=5, confidence=None, db_path=db,
+    )
+    alert_store.insert_alert(
+        source="email", external_id="forged-1", severity="medium", headline="Something else",
+        body="...", topic_tags=[f"decision_instance:{decision_id}", "decision_class:department_action"],
+        routed_to_person_id=9, db_path=db,
+    )
+    proposals = _make_client().get("/today").json()["proposals"]
+    assert [p["waiting_on"] for p in proposals] == [""]

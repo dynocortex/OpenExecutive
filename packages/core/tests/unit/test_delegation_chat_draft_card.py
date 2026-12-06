@@ -215,6 +215,21 @@ def test_a_draft_with_files_is_changed_in_the_mailbox(db: Path, owner: Any, monk
     assert not drafts.set_version(row, "not-the-version", "x")
 
 
+def test_an_edit_the_mailbox_kept_the_old_version_of_is_never_called_saved(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailbox, row = _chat_draft(owner)
+    before = drafts.get_row(row).message_id
+
+    async def unchanged(*_a: Any, **_k: Any) -> str:
+        return before
+
+    monkeypatch.setattr(mailbox, "update_draft_text", unchanged)
+    refused = _refused(chat_draft_card.set_text(owner, row, "Mine", caller=LOCAL, gmail=mailbox, now=LATER))
+    assert refused.code == "gmail_error"
+    assert drafts.get_row(row).message_id == before
+
+
 def test_delete_removes_it_from_their_drafts(db: Path, owner: Any) -> None:
     mailbox, row = _chat_draft(owner)
     gone = asyncio.run(chat_draft_card.discard(owner, row, caller=LOCAL, gmail=mailbox, now=LATER))
@@ -277,3 +292,52 @@ def test_the_delete_route_deletes_only_the_callers_own_draft(owner: Any, monkeyp
     resp = client.delete(f"/delegation/drafts/{row}", headers=headers)
     assert resp.status_code == 200 and resp.json()["status"] == "gone"
     assert "d1" not in mailbox.drafts
+
+
+def test_the_card_names_the_files_on_the_draft(db: Path, owner: Any) -> None:
+    from openexecutive.delegation.gmail import MailAttachment
+
+    mailbox, row = _chat_draft(owner)
+    assert _state(owner, row, mailbox)["files"] == []
+    mailbox.drafts["d1"].message.attachments = [
+        MailAttachment(index=1, name="2026 Tax - Lot 1.pdf"), MailAttachment(index=2, name="2026 Tax - Lot 2.pdf"),
+    ]
+    assert _state(owner, row, mailbox)["files"] == ["2026 Tax - Lot 1.pdf", "2026 Tax - Lot 2.pdf"]
+
+
+def test_a_question_leaves_the_draft_in_the_mailbox_as_it_is(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailbox, row = _chat_draft(owner)
+
+    async def answered(person: Any, payload: dict[str, Any], answers: list[Any], **kw: Any) -> Any:
+        turns = [{"kind": "asked", "text": kw["change"]}, {"kind": "note", "text": "You offered Friday at 10."}]
+        return payload["draft_body"], {"conversation": turns}, []
+
+    monkeypatch.setattr("openexecutive.delegation.answers.rewrite", answered)
+    before = mailbox.drafts["d1"].message.text
+    saved, new, note = asyncio.run(chat_draft_card.change(
+        owner, row, "What time did I offer?", caller=LOCAL, gmail=mailbox, now=LATER,
+    ))
+    assert note == "You offered Friday at 10." and new == []
+    assert saved["body"] == before and "update:d1" not in mailbox.calls
+
+
+def test_an_ask_that_needs_looking_up_is_refused_and_leaves_the_draft(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation.answers import NeedsWork
+
+    mailbox, row = _chat_draft(owner)
+
+    async def needs_tools(*_a: Any, **kw: Any) -> Any:
+        raise NeedsWork(kw["change"], question=True)
+
+    monkeypatch.setattr("openexecutive.delegation.answers.rewrite", needs_tools)
+    refused = _refused(chat_draft_card.change(
+        owner, row, "What did we quote them last quarter?", caller=LOCAL, gmail=mailbox, now=LATER,
+    ))
+    assert (refused.status, refused.code) == (409, "needs_work")
+    assert "Ask me in the chat" in refused.message
+    assert "update:d1" not in mailbox.calls
+    assert row not in chat_draft_card._CHANGING

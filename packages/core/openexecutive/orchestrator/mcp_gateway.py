@@ -134,7 +134,7 @@ _FORWARDED_ENV_VARS = (
 
 # Outbound Gmail tools whose arguments may carry recipients. Any tool name
 # matching one of these (after the `google_workspace__` namespace prefix) is
-# subject to the recipient allow-list. Names track workspace-mcp 2.1.0: the
+# subject to the recipient allow-list. Names track workspace-mcp 2.4.2: the
 # send/reply/forward surface is a single `send_gmail_message` (reply is that
 # tool with thread_id/quoting; forward is its `forward_message_id` arg, which
 # `_GMAIL_ALLOWED_ARG_KEYS` refuses), and `draft_gmail_message` replaced
@@ -152,6 +152,13 @@ _GATED_GMAIL_TOOLS = frozenset({
 _GATED_CALENDAR_TOOLS = frozenset({
     "google_workspace__manage_event",
 })
+
+# workspace-mcp 2.4's `manage_calendar` creates a calendar and shares one:
+# `share` / `update_sharing` grant a person, a group, a whole domain or
+# everyone (scope_type "default") access to it. Like an invite, a grant to
+# anyone not in People is a step the owner's Approvals level decides.
+_CALENDAR_SHARE_TOOL = "google_workspace__manage_calendar"
+_CALENDAR_GRANT_ACTIONS = frozenset({"share", "update_sharing"})
 
 # Namespace prefix every workspace-mcp tool carries once proxied through the
 # gateway.
@@ -177,7 +184,7 @@ def _normalize_tool_name(name: str) -> str:
 
 # Microsoft 365 write tools whose arguments can carry a recipient — the whole
 # send / reply / forward / draft surface, in normalized (underscore) form.
-# Names track @softeria/ms-365-mcp-server 0.154.2 `dist/endpoints.json`
+# Names track @softeria/ms-365-mcp-server 0.183.0 `dist/endpoints.json`
 # (the README drifts; endpoints.json is authoritative). Drafts and
 # `update_mail_message` are gated too: a draft carries recipients that
 # `send_draft_message` later sends, and an update can PATCH `toRecipients` onto
@@ -312,9 +319,10 @@ def _top_level_values(arguments: dict[str, Any], norm: str) -> list[Any]:
     """Values of every top-level key that normalizes to ``norm``."""
     return [v for k, v in arguments.items() if isinstance(k, str) and _norm_key(k) == norm]
 
-# ms-365-mcp-server registers its account tools whatever `--enabled-tools`
-# says, so the launcher's allow-list cannot remove them and the deny globs in
-# mcp_servers.json.example only help an operator who copied them. A chat turn
+# ms-365-mcp-server up to 0.154.2 registered its account tools whatever
+# `--enabled-tools` said; 0.183.0 filters them like any other tool, but a later
+# version or an operator's own allow-list can bring them back, and the deny
+# globs in mcp_servers.json.example only help an operator who copied them. A chat turn
 # that can call these could sign the Executive out (wiping the seeded token),
 # switch the mailbox every later call acts as, or start a device-code sign-in
 # for an account someone else controls. Setup is the launcher's `--login`, so
@@ -613,6 +621,9 @@ _GMAIL_ALLOWED_ARG_KEYS = frozenset({
     # NOT a recipient and NOT the From address (that stays the authenticated
     # user_google_email). Validated for CR/LF below to block header injection.
     "from_name",
+    # Text direction of the body (2.4+): "auto" / "ltr" / "rtl", an enum the
+    # server validates. Not an address.
+    "direction",
     # Gmail "Send As" alias address (1.21.1+). Sets the From mailbox to a verified
     # alias of the authenticated user (Gmail rejects unverified aliases, so it
     # can't spoof arbitrary senders) — NOT a recipient, so not roster-checked, but
@@ -2854,6 +2865,42 @@ def _check_calendar_attendees(tool: str, arguments: dict[str, Any]) -> str | Non
             return _block("attendees", email, tool,
                           reason=f"attendee {email!r} is not on the People roster — "
                                  "refusing to create calendar event.")
+    return None
+
+
+def _check_calendar_share(tool: str, arguments: dict[str, Any]) -> str | None:
+    """None unless a ``manage_calendar`` call grants calendar access to
+    someone not in People, else a JSON error naming who.
+
+    ``share`` names the grantee in ``scope_type`` / ``scope_value``;
+    ``update_sharing`` names an existing rule (``rule_id``, Google's
+    ``<type>:<value>``, e.g. ``user:ann@example.com``). A domain grant or a
+    public one (``default``) reaches people who aren't in People, so it is
+    never a roster address. Creating a calendar, listing its sharing and
+    removing a rule grant nothing.
+    """
+    action = str(_arg(arguments, "action") or "").strip().lower()
+    if action not in _CALENDAR_GRANT_ACTIONS:
+        return None
+    if action == "share":
+        scope_type = str(_arg(arguments, "scope_type") or "user").strip().lower()
+        value = _arg(arguments, "scope_value")
+    else:
+        rule = str(_arg(arguments, "rule_id") or "")
+        scope_type, _, value = rule.partition(":")
+        scope_type = scope_type.strip().lower()
+    if scope_type not in ("user", "group"):
+        return _block("scope_type", scope_type or "<none>", tool,
+                      reason="sharing the calendar with a whole domain or with everyone "
+                             "reaches people who aren't in People.")
+    if not isinstance(value, str) or not value.strip():
+        return _block("scope_value", "<empty>", tool)
+    address = value.strip()
+    if "\n" in address or "\r" in address:
+        return _block("scope_value", "<contains-newline>", tool)
+    if address.lower() not in _roster_allow_set():
+        return _block("scope_value", address, tool,
+                      reason=f"{address!r} is not on the People roster — refusing to share the calendar.")
     return None
 
 
@@ -5191,11 +5238,13 @@ class MCPGateway:
         # Hands-off, a send or invite to someone they'd have to OK comes to
         # them as an Approve card instead of a refusal.
         relaxed = levels.relaxed()
-        refused = None if relaxed else outside_reach_refusal(
+        # A call built in code (attaching Drive files to a draft) isn't the
+        # model's: it is never checked here, so it never waits on a card.
+        code_built = _code_built_admits(tool_input)
+        refused = None if relaxed or code_built else outside_reach_refusal(
             str(tool_input.get("name") or "call_tool")[:200], tool_input, tool_name="call_tool"
         )
-        code_built = _code_built_admits(tool_input)
-        if refused is not None and not code_built:
+        if refused is not None:
             return refused
         # A turn another AI app asked over Open Executive's MCP server runs
         # gateway reads only (schedule_tools.MCP_CLIENT_MCP_TOOLS), whether or
@@ -5517,8 +5566,7 @@ class MCPGateway:
                 reason=(
                     f"{tool_name} is not available: the Microsoft 365 sign-in is "
                     "managed by the operator (ms365-mcp-launch.sh --login), not "
-                    "from chat. verify-login and list-accounts still report the "
-                    "signed-in account."
+                    "from chat."
                 ),
             )
         if isinstance(tool_name, str) and tool_name.startswith(_GW_PREFIX):
@@ -5573,6 +5621,10 @@ class MCPGateway:
             if blocked is not None:
                 return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
             arguments = _pin_calendar_notifications(arguments)
+        if tool_name == _CALENDAR_SHARE_TOOL and not relaxed:
+            blocked = _check_calendar_share(tool_name, arguments)
+            if blocked is not None:
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
         if _is_drive_share_tool(tool_name) and not relaxed:
             blocked = _check_drive_share(tool_name, arguments)
             if blocked is not None:

@@ -132,11 +132,11 @@ def test_the_owner_on_a_chat_channel_is_not_gated(team: dict[str, Person], chann
 
 
 def test_google_chat_gates_its_sender_by_their_people_entry(team: dict[str, Person]) -> None:
-    """Google Chat names its sender for the gate alone: the owner goes, a
-    teammate gets their own department's authority."""
+    """Google Chat names a sender on People as the turn's caller, as Slack
+    does: the owner goes, a teammate gets their own department's authority."""
     owner, sam = team["owner"], team["sam"]
-    assert gate.speaker(Session(origin_channel="google_chat", gate_sender_person_id=owner.id)) is None
-    teammate = gate.speaker(Session(origin_channel="google_chat", gate_sender_person_id=sam.id))
+    assert gate.speaker(Session(origin_channel="google_chat", caller_person_id=owner.id)) is None
+    teammate = gate.speaker(Session(origin_channel="google_chat", caller_person_id=sam.id))
     assert teammate is not None and teammate.id == sam.id
 
 
@@ -581,3 +581,105 @@ def test_money_and_hiring_need_their_range_at_every_level(team: dict[str, Person
     people_store.set_authority_scope(team["sam"].id, [AuthorityScope.SPEND_GT_10K])  # type: ignore[arg-type]
     assert gate.decide(_reload(team["sam"]), "message_person", pay, mcp=False).run is True
     assert gate.decide(sam, "message_person", {"person_id": team["ria"].id, "text": "Lunch at noon?"}, mcp=False).run
+
+
+# ── several calls held together ───────────────────────────────────────────────
+
+
+def _rename(n: int) -> dict[str, Any]:
+    return {"file_id": f"f{n}", "name": f"2026 Tax - Lot {n}.pdf"}
+
+
+def test_calls_held_together_are_one_card(team: dict[str, Person]) -> None:
+    """Fourteen renames in one round: one card that lists them all."""
+    from openexecutive.orchestrator.department_gate import Verdict
+
+    verdict = Verdict(run=False, approver_person_id=team["owner"].id, reason="it read your own mail first")
+    steps = [_rename(n) for n in range(1, 4)]
+    decision_id = gate.hold(
+        team["owner"], "google_workspace__update_drive_file", steps[0], verdict,
+        mcp=True, held=True, more=steps[1:],
+    )
+    instance = ledger.get_decision_instance(decision_id)
+    assert instance is not None
+    payload = json.loads(instance.proposed_payload_json)
+    assert payload["steps"] == steps and payload["input"] == steps[0]
+    assert payload["fields"] == [] and "2 more like it" in payload["summary"]
+    [card] = alerts_store.list_alerts(limit=10)
+    assert all(f"Lot {n}" in card.body for n in range(1, 4))
+    # The same calls still waiting are that card, not a new one.
+    assert gate.hold(
+        team["owner"], "google_workspace__update_drive_file", steps[0], verdict,
+        mcp=True, held=True, more=steps[1:],
+    ) == decision_id
+
+
+
+def test_a_card_for_several_calls_shows_every_one(team: dict[str, Person]) -> None:
+    """The web card and the chat-app card show each call Approve runs, not
+    only the first."""
+    from openexecutive.api.routes.decisions import _served
+    from openexecutive.integrations.channel_cards import card_text
+    from openexecutive.orchestrator.department_gate import Verdict
+
+    verdict = Verdict(run=False, approver_person_id=team["owner"].id, reason="it read your own mail first")
+    steps = [_rename(n) for n in range(1, 4)]
+    decision_id = gate.hold(
+        team["owner"], "google_workspace__update_drive_file", steps[0], verdict,
+        mcp=True, held=True, more=steps[1:],
+    )
+    instance = ledger.get_decision_instance(decision_id)
+    assert instance is not None
+    served = json.loads(_served(instance).proposed_payload_json)
+    shown = " ".join(d["value"] for d in served["details"])
+    assert all(f"Lot {n}" in shown for n in range(1, 4))
+    assert {d["field"].split(".")[0] for d in served["details"]} == {"1", "2", "3"}
+    text = card_text(decision_id)
+    assert text is not None and all(f"Lot {n}" in text for n in range(1, 4))
+
+
+def test_one_tap_carries_out_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import mcp_gateway
+
+    calls: list[dict[str, Any]] = []
+
+    class Gateway:
+        async def call_tool(self, tool_input: dict[str, Any]) -> str:
+            calls.append(tool_input)
+            if tool_input["arguments"]["file_id"] == "f3":
+                return json.dumps({"error": "no such file"})
+            return "Renamed."
+
+    monkeypatch.setattr(mcp_gateway, "get_active_gateway", lambda: Gateway())
+    steps = [_rename(n) for n in range(1, 3)]
+    payload = {"tool": "google_workspace__update_drive_file", "input": steps[0], "mcp": True,
+               "held": True, "steps": steps}
+    done = json.loads(asyncio.run(ttl.carry_out(payload, by_principal=True)))
+    assert done["done"] == 2 and [c["arguments"] for c in calls] == steps
+    # It stops at the first that fails: nothing after it runs.
+    calls.clear()
+    failed = asyncio.run(ttl.carry_out({**payload, "steps": [*steps, _rename(3), _rename(4)]}, by_principal=True))
+    assert ttl.result_failed(failed)
+    error = json.loads(failed)
+    assert error["done"] == 2 and "step 3 didn't" in error["error"] and "rest didn't run" in error["error"]
+    assert [c["arguments"]["file_id"] for c in calls] == ["f1", "f2", "f3"]
+
+
+def test_a_step_that_raises_stops_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import mcp_gateway
+
+    calls: list[str] = []
+
+    class Gateway:
+        async def call_tool(self, tool_input: dict[str, Any]) -> str:
+            calls.append(tool_input["arguments"]["file_id"])
+            if tool_input["arguments"]["file_id"] == "f2":
+                raise TimeoutError("timed out")
+            return "Renamed."
+
+    monkeypatch.setattr(mcp_gateway, "get_active_gateway", lambda: Gateway())
+    steps = [_rename(n) for n in range(1, 4)]
+    payload = {"tool": "google_workspace__update_drive_file", "input": steps[0], "mcp": True,
+               "held": True, "steps": steps}
+    out = json.loads(asyncio.run(ttl.carry_out(payload, by_principal=True)))
+    assert out["done"] == 1 and "timed out" in out["error"] and calls == ["f1", "f2"]
