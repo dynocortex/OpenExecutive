@@ -359,7 +359,7 @@ def test_a_save_files_card_refuses_what_it_shouldnt_hold(
     assert isinstance(twice, list) and len(twice[0]["input"]["files"]) == 1
     # Never carried out on its own, whatever the settings.
     monkeypatch.setattr("openexecutive.delegation.handle_it.get", lambda _pid: SimpleNamespace(enabled=True))
-    monkeypatch.setattr("openexecutive.delegation.handle_it.approvals_hold", lambda: False)
+    monkeypatch.setattr("openexecutive.delegation.handle_it.approvals_hold", lambda **_kw: False)
     monkeypatch.setattr("openexecutive.delegation.settings.can_delegate", lambda _p: True)
     monkeypatch.setattr("openexecutive.delegation.settings.is_enabled", lambda _pid: True)
     monkeypatch.setattr("openexecutive.delegation.handle_it.signing_ok", lambda: True)
