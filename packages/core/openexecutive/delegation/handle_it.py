@@ -168,13 +168,18 @@ def hands_off(*, db_path: Path | None = None) -> bool:
         return False
 
 
-def content_hold(*texts: str, link_texts: tuple[str, ...] = (), db_path: Path | None = None) -> str | None:
+def content_hold(
+    *texts: str, link_texts: tuple[str, ...] = (), db_path: Path | None = None, below_hands_off: bool | None = None,
+) -> str | None:
     """Below Hands-off, why what it would send on its own touches money,
     contracts, credentials and the like (``sensitive``), or carries a link
     (``link``) or an amount (``amount``); None when it doesn't or on
     Hands-off. ``texts`` are read for topics and amounts, ``link_texts``
-    (what it would send) for links."""
-    if hands_off(db_path=db_path):
+    (what it would send) for links. ``below_hands_off`` is the caller's own
+    reading of the level (the turn's, say); unset, the company's is read."""
+    if below_hands_off is None:
+        below_hands_off = not hands_off(db_path=db_path)
+    if not below_hands_off:
         return None
     if any(_SENSITIVE_RE.search(t or "") for t in texts):
         return "sensitive"

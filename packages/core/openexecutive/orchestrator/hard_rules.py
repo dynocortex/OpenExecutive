@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib
 from dataclasses import dataclass
+from types import ModuleType
 
 
 @dataclass(frozen=True)
@@ -89,10 +90,12 @@ HARD_RULES: tuple[HardRule, ...] = (
             "openexecutive.orchestrator.outside_mode._someone_else",
             "openexecutive.orchestrator.levels.decide",
         ),
-        "Hands-off is the owner's own: a turn whose words may be someone else's (a teammate, a "
+        "For what a chat, mail or app turn asks and what the gate, departments and action cards decide: "
+        "Hands-off is the owner's own. A turn whose words may be someone else's (a teammate, a "
         "stranger's mail, another AI app not signed in as the owner, a host page, a shared chat) and "
         "an unattended run never reach it, and an unattended run's sends and writes are a card at "
-        "every level.",
+        "every level. Handle it for me's inbox watcher, which sends as each person under their own "
+        "switch, reads the company's level and is not covered here.",
     ),
     HardRule(
         "act_as_me_signed_send",
@@ -101,7 +104,8 @@ HARD_RULES: tuple[HardRule, ...] = (
             "openexecutive.delegation.handle_it.signing_ok",
         ),
         "A tap that sends as a person needs a signed caller who is that person; what goes on its own "
-        "as someone goes only with signed callers configured.",
+        "as someone goes only with signed callers configured, or on local login, where the one person "
+        "at the machine is the owner.",
     ),
     HardRule(
         "delegation_daily_caps",
@@ -125,7 +129,7 @@ HARD_RULES: tuple[HardRule, ...] = (
     ),
     HardRule(
         "demo_person_reads_only",
-        ("openexecutive.people.demo.DEMO_REFUSAL",),
+        ("openexecutive.people.demo.demo_turn", "openexecutive.people.demo.demo_refusal"),
         "A demo person's turn reads and answers only; anything else is refused, never carded.",
     ),
 )
@@ -144,6 +148,9 @@ def _resolve(path: str) -> object:
             continue
         for name in parts[split:]:
             found = getattr(found, name)
+        if isinstance(found, ModuleType):
+            # A module names no rule: it would always resolve.
+            raise ImportError(path)
         return found
     raise ImportError(path)
 

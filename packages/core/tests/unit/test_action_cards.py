@@ -628,3 +628,22 @@ def test_a_drive_card_waits_for_drive_to_be_connected(roster: SimpleNamespace, m
 
     monkeypatch.setattr(mcp_gateway, "get_active_gateway", lambda: None)
     assert "isn't connected" in _propose(_session(FakeMailbox()), {"why": "x", "actions": [_drive(two="x.pdf")]})["error"]
+
+
+def test_a_teammates_turn_on_hands_off_keeps_the_content_holds(
+    actions_on: SimpleNamespace, sends: list[Any], signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The company on Hands-off, a turn that runs at Balanced (a teammate's,
+    say): the holds read the turn's level, not the company's."""
+    from openexecutive.orchestrator import levels, outside_mode
+
+    _level(monkeypatch, "trust")
+    monkeypatch.setattr(levels, "turn_level", lambda session=None: outside_mode.OUTSIDERS)
+    person = people_store.get_person(actions_on.principal)
+    for text in ("See https://files.example.com/x", "Is $48,200 right?", "x" * (action_cards.MESSAGE_ON_ITS_OWN_MAX + 1)):
+        checked = action_cards.check([_message(actions_on.teammate, text)], person, now=datetime.now(UTC))
+        assert not isinstance(checked, str)
+        with set_session(_session(FakeMailbox())):
+            refused = action_cards.on_its_own_refusal(person, checked, now=datetime.now(UTC))
+        assert refused in {"link", "amount", "long"}, text
+

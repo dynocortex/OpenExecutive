@@ -27,3 +27,7 @@ def test_a_bare_module_is_never_enough() -> None:
         hard_rules._resolve("openexecutive.delegation.caps.no_such_thing")
     with pytest.raises(ImportError):
         hard_rules._resolve("openexecutive")
+    import openexecutive.delegation.workflow_email  # noqa: F401  (imported: getattr would find it)
+
+    with pytest.raises(ImportError):
+        hard_rules._resolve("openexecutive.delegation.workflow_email")

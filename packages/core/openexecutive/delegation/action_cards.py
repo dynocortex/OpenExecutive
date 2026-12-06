@@ -86,6 +86,8 @@ MAX_ATTENDEES = 20
 HORIZON = timedelta(days=366)
 # Carried out on their own: at most this many actions a day.
 ON_ITS_OWN_PER_DAY = 10
+# Below Hands-off, the longest message a card carries out on its own.
+MESSAGE_ON_ITS_OWN_MAX = 1200
 # Below Hands-off, a card reaches no one on its own whose roster entry is
 # newer than this: it waits for a tap.
 SETTLED_AFTER = timedelta(days=7)
@@ -581,8 +583,8 @@ def hands_off() -> bool:
         from openexecutive.orchestrator.schedule_tools import current_session
 
         session = current_session.get()
-        level = levels.turn_level(session) if session is not None else outside_mode.get_mode()
-        return level == outside_mode.TRUST
+        # Nobody in the turn: never Hands-off.
+        return session is not None and levels.turn_level(session) == outside_mode.TRUST
     except Exception:
         return False
 
@@ -667,9 +669,11 @@ def _on_its_own_refusal(person: Any, actions: list[dict[str, Any]], now: datetim
             for key, value in a["input"].items() if key in ("text", "title", "summary", "description")
             and isinstance(value, str)
         ]
-        held = handle_it.content_hold(*texts, link_texts=tuple(texts))
+        held = handle_it.content_hold(*texts, link_texts=tuple(texts), below_hands_off=True)
         if held is not None:
             return held
+        if any(len(text) > MESSAGE_ON_ITS_OWN_MAX for text in texts):
+            return "long"
     day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     done_today = list_instances(
         DECISION_CLASS, status=STATUS_EXECUTED, approver_person_id=person.id,
