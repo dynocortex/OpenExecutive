@@ -101,3 +101,27 @@ def test_the_sender_check_retries_only_an_empty_read(monkeypatch: Any) -> None:
         assert aio.run(poller._prove_sender(None, "m1", "a@x.example")) is False
         assert len(checks) == tries
     assert len(waits) == 2
+
+
+def test_removing_a_person_deletes_what_was_kept_as_sent_to_them(tmp_path: Any, monkeypatch: Any) -> None:
+    """Archiving someone (People's remove) deletes the replies kept for each
+    of their addresses, aliases included; others' rows stay. Suspending
+    keeps everything, as it keeps everything else of theirs."""
+    from openexecutive.integrations import email_replies
+    from openexecutive.people import store as people_store
+
+    db = tmp_path / "people.db"
+    people_store.initialize_db(db)
+    sam = people_store.upsert_person(full_name="Sam Seller", email="sam@example.com", db_path=db)
+    people_store.add_person_email(sam, "sam@home.example", db_path=db)
+    email_replies.record("email:t1", "sam@example.com", "Forty seats are left.", db_path=db)
+    email_replies.record_sent({"to": "sam@home.example", "body": "Hello from the Executive."}, db_path=db)
+    email_replies.record("email:t2", "ana@example.com", "For Ana.", db_path=db)
+    people_store.suspend_person(sam, by="principal", db_path=db)
+    assert email_replies.recent_elsewhere("email:x", ["sam@example.com", "sam@home.example"], db_path=db)
+    people_store.restore_person(sam, db_path=db)
+    assert people_store.archive_person(sam, db_path=db)
+    assert email_replies.recent_elsewhere("email:x", ["sam@example.com", "sam@home.example"], db_path=db) == []
+    assert [body for _at, body in email_replies.recent_elsewhere("email:x", ["ana@example.com"], db_path=db)] == [
+        "For Ana.",
+    ]

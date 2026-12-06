@@ -151,6 +151,22 @@ def record_sent(arguments: dict[str, Any], *, db_path: Path | None = None) -> No
         logger.exception("email: could not keep a sent email")
 
 
+def forget(addresses: Iterable[str], *, db_path: Path | None = None) -> None:
+    """Delete every reply kept for ``addresses`` (a person removed from the
+    roster: what was sent to them is theirs, of no use once they're gone).
+    Raises on a database error, so the caller can say so."""
+    addrs = sorted({a.strip().lower() for a in addresses if a and a.strip()})
+    if not addrs:
+        return
+    marks = ", ".join("?" for _ in addrs)
+    conn = _connect(db_path)
+    try:
+        with conn:
+            conn.execute(f"DELETE FROM {TABLE} WHERE to_addr IN ({marks})", addrs)  # noqa: S608
+    finally:
+        conn.close()
+
+
 def recent_elsewhere(
     thread_key: str, addresses: Iterable[str], *, limit: int = SHOWN_ELSEWHERE, db_path: Path | None = None
 ) -> list[tuple[str, str]]:
