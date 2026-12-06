@@ -16,7 +16,8 @@ def test_the_plans_rules_are_all_listed() -> None:
     assert {
         "erpnext_signed_caller", "erpnext_draft_path", "erpnext_signed_purpose", "erpnext_awaiting_pin",
         "principal_only_tools", "url_server_read_only", "act_as_me_signed_send", "delegation_daily_caps",
-        "server_side_fetch", "not_the_owner_runs_at_balanced", "demo_person_reads_only",
+        "server_side_fetch", "not_the_owner_runs_at_balanced", "demo_person_reads_only", "money_and_hiring",
+        "mail_read_and_private_turns",
     } <= hard_rules.NAMES
 
 

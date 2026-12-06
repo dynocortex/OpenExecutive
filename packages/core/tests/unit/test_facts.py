@@ -229,14 +229,21 @@ def test_remember_fact_needs_the_principals_own_words(principal: SimpleNamespace
     assert facts.list_facts(include_inactive=True) == []
 
 
-def test_on_hands_off_its_own_wording_is_kept(
+def test_only_an_approved_step_keeps_its_own_wording(
     principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """At every level, Hands-off too, a fact is saved in the speaker's own
+    words; a step approved on a card
+    keeps the Executive's wording, since they read it there."""
     from openexecutive.orchestrator import levels
 
     monkeypatch.setattr(levels, "relaxed", lambda: True)
     out = _call(fact_tools.handle_remember_fact, subject="Units",
                 statement="Maple House has 50 units.", source_quote="")
+    assert "error" in out and facts.list_facts() == []
+    with levels.approved():
+        out = _call(fact_tools.handle_remember_fact, subject="Units",
+                    statement="Maple House has 50 units.", source_quote="")
     assert "error" not in out, out
     assert [f.statement for f in facts.list_facts()] == ["Maple House has 50 units."]
 

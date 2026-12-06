@@ -137,6 +137,29 @@ def _holds(person: Person) -> bool:
     return AuthorityScope.WILDCARD in set(person.authority_scope)
 
 
+def approval_ranges(tool: str, tool_input: dict[str, Any]) -> list[list[AuthorityScope]]:
+    """The Money and Hiring approval ranges on People this action needs, one
+    group per kind it touches, each closest fit first, as Take the lead
+    reads them. A hard rule (``orchestrator.hard_rules``, money_and_hiring),
+   : every group must be held, at every level.
+    Empty when it touches neither."""
+    text = "\n".join(take_the_lead._strings(tool_input))
+    kinds = []
+    if take_the_lead._MONEY_RE.search(text) or take_the_lead.amounts(text):
+        kinds.append(take_the_lead.MONEY)
+    if take_the_lead._PEOPLE_RE.search(text):
+        kinds.append(take_the_lead.PEOPLE_DECISIONS)
+    groups = [take_the_lead.approval_ranges(kind, text) for kind in kinds]
+    return [group for group in groups if group]
+
+
+def _holds_ranges(person: Person, groups: list[list[AuthorityScope]]) -> bool:
+    """Whether ``person`` holds a range from every group, or approves
+    everything."""
+    scopes = set(person.authority_scope)
+    return AuthorityScope.WILDCARD in scopes or all(any(r in scopes for r in group) for group in groups)
+
+
 def _other_approver(scope: AuthorityScope | None, speaker_id: int | None) -> int | None:
     """Someone other than the speaker who can approve ``scope``: a teammate
     holding it, else the principal."""
@@ -184,6 +207,22 @@ def decide(
             ), required_scope=scope, now=now,
             reason="it waits for approval at this Approvals level",
         )
+    ranges = approval_ranges(tool, tool_input)
+    if ranges and not _holds_ranges(person, ranges):
+        # Money and Hiring hold at every level: someone who holds the range
+        # approves it (one range routes to its holders; several to someone
+        # who approves everything).
+        scope = ranges[0][0] if len(ranges) == 1 else None
+        kinds = " and ".join(sorted({
+            "a people decision" if g[0] == AuthorityScope.HIRING_SIGNOFF else "money" for g in ranges
+        }))
+        approver = _other_approver(scope, person.id)
+        if not take_the_lead._team_only(tool, tool_input):
+            approver = take_the_lead._principal_id()
+        return Verdict(
+            run=False, department=slug, level=level.value, approver_person_id=approver,
+            reason=f"it touches {kinds}, which needs someone who holds that approval range",
+        )
     if gate.action == "execute":
         return Verdict(run=True, department=slug, level=level.value, reason=gate.reason)
     if gate.action == "propose" and _holds(person):
@@ -205,7 +244,7 @@ def decide(
 
 
 def _why(slug: str, level: AuthorityLevel) -> str:
-    """Why it waits, in the owner's words: the Approvals level."""
+    """Why it waits, in plain words: the Approvals level."""
     if level == AuthorityLevel.ESCALATE:
         return "Approvals is on Careful, so a teammate's step waits for a person"
     return "Approvals is on Balanced, so a teammate's step waits for approval"

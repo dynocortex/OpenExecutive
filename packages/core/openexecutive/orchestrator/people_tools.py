@@ -465,14 +465,14 @@ def turn_is_private_to_principal() -> bool:
 
 def private_turn_holds() -> bool:
     """Whether a private turn (``turn_is_private_to_principal``) keeps a send
-    to the principal alone right now: not under Hands-off, nor for a step the
-    owner approved on a card (``orchestrator.levels.relaxed``). Below
-    Hands-off the dispatch guard already put such a step on a card."""
+    to the principal alone right now: at every level (pending the owner's
+    decision), except for a step approved on a card
+    (``orchestrator.levels.is_approved``)."""
     if not turn_is_private_to_principal():
         return False
     from openexecutive.orchestrator import levels
 
-    return not levels.relaxed()
+    return not levels.is_approved()
 
 
 PRIVATE_TURN_REFUSAL = (

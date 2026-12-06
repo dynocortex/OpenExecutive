@@ -5,7 +5,7 @@ does: under Hands-off a step runs, below it the step goes on an Approve
 card. A few rules sit outside that choice, because they don't protect the
 owner from their own Executive: they keep ERPNext's own rules, who is asking,
 what an outside tool server may do, who a turn speaks for, and what a day may
-cost. Each holds at every level and inside a step the owner approved
+cost. Each holds at every level and inside a step approved on a card
 (``levels.approved``). They are enforced where the call is carried out, not
 before the level is asked: a step may still be put on an Approve card and
 then be refused when it runs.
@@ -89,13 +89,16 @@ HARD_RULES: tuple[HardRule, ...] = (
         (
             "openexecutive.orchestrator.outside_mode._someone_else",
             "openexecutive.orchestrator.levels.decide",
+            "openexecutive.departments.authority.turn_department_level",
+            "openexecutive.delegation.action_cards.hands_off",
+            "openexecutive.delegation.handle_it.person_level",
         ),
-        "For what a chat, mail or app turn asks and what the gate, departments and action cards decide: "
         "Hands-off is the owner's own. A turn whose words may be someone else's (a teammate, a "
         "stranger's mail, another AI app not signed in as the owner, a host page, a shared chat) and "
         "an unattended run never reach it, and an unattended run's sends and writes are a card at "
-        "every level. Handle it for me's inbox watcher, which sends as each person under their own "
-        "switch, reads the company's level and is not covered here.",
+        "every level. What is sent as a teammate on its own (Handle it for me) goes at Balanced at "
+        "most, and a switch set before Approvals took over holds everything until its person sets it "
+        "again.",
     ),
     HardRule(
         "act_as_me_signed_send",
@@ -103,9 +106,31 @@ HARD_RULES: tuple[HardRule, ...] = (
             "openexecutive.delegation.verified.caller_refusal",
             "openexecutive.delegation.handle_it.signing_ok",
         ),
-        "A tap that sends as a person needs a signed caller who is that person; what goes on its own "
-        "as someone goes only with signed callers configured, or on local login, where the one person "
-        "at the machine is the owner.",
+        "Sending as a person needs a caller tied to that person: a signed caller who is them, a tap on "
+        "their own chat app's card, or local login, where the one person at the machine is the "
+        "owner; what goes on its own as someone goes only when the server can tie it to them that way.",
+    ),
+    HardRule(
+        "money_and_hiring",
+        (
+            "openexecutive.orchestrator.department_gate.approval_ranges",
+            "openexecutive.orchestrator.department_gate._holds_ranges",
+        ),
+        "A teammate's step about money or a people decision waits for someone who holds that approval "
+        "range on People, at every level, unless they hold it themselves.",
+    ),
+    HardRule(
+        "mail_read_and_private_turns",
+        (
+            "openexecutive.delegation.lockdown.mail_turn_withholds",
+            "openexecutive.orchestrator.people_tools.private_turn_holds",
+            "openexecutive.orchestrator.fact_tools.words_checked",
+            "openexecutive.orchestrator.workflow_change.hands_off",
+        ),
+        "At every level, except for a step approved on a card: after their mail is read the "
+        "roster changes and posts to everyone wait, a private turn reaches the principal alone, facts "
+        "are saved only in the speaker's own words, and a workflow with action steps saved from chat "
+        "waits switched off for its review.",
     ),
     HardRule(
         "delegation_daily_caps",

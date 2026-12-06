@@ -293,6 +293,10 @@ class HandleItOut(BaseModel):
     # or local login); without it nothing is sent on its own.
     available: bool
     sent_today: int = 0
+    # On, but set before Approvals took over from the dial: everything it
+    # would send waits for the person until they set it again
+    # (handle_it.person_level).
+    needs_choice: bool = False
 
 
 class HandleItUpdate(BaseModel):
@@ -804,7 +808,10 @@ def _handle_it_out(person_id: int) -> HandleItOut:
         today = handle_it.sent_today(person_id, datetime.now(UTC))
     except Exception:
         today = 0
-    return HandleItOut(enabled=stored.enabled, available=handle_it.signing_ok(), sent_today=today)
+    return HandleItOut(
+        enabled=stored.enabled, available=handle_it.signing_ok(), sent_today=today,
+        needs_choice=stored.enabled and not stored.chosen,
+    )
 
 
 def _training_out(person_id: int) -> TrainingOut:

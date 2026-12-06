@@ -650,7 +650,7 @@ def _on_its_own_refusal(person: Any, actions: list[dict[str, Any]], now: datetim
         return "act_as_me_off"
     if not handle_it.get(person.id).enabled:
         return "handle_it_off"
-    if handle_it.approvals_hold():
+    if handle_it.approvals_hold(person_id=person.id):
         return "level"
     if not handle_it.signing_ok():
         return "signing_off"

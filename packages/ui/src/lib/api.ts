@@ -2289,6 +2289,9 @@ export interface HandleIt {
   // login); without it nothing is sent on its own.
   available: boolean;
   sent_today: number;
+  // On, but set before Approvals took over from its dial: everything waits
+  // for you until you turn it on again.
+  needs_choice?: boolean;
 }
 
 // One reply sent on its own, yours alone (GET /delegation/handled).

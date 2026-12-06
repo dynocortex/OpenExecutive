@@ -157,28 +157,54 @@ REASONS: dict[str, str] = {
 }
 
 
-def hands_off(*, db_path: Path | None = None) -> bool:
-    """Whether Approvals is on Hands-off. Never raises: unreadable is no."""
-    try:
-        from openexecutive.orchestrator import outside_mode
+def person_level(person_id: int | None, *, db_path: Path | None = None) -> str:
+    """The Approvals level what is sent as ``person_id`` on its own goes at:
+    the company's, but never above Balanced for anyone but the principal
+    (the owner's Hands-off is their own trust, not their teammates'), and
+    Careful, holding everything, for a switch not set again since Approvals
+    took over from the dial (``HandleIt.chosen``). None: the company's.
+    Never raises: an error is Careful."""
+    from openexecutive.orchestrator import outside_mode
 
-        return outside_mode.get_mode(db_path=db_path) == outside_mode.TRUST
+    try:
+        company = outside_mode.get_mode(db_path=db_path)
+        if person_id is None:
+            return company
+        if not get(person_id, db_path=db_path).chosen:
+            return outside_mode.ASK
+        if company == outside_mode.TRUST:
+            from openexecutive.people.store import get_person
+
+            person = get_person(person_id)
+            if person is None or not person.is_principal or not person.active:
+                return outside_mode.OUTSIDERS
+        return company
     except Exception:
-        logger.warning("delegation.handle_it: couldn't read Approvals — not Hands-off", exc_info=True)
-        return False
+        logger.warning("delegation.handle_it: couldn't read the level — asking", exc_info=True)
+        return outside_mode.ASK
+
+
+def hands_off(*, db_path: Path | None = None, person_id: int | None = None) -> bool:
+    """Whether what is sent as ``person_id`` goes at Hands-off
+    (``person_level``). Never raises: unreadable is no."""
+    from openexecutive.orchestrator import outside_mode
+
+    return person_level(person_id, db_path=db_path) == outside_mode.TRUST
 
 
 def content_hold(
     *texts: str, link_texts: tuple[str, ...] = (), db_path: Path | None = None, below_hands_off: bool | None = None,
+    person_id: int | None = None,
 ) -> str | None:
     """Below Hands-off, why what it would send on its own touches money,
     contracts, credentials and the like (``sensitive``), or carries a link
     (``link``) or an amount (``amount``); None when it doesn't or on
     Hands-off. ``texts`` are read for topics and amounts, ``link_texts``
     (what it would send) for links. ``below_hands_off`` is the caller's own
-    reading of the level (the turn's, say); unset, the company's is read."""
+    reading of the level (the turn's, say); unset, ``person_id``'s is read
+    (``person_level``)."""
     if below_hands_off is None:
-        below_hands_off = not hands_off(db_path=db_path)
+        below_hands_off = not hands_off(db_path=db_path, person_id=person_id)
     if not below_hands_off:
         return None
     if any(_SENSITIVE_RE.search(t or "") for t in texts):
@@ -190,23 +216,20 @@ def content_hold(
     return None
 
 
-def approvals_hold(*, db_path: Path | None = None) -> bool:
-    """Whether Approvals holds what it would send as someone on its own:
-    Careful does (any outside read waits there). Never raises: unreadable
-    holds."""
-    try:
-        from openexecutive.orchestrator import outside_mode
+def approvals_hold(*, db_path: Path | None = None, person_id: int | None = None) -> bool:
+    """Whether Approvals holds what it would send as ``person_id`` on its own:
+    Careful does (``person_level``). Never raises: unreadable holds."""
+    from openexecutive.orchestrator import outside_mode
 
-        return outside_mode.get_mode(db_path=db_path) == outside_mode.ASK
-    except Exception:
-        logger.warning("delegation.handle_it: couldn't read Approvals — asking", exc_info=True)
-        return True
+    return person_level(person_id, db_path=db_path) == outside_mode.ASK
 
 
 @dataclass
 class HandleIt:
     person_id: int
     enabled: bool = False
+    # Set since Approvals took over from the dial (``person_level``).
+    chosen: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -235,7 +258,7 @@ def get(person_id: int, *, db_path: Path | None = None) -> HandleIt:
         conn = _connect(db_path)
         try:
             row = conn.execute(
-                f"SELECT enabled FROM {HANDLE_IT_TABLE} WHERE person_id = ?",  # noqa: S608 — constant table name
+                f"SELECT enabled, chosen_at FROM {HANDLE_IT_TABLE} WHERE person_id = ?",  # noqa: S608 — constant table name
                 (person_id,),
             ).fetchone()
         finally:
@@ -245,7 +268,7 @@ def get(person_id: int, *, db_path: Path | None = None) -> HandleIt:
         return HandleIt(person_id=person_id)
     if row is None:
         return HandleIt(person_id=person_id)
-    return HandleIt(person_id=person_id, enabled=bool(row["enabled"]))
+    return HandleIt(person_id=person_id, enabled=bool(row["enabled"]), chosen=row["chosen_at"] is not None)
 
 
 def set_(
@@ -262,10 +285,11 @@ def set_(
     conn = _connect(db_path)
     try:
         conn.execute(
-            f"INSERT INTO {HANDLE_IT_TABLE} (person_id, enabled, mode, updated_at, updated_by) "  # noqa: S608
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET enabled = excluded.enabled, "
-            "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
-            (person_id, 1 if new_enabled else 0, DEFAULT_MODE, now, updated_by),
+            f"INSERT INTO {HANDLE_IT_TABLE} (person_id, enabled, mode, updated_at, updated_by, chosen_at) "  # noqa: S608
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET enabled = excluded.enabled, "
+            "updated_at = excluded.updated_at, updated_by = excluded.updated_by, "
+            "chosen_at = COALESCE(excluded.chosen_at, chosen_at)",
+            (person_id, 1 if new_enabled else 0, DEFAULT_MODE, now, updated_by, now if enabled is not None else None),
         )
         conn.commit()
     finally:
@@ -369,11 +393,11 @@ def _refusal(
     settings = get(person_id, db_path=db_path)
     if not settings.enabled:
         return "off"
-    if approvals_hold(db_path=db_path):
+    if approvals_hold(db_path=db_path, person_id=person_id):
         return "level"
     # Below Hands-off, a reply to someone they don't know waits on a card, as
     # an invite from one does (delegation.invites).
-    if kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(db_path=db_path):
+    if kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(db_path=db_path, person_id=person_id):
         return "stranger"
     if not signing_ok():
         return "signing_off"
@@ -396,7 +420,7 @@ def _refusal(
         return "flagged"
     held = content_hold(
         getattr(message, "subject", "") or "", getattr(message, "text", "") or "", reply.subject or "",
-        reply.body or "", link_texts=(reply.body or "",), db_path=db_path,
+        reply.body or "", link_texts=(reply.body or "",), db_path=db_path, person_id=person_id,
     )
     if held:
         return held
@@ -446,11 +470,11 @@ def _follow_up_refusal(
     settings = get(person_id, db_path=db_path)
     if not settings.enabled:
         return "off"
-    if approvals_hold(db_path=db_path):
+    if approvals_hold(db_path=db_path, person_id=person_id):
         return "level"
     # Below Hands-off, a follow-up to someone they don't know waits on a card,
     # as a reply to one does.
-    if kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(db_path=db_path):
+    if kind_for(relation) != KIND_REPLY_KNOWN and not hands_off(db_path=db_path, person_id=person_id):
         return "stranger"
     if not signing_ok():
         return "signing_off"
@@ -465,7 +489,7 @@ def _follow_up_refusal(
         return "flagged"
     held = content_hold(
         getattr(sent, "subject", "") or "", reply.subject or "", reply.body or "",
-        link_texts=(reply.body or "",), db_path=db_path,
+        link_texts=(reply.body or "",), db_path=db_path, person_id=person_id,
     )
     if held:
         return held

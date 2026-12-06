@@ -532,7 +532,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 def test_get_shows_the_switch(client: TestClient, owner: Any) -> None:
     body = client.get("/delegation", headers=HEADERS).json()
-    assert body["handle_it"] == {"enabled": False, "available": True, "sent_today": 0}
+    assert body["handle_it"] == {"enabled": False, "available": True, "sent_today": 0, "needs_choice": False}
     assert body["training"] == {"drafts": False, "learned": []}
 
 
@@ -756,3 +756,58 @@ def _ledger_row(owner: Any, message_id: str) -> str:
     row = inbox._row_for(owner.id, message_id)
     assert row is not None
     return str(row["outcome"])
+
+
+# ── each person's own level ────────────────────
+
+
+def test_a_switch_set_before_approvals_holds_everything_until_set_again(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row the dial left on (no chosen_at) is Careful: nothing goes on its
+    own until the person sets the switch again."""
+    from openexecutive.memory import episodic
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    _on(owner)
+    conn = sqlite3.connect(str(episodic.DB_PATH))
+    conn.execute("UPDATE delegation_handle_it SET chosen_at = NULL WHERE person_id = ?", (owner.id,))
+    conn.commit()
+    conn.close()
+    assert handle_it.get(owner.id).enabled and not handle_it.get(owner.id).chosen
+    assert handle_it.person_level(owner.id) == outside_mode.ASK and handle_it.approvals_hold(person_id=owner.id)
+    assert route._handle_it_out(owner.id).needs_choice is True
+    _on(owner)
+    assert handle_it.person_level(owner.id) == outside_mode.TRUST
+    assert route._handle_it_out(owner.id).needs_choice is False
+
+
+def test_the_owners_hands_off_is_not_a_teammates(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    teammate = people_store.upsert_person(full_name="Tia Team", email="tia@co.example")
+    people_registry.invalidate()
+    handle_it.set_(teammate, enabled=True, updated_by="test")
+    _on(owner)
+    assert handle_it.person_level(owner.id) == outside_mode.TRUST
+    assert handle_it.person_level(teammate) == outside_mode.OUTSIDERS
+    assert not handle_it.hands_off(person_id=teammate)
+    # Below Hands-off, the money / link / amount holds apply to them.
+    assert handle_it.content_hold("Pay $48,200 today", person_id=teammate) is not None
+    assert handle_it.content_hold("Pay $48,200 today", person_id=owner.id) is None
+
+
+def test_a_table_from_before_gets_chosen_at_empty(tmp_path: Path) -> None:
+    from openexecutive.delegation.schema import HANDLE_IT_TABLE, ensure_schema
+
+    conn = sqlite3.connect(str(tmp_path / "old.db"))
+    conn.execute(
+        f"CREATE TABLE {HANDLE_IT_TABLE} (person_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, "
+        "levels TEXT NOT NULL DEFAULT '{}', mode TEXT NOT NULL DEFAULT 'balanced', updated_at TEXT, updated_by TEXT)"
+    )
+    conn.execute(f"INSERT INTO {HANDLE_IT_TABLE} (person_id, enabled) VALUES (7, 1)")
+    ensure_schema(conn)
+    assert conn.execute(f"SELECT chosen_at FROM {HANDLE_IT_TABLE} WHERE person_id = 7").fetchone() == (None,)
+    conn.close()

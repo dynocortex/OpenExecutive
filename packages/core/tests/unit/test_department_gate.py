@@ -174,13 +174,15 @@ def test_balanced_lets_someone_who_approves_everything_send(team: dict[str, Pers
     assert gate.decide(sam, "send_slack_dm", _send("The invoice is $1,500"), mcp=False).run is True
 
 
-def test_words_in_a_message_need_no_approval_range(team: dict[str, Person]) -> None:
-    """Money, contract or hiring words no longer pick an approval range:
-    the level alone decides."""
+def test_contract_words_need_no_approval_range(team: dict[str, Person]) -> None:
+    """Contract words pick no range (only Money and Hiring do, the
+    money_and_hiring hard rule): the level alone decides. A people decision
+    with money in it needs both ranges at every level."""
     _level("marketing", AuthorityLevel.AUTO_EXECUTE)
     sam = _reload(team["sam"])
+    assert gate.decide(sam, "send_slack_dm", _send("Please sign the contract with Acme."), mcp=False).run is True
     letter = _send("Send Bob the termination letter, effective today. Also expense the $12 lunch.")
-    assert gate.decide(sam, "send_slack_dm", letter, mcp=False).run is True
+    assert gate.decide(sam, "send_slack_dm", letter, mcp=False).run is False
     _level("marketing", AuthorityLevel.PROPOSE_ONLY)
     people_store.set_authority_scope(team["sam"].id, [AuthorityScope.SPEND_LT_2K])  # type: ignore[arg-type]
     sam = _reload(team["sam"])
@@ -557,3 +559,25 @@ def test_a_turn_not_the_owners_never_runs_a_department_at_hands_off(monkeypatch:
         monkeypatch.setattr(levels, "turn_level", lambda session=None, lv=level: lv)
         with set_session(Session(from_web_chat=True, caller_person_id=7)):
             assert _turn_level("marketing") is expected
+
+
+def test_money_and_hiring_need_their_range_at_every_level(team: dict[str, Person]) -> None:
+    """A hard rule (orchestrator.hard_rules, money_and_hiring): on a
+    department running at Hands-off, a teammate's step
+    about money or a people decision still waits for someone who holds that
+    range, unless they hold it themselves."""
+    _level("marketing", AuthorityLevel.AUTO_EXECUTE)
+    people_store.set_authority_scope(team["ria"].id, [AuthorityScope.SPEND_GT_10K])  # type: ignore[arg-type]
+    sam = _reload(team["sam"])
+    pay = {"person_id": team["ria"].id, "text": "Please pay the $80,000 invoice today."}
+    verdict = gate.decide(sam, "message_person", pay, mcp=False)
+    assert verdict.run is False and verdict.approver_person_id == team["ria"].id
+    assert "money" in verdict.reason
+    hire = {"person_id": team["ria"].id, "text": "Send Dana the offer letter, we're hiring her."}
+    verdict = gate.decide(sam, "message_person", hire, mcp=False)
+    assert verdict.run is False and verdict.approver_person_id == team["owner"].id
+    assert "people decision" in verdict.reason
+    # Holding the range lets it run, and a step about neither runs on Hands-off.
+    people_store.set_authority_scope(team["sam"].id, [AuthorityScope.SPEND_GT_10K])  # type: ignore[arg-type]
+    assert gate.decide(_reload(team["sam"]), "message_person", pay, mcp=False).run is True
+    assert gate.decide(sam, "message_person", {"person_id": team["ria"].id, "text": "Lunch at noon?"}, mcp=False).run

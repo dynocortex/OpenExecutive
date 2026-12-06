@@ -318,7 +318,7 @@ def _resolve_recipient_person_id(channel: str, channel_ref: str) -> int | None:
 
 def _off_roster_runs() -> bool:
     """Whether a direct message to someone not in People goes ahead: under
-    Hands-off, or for a step the owner approved (``orchestrator.levels``)."""
+    Hands-off, or for a step approved on a card (``orchestrator.levels``)."""
     from openexecutive.orchestrator import levels
 
     return levels.relaxed()

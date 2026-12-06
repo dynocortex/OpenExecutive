@@ -373,14 +373,14 @@ def _own_words(session: Any) -> str | None:
 
 
 def words_checked() -> bool:
-    """Whether a write must be in the speaker's own words this turn: below
-    Hands-off. On Hands-off (``levels.relaxed``) the owner trusts their
-    Executive to word it, and the checks below pass. Never raises: an error
-    checks."""
+    """Whether a write must be in the speaker's own words this turn: at every
+    level, except for a step the owner
+    approved on a card (``levels.approved``), where they read the words.
+    Never raises: an error checks."""
     try:
         from openexecutive.orchestrator import levels
 
-        return not levels.relaxed()
+        return not levels.is_approved()
     except Exception:
         logger.warning("fact_tools: couldn't read the level — checking own words", exc_info=True)
         return True

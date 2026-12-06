@@ -89,6 +89,12 @@ function HandleItSection({ handleIt }: { handleIt: HandleIt }) {
 
   return (
     <SettingsCard title="What it sent" titleId="handle-it-label" description={sentTodayLine(handleIt.sent_today)}>
+      {handleIt.needs_choice && (
+        <p className="mb-3 text-sm text-fg">
+          Handle it for me now follows Approvals instead of its own settings. Until you turn it off and on again,
+          everything it would send waits for you.
+        </p>
+      )}
       {handled && handled.length > 0 ? (
         <ul className="flex flex-col gap-2" aria-label="Handled for you this week">
           {handled.map((h) => (

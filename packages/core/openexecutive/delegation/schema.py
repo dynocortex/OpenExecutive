@@ -151,7 +151,10 @@ _DDL: tuple[str, ...] = (
     "  levels TEXT NOT NULL DEFAULT '{}',"
     "  mode TEXT NOT NULL DEFAULT 'balanced',"
     "  updated_at TEXT,"
-    "  updated_by TEXT"
+    "  updated_by TEXT,"
+    # When the person last set their switch since Approvals took over from
+    # the dial (handle_it.person_level); NULL holds everything until they do.
+    "  chosen_at TEXT"
     ")",
     # Every reply the inbox watcher sent on its own: ids and times only.
     f"CREATE TABLE IF NOT EXISTS {HANDLED_TABLE} ("
@@ -317,6 +320,17 @@ def _move_training_off_the_dial(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _add_handle_it_chosen_at(conn: sqlite3.Connection) -> None:
+    """Give a Handle it for me table made before ``chosen_at`` existed the
+    column, NULL for every row: a switch set under the old dial and
+    training holds everything (handle_it.person_level) until its person
+    sets it again, so nothing goes that the old dial kept back."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({HANDLE_IT_TABLE})")}
+    if "chosen_at" not in columns:
+        conn.execute(f"ALTER TABLE {HANDLE_IT_TABLE} ADD COLUMN chosen_at TEXT")
+        conn.commit()
+
+
 def _add_mailbox_drafts(conn: sqlite3.Connection) -> None:
     """Give a watch table made before ``mailbox_drafts`` existed the column,
     off: replies wait on their cards and no longer fill the person's Drafts."""
@@ -355,6 +369,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for statement in _DDL:
         conn.execute(statement)
     _add_handle_it_mode(conn)
+    _add_handle_it_chosen_at(conn)
     _add_mailbox_drafts(conn)
     _add_draft_gone_at(conn)
     _add_draft_session_id(conn)

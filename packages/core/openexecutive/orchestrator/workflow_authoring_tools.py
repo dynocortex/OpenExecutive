@@ -15,10 +15,10 @@ stays stable. No new outbound capability is granted: approval-gate and cadence
 recipients must be rostered people (enforced by ``validate_definition``), and
 cadence delivery reuses the scheduler's existing guarded send.
 
-Approvals decides the rest (``workflow_change.hands_off``). On Hands-off a
-workflow is saved switched on, straight after drafting. Below it, the
-person confirms the summary first, and a workflow with action (tool-using)
-steps is saved **inactive**: the chat confirmation is a token this model
+At every Approvals level, the person confirms
+the summary first, and a workflow with action (tool-using) steps is saved
+**inactive**; only inside a step approved on a card
+(``workflow_change.hands_off``) is it saved switched on straight away: the chat confirmation is a token this model
 holds itself, so it cannot stand in for a person seeing the tools; the
 workflow runs (or schedules) only after someone turns it on from its review
 card at ``/jobs/{name}``.
@@ -301,7 +301,7 @@ async def handle_draft_workflow(tool_input: dict[str, Any]) -> str:
         return json.dumps({"error": error})
     token = _canonical_token(tool_input["definition"])
     note = (
-        "Approvals is on Hands-off: save it now with save_workflow, the same "
+        "This step was approved on a card: save it now with save_workflow, the same "
         "definition and this confirm_token, then tell the user what you saved."
         if not on_card and workflow_change.hands_off()
         else "Show this summary to the user. After they confirm, call "

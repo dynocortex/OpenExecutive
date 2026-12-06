@@ -434,13 +434,9 @@ def mail_turn_withholds(
             return False
         if mail_lock_holds(pinned, reading_now=reading_now):
             return mail_touched_withholds(tool_name, tool_input) or tool_name in MAIL_PRIVATE_WITHHELD_TOOLS
-        # By the owner's level: Hands-off holds nothing. Below it, a read the
-        # check cleared still keeps the posts to everyone and the roster
-        # changes waiting: they would spread the owner's private mail.
-        from openexecutive.orchestrator import outside_content
-
-        if outside_content.trusted_turn():
-            return False
+        # At every level, a read the check
+        # cleared still keeps the posts to everyone and the roster changes
+        # waiting: they would spread the owner's private mail.
         if tool_name == "upsert_person":
             return not speaker_named_contact(tool_input)
         return tool_name in MAIL_PRIVATE_WITHHELD_TOOLS

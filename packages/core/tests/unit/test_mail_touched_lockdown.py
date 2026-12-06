@@ -712,8 +712,9 @@ def test_the_lockdown_follows_the_safety_level(
         assert (lockdown.outside_reach_refusal("run_executive_research") is not None) is holds
         assert (lockdown.outside_reach_refusal("schedule_followup") is not None) is holds
         # Posts to everyone, roster changes and a contact the speaker didn't
-        # name wait below Hands-off, even once the check cleared the read.
-        private = mode != "trust"
+        # name wait at every level, even once
+        # the check cleared the read.
+        private = True
         for tool in lockdown.MAIL_PRIVATE_WITHHELD_TOOLS:
             assert lockdown.mail_turn_withholds(tool, {}) is private, tool
         assert lockdown.mail_turn_withholds(
@@ -1086,19 +1087,20 @@ def test_posts_to_everyone_stay_held_whatever_the_lockdown_allows(
         current_session.reset(token)
 
 
-def test_hands_off_holds_no_post_or_roster_change_after_reading_mail(
+def test_hands_off_still_holds_posts_and_roster_changes_after_reading_mail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Approvals is the one gate: on Hands-off a mail read keeps nothing shut.
+    # on Hands-off too, a mail read keeps the
+    # posts to everyone and the roster changes shut.
     from openexecutive.orchestrator import content_trust, outside_content
 
     monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
     session, token, state = _pinned_turn("trust", mail_held=True)
     try:
         for tool in lockdown.MAIL_PRIVATE_WITHHELD_TOOLS:
-            assert not lockdown.mail_turn_withholds(tool, {}), tool
-            assert lockdown.outside_reach_refusal(tool) is None, tool
-        assert not lockdown.mail_turn_withholds("upsert_person", {"full_name": "Eve", "email": "eve@x.example"})
+            assert lockdown.mail_turn_withholds(tool, {}), tool
+            assert lockdown.outside_reach_refusal(tool) is not None, tool
+        assert lockdown.mail_turn_withholds("upsert_person", {"full_name": "Eve", "email": "eve@x.example"})
     finally:
         outside_content.end_turn(state)
         current_session.reset(token)

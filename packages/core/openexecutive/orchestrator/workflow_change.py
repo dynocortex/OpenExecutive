@@ -53,12 +53,15 @@ def needs_card(existing: Any, defn: Any) -> bool:
 
 
 def hands_off() -> bool:
-    """Whether Approvals is on Hands-off for the turn in progress
-    (``levels.relaxed``). Never raises: an error is False."""
+    """Whether a workflow saved from chat may skip its review: only inside a
+    step approved on a card (``levels.approved``). Hands-off alone
+    doesn't: a workflow with action steps is
+    saved switched off for its review at every level. Never raises: an error
+    is False."""
     try:
         from openexecutive.orchestrator import levels
 
-        return levels.relaxed()
+        return levels.is_approved()
     except Exception:
         logger.warning("workflow_change: couldn't read the level", exc_info=True)
         return False

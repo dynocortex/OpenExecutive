@@ -253,10 +253,10 @@ async def _send_checked(
         stored = handle_it.get(person.id)
         if getattr(instance, "gate_mode", "") != "auto_execute" or not stored.enabled:
             raise SendRefused(409, "handle_it_off", "Handle it for me is off for this reply.")
-        if handle_it.approvals_hold():
+        if handle_it.approvals_hold(person_id=person.id):
             raise SendRefused(409, "level", handle_it.REASONS["level"])
         relation = str(payload.get("handled_as") or "stranger")
-        if handle_it.kind_for(relation) != handle_it.KIND_REPLY_KNOWN and not handle_it.hands_off():
+        if handle_it.kind_for(relation) != handle_it.KIND_REPLY_KNOWN and not handle_it.hands_off(person_id=person.id):
             raise SendRefused(409, "stranger", handle_it.REASONS["stranger"])
         if not handle_it.signing_ok():
             raise SendRefused(409, "caller_signing_required", handle_it.REASONS["signing_off"])

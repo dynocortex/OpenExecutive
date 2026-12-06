@@ -1,5 +1,5 @@
 """Run a block as the Approvals gate's most relaxed: Hands-off, or inside a
-step the owner approved on a card (orchestrator.levels.relaxed)."""
+step approved on a card (orchestrator.levels.relaxed)."""
 from __future__ import annotations
 
 import contextlib

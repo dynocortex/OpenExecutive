@@ -426,16 +426,16 @@ def _refusal(
 
     if not handle_it.get(person_id).enabled:
         return "off"
-    if handle_it.approvals_hold():
+    if handle_it.approvals_hold(person_id=person_id):
         return "level"
     # Below Hands-off, only someone on their team or a contact: someone they
     # have only written to (which a reply sent on its own can make anyone)
     # gets a card.
-    if relation not in ON_ITS_OWN_RELATIONS and not _hands_off():
+    if relation not in ON_ITS_OWN_RELATIONS and not handle_it.hands_off(person_id=person_id):
         return "stranger"
     if not handle_it.signing_ok():
         return "signing_off"
-    held = handle_it.content_hold(title)
+    held = handle_it.content_hold(title, person_id=person_id)
     if held:
         return held
     if clash is None:
@@ -557,16 +557,6 @@ async def consider(
     })
     if held is None and await accept_on_its_own(person, client, decision_id, now=now):
         result.handled += 1
-
-
-def _hands_off() -> bool:
-    """Whether Approvals is on Hands-off. Never raises: unreadable is no."""
-    try:
-        from openexecutive.orchestrator import outside_mode
-
-        return outside_mode.get_mode() == outside_mode.TRUST
-    except Exception:
-        return False
 
 
 def _handle_it_on(person_id: int) -> bool:

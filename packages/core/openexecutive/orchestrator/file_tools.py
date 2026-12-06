@@ -153,7 +153,7 @@ class FolderNeedsOK(Exception):
 
 
 def _place_relaxed() -> bool:
-    """Hands-off, or a save the owner approved (``orchestrator.levels``)."""
+    """Hands-off, or a save approved on a card (``orchestrator.levels``)."""
     from openexecutive.orchestrator import levels
 
     return levels.relaxed()
