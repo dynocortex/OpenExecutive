@@ -240,7 +240,7 @@ def owner() -> Any:
     set_enabled(pid, True, updated_by="test")
     inbox.set_watch(pid, True, updated_by="test", now=NOW - timedelta(days=1))
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(pid, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(pid, enabled=True, updated_by="test")  # the person turns it on
     # These tests follow replies saved in the mailbox's Drafts too; replies
     # kept on their card alone (the default) are test_delegation_card_drafts.py's.
     inbox.set_mailbox_drafts(pid, True, updated_by="test")
@@ -355,14 +355,14 @@ def test_off_by_default_and_on_starts_from_now() -> None:
     assert inbox.get_watch(7) == inbox.InboxWatch(person_id=7)
     on = inbox.set_watch(7, True, updated_by="t", now=NOW)
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(7, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(7, enabled=True, updated_by="test")  # the person turns it on
     assert on.enabled and on.watch_since == NOW.isoformat() and on.status == "waiting"
     off = inbox.set_watch(7, False, updated_by="t", now=NOW + timedelta(hours=1))
     assert not off.enabled and off.status == "off"
     # Back on: from then, never catching up on what came in meanwhile.
     again = inbox.set_watch(7, True, updated_by="t", now=NOW + timedelta(hours=2))
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(7, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(7, enabled=True, updated_by="test")  # the person turns it on
     assert again.watch_since == (NOW + timedelta(hours=2)).isoformat()
 
 
@@ -1374,7 +1374,7 @@ def test_reply_from_home_drafts_what_the_watcher_passed_over(
     # Handle it for me is on, yet a reply they asked for waits for them.
     inbox.set_watch(owner.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     models["verdicts"]["LOIs"] = {"needs_reply": False, "kind": "fyi", "asked_of_them": True, "confidence": 0.9}
     mailbox = FakeInbox()
     mailbox.add(_msg("m1", "t1", text="Attached are the two LOIs. Let me know if you have any questions."))

@@ -64,10 +64,10 @@ def _careful(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _on(person: Any) -> None:
     """Replies may go on their own: Act as me writes replies to the inbox
-    (the owner fixture's default; there is no switch of its own)."""
+    and the person turned Handle it for me on."""
     inbox.set_watch(person.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(person.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(person.id, enabled=True, updated_by="test")  # the person turns it on
 
 
 def _scan_one(owner: Any, *messages: Any) -> tuple[FakeInbox, inbox.ScanResult]:
@@ -148,7 +148,7 @@ def test_someone_who_never_turned_it_on_starts_in_training(tmp_path: Path) -> No
     # says it ran is taken away again.
     inbox.set_watch(6, True, updated_by="t", db_path=db)
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(6, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(6, enabled=True, updated_by="test")  # the person turns it on
     conn = sqlite3.connect(str(db))
     conn.execute("DELETE FROM delegation_upgrades")
     conn.execute("DELETE FROM delegation_training")
@@ -163,7 +163,7 @@ def test_someone_who_never_turned_it_on_starts_in_training(tmp_path: Path) -> No
     training.set_(4, {"training": False}, updated_by="t", db_path=db)
     inbox.set_watch(9, True, updated_by="t", db_path=db)
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(9, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(9, enabled=True, updated_by="test")  # the person turns it on
     conn = sqlite3.connect(str(db))
     ensure_schema(conn)
     conn.close()
@@ -1113,3 +1113,18 @@ def test_unreadable_rules_hold(switched_on: Any, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(ttl, "list_rules", broken)
     assert _check(switched_on) == "rule"
+
+
+def test_content_hold_never_falls_back_to_the_companys_level(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller that names neither the person nor its own reading of the
+    level holds as below Hands-off, even with the company on Hands-off: what
+    is sent as a teammate is never checked at the company's level."""
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    body = "Here it is: https://files.example/report"
+    assert handle_it.content_hold(body, link_texts=(body,)) == "link"
+    teammate = people_store.upsert_person(full_name="Tia Team", email="tia@co.example")
+    people_registry.invalidate()
+    handle_it.set_(teammate, enabled=True, updated_by="test")
+    assert handle_it.content_hold(body, link_texts=(body,), person_id=teammate) == "link"

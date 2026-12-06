@@ -4,8 +4,8 @@ The unattended passes (reflection, research, the scheduler's proactive
 trigger) keep the acting tools they otherwise lose in solo mode (booking,
 starting a workflow, messaging teammates and not just the principal), and
 every acting call they make goes through ``_gated``. A message only to the
-principal skips it: they are who it would wait for (``_only_to_principal``).
-Everything else, in order:
+principal skips it on their own run: they are who it would wait for
+(``_only_to_principal``). Everything else, in order:
 
 - the owner's Waits rules (``list_rules``, a person, domain, words or an
   amount) hold at every level;
@@ -17,12 +17,12 @@ Everything else, in order:
   time" it also allows that action (``allowance``: the same action for the
   same person or thing, ``allow``), and from then on it runs on its own,
   except on Careful;
-- Hands-off runs everything else;
-- a Goes rule (``rule_goes``) lets it go where Balanced would hold it,
-  except a delete or share;
-- Balanced holds the six ``KINDS`` (money, contracts, people decisions,
-  deleting or sharing, someone new, big sends; ``check``) and runs the
-  rest.
+- then every step waits on a card, on every level, Hands-off included:
+  nobody is there to see it happen (``levels.decide``, UNATTENDED). An
+  allowance clears training's hold only, and a Goes rule (``rule_goes``)
+  never lets an unattended step go. The six ``KINDS`` (money, contracts,
+  people decisions, deleting or sharing, someone new, big sends; ``check``)
+  still name why a card matters.
 
 A held call waits as a ``take_the_lead_action`` decision with an Approve
 card on Today, and in the owner's chat app
@@ -2063,8 +2063,16 @@ def _level_runs() -> bool:
 
 
 async def _gated(name: str, inner: _Handler, tool_input: dict[str, Any], *, source: str, mcp: bool) -> str:
+    from openexecutive.orchestrator import levels
+
     allowed: Allowed | Rule | None = None
-    if (not mcp and _only_to_principal(name, tool_input)) or (mcp and _mail_only_to_principal(name, tool_input)):
+    to_principal = (not mcp and _only_to_principal(name, tool_input)) or (
+        mcp and _mail_only_to_principal(name, tool_input)
+    )
+    # Straight to the principal only on their own run: on someone else's
+    # (a teammate's queued run, work on an email's reply card) it waits too
+    # (levels.only_to_owner).
+    if to_principal and not levels._someone_elses_turn():
         hit = None
     else:
         hit, allowed = _hit(name, tool_input, mcp=mcp)

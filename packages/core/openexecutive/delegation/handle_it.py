@@ -1,16 +1,16 @@
 """Handle it for me: the inbox watcher sends some replies on its own.
 
-**No switch of its own.** It is on whenever Act as me writes replies to the
-person's inbox (``delegation.settings.is_enabled`` and the inbox watcher,
-``delegation.inbox.get_watch``): one setting, What it writes as you, on the
-Delegate page. Whether a reply then goes on its own is Approvals' alone
-(``orchestrator.outside_mode``, ``approvals_hold``): on Careful every reply
-waits on a card, since any outside read waits there; on Balanced and
-Hands-off a reply goes on its own unless one of the checks below holds it;
-below Hands-off that includes a reply to someone they don't know
-(``stranger``). On every level the last look (``injection_check``) holds
-anything it flags. ``delegation_handle_it`` (one row per person) is kept
-for what was sent, not read as a switch any more.
+**Its own switch, the person's choice.** It sends only while Act as me
+writes replies to the person's inbox (``delegation.settings.is_enabled`` and
+the inbox watcher, ``delegation.inbox.get_watch``) and the person has turned
+it on themselves (``delegation_handle_it``, one row per person;
+``chosen_at`` set by ``PUT /delegation/handle-it``). A switch left on from
+before that choice existed is Careful until they set it again. Then whether
+a reply goes on its own is the person's level (``person_level``): on
+Careful every reply waits on a card; on Balanced and Hands-off a reply goes
+on its own unless one of the checks below holds it; below Hands-off that
+includes a reply to someone they don't know (``stranger``). On every level
+the last look (``injection_check``) holds anything it flags.
 
 Every other email waits on a card for the person to tap Send, as it did
 before. Only the person turns it on, from a session the API knows is theirs
@@ -252,7 +252,9 @@ def content_hold(
     ``link_texts`` (what it would send) for links and Goes amounts,
     ``recipients`` for person and domain rules. Unreadable rules hold, on
     Hands-off too. ``below_hands_off`` is the caller's own reading of the
-    level (the turn's, say); unset, ``person_id``'s is read (``person_level``)."""
+    level (the turn's, say); unset, ``person_id``'s is read (``person_level``).
+    With neither, it holds as below Hands-off: what is sent as someone is
+    never checked at the company's level by default."""
     from openexecutive.orchestrator import take_the_lead
 
     going = [r.strip().lower() for r in recipients if r and r.strip()]
@@ -265,7 +267,7 @@ def content_hold(
     if take_the_lead.rule_waits(rules, joined, going) is not None:
         return "rule"
     if below_hands_off is None:
-        below_hands_off = not hands_off(db_path=db_path, person_id=person_id)
+        below_hands_off = person_id is None or not hands_off(db_path=db_path, person_id=person_id)
     if not below_hands_off:
         return None
     if any(_LINK_RE.search(_EMAIL_RE.sub(" ", t or "")) for t in link_texts):

@@ -258,7 +258,7 @@ def test_a_card_waits_when_handle_it_is_off(act_as_me: SimpleNamespace, sends: l
 def test_a_card_goes_on_its_own_under_handle_it(act_as_me: SimpleNamespace, sends: list[Any]) -> None:
     inbox.set_watch(act_as_me.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(act_as_me.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(act_as_me.principal, enabled=True, updated_by="test")  # the person turns it on
     result = _ai_propose(act_as_me.principal, {"why": "x", "actions": [
         _message(act_as_me.teammate), _invite(act_as_me.principal, act_as_me.teammate),
     ]})
@@ -277,7 +277,7 @@ def test_a_new_contact_still_waits_under_handle_it(act_as_me: SimpleNamespace, s
     roster = act_as_me
     inbox.set_watch(roster.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on
     proposed = {"kind": "add_contact", "full_name": "Sam Lee", "email": "sam@northpeak.example"}
     person = people_store.get_person(roster.principal)
     checked = action_cards.check([proposed], person, now=datetime.now(UTC))
@@ -292,7 +292,7 @@ def test_the_last_check_uses_the_cards_own_rule(act_as_me: SimpleNamespace, send
     roster = act_as_me
     inbox.set_watch(roster.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on
     person = people_store.get_person(roster.principal)
     checked = action_cards.check([_message(roster.teammate)], person, now=datetime.now(UTC))
     assert not isinstance(checked, str)
@@ -441,7 +441,7 @@ def test_a_turn_that_read_outside_text_waits(act_as_me: SimpleNamespace, sends: 
 
     inbox.set_watch(act_as_me.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(act_as_me.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(act_as_me.principal, enabled=True, updated_by="test")  # the person turns it on
     with patch.object(outside_content, "read_outside", return_value=True):
         result = _ai_propose(act_as_me.principal, {"why": "x", "actions": [_message(act_as_me.teammate)]})
     assert result["status"] == "waiting_for_approval" and sends == []
@@ -458,7 +458,7 @@ def test_on_hands_off_a_turn_that_read_outside_text_goes(
     handle_it.set_(act_as_me.principal, enabled=True, updated_by="t")
     inbox.set_watch(act_as_me.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(act_as_me.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(act_as_me.principal, enabled=True, updated_by="test")  # the person turns it on
     with patch.object(outside_content, "read_outside", return_value=True):
         result = _ai_propose(act_as_me.principal, {"why": "x", "actions": [_message(act_as_me.teammate)]})
     assert result["status"] == "done_on_its_own" and len(sends) == 1
@@ -471,7 +471,7 @@ def test_no_one_added_lately_is_reached_on_its_own(
     roster = act_as_me
     inbox.set_watch(roster.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on
     newcomer = people_store.upsert_person(full_name="Nia New", email="nia@co.example")
     _settle(newcomer, days=days)
     person = people_store.get_person(roster.principal)
@@ -491,7 +491,7 @@ def test_planting_someone_then_messaging_them_never_sends_on_its_own(
     roster = act_as_me
     inbox.set_watch(roster.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on
     upsert = AsyncMock(return_value=json.dumps({"status": "saved"}))
     tool_use = SimpleNamespace(
         type="tool_use", id="tu-1", name="upsert_person",

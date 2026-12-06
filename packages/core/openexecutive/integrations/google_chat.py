@@ -702,8 +702,12 @@ async def _process_and_reply(
     principal, teammate = False, None
     if sender_person is not None:
         try:
-            principal = sent_by_principal("google_chat", space_name, sender_person, speaker_verified=True)
-            teammate = sent_by_teammate("google_chat", space_name, sender_person, speaker_verified=True)
+            principal = sent_by_principal(
+                "google_chat", space_name, sender_person, speaker_verified=True, private_chat=one_on_one
+            )
+            teammate = sent_by_teammate(
+                "google_chat", space_name, sender_person, speaker_verified=True, private_chat=one_on_one
+            )
         except Exception:
             logger.exception("Google Chat: couldn't tell whose turn this is; rows follow the ordinary rule")
     with (

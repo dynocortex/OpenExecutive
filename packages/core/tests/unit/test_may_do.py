@@ -54,7 +54,7 @@ def _handling(pid: int) -> None:
     set_enabled(pid, True, updated_by="t")
     inbox.set_watch(pid, True, updated_by="t")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(pid, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(pid, enabled=True, updated_by="test")  # the person turns it on
 
 
 def _level(monkeypatch: pytest.MonkeyPatch, level: str) -> None:

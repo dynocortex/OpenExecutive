@@ -440,7 +440,7 @@ async def _after(person: Any, card_id: int, *, gmail: Any) -> None:
         if card is None or card.status != STATUS_PROPOSED or getattr(card, "gate_mode", "") != "auto_execute":
             return
         payload = card_payload(card)
-        if payload.get(WORK_KEY) == DONE and payload.get("relation") not in handle_it.KNOWN_RELATIONS:
+        if payload.get(WORK_KEY) == DONE and payload.get("handled_as") not in handle_it.KNOWN_RELATIONS:
             # What the work made from their data goes on its own only to
             # people they know; for anyone else it waits for them to look.
             _hand_back(card, "work_stranger")
@@ -455,6 +455,7 @@ async def _after(person: Any, card_id: int, *, gmail: Any) -> None:
             str(payload.get("draft_subject") or ""), str(payload.get("draft_body") or ""),
             link_texts=(str(payload.get("draft_body") or ""),),
             recipients=tuple(a for a in payload.get("draft_to") or [] if isinstance(a, str)),
+            person_id=person.id,
         )
         if held:
             _hand_back(card, held)

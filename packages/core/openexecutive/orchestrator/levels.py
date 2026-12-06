@@ -230,6 +230,10 @@ def _someone_elses_turn() -> bool:
     session = current_session.get()
     if session is None:
         return False
+    if getattr(session, "reply_card_work", None) is not None:
+        # Working on an email's reply card: the turn follows the email's
+        # words, whoever's card it is, so it's never the owner's own.
+        return True
     if getattr(session, "unattended", False) is True and getattr(session, "run_for_person_id", None) is None:
         if not dataclasses.is_dataclass(session) or isinstance(session, type):
             return True

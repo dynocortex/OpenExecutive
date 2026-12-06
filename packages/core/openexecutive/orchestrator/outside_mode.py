@@ -252,19 +252,12 @@ def _someone_else(session: Any) -> bool:
     # A chat app or email turn is the owner's only when its surface proved
     # it (``content_trust.principal_speaking``): email that Gmail's DMARC
     # check tied to the owner's own address, a chat that verifies its
-    # sender. Google Chat's sender (``gate_sender_person_id``) and any other
-    # channel turn without that proof run at Balanced.
+    # sender (Google Chat only in the DM with the app alone). Any other
+    # channel turn without that proof runs at Balanced.
     if getattr(session, "origin_channel", ""):
         from openexecutive.orchestrator.content_trust import principal_speaking
 
         if not principal_speaking(session):
-            return True
-    sender = getattr(session, "gate_sender_person_id", None)
-    if isinstance(sender, int) and not isinstance(sender, bool):
-        from openexecutive.people.store import get_person
-
-        person = get_person(sender)
-        if person is None or not person.is_principal:
             return True
     if getattr(session, "from_mcp_client", False) is True:
         # The owner's own AI app, signed in as them and allowed to act, is

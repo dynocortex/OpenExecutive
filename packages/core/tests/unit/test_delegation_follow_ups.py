@@ -77,7 +77,7 @@ def _on(person: Any, level: str) -> None:
     _PICKED[0] = _LEVEL[level]
     inbox.set_watch(person.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(person.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(person.id, enabled=True, updated_by="test")  # the person turns it on
 
 
 def _cards() -> list[Any]:

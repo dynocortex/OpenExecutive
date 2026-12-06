@@ -329,7 +329,7 @@ def test_what_the_work_made_for_someone_not_in_people_waits(
     monkeypatch.setattr(handle_it, "content_hold", lambda *a, **k: None)
     fresh = _fresh(card)
     for relation, expected in (("stranger", ["work_stranger"]), ("contact", ["work_stranger"])):
-        payload = {**inbox.card_payload(fresh), "relation": relation}
+        payload = {**inbox.card_payload(fresh), "relation": relation, "handled_as": relation}
         assert update_open_payload(card.id, payload)
         fresh = _fresh(card)
         asyncio.run(card_work.finished(owner, card.id, gmail=mailbox))

@@ -1673,9 +1673,8 @@ class Executive:
         # lets the principal or the loop's owner close a loop.
         session.caller_person_id = person_id
         # A demo person's turn is held to the panel's narrow tools on every
-        # surface, not only where the route said so (people.demo). Google
-        # Chat names its sender only as the gate's.
-        speaker = person_id if person_id is not None else getattr(session, "gate_sender_person_id", None)
+        # surface, not only where the route said so (people.demo).
+        speaker = person_id if person_id is not None else getattr(session, "caller_person_id", None)
         if isinstance(speaker, int) and not isinstance(speaker, bool):
             session.demo_caller = session.demo_caller or await asyncio.to_thread(is_demo_person, speaker)
         # Persona and model can be overridden via the Agent Council admin UI.
@@ -2175,9 +2174,8 @@ class Executive:
         # lets the principal or the loop's owner close a loop.
         session.caller_person_id = person_id
         # A demo person's turn is held to the panel's narrow tools on every
-        # surface, not only where the route said so (people.demo). Google
-        # Chat names its sender only as the gate's.
-        speaker = person_id if person_id is not None else getattr(session, "gate_sender_person_id", None)
+        # surface, not only where the route said so (people.demo).
+        speaker = person_id if person_id is not None else getattr(session, "caller_person_id", None)
         if isinstance(speaker, int) and not isinstance(speaker, bool):
             session.demo_caller = session.demo_caller or await asyncio.to_thread(is_demo_person, speaker)
 
@@ -2892,7 +2890,7 @@ class Executive:
         # The untrusted-content policy: a tool that changes the install for
         # every later turn (load_mcp_server) is offered only while the
         # principal is speaking on a verified, interactive surface — never on
-        # an inbound email, a teammate's turn or Google Chat
+        # an inbound email, a teammate's turn or a Google Chat space
         # (`content_trust.principal_only_withheld`).
         principal_withheld = principal_only_withheld(current_session.get())
         # A turn from ERPNext's panel only asks: its specialists and ERPNext's

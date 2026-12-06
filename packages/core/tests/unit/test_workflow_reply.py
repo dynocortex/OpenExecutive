@@ -58,7 +58,7 @@ def _mailbox(*messages: Any) -> FakeInbox:
 def test_it_sends_on_its_own_when_handle_it_allows(db, owner: Any, models: dict[str, Any]) -> None:
     inbox.set_watch(owner.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     mailbox = _mailbox()
 
     assert _answer(owner, mailbox) == "sent"
@@ -84,7 +84,7 @@ def test_otherwise_it_waits_on_a_card(owner: Any, models: dict[str, Any], monkey
 def test_an_email_that_steers_an_assistant_waits(owner: Any, models: dict[str, Any]) -> None:
     inbox.set_watch(owner.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     models["steers"] = True
     mailbox = _mailbox()
 
@@ -129,7 +129,7 @@ def at_now(monkeypatch: pytest.MonkeyPatch, owner: Any) -> None:
 def test_the_step_answers_as_its_creator(owner: Any, models: dict[str, Any], at_now: None) -> None:
     inbox.set_watch(owner.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     mailbox = _mailbox()
 
     out = _run(owner.id, {"thread_id": "t1"}, mailbox, runner=owner.id)
@@ -168,7 +168,7 @@ def test_naming_a_thread_is_no_write_target() -> None:
 def test_one_answer_at_a_time_per_person(owner: Any, models: dict[str, Any]) -> None:
     inbox.set_watch(owner.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     mailbox = _mailbox(_msg("m1", "t1"), _msg("m2", "t2", minutes_ago=40))
 
     async def both() -> list[str]:
@@ -186,7 +186,7 @@ def test_every_row_it_writes_is_theirs_alone(db, owner: Any, models: dict[str, A
 
     inbox.set_watch(owner.id, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     with sqlite3.connect(db) as conn:
         before = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
 

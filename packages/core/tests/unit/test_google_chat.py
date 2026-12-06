@@ -583,8 +583,9 @@ def test_a_sender_on_people_is_signed_in_as_on_slack(
     monkeypatch: pytest.MonkeyPatch, direct: bool, one_on_one: bool
 ) -> None:
     """Google signed the event and named its sender: someone on People is the
-    turn's verified caller, in a space or a DM. Only a DM between the app and
-    them alone is private; anywhere else others write in, so it is shared."""
+    turn's caller, in a space or a DM. Only a DM between the app and them
+    alone is private and verified for what is theirs; anywhere else others
+    write in, so it is shared."""
     from openexecutive.delegation.settings import private_conversation
     from openexecutive.orchestrator.content_trust import (
         PRINCIPAL_ONLY_TOOLS,
@@ -607,7 +608,9 @@ def test_a_sender_on_people_is_signed_in_as_on_slack(
     assert session.caller_person_id == 3
     assert captured["person_id"] == 3
     assert session.origin_channel_ref == "spaces/AAA"
-    assert _is_verified_speaker_surface(session) is True
+    # Verified for what is private to them (ERPNext as them, contacts) only
+    # in the DM with the app alone: people off People write into a space.
+    assert _is_verified_speaker_surface(session) is one_on_one
     assert private_conversation(session) is one_on_one
     assert session.shared_chat is (not one_on_one)
     assert session.others_spoke_last is (not one_on_one)
@@ -781,9 +784,9 @@ def test_the_token_is_checked_against_chats_own_keys(monkeypatch: pytest.MonkeyP
 def test_rows_before_the_session_follow_the_senders_turn(
     monkeypatch: pytest.MonkeyPatch, principal: bool, expected: tuple[bool, int | None]
 ) -> None:
-    """As on the other chat channels (``audit_rows_on_senders_turn``): the
-    principal's turn scopes rows that name a contact to them, a teammate's
-    rows are theirs alone."""
+    """As on the other chat channels (``audit_rows_on_senders_turn``), in the
+    DM with the app: the principal's turn scopes rows that name a contact to
+    them, a teammate's rows are theirs alone."""
     from openexecutive.audit import context as audit_context
 
     person = SimpleNamespace(id=3, is_principal=principal, archived=False, kind="team")
@@ -799,7 +802,7 @@ def test_rows_before_the_session_follow_the_senders_turn(
         _process_and_reply(
             message_text="hi", sender_name="Pat", space_name="spaces/AAA", thread_name="",
             message_name="m", service_account_file=None, service_account_email=None,
-            sender_email="pat@x.com",
+            sender_email="pat@x.com", direct=True, one_on_one=True,
         )
     )
     assert seen == [expected]

@@ -167,6 +167,8 @@ def test_a_message_only_to_the_owner_waits_on_someone_elses_turn() -> None:
         Session(from_mcp_client=True),
         Session(from_host=True),
         Session(unattended=True, run_for_person_id=teammate),
+        # Work on an email's reply card, even the owner's own: the email's words.
+        Session(unattended=True, caller_person_id=owner, reply_card_work=7),
     ):
         with set_session(other):
             assert not levels.only_to_owner("call_tool", to_owner), other

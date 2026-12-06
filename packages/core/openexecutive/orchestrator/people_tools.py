@@ -391,6 +391,15 @@ def _is_verified_speaker_surface(session: Any) -> bool:
     # never does.
     if getattr(session, "from_mcp_client", False) is True:
         return getattr(session, "mcp_client_may_act", False) is True and _adapter_verified_turn(session)
+    # A Google Chat space: Google Chat turns no one away, so people off
+    # People write into the conversation this turn reads, unlabelled. Only
+    # the DM between the app and the sender alone counts as theirs; in a
+    # space the sender is still the department gate's (caller_person_id),
+    # but nothing private to them (ERPNext as them, contacts) is offered.
+    if str(getattr(session, "origin_channel", "") or "") == "google_chat" and not getattr(
+        session, "private_chat", False
+    ):
+        return False
     if getattr(session, "speaker_verified", False) is True and _adapter_verified_turn(session):
         return True
     channel = str(getattr(session, "origin_channel", "") or "")
@@ -595,7 +604,7 @@ def audit_row_private_to_principal(*payloads: Any) -> bool:
 
 
 def sent_by_principal(
-    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False
+    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False, private_chat: bool = False
 ) -> bool:
     """Whether a message a chat adapter received on ``channel`` from
     ``sender`` (the Person it resolved, or None) starts the principal's own
@@ -603,34 +612,40 @@ def sent_by_principal(
     turn's session is bound. ``channel_ref`` is the id that session carries as
     its ``origin_channel_ref`` (Telegram's chat id decides whether it is
     verified at all). ``speaker_verified``: the adapter verified ``sender``
-    itself, as it will say on the turn's session (``Session.speaker_verified``)."""
+    itself, as it will say on the turn's session (``Session.speaker_verified``);
+    ``private_chat`` likewise (``Session.private_chat``)."""
     if sender is None or getattr(sender, "is_principal", False) is not True:
         return False
     if getattr(sender, "active", True) is False:
         return False
-    return _is_verified_speaker_surface(_inbound_surface(channel, channel_ref, sender, speaker_verified))
+    return _is_verified_speaker_surface(_inbound_surface(channel, channel_ref, sender, speaker_verified, private_chat))
 
 
-def _inbound_surface(channel: str, channel_ref: str, sender: Any, speaker_verified: bool) -> SimpleNamespace:
+def _inbound_surface(
+    channel: str, channel_ref: str, sender: Any, speaker_verified: bool, private_chat: bool = False
+) -> SimpleNamespace:
     """The surface an inbound message's turn will have, before its session exists."""
     return SimpleNamespace(
         from_web_chat=False,
         origin_channel=channel,
         origin_channel_ref=channel_ref,
         speaker_verified=speaker_verified,
+        private_chat=private_chat,
         caller_person_id=getattr(sender, "id", None),
     )
 
 
 def sent_by_teammate(
-    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False
+    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False, private_chat: bool = False
 ) -> int | None:
     """The teammate (not the principal) a chat adapter's inbound message on
     ``channel`` is from, when the channel proved who sent it — the person
     whose own turn it starts (``teammate_turn_owner``) — else None."""
     if sender is None or getattr(sender, "id", None) is None:
         return None
-    if not _is_verified_speaker_surface(_inbound_surface(channel, channel_ref, sender, speaker_verified)):
+    if not _is_verified_speaker_surface(
+        _inbound_surface(channel, channel_ref, sender, speaker_verified, private_chat)
+    ):
         return None
     return team_member_id(int(sender.id))
 

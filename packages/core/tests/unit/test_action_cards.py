@@ -406,7 +406,7 @@ def actions_on(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simp
     set_enabled(roster.principal, True, updated_by="t")
     inbox.set_watch(roster.principal, True, updated_by="test")
     from openexecutive.delegation import handle_it as _chosen
-    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on (OE2)
+    _chosen.set_(roster.principal, enabled=True, updated_by="test")  # the person turns it on
     monkeypatch.setattr(handle_it, "signing_ok", lambda: True)
     _level(monkeypatch, "outsiders")
     _settle(roster.principal, roster.teammate, roster.contact)
