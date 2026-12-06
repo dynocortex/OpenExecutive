@@ -888,7 +888,7 @@ _SCREENS = (
     ("chats", "/chats", "all chats"),
     ("settings", "/settings", "Settings"),
     ("notifications", "/settings/notifications", "Settings, Notifications"),
-    ("act_as_me", "/delegate/act-as-me", "Delegate, Act as me"),
+    ("act_as_me", "/delegate#act-as-me", "Delegate, Act as me"),
     ("memory_settings", "/settings/memory", "Settings, Memory"),
     ("people", "/people", "People"),
     ("departments", "/departments", "Departments"),

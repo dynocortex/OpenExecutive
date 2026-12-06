@@ -106,5 +106,5 @@ export const RULES_ORDER: string[] = [
 // Under the form, for the effect picked.
 export const EFFECT_HINT: Record<LeadRuleEffect, string> = {
   wait: "Always waits for your yes, on every level.",
-  go: "Goes without asking on Balanced and Hands-off. Careful and In training still hold it.",
+  go: "A reply sent as you goes without asking on Balanced and Hands-off. Careful and In training still hold it, and what it starts on its own always waits.",
 };

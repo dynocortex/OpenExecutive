@@ -213,9 +213,7 @@ const REDIRECTED_ROUTES = new Set([
   "/clients",
   "/company-profile",
   "/council",
-  "/delegate/act-as-me",
-  "/delegate/handle-it",
-  "/delegate/take-the-lead",
+  "/delegate",
   // The principal's fixtures page, behind a session: no visitor's entry.
   "/demo",
   "/departments",

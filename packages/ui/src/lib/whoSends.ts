@@ -42,8 +42,8 @@ export type Scene = {
 
 export const WRITE_OPTIONS: { value: WriteStep; label: string }[] = [
   { value: "off", label: "Off" },
-  { value: "when_asked", label: "When I ask" },
-  { value: "inbox", label: "Draft replies automatically" },
+  { value: "when_asked", label: "When you ask" },
+  { value: "inbox", label: "Your inbox" },
 ];
 
 export const LEVEL_OPTIONS: { value: LevelStep; label: string }[] = [
@@ -108,7 +108,7 @@ export const SCENES: Scene[] = [
     ],
   },
   {
-    key: "writes:when_asked", tab: "act", option: "When I ask", answers: yours(PRODUCT),
+    key: "writes:when_asked", tab: "act", option: "When you ask", answers: yours(PRODUCT),
     line: "It writes as you only when you ask in chat.",
     steps: [
       dana,
@@ -118,7 +118,7 @@ export const SCENES: Scene[] = [
     ],
   },
   {
-    key: "writes:inbox", tab: "act", option: "Draft replies automatically", answers: yours(PRODUCT),
+    key: "writes:inbox", tab: "act", option: "Your inbox", answers: yours(PRODUCT),
     line: "It also drafts replies to mail that needs you, without being asked.",
     steps: [
       dana,

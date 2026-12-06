@@ -1636,6 +1636,12 @@ async def update_delegation_reach(request: Request, body: ReachUpdate) -> Delega
     target = REACH_STEPS.index(body.step)
     current = REACH_STEPS.index(reach_of(person_id))
     if target == current:
+        from openexecutive.delegation import handle_it
+
+        if body.step == "handle_it" and not handle_it.get(person_id).chosen:
+            # A switch left on from before it was their own choice: picking
+            # it again is that choice (its own route's checks apply).
+            await update_delegation_handle_it(request, HandleItUpdate(enabled=True))
         return await _state(person)
 
     # Down: highest first, so nothing is ever on above a switch that's off.

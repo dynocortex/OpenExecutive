@@ -520,6 +520,28 @@ def test_the_dial_climbs_one_switch_at_a_time(
         assert _reach(client, gone).status_code == 422
 
 
+def test_picking_handle_it_again_is_the_choice_a_switch_from_before_waits_for(
+    client: TestClient, ids: dict[str, int], gmail: dict[str, str], signed: None
+) -> None:
+    """A switch left on from before it was the person's own choice is
+    Careful (chosen_at unset). Picking Handle it for me again on the dial,
+    which already reads it as on, records that choice."""
+    import sqlite3
+
+    from openexecutive.delegation import handle_it
+    from openexecutive.memory import episodic
+
+    pid = ids["principal"]
+    gmail["status"] = "connected"
+    _reach(client, "handle_it")
+    with sqlite3.connect(str(episodic.DB_PATH)) as conn:
+        conn.execute("UPDATE delegation_handle_it SET chosen_at = NULL WHERE person_id = ?", (pid,))
+    assert route.reach_of(pid) == "handle_it" and not handle_it.get(pid).chosen
+    resp = _reach(client, "handle_it")
+    assert resp.status_code == 200 and resp.json()["handle_it"]["needs_choice"] is False
+    assert handle_it.get(pid).chosen
+
+
 def test_moving_down_turns_everything_above_off(
     client: TestClient, ids: dict[str, int], gmail: dict[str, str], signed: None
 ) -> None:
