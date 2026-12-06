@@ -4343,7 +4343,9 @@ departments:
     them only when the mail service proved it
     (Session.email_sender_authenticated); a From nothing proved is gated
     as someone in no department, so a forged teammate who approves
-    everything never approves their own step. Mail from someone on no
+    everything never approves their own step; its card never goes to the
+    teammate the From names (department_gate._unproven_mail_sender), and its
+    reason says the From is unproven. Mail from someone on no
     People entry is left out: the mailbox has its own recipient gates)
     wraps its sends and edits with the gate, in
     Executive._stream_agent_loop beside Take the lead's `leading` wrap:

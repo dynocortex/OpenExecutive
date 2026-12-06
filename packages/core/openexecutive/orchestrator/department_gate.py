@@ -175,14 +175,16 @@ def _holds(person: Person, groups: list[list[AuthorityScope]]) -> bool:
     return bool(groups) and all(any(r in scopes for r in group) for group in groups)
 
 
-def _other_approver(scope: AuthorityScope | None, speaker_id: int | None) -> int | None:
-    """Someone other than the speaker who can approve ``scope``: a teammate
-    holding it, else the principal."""
+def _other_approver(
+    scope: AuthorityScope | None, speaker_id: int | None, *, also_not: int | None = None,
+) -> int | None:
+    """Someone other than the speaker (and ``also_not``) who can approve
+    ``scope``: a teammate holding it, else the principal."""
     from openexecutive.people.registry import get_principal
     from openexecutive.people.store import find_approvers
 
     for person in find_approvers(scope or AuthorityScope.WILDCARD):
-        if person.id is not None and person.id != speaker_id:
+        if person.id is not None and person.id not in (speaker_id, also_not):
             return person.id
     principal = get_principal()
     return principal.id if principal is not None else None
@@ -218,17 +220,40 @@ def decide(
             run=True, department=slug, level=level.value,
             reason="they can approve this themselves",
         )
+    # Mail whose From nothing proved names a teammate it may impersonate:
+    # that teammate never approves it, since it would read as their own request.
+    claimed = _unproven_mail_sender()
     approver = gate.assignee_person_id
-    if approver is None or approver == person.id:
-        approver = _other_approver(scope, person.id)
+    if approver is None or approver == person.id or (claimed is not None and approver == claimed):
+        approver = _other_approver(scope, person.id, also_not=claimed)
     if not take_the_lead._team_only(tool, tool_input):
         # Someone outside the team is the principal's to approve: only their
         # approval opens contact egress, and contacts are theirs alone.
         approver = take_the_lead._principal_id()
+    why = _why(slug, level)
+    if claimed is not None:
+        why = f"it came by mail with an unproven From (nothing proved who sent it), and {why}"
     return Verdict(
-        run=False, department=slug, level=level.value, approver_person_id=approver,
-        reason=_why(slug, level),
+        run=False, department=slug, level=level.value, approver_person_id=approver, reason=why,
     )
+
+
+def _unproven_mail_sender() -> int | None:
+    """On a mail turn whose sender nothing proved, the People id its From
+    names; else None. Never raises: an error is None (the ordinary routing)."""
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+        if str(getattr(session, "origin_channel", "") or "") != "email":
+            return None
+        if getattr(session, "email_sender_authenticated", False) is True:
+            return None
+        claimed = getattr(session, "caller_person_id", None)
+        return claimed if isinstance(claimed, int) and not isinstance(claimed, bool) else None
+    except Exception:
+        logger.warning("department_gate: couldn't read the mail's sender", exc_info=True)
+        return None
 
 
 def _why(slug: str, level: AuthorityLevel) -> str:
