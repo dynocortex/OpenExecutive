@@ -74,6 +74,18 @@ def _own_default_db(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
 
 
 @pytest.fixture(autouse=True)
+def _url_gate_unset():
+    """Start every test with the read-only gate for URL servers unset, as
+    before any gateway start: its state is process-wide, so a test that starts
+    a gateway would otherwise leave it on for the next test on that worker."""
+    from openexecutive.orchestrator import url_gate
+
+    url_gate.reset()
+    yield
+    url_gate.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_ai_disclosure(monkeypatch: pytest.MonkeyPatch):
     """Leave the AI disclosure line (orchestrator.disclosure) off what tests
     send, so a test's exact-text assertions don't depend on it, and forget
