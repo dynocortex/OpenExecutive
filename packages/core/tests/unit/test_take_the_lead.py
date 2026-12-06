@@ -454,6 +454,15 @@ def test_mail_only_to_the_principal_skips_the_gate(owner: Any) -> None:
     assert not ttl._mail_only_to_principal("google_workspace__create_doc", {"to": OWNER})
     # A display name that looks like the owner's address hides no one.
     assert not ttl._mail_only_to_principal(send, {"to": f'"{OWNER}" <x@far.example>', "body": body})
+    # A second recipient the address pattern can't read whole still counts.
+    domain = OWNER.split("@", 1)[1]
+    for other in (f"teammate(x)@{domain}", f'"teammate"@{domain}', "attacker@évil.example"):
+        assert not ttl._mail_only_to_principal(send, {"to": f"{OWNER}, {other}", "body": body}), other
+    # An address that only starts like theirs is someone else's.
+    for other in (f"{OWNER}_evil.org", f"{OWNER}é.org", OWNER.replace("@", "＠")):
+        assert not ttl._mail_only_to_principal(send, {"to": other, "body": body}), other
+    # A word that is no address (an attachment's name) adds no one.
+    assert ttl._mail_only_to_principal(send, {"to": OWNER, "body": body, "attachment": "q3-figures.pdf"})
     # Outlook nests the message, recipients included, under "body".
     outlook = "microsoft_365__send_mail"
 

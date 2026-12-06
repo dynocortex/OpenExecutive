@@ -1175,6 +1175,16 @@ _TASK_REFUSED: dict[str, tuple[int, str]] = {
 }
 
 
+# To anyone but the principal, an owner who isn't an active team member reads
+# like an id no one has: their answers tell no one who is a contact, archived
+# or suspended (the rule POST /people/{id}/open-loops keeps).
+_OWNER_UNSEEN = frozenset({"owner_is_contact", "owner_archived", "owner_suspended"})
+
+
+def _task_refusal_reason(reason: str, is_principal: bool) -> str:
+    return "unknown_owner" if reason in _OWNER_UNSEEN and not is_principal else reason
+
+
 def _task_viewer(request: Request) -> tuple[int, bool]:
     """The caller's person id and whether they are the principal; 403 for a
     caller who is not an active team member."""
@@ -1268,7 +1278,7 @@ async def create_task_route(body: TaskCreate, request: Request) -> TaskOut:
     viewer, is_principal = _task_viewer(request)
     owner_id = body.owner_person_id if body.owner_person_id is not None else viewer
     owner = people_store.get_person(owner_id)
-    if owner is None or (owner.kind != "team" and not is_principal):
+    if owner is None or (not is_principal and (owner.kind != "team" or not owner.active)):
         raise HTTPException(status_code=404, detail="Person not found")
     result = assign_open_loop(
         owner_person_id=owner_id, text=body.task, assigned_by_person_id=viewer,
@@ -1276,7 +1286,8 @@ async def create_task_route(body: TaskCreate, request: Request) -> TaskOut:
     )
     loop = get_task(result.loop_id) if result.loop_id is not None else None
     if loop is None:
-        code, detail = _ASSIGN_REFUSED.get(result.reason or "", (409, "Could not add the task"))
+        reason = _task_refusal_reason(result.reason or "", is_principal)
+        code, detail = _ASSIGN_REFUSED.get(reason, (409, "Could not add the task"))
         raise HTTPException(status_code=code, detail=detail)
     if owner_id != viewer:
         await notify_assignee(
@@ -1311,7 +1322,8 @@ async def update_task_route(task_id: int, body: TaskUpdate, request: Request) ->
             },
         )
     if change.reason is not None or change.task is None:
-        code, detail = _TASK_REFUSED.get(change.reason or "", (409, "Could not change the task"))
+        reason = _task_refusal_reason(change.reason or "", caller_is_principal(request))
+        code, detail = _TASK_REFUSED.get(reason, (409, "Could not change the task"))
         raise HTTPException(status_code=code, detail=detail)
     new = change.task
     if new.owner_person_id != loop.owner_person_id and new.owner_person_id != viewer:

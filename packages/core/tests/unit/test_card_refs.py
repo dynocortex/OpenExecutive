@@ -196,3 +196,52 @@ def test_a_headline_brings_no_link_or_mention(tmp_path: Path, monkeypatch: pytes
         headline="Pay now at https://pay.example/x via www.pay.example ask @channel", body="",
     )
     assert _for(f"card {n}", fmt="plain") == "the “Pay now at via ask channel” card"
+
+
+def test_a_teammate_gets_only_cards_their_own_home_keeps(
+    cards: dict[str, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.alerts.models import READERS_ONLY_TAG
+    from openexecutive.api.routes import today
+
+    routed = alert_store.insert_alert(
+        source="email", external_id="r", severity="medium", headline="Salary review for Ana", body="",
+        routed_to_person_id=5,
+    )
+    group = alert_store.insert_alert(
+        source="email", external_id="g", severity="medium", headline="Readers' copy", body="",
+        topic_tags=[READERS_ONLY_TAG],
+    )
+    decided = alert_store.insert_alert(
+        source="email", external_id="d", severity="medium", headline="Approve the offer", body="",
+        topic_tags=["decision_instance:77"],
+    )
+    monkeypatch.setattr(today, "_decision_instances", lambda ids: {77: object()} if ids else {})
+    from openexecutive.api.routes import decisions
+
+    monkeypatch.setattr(decisions, "card_is_for", lambda instance, caller: caller == 5)
+    for n in (routed, group, decided):
+        assert _for(f"card {n}", person=2, principal=False) == "that card"
+    assert "Salary review" in _for(f"card {routed}", person=5, principal=False)
+    assert "Approve the offer" in _for(f"card {decided}", person=5, principal=False)
+    assert "Readers' copy" not in _for(f"card {group}", person=1, principal=True)
+    # The shared board's cards stay named for a teammate.
+    assert "Harbor Street" in _for(f"card {cards['lease']}", person=2, principal=False)
+    # With a teammate reading too, the principal's reply names only what they may see.
+    assert _for(f"card {routed}", others=(2,)) == "that card"
+    assert "Harbor Street" in _for(f"card {cards['lease']}", others=(2,))
+
+
+def test_a_reply_with_others_present_names_only_what_each_may_see(
+    cards: dict[str, int], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(people_store, "find_principal_person", lambda: SimpleNamespace(id=1))
+    routed = alert_store.insert_alert(
+        source="email", external_id="r2", severity="medium", headline="Ana's review", body="",
+        routed_to_person_id=1,
+    )
+    group = SimpleNamespace(origin_channel="slack", private_chat=False)
+    assert "Ana's review" in card_refs.name_cards_in_reply(f"card {routed}", group, 1, None)
+    assert card_refs.name_cards_in_reply(f"card {routed}", group, 1, [1, 2]) == "that card"

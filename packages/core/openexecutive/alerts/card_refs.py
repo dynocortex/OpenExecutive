@@ -117,13 +117,36 @@ def _linked(text: str, url: str, fmt: LinkFormat) -> str:
 
 
 def _shown(alert: object, viewer: _Viewer, include_private: bool) -> bool:
-    from openexecutive.alerts.models import is_private_alert, visible_alert
+    from openexecutive.alerts.models import is_private_alert, is_readers_only, visible_alert
 
     if viewer.person_id is None:
         return False  # someone off the roster: the board isn't theirs to see
+    if is_readers_only(alert):
+        return False  # a reader group's copy: its readers' own, never named in a message
     if is_private_alert(alert) and not (include_private and viewer.is_principal):
         return False
-    return visible_alert(alert, viewer)
+    if not visible_alert(alert, viewer):
+        return False
+    return viewer.is_principal or _on_their_home(alert, viewer.person_id)
+
+
+def _on_their_home(alert: object, person_id: int) -> bool:
+    """Whether a non-principal's own Home keeps ``alert``, the rule
+    ``GET /alerts/{id}`` applies (``today._card_for_caller``): routed to them
+    or to no one, or a decision-backed card that is theirs. Fails closed."""
+    try:
+        from openexecutive.api.routes.today import (
+            _card_for_caller,
+            _decision_instances,
+            _parse_decision_instance_id,
+        )
+
+        instance_id = _parse_decision_instance_id(list(getattr(alert, "topic_tags", None) or []))
+        instances = _decision_instances([instance_id] if instance_id is not None else [])
+        return _card_for_caller(getattr(alert, "routed_to_person_id", None), instance_id, person_id, instances)
+    except Exception:
+        logger.warning("card_refs: couldn't tell whose card it is; left unnamed", exc_info=True)
+        return False
 
 
 def _cap(word: str, like: str) -> str:
@@ -143,19 +166,23 @@ def name_cards(
     is_principal: bool = False,
     include_private: bool = False,
     fmt: LinkFormat = "markdown",
+    others: tuple[int | None, ...] = (),
 ) -> str:
     """``text`` with every card number written as the card's headline.
 
     ``viewer_person_id`` / ``is_principal`` say who reads it: a card they may
     not see is called "that card" with no headline. ``include_private`` lets
     the principal's private cards be named (only where the message is for
-    them alone). ``fmt`` is how the link to the card is written."""
+    them alone). ``fmt`` is how the link to the card is written. ``others``
+    are everyone else who reads it, never the principal: a card is named only
+    when each of them may see it too."""
     if not text or not _MENTION.search(text):
         return text
     try:
         from openexecutive.alerts.store import get_alert
 
         viewer = _Viewer(viewer_person_id, is_principal)
+        readers = [viewer, *(_Viewer(other, False) for other in others)]
         cache: dict[int, object | None] = {}
 
         def lookup(alert_id: int) -> object | None:
@@ -173,7 +200,7 @@ def name_cards(
             shown = [
                 _linked(f"“{label}”", card_url(i), fmt)
                 for i, a in found
-                if _shown(a, viewer, include_private) and (label := _label(str(getattr(a, "headline", ""))))
+                if all(_shown(a, reader, include_private) for reader in readers) and (label := _label(str(getattr(a, "headline", ""))))
             ]
             lead = m.group("the") or m.group("word")
             plural = len(found) > 1
@@ -212,11 +239,14 @@ def name_cards_for(
     principal: bool = False,
     include_private: bool = False,
     fmt: LinkFormat = "markdown",
+    others: list[int] | None = None,
 ) -> str:
     """``name_cards`` for a message read by ``person_id`` (None: someone not
     on the roster), or by the principal when ``principal`` is set, as the
     briefs are. Works out whether the reader is the principal; their private
-    cards are named only with ``include_private``. Never raises."""
+    cards are named only with ``include_private``. ``others`` also read it:
+    a card is named only when each may see it, each as a teammate, since
+    the principal sees every card. Never raises."""
     if not text or not _MENTION.search(text):
         return text
     try:
@@ -235,6 +265,7 @@ def name_cards_for(
         is_principal=is_principal,
         include_private=include_private and is_principal,
         fmt=fmt,
+        others=tuple(other for other in (others or []) if other != reader and other != principal_id),
     )
 
 
@@ -264,4 +295,5 @@ def name_cards_in_reply(
     return name_cards_for(
         text, person_id, include_private=alone,
         fmt=link_format(str(getattr(session, "origin_channel", "") or "")),
+        others=list(co_present_person_ids or []),
     )

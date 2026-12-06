@@ -641,17 +641,27 @@ def _mail_only_to_principal(tool: str, tool_input: dict[str, Any]) -> bool:
     send only to literal addresses (Gmail's To/Cc headers, Graph's
     emailAddress.address) and resolve no names, so a recipient always has an
     "@" the pattern sees. Fails closed: no
-    recipient, or a roster that can't be read, is not this."""
+    recipient, a roster that can't be read, or an "@" the pattern doesn't
+    read as a whole address (a quoted or commented local part, a domain
+    outside ASCII) is not this, and every address a mail parser
+    (``email.utils.getaddresses``) finds must be the principal's too."""
     from openexecutive.orchestrator.mcp_gateway import _norm_key, _normalize_tool_name
 
     if _normalize_tool_name(str(tool or "")) not in _MAIL_SEND_TOOLS:
         return False
     try:
-        recipients = {
-            a.lower()
-            for text in _mail_recipient_strings(tool_input, _norm_key)
-            for a in _EMAIL_RE.findall(text)
-        }
+        from email.utils import getaddresses
+
+        recipients: set[str] = set()
+        for text in _mail_recipient_strings(tool_input, _norm_key):
+            found = _EMAIL_RE.findall(text)
+            if text.count("@") != len(found):
+                return False
+            recipients.update(a.lower() for a in found)
+            # A word with no "@" in it (a name, a file name) is no address.
+            recipients.update(
+                addr.strip().lower() for _, addr in getaddresses([text]) if "@" in addr or "＠" in addr
+            )
         if not recipients:
             return False
         from openexecutive.people.store import find_principal_person

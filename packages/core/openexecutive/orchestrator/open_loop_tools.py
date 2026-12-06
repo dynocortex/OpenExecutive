@@ -498,15 +498,33 @@ async def handle_update_open_loop(tool_input: dict[str, Any]) -> str:
         _audit(tool, False, f"update_open_loop #{loop_id} refused",
                {"loop_id": loop_id, "caller_person_id": caller})
         return json.dumps({"status": "refused", "detail": "only the principal or the task's owner can change it"})
+    session = current_session.get()
     title = str(tool_input["task"]).strip() if tool_input.get("task") else None
-    if title is not None and not _in_speakers_words(title, current_session.get()):
+    notes = str(tool_input["notes"]) if tool_input.get("notes") is not None else None
+    # A task's words and its notes are the speaker's own, so nothing a mail
+    # or page the turn read can be written into a task another person reads.
+    for words in (title, notes.strip() if notes is not None else None):
+        if words and not _in_speakers_words(words, session):
+            _audit(tool, False, f"update_open_loop #{loop_id} refused: not in the speaker's words",
+                   {"loop_id": loop_id, "caller_person_id": caller})
+            return json.dumps({
+                "status": "refused",
+                "detail": "new words for a task or its notes must be copied verbatim from what the user wrote this turn",
+            })
+    # Giving a task to someone else is assigning it: the rule assign_open_loop keeps.
+    if new_owner is not None and new_owner != loop.owner_person_id and _assigner(session) != caller:
+        _audit(tool, False, f"update_open_loop #{loop_id} refused: no verified team speaker to reassign",
+               {"loop_id": loop_id, "caller_person_id": caller})
         return json.dumps({
             "status": "refused",
-            "detail": "new words for a task must be copied verbatim from what the user wrote this turn",
+            "detail": (
+                "a task can be given to someone else only by the principal or a teammate on "
+                "the People list, from the web app or their own Slack or Discord"
+            ),
         })
     change = update_task(
         loop_id, edited_by_person_id=caller, title=title,
-        notes=str(tool_input["notes"]) if tool_input.get("notes") is not None else None,
+        notes=notes,
         status=str(tool_input["status"]) if tool_input.get("status") else None,
         due_date=due, owner_person_id=new_owner,
     )

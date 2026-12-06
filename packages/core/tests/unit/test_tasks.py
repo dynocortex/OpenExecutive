@@ -314,3 +314,51 @@ def test_chips_for_update_and_reopen() -> None:
     assert chip is not None and chip["summary"] == "Updated a task"
     assert summarize_action(tool_name="reopen_open_loop", tool_input={"loop_id": 1},
                             tool_result=json.dumps({"status": "not_reopened"})) is None
+
+
+def test_chat_update_keeps_notes_in_the_speakers_words_and_reassigns_only_as_assign_does(
+    team: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import open_loop_tools as tools
+
+    loop_id = _task(team.principal)
+    _in_turn(monkeypatch, team.principal)
+    # Notes the speaker didn't write (a mail the turn read, say) are refused.
+    monkeypatch.setattr(tools, "_in_speakers_words", lambda text, session: text != "the thread's summary")
+    refused = json.loads(asyncio.run(tools.handle_update_open_loop(
+        {"loop_id": loop_id, "notes": "the thread's summary"})))
+    assert refused["status"] == "refused"
+    # Giving it to someone else needs a turn that may assign: not an email,
+    # a private turn or an unattended run.
+    monkeypatch.setattr(tools, "_assigner", lambda session: None)
+    refused = json.loads(asyncio.run(tools.handle_update_open_loop(
+        {"loop_id": loop_id, "person_id": team.ben})))
+    assert refused["status"] == "refused"
+    assert open_loops.get_task(loop_id).owner_person_id == team.principal
+    monkeypatch.setattr(tools, "_assigner", lambda session: team.principal)
+    changed = json.loads(asyncio.run(tools.handle_update_open_loop(
+        {"loop_id": loop_id, "person_id": team.ben, "notes": "by Friday"})))
+    assert changed["status"] == "changed" and open_loops.get_task(loop_id).owner_person_id == team.ben
+
+
+def test_task_routes_tell_a_teammate_no_ones_status(team: SimpleNamespace, as_caller: Any) -> None:
+    from openexecutive.api.routes import people as route
+    from openexecutive.people.store import SUSPENDED_BY
+
+    contact = people_store.upsert_person(full_name="Cleo Contact", kind="contact")
+    archived = people_store.upsert_person(full_name="Ari Archived")
+    people_store.archive_person(archived)
+    suspended = people_store.upsert_person(full_name="Sam Suspended")
+    people_store.suspend_person(suspended, by=sorted(SUSPENDED_BY)[0])
+    people_registry.invalidate()
+    own = _task(team.sara)
+    as_caller(team.sara)
+    for person in (contact, archived, suspended, 99_999):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(route.create_task_route(  # type: ignore[arg-type]
+                route.TaskCreate(task="check the figures", owner_person_id=person), request=None))
+        assert (exc.value.status_code, exc.value.detail) == (404, "Person not found"), person
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(route.update_task_route(  # type: ignore[arg-type]
+                own, route.TaskUpdate(owner_person_id=person), request=None))
+        assert (exc.value.status_code, exc.value.detail) == (404, "Person not found"), person
