@@ -1,6 +1,6 @@
 # OpenExecutive: Dynocortex's fork
 
-This repository is **Dynocortex Limited's fork of [OpenExecutive](https://github.com/ForeactLabs/OpenExecutive)**, the open-source executive agent developed by [ForeAct Labs](https://foreactlabs.com) (first published as SenteLabsAI/OpenExecutive). It is licensed under the Apache License 2.0, like upstream (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). ForeAct Labs doesn't endorse this fork, and isn't responsible for it.
+This repository is **Dynocortex Limited's fork of [OpenExecutive](https://github.com/ForeactLabs/OpenExecutive)**, the open-source executive agent developed by [ForeAct Labs](https://foreactlabs.com) (first published as SenteLabsAI/OpenExecutive). It is licensed under the Apache License 2.0, like upstream (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 Everything upstream does still works here. The fork adds an integration with [ERPNext](https://erpnext.com), an open-source ERP. The ERP side is a separate app that runs inside the ERP and serves MCP over HTTP; it isn't part of this repository, and the ERP-side app isn't published.
 
@@ -21,7 +21,7 @@ This side's configuration is in [docs/deployment.md](docs/deployment.md), sectio
 
 **Security:** report issues in this fork's changes to security@dynocortex.com ([SECURITY.md](SECURITY.md)), and issues in upstream's code to its maintainers, ForeAct Labs, at [ForeactLabs/OpenExecutive](https://github.com/ForeactLabs/OpenExecutive).
 
-*Dynocortex and the Dynocortex logo are trademarks of Dynocortex Limited. ERPNext is a trademark of its owner, and OpenExecutive is ForeAct Labs' project. Neither endorses this fork. The Apache License grants no trademark rights.*
+*Dynocortex and the Dynocortex logo are trademarks of Dynocortex Limited. ERPNext is a trademark of its owner, who doesn't endorse this fork, and OpenExecutive is ForeAct Labs' project. The Apache License grants no trademark rights.*
 
 See it working: a free 14-day demo at https://www.dynocortex.com/try/
 
