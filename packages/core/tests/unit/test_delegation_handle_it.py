@@ -93,13 +93,13 @@ def test_off_by_default() -> None:
 def test_it_needs_the_inbox_watcher_and_their_own_choice(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     handle_it.set_(owner.id, enabled=False, updated_by="t")  # not chosen yet
     handle_it.set_(owner.id, enabled=True, updated_by="test")
-    assert handle_it.get(owner.id).enabled is True and handle_it.approvals_hold() is False
+    assert handle_it.get(owner.id).enabled is True and handle_it.approvals_hold(person_id=owner.id) is False
     inbox.set_watch(owner.id, False, updated_by="t")
     assert handle_it.get(owner.id).enabled is False
     inbox.set_watch(owner.id, True, updated_by="t")
     assert handle_it.get(owner.id).enabled is True  # the choice stays
     _careful(monkeypatch)
-    assert handle_it.approvals_hold() is True  # Careful holds it
+    assert handle_it.approvals_hold(person_id=owner.id) is True  # Careful holds it
 
 
 def test_a_table_from_before_keeps_the_switch(tmp_path: Path) -> None:
@@ -1128,3 +1128,11 @@ def test_content_hold_never_falls_back_to_the_companys_level(owner: Any, monkeyp
     people_registry.invalidate()
     handle_it.set_(teammate, enabled=True, updated_by="test")
     assert handle_it.content_hold(body, link_texts=(body,), person_id=teammate) == "link"
+
+
+def test_no_person_named_is_careful(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    assert handle_it.person_level(None) == outside_mode.ASK
+    assert handle_it.approvals_hold() is True and handle_it.hands_off() is False

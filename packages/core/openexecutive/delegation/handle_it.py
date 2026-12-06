@@ -209,14 +209,15 @@ def person_level(person_id: int | None, *, db_path: Path | None = None) -> str:
     the company's, but never above Balanced for anyone but the principal
     (the owner's Hands-off is their own trust, not their teammates'), and
     Careful, holding everything, for a switch not set again since Approvals
-    took over from the dial (``HandleIt.chosen``). None: the company's.
-    Never raises: an error is Careful."""
+    took over from the dial (``HandleIt.chosen``). None, a caller that named
+    no one: Careful, since what is sent as someone is never read at the
+    company's level by default. Never raises: an error is Careful."""
     from openexecutive.orchestrator import outside_mode
 
+    if person_id is None:
+        return outside_mode.ASK
     try:
         company = outside_mode.get_mode(db_path=db_path)
-        if person_id is None:
-            return company
         if not get(person_id, db_path=db_path).chosen:
             return outside_mode.ASK
         if company == outside_mode.TRUST:

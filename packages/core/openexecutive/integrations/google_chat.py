@@ -799,8 +799,10 @@ async def _answer(
             # A sender on People is signed in here, as on Slack: Google
             # signed the event (the JWT checked above), and its `user.email`
             # is the Google account that sent it, never anything the message
-            # says. So the turn is theirs, verified, in a space or a DM, and
-            # their Approvals level decides what runs. Anyone else stays
+            # says. So the turn is theirs, in a space or a DM: the caller the
+            # department gate reads. What is private to them (ERPNext as
+            # them, contacts) only in the DM with the app alone
+            # (people_tools._is_verified_speaker_surface). Anyone else stays
             # unverified, with no caller, and the department gate holds what
             # they ask to send or change.
             session.caller_person_id = sender_person.id

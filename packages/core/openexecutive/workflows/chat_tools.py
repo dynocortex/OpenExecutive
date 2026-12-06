@@ -351,6 +351,10 @@ async def run_chat_tool(name: str, tool_input: dict[str, Any]) -> str:
     handlers: dict[str, Any] = {name: handler}
     seat = _team_member(_creator.get())
     if seat is not None:
+        # A teammate's run, as the scheduler marks their queued one: never
+        # the owner's own, so a message only to the owner waits too
+        # (levels.only_to_owner).
+        session.run_for_person_id = seat.id
         handlers = department_gate.gated_handlers(handlers, seat, session_id=session.session_id)
     token = current_session.set(session)
     try:

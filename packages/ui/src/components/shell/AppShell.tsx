@@ -28,11 +28,12 @@ import { isChatHomePath } from "@/lib/chatRoutes";
 import { PRODUCT, withProduct } from "@/lib/productName";
 
 // Routes that own their full layout and should not be wrapped by the
-// shell — sign-in, the onboarding wizard (full-screen flow), and the
-// chat home (`/`, `/chats/new`, `/chats/<id>`; lib/chatRoutes.ts), which
-// keeps its own top bar and debug panel but renders the same `AppSidebar`
-// as every other route.
-const EXEMPT_PREFIXES = ["/signin", "/onboard", "/api", "/embed"];
+// shell — sign-in, the onboarding wizard (full-screen flow), a shared
+// document's public page (opened by people with no account: nothing of the
+// app may be on it), and the chat home (`/`, `/chats/new`, `/chats/<id>`;
+// lib/chatRoutes.ts), which keeps its own top bar and debug panel but
+// renders the same `AppSidebar` as every other route.
+const EXEMPT_PREFIXES = ["/signin", "/onboard", "/api", "/embed", "/shared"];
 
 // Human-readable labels for path segments shown in the breadcrumb.
 // Dynamic segments (slugs / ids) are rendered raw and truncated by CSS.
