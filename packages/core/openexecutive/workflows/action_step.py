@@ -889,9 +889,9 @@ async def run_action_step(
 
 
 def _hands_off() -> bool:
-    """Whether Approvals lets a run write to a new target on its own:
-    Hands-off (``levels.decide`` for unattended work). Never raises: an error
-    holds."""
+    """Whether Approvals lets a run write to a new target on its own
+    (``levels.decide`` for unattended work). Nobody watches a run, so that is
+    a card at every level, Hands-off too. Never raises: an error holds."""
     try:
         from openexecutive.orchestrator import levels, outside_mode
 

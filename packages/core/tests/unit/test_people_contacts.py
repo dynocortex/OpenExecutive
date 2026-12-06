@@ -1635,18 +1635,24 @@ def test_unattended_passes_never_reach_a_contact(
     from openexecutive.orchestrator import outside_mode
     from openexecutive.orchestrator.schedule_tools import SCHEDULE_TOOL_HANDLERS, unattended_toolkit
 
-    # Even under Hands-off, where Approvals lets the step through.
+    # Even under Hands-off: nobody watches the pass, so a message waits on the
+    # principal's card at every level (levels.decide, UNATTENDED).
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     tools = [{"name": "message_person"}, {"name": "lookup_person"}]
     _, handlers = unattended_toolkit(tools, dict(SCHEDULE_TOOL_HANDLERS), mode)
     # Reflection and research run on their own synthetic session: never the
-    # principal's verified turn, so contacts do not exist there.
+    # principal's verified turn, so contacts do not exist there. A contact's
+    # id reads exactly like an id no one has: the same card, never a name.
     with _turn(Session(seen_channel_refs=set())):
         out = json.loads(asyncio.run(handlers["message_person"](
             {"person_id": roster.contact, "text": "Checking in"}
         )))
+        nobody = json.loads(asyncio.run(handlers["message_person"](
+            {"person_id": 99_999, "text": "Checking in"}
+        )))
         found = json.loads(asyncio.run(handlers["lookup_person"]({"query": "Jordan"})))
-    assert "error" in out and "Jordan" not in out["error"]
+    assert out["status"] == nobody["status"] == "waiting_for_approval"
+    assert out["message"] == nobody["message"] and "Jordan" not in json.dumps(out)
     assert found["matches"] == []
 
 

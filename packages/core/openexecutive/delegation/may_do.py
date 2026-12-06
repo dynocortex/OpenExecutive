@@ -289,15 +289,14 @@ def as_the_executive(*, is_principal: bool) -> Section:
             SECTION_EXECUTIVE, title, available=False,
             unavailable=f"Only the account owner sees what {product} does on its own.",
         )
-    level = _level()
-    words = _LEVEL_WORDS.get(level, "Careful")
-    hands_off = level == "trust"
+    # Nobody watches what it starts on its own: each step waits on an
+    # Approve card at every level, Hands-off too (levels.decide, UNATTENDED).
     rows: list[Row] = [
         Row(
             "lead", "Messages, bookings, workflows and changes in connected apps it thinks of.",
-            "goes" if hands_off else "waits", "Goes out" if hands_off else "Waits for you",
-            f"Approvals is on {words}."
-            + ("" if hands_off else " Each one comes to you as an Approve card."),
+            "waits", "Waits for you",
+            "Each one comes to you as an Approve card, whatever the Approvals level: nobody is there to see it "
+            "happen.",
             SETTING_APPROVALS,
         ),
         Row("to_you", "Messages to you.", "goes", "Goes out", "You're who it would ask.", SETTING_NONE),

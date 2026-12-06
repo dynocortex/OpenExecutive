@@ -216,9 +216,11 @@ async def test_new_target_is_held_not_run(
 
 
 @pytest.mark.asyncio
-async def test_under_hands_off_a_new_target_runs(
+async def test_even_under_hands_off_a_new_target_waits(
     monkeypatch: pytest.MonkeyPatch, gateway: _FakeGateway, audit: list[dict[str, Any]]
 ) -> None:
+    """Nobody watches a workflow run: its write to a new target waits on a
+    card at every level, Hands-off too (levels.decide, UNATTENDED)."""
     from openexecutive.orchestrator import outside_mode
 
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
@@ -237,8 +239,8 @@ async def test_under_hands_off_a_new_target_runs(
         policy=_policy(approved={SHEET}),
     ):
         out.append(item)
-    assert not [p for k, p in out if k == "held"]
-    assert [c["arguments"]["spreadsheet_id"] for c in gateway.calls] == [OTHER]
+    assert [p.arguments["spreadsheet_id"] for k, p in out if k == "held"] == [OTHER]
+    assert gateway.calls == []
 
 
 @pytest.mark.asyncio

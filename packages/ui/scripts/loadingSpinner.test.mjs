@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 // Loading shows the spinning ring (components/ui/Spinner.tsx), not the word.
 // The one exception is a native dropdown option, which can't show a spinner.
-const SRC = new URL("../src/", import.meta.url).pathname;
+const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 // "Loading…" in any spelling, or "Loading" alone as an element's text.
 const LOADING_TEXT = /Loading[^"'<>{}\n]{0,40}(…|\.\.\.)|>\s*Loading\s*</;
 

@@ -777,37 +777,12 @@ def test_below_hands_off_nothing_wakes(no_last_wake: None) -> None:
     assert _wakes() == []
 
 
-def test_hands_off_new_messages_wake_the_reflection_once_in_a_while(
-    monkeypatch: pytest.MonkeyPatch, no_last_wake: None,
-) -> None:
-    from datetime import timedelta
-
+def test_even_under_hands_off_nothing_wakes(monkeypatch: pytest.MonkeyPatch, no_last_wake: None) -> None:
+    """Waking the reflection early is for a level that lets it act on its
+    own; nobody watches it, so none does (levels.decide, UNATTENDED)."""
     _hands_off(monkeypatch)
-    first = ttl.wake("a message on email", now=NOW)
-    assert first is not None
-    assert ttl.wake("a message on slack", now=NOW + timedelta(minutes=1)) is None  # batched
-    ttl._LAST_WAKE.clear()
-    assert ttl.wake("a message on slack", now=NOW + timedelta(minutes=2)) is None  # one already waiting
-    [row] = _wakes()
-    assert row["run_at"] == (NOW + ttl.WAKE_AFTER).isoformat()
-
-
-def test_a_failed_wake_doesnt_hold_off_the_next(monkeypatch: pytest.MonkeyPatch, no_last_wake: None) -> None:
-    from openexecutive.memory import episodic
-
-    _hands_off(monkeypatch)
-    real = episodic.insert_scheduled_action
-    locked = [True]
-
-    def insert(**kwargs: Any) -> int:
-        if locked[0]:
-            raise RuntimeError("database is locked")
-        return real(**kwargs)
-
-    monkeypatch.setattr(episodic, "insert_scheduled_action", insert)
     assert ttl.wake("a message on email", now=NOW) is None
-    locked[0] = False
-    assert ttl.wake("a message on email", now=NOW) is not None
+    assert _wakes() == []
 
 
 @pytest.mark.parametrize(("text", "failed"), [
@@ -819,27 +794,6 @@ def test_a_failed_wake_doesnt_hold_off_the_next(monkeypatch: pytest.MonkeyPatch,
 ])
 def test_only_a_json_error_counts_as_failed(text: str, failed: bool) -> None:
     assert ttl.result_failed(text) is failed
-
-
-def test_a_wake_runs_the_reflection(monkeypatch: pytest.MonkeyPatch, no_last_wake: None) -> None:
-    from openexecutive.memory.episodic import get_scheduled_action
-    from openexecutive.scheduler import runner
-
-    _hands_off(monkeypatch)
-    action_id = ttl.wake("a message on email", now=NOW)
-    assert action_id is not None
-    ran: list[str] = []
-
-    async def reflect(now: Any, *, kind: str) -> None:
-        ran.append(kind)
-
-    monkeypatch.setattr(runner, "_reflect", reflect)
-    action = get_scheduled_action(action_id)
-    assert action is not None
-    asyncio.run(runner._run_take_the_lead_wake(action, NOW))
-    assert ran == ["take_the_lead_wake"]
-    done = get_scheduled_action(action_id)
-    assert done is not None and done.status == "done"
 
 
 # ── the leading pass finds and uses the deployment's tools ───────────────────
@@ -878,13 +832,13 @@ def test_the_leading_pass_can_discover_and_use_connected_tools(owner: Any, monke
                                               "arguments": {"title": "Project tracker"}}))
     assert json.loads(held)["status"] == "waiting_for_approval"
     assert gateway.called == []
-    # Under Hands-off it runs, sharing included.
+    # Under Hands-off too: nobody watches this pass, so what it would do
+    # waits on a card at every level (levels.decide, UNATTENDED).
     _hands_off(monkeypatch)
-    asyncio.run(handlers["call_tool"]({"name": "google_workspace__create_spreadsheet",
-                                       "arguments": {"title": "Project tracker"}}))
-    asyncio.run(handlers["call_tool"]({"name": "google_workspace__share_drive_file",
-                                       "arguments": {"file_id": "f1"}}))
-    assert gateway.called == ["google_workspace__create_spreadsheet", "google_workspace__share_drive_file"]
+    held = asyncio.run(handlers["call_tool"]({"name": "google_workspace__share_drive_file",
+                                              "arguments": {"file_id": "f1"}}))
+    assert json.loads(held)["status"] == "waiting_for_approval"
+    assert gateway.called == []
 
 
 def test_the_leading_pass_without_a_gateway_still_leads(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -926,14 +880,14 @@ def _training() -> None:
     ttl.set_(ttl.SCOPE_EXECUTIVE, enabled=True, training=True, updated_by="t")
 
 
-def test_under_hands_off_it_goes(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_even_under_hands_off_it_waits_on_a_card(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody watches the reflection: its steps wait on a card at every
+    level, Hands-off too (levels.decide, UNATTENDED)."""
     _hands_off(monkeypatch)
     calls: list[Any] = []
     gated = ttl.gated_handlers(_handlers(calls), source="reflection")
-    asyncio.run(gated["message_person"]({"person_id": _teammate(), "text": "Pay the invoice"}))
-    assert len(calls) == 1
-    [line] = ttl.done([ttl.SCOPE_EXECUTIVE])
-    assert line.status == "done"
+    out = asyncio.run(gated["message_person"]({"person_id": _teammate(), "text": "Pay the invoice"}))
+    assert json.loads(out)["status"] == "waiting_for_approval" and calls == []
 
 
 def test_what_one_allow_covers(owner: Any) -> None:

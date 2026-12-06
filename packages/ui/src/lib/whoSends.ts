@@ -159,9 +159,9 @@ export const SCENES: Scene[] = [
   },
   {
     key: "lead:hands_off", tab: "lead", option: "Hands-off",
-    answers: { writes: PRODUCT, name: `${PRODUCT}'s`, sends: PRODUCT },
-    line: "It acts in its own name without waiting for you.",
-    steps: [notices, writesToSam, { who: "them", name: "Sam", does: `Gets it from ${PRODUCT}` }],
+    answers: { writes: PRODUCT, name: `${PRODUCT}'s`, sends: "You, with Approve on Home" },
+    line: "The same: nobody watches what it does on its own, so each message waits for you to approve it.",
+    steps: [notices, writesToSam, { who: "you", name: "You", does: "Tap Approve on Home" }, { who: "them", name: "Sam", does: `Gets it from ${PRODUCT}` }],
   },
 ];
 

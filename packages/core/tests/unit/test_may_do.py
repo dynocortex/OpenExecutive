@@ -148,16 +148,16 @@ def test_the_executive_section_is_the_owners_alone() -> None:
     assert section.available is False and section.rows == []
 
 
-@pytest.mark.parametrize(("mode", "outcome"), [("ask", "waits"), ("outsiders", "waits"), ("trust", "goes")])
-def test_approvals_decides_what_it_does_on_its_own(
-    monkeypatch: pytest.MonkeyPatch, mode: str, outcome: str,
-) -> None:
+@pytest.mark.parametrize("mode", ["ask", "outsiders", "trust"])
+def test_what_it_does_on_its_own_waits_at_every_level(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """Nobody watches what it starts on its own: a card at every level,
+    Hands-off too (levels.decide, UNATTENDED)."""
     from openexecutive.orchestrator import outside_mode
 
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: mode)
     rows = {r.id: r for r in may_do.as_the_executive(is_principal=True).rows}
     assert list(rows) == ["lead", "to_you", "meetings_chat"]
-    assert rows["lead"].outcome == outcome and rows["lead"].setting == may_do.SETTING_APPROVALS
+    assert rows["lead"].outcome == "waits" and rows["lead"].setting == may_do.SETTING_APPROVALS
     assert rows["to_you"].outcome == "goes"
 
 

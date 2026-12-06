@@ -50,15 +50,15 @@ const AUTHORITY_META: Record<
 > = {
   auto_execute: {
     label: "Hands-off",
-    hint: "Its work goes ahead without asking. Approvals is set in Settings → Your Executive.",
+    hint: "Its work goes ahead without asking. Approvals is set in Settings.",
   },
   propose_only: {
     label: "Balanced",
-    hint: "Its work comes to its approver as an Approve card first. Approvals is set in Settings → Your Executive.",
+    hint: "Its work comes to its approver as an Approve card first. Approvals is set in Settings.",
   },
   escalate: {
     label: "Careful",
-    hint: "Everything it would do comes to a person first, marked urgent. Approvals is set in Settings → Your Executive.",
+    hint: "Everything it would do comes to a person first, marked urgent. Approvals is set in Settings.",
   },
 };
 
