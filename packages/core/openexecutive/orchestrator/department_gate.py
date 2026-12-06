@@ -104,8 +104,9 @@ def speaker(session: Any) -> Person | None:
         # Chat): a sender it couldn't match to anyone on People. Slack,
         # Telegram and Discord turn those away before the turn starts;
         # Google Chat matches its sender by email (`gate_sender_person_id`)
-        # and lets an unmatched one through to this. Email is left out: whoever writes in is never on People,
-        # and its replies go through the mailbox's own gates.
+        # and lets an unmatched one through to this. Email from someone on no
+        # People entry is left out: its replies go through the mailbox's own
+        # gates.
         channel = str(getattr(session, "origin_channel", "") or "")
         if channel and channel != "email":
             return Person(id=None, full_name="", kind="team")
