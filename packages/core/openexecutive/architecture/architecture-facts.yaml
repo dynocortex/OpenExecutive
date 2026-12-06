@@ -10404,20 +10404,26 @@ integrations:
     through the same gateway. A server loaded at runtime (load_mcp_server,
     orchestrator.runtime_servers) has no list: read_tools names the tools
     that only read; url_gate.add_runtime registers it closed (a plain name
-    that reads as no other server's) before extensible-mcp connects it (by
-    server_name); the gateway finds those tools by search_raw, as spelled;
-    an mcp_server_tools card (principal_only, approver_only, served whole
-    only to the principal on this app's own page) lists them, each
-    description as the server's own words; approving (never from a host
-    origin's page) allows exactly those names for that server in the card's
-    conversation (url_gate.allow_runtime, read through current_session),
-    on the principal's own turns there (content_trust.principal_only_withheld
-    empty), until the next start. The URL is checked once before connecting:
-    it must then resolve only to global addresses
-    (runtime_servers._address_refusal); extensible-mcp resolves it again to
-    connect, under certificate verification; a failed connection frees
-    the name and returns fixed words, never the server's; a card carries its
-    registration's token and allows nothing for a later registration of the
+    that reads as no other server's) and nothing is connected: the URL
+    comes from a model's turn. An mcp_server_tools card (principal_only,
+    approver_only, served whole only to the principal on this app's own
+    page) holds the URL and read_tools, exactly what approving connects and
+    allows. Approving (never from a host origin's page, never a chat app's
+    button) checks the address again, has extensible-mcp connect it (by
+    server_name), finds those tools by search_raw, as spelled, and allows
+    exactly those names for that server in the card's conversation
+    (url_gate.allow_runtime, read through current_session), on the
+    principal's own turns there (content_trust.principal_only_withheld
+    empty), until the next start. Their descriptions go only to the audit
+    row (mcp_runtime_tools_approved) and the approved card's final payload,
+    never to a model's turn. The URL must resolve only to global addresses
+    (runtime_servers._address_refusal), when the card is left and again on
+    approval; extensible-mcp resolves it again to connect, under
+    certificate verification. A failed connection, a non-public address on
+    approval or a server listing none of read_tools frees the name and
+    closes the card as failed (audit mcp_runtime_server_failed), with fixed
+    words, never the server's; a card carries its registration's token and
+    allows nothing for a later registration of the
     same name. Search marks a gated server's descriptions
     (mark_outside_descriptions). Descriptions and schemas aren't pinned: a
     listed name is trusted by name alone.

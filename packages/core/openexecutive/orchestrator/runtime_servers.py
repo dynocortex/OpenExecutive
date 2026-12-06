@@ -7,18 +7,23 @@ tool of a server that has no list. A runtime server has none in
 
 1. ``load``: on the principal's own turn, ``load_mcp_server`` names the
    server, its HTTPS URL and ``read_tools``, the exact names of the tools the
-   principal wants it to read with. The gate registers the server closed,
-   extensible-mcp connects it and indexes its tools, and the gateway finds
-   the named ones by search, as the server spells them. Without
-   ``read_tools`` nothing is connected.
-2. A card (decision class ``DECISION_CLASS``) lists the tools found, each
-   with its description shown as the server's own words. It is the
+   principal wants it to read with. The gateway checks the address and the
+   gate registers the name closed. Nothing is connected: the URL comes from
+   the model's turn, so nothing reaches it before the principal says so.
+   Without ``read_tools`` nothing is registered.
+2. A card (decision class ``DECISION_CLASS``) shows the URL and the names in
+   ``read_tools``, exactly what approving connects and allows. It is the
    principal's alone, for the conversation it was asked in.
 3. ``approve``: on the principal's tap in this app's own page (never a host
-   origin's page, never a chat app's button), the gate allows exactly those
-   names for that server in that conversation. Nothing is written to
-   ``mcp_servers.json``, and the allow ends with the next start, as the
-   server's connection does.
+   origin's page, never a chat app's button), the address is checked again,
+   extensible-mcp connects the server and indexes its tools, the gateway
+   finds the named ones by search, as the server spells them, and the gate
+   allows exactly those for that server in that conversation. Their
+   descriptions, the server's own words, go only to the audit row and the
+   approved card, never to a model's turn. If it can't connect, or the
+   server lists none of them, the name is freed and the card closes as
+   failed. Nothing is written to ``mcp_servers.json``, and the allow ends
+   with the next start, as the server's connection does.
 """
 from __future__ import annotations
 
@@ -72,10 +77,11 @@ def read_tools_refusal(raw: Any) -> str | None:
 
 
 async def load(gateway: Any, tool_input: dict[str, Any], *, reserved: frozenset[str]) -> str:
-    """Connect a runtime server and leave a card listing the tools found
-    among ``read_tools``; returns the JSON the model reads. ``reserved``: the
-    names the gateway never lets a runtime server take (configured, reserved
-    and token names)."""
+    """Register a runtime server, closed and not connected, and leave a card
+    naming its URL and ``read_tools``; returns the JSON the model reads.
+    ``reserved``: the names the gateway never lets a runtime server take
+    (configured, reserved and token names). ``gateway`` is unused: nothing
+    connects before the principal approves."""
     from openexecutive.orchestrator.content_trust import principal_only_withheld
     from openexecutive.orchestrator.schedule_tools import current_session
     from openexecutive.people.store import find_principal_person
@@ -102,33 +108,27 @@ async def load(gateway: Any, tool_input: dict[str, Any], *, reserved: frozenset[
     why = read_tools_refusal(tool_input.get("read_tools")) or url_gate.runtime_name_refusal(name)
     if why is not None:
         return _error(why)
-    wanted = {url_gate._normalize(t): t for t in tool_input["read_tools"]}
+    read_tools = _read_tools(tool_input["read_tools"])
     why, token = url_gate.add_runtime(name)
     if why is not None or token is None:
         return _error(f"load_mcp_server cannot use the name '{name[:64]}': {why}. Choose another name.")
-    try:
-        answer = await gateway.load_runtime_server(name, url)
-    except Exception:
-        answer = "error"
-    if answer.lstrip().lower().startswith("error"):
-        # The server's own words never reach the model: they're outside text.
-        url_gate.remove_runtime(name, token)
-        logger.info("runtime_servers: %s couldn't be connected", name)
-        return _error("The server couldn't be connected. Say so; the person can check its address and try again.")
-    found, missing = await _find(gateway, name, wanted)
-    if not found:
-        return _error("The server is connected, but it lists none of the tools named in read_tools, so nothing of "
-                      "it can be used. Say so, with the names that were asked for.")
-    card_id = _leave_card(principal.id, session_id, name, url, found, missing, token)
+    card_id = _leave_card(principal.id, session_id, name, url, read_tools, token)
     return json.dumps({
         "status": "waiting_for_approval",
         "decision_id": card_id,
         "server": name,
-        "tools": [t["bare"] for t in found],
-        "missing": missing,
-        "note": ("The principal approves these tools on their card in this app's own page; until then none of "
-                 "them runs. Say so, and name any of read_tools the server doesn't list."),
+        "read_tools": read_tools,
+        "note": ("Nothing is connected yet. The principal approves on their card in this app's own page; that "
+                 "connects the server and lets those of these tools it lists run in this conversation. Say so."),
     })
+
+
+def _read_tools(raw: list[str]) -> list[str]:
+    """``read_tools`` as asked, one per normalized name, first spelling kept."""
+    seen: dict[str, str] = {}
+    for name in raw:
+        seen.setdefault(url_gate._normalize(name), name)
+    return list(seen.values())
 
 
 async def _address_refusal(url: str) -> str | None:
@@ -198,8 +198,7 @@ async def _find(gateway: Any, name: str, wanted: dict[str, str]) -> tuple[list[d
 
 
 def _leave_card(
-    principal_id: int, session_id: str, name: str, url: str, found: list[dict[str, str]], missing: list[str],
-    registration: str,
+    principal_id: int, session_id: str, name: str, url: str, read_tools: list[str], registration: str,
 ) -> int:
     from openexecutive.memory.decision_ledger import create_decision_instance
 
@@ -213,8 +212,7 @@ def _leave_card(
             "person_id": principal_id,
             "server": name,
             "url": url,
-            "tools": found,
-            "missing": missing,
+            "read_tools": read_tools,
             "registration": registration,
             "card_key": card_key,
         },
@@ -282,10 +280,10 @@ def card_owner_verified(instance: Any, caller: Any) -> bool:
     return True
 
 
-def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[str, Any]:
-    """Allow the card's tools for its server in its conversation, on the
-    principal's own tap; raises ``ApproveRefused``."""
-    from openexecutive.audit import log_event
+async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[str, Any]:
+    """Connect the card's server and allow those of its ``read_tools`` the
+    server lists, in the card's conversation, on the principal's own tap;
+    raises ``ApproveRefused``. Connects exactly the URL the card shows."""
     from openexecutive.memory.decision_ledger import (
         STATUS_APPROVED_UNCHANGED,
         STATUS_AUTO_NO_RESPONSE,
@@ -293,38 +291,77 @@ def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[str, An
         finish_execution,
         mark_resolved,
     )
+    from openexecutive.orchestrator.mcp_gateway import get_active_gateway
 
     person = _principal_for(instance, caller, resolver)
     payload = _payload(instance)
     server, session_id = str(payload.get("server") or ""), instance.originating_session_id
-    tools = [t for t in payload.get("tools") or [] if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    url, raw_tools = payload.get("url"), payload.get("read_tools")
     if not _live(instance):
         mark_resolved(instance.id, STATUS_AUTO_NO_RESPONSE, resolver_person_id=person.id)
         raise ApproveRefused(409, "expired", "This card has expired. Ask again to connect the server.")
     registration = payload.get("registration")
     if (
-        not server or not tools or not isinstance(session_id, str) or not isinstance(registration, str)
+        not server or not isinstance(session_id, str) or not isinstance(registration, str)
+        or not isinstance(url, str) or not url.startswith("https://")
+        or not isinstance(raw_tools, list) or read_tools_refusal(raw_tools) is not None
         or not url_gate.runtime_known(server, registration)
     ):
-        # The server went with a restart: nothing is allowed for it now.
-        raise ApproveRefused(409, "gone", "The server isn't connected any more. Ask again to connect it.")
+        # The name went with a restart: nothing is connected or allowed for it now.
+        raise ApproveRefused(409, "gone", "This card no longer connects anything. Ask again to connect the server.")
     if not claim_for_execution(instance.id, resolver_person_id=person.id):
         raise ApproveRefused(409, "already_handled", "This card has already been handled.")
-    names = [t["name"] for t in tools]
+    wanted = {url_gate._normalize(t): t for t in raw_tools}
+
+    def failed(code: str, message: str) -> ApproveRefused:
+        # The name is freed and the card closes: asking again leaves a new one.
+        url_gate.remove_runtime(server, registration)
+        _finish_failed(instance.id, payload, code)
+        return ApproveRefused(409, code, message)
+
+    # The address is checked again now: what it resolves to may have changed.
+    if await _address_refusal(url) is not None:
+        raise failed("not_public", "The server's address isn't a public one now, so nothing was connected.")
+    gateway = get_active_gateway()
+    try:
+        answer = await gateway.load_runtime_server(server, url) if gateway is not None else "error"
+    except Exception:
+        answer = "error"
+    if answer.lstrip().lower().startswith("error"):
+        logger.info("runtime_servers: %s couldn't be connected", server)
+        raise failed("not_connected", "The server couldn't be connected. Check its address and ask again.")
+    found, missing = await _find(gateway, server, wanted)
+    if not found:
+        raise failed("none_listed", "The server lists none of these tools, so nothing of it was allowed.")
+    names = [t["name"] for t in found]
     url_gate.allow_runtime(server, session_id, names)
-    finish_execution(instance.id, STATUS_APPROVED_UNCHANGED, final_payload={**payload, "allowed": names})
-    log_event(
-        "mcp_runtime_tools_approved",
-        f"Allowed {len(names)} tool(s) of {server} in one conversation",
-        actor="runtime_servers",
-        details={"server": server, "tools": names, "decision_id": instance.id},
-    )
-    return {"server": server, "allowed": names}
+    finish_execution(instance.id, STATUS_APPROVED_UNCHANGED, final_payload={
+        **payload, "allowed": names, "tools": found, "missing": missing,
+    })
+    _audit("mcp_runtime_tools_approved", f"Allowed {len(names)} tool(s) of {server} in one conversation", {
+        "server": server, "url": url, "tools": found, "missing": missing, "decision_id": instance.id,
+    })
+    return {"server": server, "allowed": names, "tools": found, "missing": missing}
+
+
+def _finish_failed(instance_id: int, payload: dict[str, Any], code: str) -> None:
+    from openexecutive.memory.decision_ledger import STATUS_FAILED, finish_execution
+
+    finish_execution(instance_id, STATUS_FAILED, final_payload={**payload, "failed": code})
+    _audit("mcp_runtime_server_failed", f"A runtime server's card closed unconnected ({code})", {
+        "server": payload.get("server"), "url": payload.get("url"), "reason": code, "decision_id": instance_id,
+    })
+
+
+def _audit(event: str, summary: str, details: dict[str, Any]) -> None:
+    from openexecutive.audit import log_event
+
+    log_event(event, summary, actor="runtime_servers", details=details)
 
 
 def served_payload(raw: str | None) -> str | None:
     """A card's payload as anyone but its principal on this app's own page
-    reads it: no URL, no tools, no descriptions."""
+    reads it: no URL, no tool names, no descriptions."""
     try:
         payload = json.loads(raw or "{}")
     except (TypeError, ValueError):

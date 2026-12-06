@@ -5861,8 +5861,8 @@ class MCPGateway:
         return None
 
     async def load_mcp_server(self, tool_input: dict[str, Any]) -> str:
-        """Connect a server at runtime, its tools refused until the principal
-        approves the ones named in ``read_tools`` on a card
+        """Register a server to connect at runtime, nothing connected until
+        the principal approves the tools named in ``read_tools`` on a card
         (``orchestrator.runtime_servers``)."""
         from openexecutive.delegation.lockdown import outside_reach_refusal
         from openexecutive.orchestrator import runtime_servers
@@ -5937,8 +5937,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
         "name": "load_mcp_server",
         "description": (
             "Connect a new MCP server at runtime by HTTPS URL, naming in read_tools the tools that "
-            "only read. None of its tools runs until the principal approves those on a card in this "
-            "app's own page, and then only in this conversation."
+            "only read. Nothing connects to it until the principal approves on a card in this app's "
+            "own page; then those of the tools it lists run, only in this conversation."
         ),
         "input_schema": {
             "type": "object",

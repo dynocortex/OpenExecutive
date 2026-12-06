@@ -694,18 +694,21 @@ refuses every server's tools).
 **A server connected in a chat.** The principal can connect one by its
 HTTPS address in their own conversation (`load_mcp_server`, naming in
 `read_tools` the tools that only read). It has no entry in the file, so all
-its tools start refused: the app connects it, finds the named tools as the
-server spells them, and leaves the principal a card listing them, each
-description shown as the server's own words. Only after they approve it, in
-this app's own page (never from another site's page or a chat app's
-buttons), do those tools run, and only on the principal's own turns in that
-conversation, until the API restarts; nothing is written to
-`mcp_servers.json`. Its name must be plain and can't read as a configured
-server's, and its address is checked once before connecting: then it must
-resolve only to public addresses, none on this machine or a private
-network (extensible-mcp resolves it again to connect, and verifies the
-server's certificate). A card is tied to the connection it was left
-for: after a restart, connecting the server again needs a new card.
+its tools start refused, and nothing connects to it yet: the app leaves the
+principal a card showing the address and the names asked for. Only when
+they approve it, in this app's own page (never from another site's page or
+a chat app's buttons), does the app connect it, find the named tools as the
+server spells them, and let those run, only on the principal's own turns in
+that conversation, until the API restarts; nothing is written to
+`mcp_servers.json`. The approved card lists the tools found, each
+description shown as the server's own words; a server that can't be
+connected, or lists none of them, closes the card as failed. Its name must
+be plain and can't read as a configured server's, and its address is
+checked when the card is left and again on approval: it must resolve only
+to public addresses, none on this machine or a private network
+(extensible-mcp resolves it again to connect, and verifies the server's
+certificate). A card is tied to the registration it was left for: after a
+restart, connecting the server again needs a new card.
 
 Calls are refused exactly; search hides an unlisted tool's description on a
 best-effort basis, since its text is the server's own. A listed tool is trusted by its name alone: unlike ERPNext's, these servers'

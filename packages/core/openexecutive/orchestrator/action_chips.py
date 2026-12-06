@@ -635,7 +635,7 @@ def summarize_action(
         waiting = (parsed or {}).get("status") == "waiting_for_approval"
         if not waiting or not isinstance(decision_id, int) or isinstance(decision_id, bool):
             return None
-        # Connected, nothing of it runs yet: its card waits on its own page.
+        # Not connected yet: its card waits on its own page.
         payload["summary"] = f"Waiting for your OK: tools of {(parsed or {}).get('server') or 'a server'}"
         payload["target"] = url or None
         payload["link"] = f"/cards/{decision_id}"

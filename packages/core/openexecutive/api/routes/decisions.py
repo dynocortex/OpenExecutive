@@ -1336,7 +1336,7 @@ async def _allow_server_tools(
             detail={"code": "no_edits", "message": "This card is approved as it is; ask again to change it."},
         )
     try:
-        approve(instance, caller=api_caller.caller(request), resolver=resolver)
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
     except ApproveRefused as refused:
         raise HTTPException(
             status_code=refused.status, detail={"code": refused.code, "message": refused.message},
