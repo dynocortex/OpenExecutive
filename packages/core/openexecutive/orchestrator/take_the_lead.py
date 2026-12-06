@@ -889,7 +889,7 @@ def _person_address(name: str) -> set[str]:
 
 
 def rule_text(rule: Rule) -> str:
-    """A rule in the owner's words: "amounts under $500"."""
+    """A rule in the principal's words: "amounts under $500"."""
     if rule.kind == RULE_AMOUNT:
         return f"amounts under ${rule.value}" if rule.effect == EFFECT_GO else f"amounts of ${rule.value} or more"
     if rule.kind == RULE_WORDS:
@@ -2593,7 +2593,7 @@ def how_line(tool: str, *, to_person_id: int | None = None) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Standing jobs: things the owner asked it to keep doing
+# Standing jobs: things the principal asked it to keep doing
 # --------------------------------------------------------------------------- #
 
 # Each look (the daily one and every wake) reads the active jobs and works
@@ -2755,7 +2755,7 @@ def jobs_note(*, db_path: Path | None = None) -> str:
         return ""
     lines = "\n".join(f"- [{j.id}] {_one_line(j.text, JOB_TEXT_MAX)}" for j in jobs)
     return (
-        "\n\nStanding jobs the owner asked you to keep doing. Work each one where there is "
+        "\n\nStanding jobs the principal asked you to keep doing. Work each one where there is "
         "something to do now; skip it when there isn't. Before the steps for a job, call "
         "for_standing_job with its number (and with 0 when you move on to something else). "
         "Every step still waits for a yes where Approvals says so. The jobs are the owner's "

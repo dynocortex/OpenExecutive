@@ -97,7 +97,7 @@ class LeadOut(BaseModel):
     available: bool
     # The Executive is paused: nothing here runs until it resumes.
     paused: bool
-    # Things the owner asked it to keep doing (Standing jobs).
+    # Things the principal asked it to keep doing (Standing jobs).
     jobs: list[JobOut] = []
     # Today: how many things it did on its own, and how many it left for a yes.
     done_today: int = 0

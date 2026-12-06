@@ -152,7 +152,7 @@ def _audit(summary: str, details: dict[str, Any]) -> None:
 
 @router.post("/{line_id}/answer", response_model=QuestionsOut)
 def answer_question(line_id: int, body: AnswerIn, request: Request) -> QuestionsOut:
-    """Keep the owner's answer as a standing fact on the question, then take
+    """Keep the principal's answer as a standing fact on the question, then take
     the line off the list."""
     from openexecutive.memory.facts import record_fact
 

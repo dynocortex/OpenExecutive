@@ -728,7 +728,7 @@ async def _check_inbox(request: Any, item_id: str, value: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Standing jobs (Delegate, Take the lead): things the owner asked it to keep doing
+# Standing jobs (Delegate, Take the lead): things the principal asked it to keep doing
 # --------------------------------------------------------------------------- #
 
 
