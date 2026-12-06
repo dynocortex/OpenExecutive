@@ -4339,8 +4339,12 @@ departments:
     Session.gate_sender_person_id, read only by the gate (never
     caller_person_id, since Google Chat is not a verified speaker surface),
     so the principal there is not held and a teammate gets their own
-    department's authority. Email is left out: inbound senders are never
-    on People and the mailbox has its own recipient gates)
+    department's authority. An email naming a teammate in its From counts as
+    them only when the mail service proved it
+    (Session.email_sender_authenticated); a From nothing proved is gated
+    as someone in no department, so a forged teammate who approves
+    everything never approves their own step. Mail from someone on no
+    People entry is left out: the mailbox has its own recipient gates)
     wraps its sends and edits with the gate, in
     Executive._stream_agent_loop beside Take the lead's `leading` wrap:
     `turn_handlers` for GATED_TOOLS (take_the_lead.ACTING_TOOLS less

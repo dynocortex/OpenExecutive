@@ -119,6 +119,13 @@ def speaker(session: Any) -> Person | None:
         return Person(id=int(person_id), full_name="", kind="team")
     if person is None or person.is_principal or not person.active or person.kind != "team":
         return None
+    if str(getattr(session, "origin_channel", "") or "") == "email" and (
+        getattr(session, "email_sender_authenticated", False) is not True
+    ):
+        # A From header nothing proved names a teammate but proves nothing:
+        # whoever wrote it never approves their own step. They wait like
+        # someone in no department, on another approver's card.
+        return Person(id=None, full_name="", kind="team")
     return person
 
 
