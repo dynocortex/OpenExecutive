@@ -33,9 +33,17 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     people_registry.invalidate()
 
 
-@pytest.mark.parametrize("reason", sorted(levels.REASONS - {levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED}))
+@pytest.mark.parametrize("reason", sorted(
+    levels.REASONS - {levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED, levels.URL_FETCH}
+))
 def test_hands_off_runs_every_noticed_step(reason: str) -> None:
     assert levels.decide(reason, mode=outside_mode.TRUST) == levels.RUN
+
+
+def test_a_server_side_fetch_is_never_run_on_hands_off() -> None:
+    """A hard rule (orchestrator.hard_rules, server_side_fetch): the gateway
+    refuses it at every level; asked anyway, the level answers a card."""
+    assert levels.decide(levels.URL_FETCH, mode=outside_mode.TRUST) == levels.CARD
 
 
 @pytest.mark.parametrize("mode", [outside_mode.ASK, outside_mode.OUTSIDERS])
@@ -235,6 +243,10 @@ def test_the_owners_own_ai_app_follows_their_level(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     monkeypatch.setattr(people_tools, "is_principal_on_verified_surface", lambda _s: True)
     own = Session(from_mcp_client=True, mcp_client_may_act=True, caller_person_id=1)
+    # Open mode proves nothing about who sent a request naming no one.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    assert outside_mode.for_turn(own) == outside_mode.OUTSIDERS
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
     assert outside_mode.for_turn(own) == outside_mode.TRUST
     token = current_session.set(own)
     try:

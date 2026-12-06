@@ -4,13 +4,16 @@ Approvals (``orchestrator.levels``) is the one check on what the Executive
 does: under Hands-off a step runs, below it the step goes on an Approve
 card. A few rules sit outside that choice, because they don't protect the
 owner from their own Executive: they keep ERPNext's own rules, who is asking,
-what an outside tool server may do, and what a day may cost. Each refuses
-outright, at every level and inside an approved card, and each runs before
-``levels.decide`` is asked.
+what an outside tool server may do, who a turn speaks for, and what a day may
+cost. Each holds at every level and inside a step the owner approved
+(``levels.approved``). They are enforced where the call is carried out, not
+before the level is asked: a step may still be put on an Approve card and
+then be refused when it runs.
 
-They are listed here, by name, with where each is enforced, so a check that
-refuses or holds outside ``levels`` can say which one it is. ``wired()``
-resolves every entry, and the tests call it.
+They are listed here by name, with the code that enforces each, so a check
+that refuses or holds outside ``levels`` can say which one it is.
+``wired()`` resolves every entry; the tests call it and drive the ERP rules
+under Hands-off and inside an approved card.
 """
 from __future__ import annotations
 
@@ -56,19 +59,23 @@ HARD_RULES: tuple[HardRule, ...] = (
     HardRule(
         "erpnext_awaiting_pin",
         (
+            "openexecutive.orchestrator.mcp_gateway.MCPGateway.call_tool",
             "openexecutive.prompts.connected_systems.ERPNEXT_WITHHELD_AWAITING_PIN",
             "openexecutive.prompts.connected_systems.ERPNEXT_DRAFT_KINDS_AWAITING_PIN",
-            "openexecutive.prompts.connected_systems.ERPNEXT_EVIDENCE_AWAITING_PIN",
             "openexecutive.orchestrator.erpnext_tool_pin.TOOL_DIGESTS",
         ),
-        "An ERPNext tool or draft kind still waiting for its pin pair is refused, and a tool whose "
-        "definition no longer matches its pinned digest is refused.",
+        "MCPGateway.call_tool refuses an ERPNext tool or draft kind still waiting for its pin pair, "
+        "and a tool whose definition no longer matches its pinned digest.",
     ),
     HardRule(
         "principal_only_tools",
-        ("openexecutive.orchestrator.content_trust.PRINCIPAL_ONLY_TOOLS",),
+        (
+            "openexecutive.orchestrator.content_trust.principal_only_withheld",
+            "openexecutive.orchestrator.content_trust.PRINCIPAL_ONLY_TOOLS",
+        ),
         "load_mcp_server, saved tools, Python jobs and scripts are offered only while the principal "
-        "speaks on a verified, interactive surface.",
+        "speaks on an interactive, verified surface, never by mail. One the model emits anyway "
+        "never runs on its own: at most it is the owner's Approve card.",
     ),
     HardRule(
         "url_server_read_only",
@@ -77,18 +84,35 @@ HARD_RULES: tuple[HardRule, ...] = (
         "on a runtime server's card for one conversation); every other tool of it is refused.",
     ),
     HardRule(
+        "not_the_owner_runs_at_balanced",
+        (
+            "openexecutive.orchestrator.outside_mode._someone_else",
+            "openexecutive.orchestrator.levels.decide",
+        ),
+        "Hands-off is the owner's own: a turn whose words may be someone else's (a teammate, a "
+        "stranger's mail, another AI app not signed in as the owner, a host page, a shared chat) and "
+        "an unattended run never reach it, and an unattended run's sends and writes are a card at "
+        "every level.",
+    ),
+    HardRule(
         "act_as_me_signed_send",
-        ("openexecutive.delegation.verified.caller_refusal",),
-        "Act as me sends as a person only for a signed caller who is that person.",
+        (
+            "openexecutive.delegation.verified.caller_refusal",
+            "openexecutive.delegation.handle_it.signing_ok",
+        ),
+        "A tap that sends as a person needs a signed caller who is that person; what goes on its own "
+        "as someone goes only with signed callers configured.",
     ),
     HardRule(
         "delegation_daily_caps",
         (
             "openexecutive.delegation.caps.reserve",
             "openexecutive.delegation.handle_it.count_refusal",
-            "openexecutive.delegation.workflow_email",
+            "openexecutive.delegation.workflow_email._send_slot",
+            "openexecutive.delegation.action_cards.ON_ITS_OWN_PER_DAY",
         ),
-        "The per-person daily caps (DELEGATION_*_MAX_*) on drafts and on what is sent as a person.",
+        "The per-person daily caps (DELEGATION_*_MAX_*, and the actions carried out on their own a "
+        "day) on drafts and on what is sent as a person.",
     ),
     HardRule(
         "server_side_fetch",
@@ -99,17 +123,29 @@ HARD_RULES: tuple[HardRule, ...] = (
         "A tool that fetches a URL on the server, or mails an attachment from one, is refused at "
         "every level: no card makes carrying data out that way safe.",
     ),
+    HardRule(
+        "demo_person_reads_only",
+        ("openexecutive.people.demo.DEMO_REFUSAL",),
+        "A demo person's turn reads and answers only; anything else is refused, never carded.",
+    ),
 )
 
 NAMES: frozenset[str] = frozenset(rule.name for rule in HARD_RULES)
 
 
 def _resolve(path: str) -> object:
-    try:
-        return importlib.import_module(path)
-    except ModuleNotFoundError:
-        module, _, attribute = path.rpartition(".")
-        return getattr(importlib.import_module(module), attribute)
+    """The attribute ``path`` names (``module.attr`` or ``module.Class.attr``);
+    never a bare module, which would always resolve."""
+    parts = path.split(".")
+    for split in range(len(parts) - 1, 0, -1):
+        try:
+            found: object = importlib.import_module(".".join(parts[:split]))
+        except ModuleNotFoundError:
+            continue
+        for name in parts[split:]:
+            found = getattr(found, name)
+        return found
+    raise ImportError(path)
 
 
 def wired() -> list[str]:

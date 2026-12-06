@@ -125,6 +125,7 @@ def stored_department_levels(monkeypatch: pytest.MonkeyPatch):
         return state.config.authority_level if state is not None else AuthorityLevel.PROPOSE_ONLY
 
     monkeypatch.setattr(authority, "department_level", stored)
+    monkeypatch.setattr(authority, "turn_department_level", stored)
 
 
 @pytest.fixture(autouse=True)

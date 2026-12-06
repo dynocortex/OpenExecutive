@@ -278,7 +278,8 @@ def test_a_new_contact_still_waits_under_handle_it(act_as_me: SimpleNamespace, s
     person = people_store.get_person(roster.principal)
     checked = action_cards.check([proposed], person, now=datetime.now(UTC))
     assert not isinstance(checked, str)
-    assert action_cards.on_its_own_refusal(person, checked, now=datetime.now(UTC)) == "new_contact"
+    # Adding a contact never goes without the person's tap (TAP_ONLY_KINDS).
+    assert action_cards.on_its_own_refusal(person, checked, now=datetime.now(UTC)) == "tap_only"
     result = _ai_propose(roster.principal, {"why": "y", "actions": [proposed]})
     assert result["status"] == "waiting_for_approval" and sends == []
 
@@ -444,6 +445,8 @@ def test_on_hands_off_a_turn_that_read_outside_text_goes(
     from openexecutive.orchestrator import outside_content, outside_mode
 
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    # The owner's own AI app: signed callers on, so it is them (owners_ai_app).
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
     handle_it.set_(act_as_me.principal, enabled=True, updated_by="t")
     with patch.object(outside_content, "read_outside", return_value=True):
         result = _ai_propose(act_as_me.principal, {"why": "x", "actions": [_message(act_as_me.teammate)]})

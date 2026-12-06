@@ -88,7 +88,7 @@ def gate_action(
             reason=f"unknown department {department_slug!r}",
         )
 
-    level = department_level(department_slug)
+    level = turn_department_level(department_slug)
 
     if level == AuthorityLevel.AUTO_EXECUTE:
         return GateDecision(
@@ -124,15 +124,38 @@ _BY_LEVEL: dict[str, AuthorityLevel] = {
 
 
 def department_level(department_slug: str) -> AuthorityLevel:
-    """How a department's work goes, from the company's Approvals level:
-    Hands-off runs it, Balanced proposes it, Careful escalates it. Never
-    raises: an unknown level or an error is Careful's."""
+    """The company's Approvals level as a department's: Hands-off runs its
+    work, Balanced proposes it, Careful escalates it. What pages and prompts
+    show; a gate asks ``turn_department_level``. Never raises: an unknown
+    level or an error is Careful's."""
     try:
         from openexecutive.orchestrator import outside_mode
 
         return _BY_LEVEL.get(outside_mode.get_mode(), AuthorityLevel.ESCALATE)
     except Exception:
         logger.warning("authority_gate: couldn't read the Approvals level — escalating", exc_info=True)
+        return AuthorityLevel.ESCALATE
+
+
+def turn_department_level(department_slug: str) -> AuthorityLevel:
+    """``department_level`` for the turn in progress (``levels.turn_level``):
+    a turn whose words may not be the owner's (a teammate, a stranger's
+    mail, another AI app) or an unattended one runs at Balanced at most, and
+    work with nobody in the turn (a scheduled department run) too: nobody is
+    there to see it. Never raises: an error is Careful's."""
+    try:
+        from openexecutive.orchestrator import levels, outside_mode
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+        if session is None:
+            level = outside_mode.get_mode()
+            level = outside_mode.OUTSIDERS if level == outside_mode.TRUST else level
+        else:
+            level = levels.turn_level(session)
+        return _BY_LEVEL.get(level, AuthorityLevel.ESCALATE)
+    except Exception:
+        logger.warning("authority_gate: couldn't read the turn's Approvals level — escalating", exc_info=True)
         return AuthorityLevel.ESCALATE
 
 

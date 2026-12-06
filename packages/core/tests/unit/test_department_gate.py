@@ -18,6 +18,7 @@ from openexecutive.api.routes import decisions as decisions_route
 from openexecutive.departments import registry as dept_registry
 from openexecutive.departments import store as dept_store
 from openexecutive.departments.authority import department_level as _company_level  # noqa: E402
+from openexecutive.departments.authority import turn_department_level as _turn_level  # noqa: E402
 from openexecutive.departments.models import AuthorityLevel
 from openexecutive.memory import decision_ledger as ledger
 from openexecutive.memory import episodic
@@ -537,3 +538,22 @@ def test_a_teammates_chat_turn_goes_through_the_gate(
     assert json.loads(results["tu-slack"])["status"] == "waiting_for_approval"
     assert "waiting_for_approval" in results["tu-mail"]
     assert len(alerts_store.list_alerts(limit=10)) == 2
+
+
+def test_a_turn_not_the_owners_never_runs_a_department_at_hands_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate reads the turn's level (authority.turn_department_level): on
+    Hands-off work with nobody in the turn and a turn that isn't the owner's
+    run at Balanced, the owner's own turn at Hands-off; pages still show the
+    company's level (department_level)."""
+    from openexecutive.orchestrator import levels, outside_mode
+    from openexecutive.orchestrator.schedule_tools import set_session
+    from openexecutive.orchestrator.session import Session
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    assert _company_level("marketing") is AuthorityLevel.AUTO_EXECUTE
+    assert _turn_level("marketing") is AuthorityLevel.PROPOSE_ONLY  # nobody in the turn
+    for level, expected in ((outside_mode.OUTSIDERS, AuthorityLevel.PROPOSE_ONLY),
+                            (outside_mode.TRUST, AuthorityLevel.AUTO_EXECUTE)):
+        monkeypatch.setattr(levels, "turn_level", lambda session=None, lv=level: lv)
+        with set_session(Session(from_web_chat=True, caller_person_id=7)):
+            assert _turn_level("marketing") is expected

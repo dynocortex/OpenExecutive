@@ -421,7 +421,8 @@ def test_it_carries_out_a_card_on_its_own(
 
 
 @pytest.mark.parametrize(("action", "reason"), [
-    ("contact", "new_contact"),
+    # Adding a contact never goes without the person's tap (TAP_ONLY_KINDS).
+    ("contact", "tap_only"),
     ("newcomer", "new_person"),
 ])
 def test_what_still_waits_on_balanced(
@@ -452,11 +453,15 @@ def test_on_hands_off_someone_new_is_reached_too(
     assert result["status"] == "done_on_its_own" and len(sends) == 1
 
 
-def test_a_link_or_amount_goes_too(actions_on: SimpleNamespace, sends: list[Any], signed: dict[str, Any]) -> None:
+@pytest.mark.parametrize("text", ["See https://files.example.com/x", "Is $400 right?", "The contract needs a signature"])
+def test_below_hands_off_a_link_amount_or_topic_waits(
+    actions_on: SimpleNamespace, sends: list[Any], signed: dict[str, Any], text: str,
+) -> None:
+    """Handle it for me's holds (handle_it.content_hold) apply to what an
+    action card would send on its own below Hands-off."""
     roster = actions_on
-    actions = [_message(roster.teammate, "See https://files.example.com/x"), _message(roster.teammate, "Is $400 right?")]
-    result = _propose(_session(FakeMailbox()), {"why": "y", "actions": actions})
-    assert result["status"] == "done_on_its_own" and len(sends) == 2
+    result = _propose(_session(FakeMailbox()), {"why": "y", "actions": [_message(roster.teammate, text)]})
+    assert result["status"] == "waiting_for_approval" and sends == []
 
 
 @pytest.mark.parametrize(("arrange", "reason"), [("careful", "level"), ("off", "handle_it_off")])

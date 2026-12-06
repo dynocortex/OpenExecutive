@@ -16,4 +16,14 @@ def test_the_plans_rules_are_all_listed() -> None:
     assert {
         "erpnext_signed_caller", "erpnext_draft_path", "erpnext_signed_purpose", "erpnext_awaiting_pin",
         "principal_only_tools", "url_server_read_only", "act_as_me_signed_send", "delegation_daily_caps",
+        "server_side_fetch", "not_the_owner_runs_at_balanced", "demo_person_reads_only",
     } <= hard_rules.NAMES
+
+
+def test_a_bare_module_is_never_enough() -> None:
+    import pytest
+
+    with pytest.raises(AttributeError):
+        hard_rules._resolve("openexecutive.delegation.caps.no_such_thing")
+    with pytest.raises(ImportError):
+        hard_rules._resolve("openexecutive")

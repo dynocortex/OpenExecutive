@@ -121,14 +121,14 @@ def _department(person: Person) -> tuple[str, AuthorityLevel]:
     """The speaker's department whose level is strictest, and that level:
     the Approvals level its work runs at (``authority.department_level``).
     No department at all is ``("", <the company's>)``."""
-    from openexecutive.departments.authority import department_level
+    from openexecutive.departments.authority import turn_department_level
 
     best: tuple[str, AuthorityLevel] | None = None
     for slug in person.department_slugs:
-        level = department_level(slug)
+        level = turn_department_level(slug)
         if best is None or _LEVEL_RANK[level] > _LEVEL_RANK[best[1]]:
             best = (slug, level)
-    return best if best is not None else ("", department_level(""))
+    return best if best is not None else ("", turn_department_level(""))
 
 
 def _holds(person: Person) -> bool:

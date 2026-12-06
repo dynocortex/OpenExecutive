@@ -288,11 +288,18 @@ def _someone_else(session: Any) -> bool:
 def owners_ai_app(session: Any) -> bool:
     """Whether ``session`` is another AI app's turn that the owner is signed
     in to and allowed to act (``Session.mcp_client_may_act``), with the owner
-    as its verified caller. Never raises: an error is no."""
+    as its verified caller. Signed callers must be on
+    (``api.caller.signing_on``): in open mode a request naming no one is
+    taken for the principal, which proves nothing about who sent it. Never
+    raises: an error is no."""
     try:
         if getattr(session, "from_mcp_client", False) is not True:
             return False
         if getattr(session, "mcp_client_may_act", False) is not True:
+            return False
+        from openexecutive.api.caller import signing_on
+
+        if not signing_on():
             return False
         from openexecutive.orchestrator.people_tools import is_principal_on_verified_surface
 

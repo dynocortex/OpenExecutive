@@ -218,29 +218,22 @@ def _cards(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     return held
 
 
-def test_an_outsiders_folder_is_an_approve_card_below_hands_off(
-    company: Session, drive: list, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("relaxed", [False, True])
+def test_an_outsiders_folder_is_refused_at_every_level(
+    company: Session, drive: list, monkeypatch: pytest.MonkeyPatch, relaxed: bool,
 ) -> None:
-    held = _cards(monkeypatch)
-    drive[0][1]["value"] = "Mallory (mallory@outside.example)"
-    conversation_files.keep(company.session_id, {"a.pdf": b"x"})
-    out = _save({"file": "file:a.pdf", "folder": FOLDER})
-    assert out["status"] == "waiting_for_approval" and "outside the team" in out["blocked"]["detail"]
-    assert held == [("save_file", "file_place")]
-    assert not any(n.endswith("create_drive_file") for n, _ in drive[1:])
-
-
-def test_hands_off_saves_into_an_outsiders_folder(
-    company: Session, drive: list, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    """A folder someone outside the team owns is theirs: nothing is saved into
+    it, Hands-off and approved cards alike, and no card is left for it."""
     from openexecutive.orchestrator import levels
 
-    monkeypatch.setattr(levels, "relaxed", lambda: True)
+    held = _cards(monkeypatch)
+    monkeypatch.setattr(levels, "relaxed", lambda: relaxed)
     drive[0][1]["value"] = "Mallory (mallory@outside.example)"
     conversation_files.keep(company.session_id, {"a.pdf": b"x"})
     out = _save({"file": "file:a.pdf", "folder": FOLDER})
-    assert out["status"] == "saved"
-    assert any(n.endswith("create_drive_file") for n, _ in drive[1:])
+    assert out["status"] == "failed" and "outside the team" in out["detail"]
+    assert held == []
+    assert not any(n.endswith("create_drive_file") for n, _ in drive[1:])
 
 
 def test_after_an_outside_read_it_saves_without_their_exact_words(

@@ -573,11 +573,16 @@ def on_its_own_refusal(person: Any, actions: list[dict[str, Any]], *, now: datet
 
 
 def hands_off() -> bool:
-    """Whether Approvals is on Hands-off. Unreadable is not."""
+    """Whether Approvals is on Hands-off for the turn in progress: a turn
+    whose words may not be the owner's runs at Balanced
+    (``levels.turn_level``). Unreadable is not."""
     try:
-        from openexecutive.orchestrator import outside_mode
+        from openexecutive.orchestrator import levels, outside_mode
+        from openexecutive.orchestrator.schedule_tools import current_session
 
-        return outside_mode.get_mode() == outside_mode.TRUST
+        session = current_session.get()
+        level = levels.turn_level(session) if session is not None else outside_mode.get_mode()
+        return level == outside_mode.TRUST
     except Exception:
         return False
 
@@ -649,12 +654,22 @@ def _on_its_own_refusal(person: Any, actions: list[dict[str, Any]], now: datetim
         return "signing_off"
     if not actions:
         return "not_allowed"
-    if any(a.get("kind") in ("drive_files", "save_files") for a in actions):
+    if any(a.get("kind") in TAP_ONLY_KINDS for a in actions):
         return "tap_only"
     if not hands_off():
         refused = _known_people_refusal(person, actions, now)
         if refused is not None:
             return refused
+        # Below Hands-off what it would send on its own keeps Handle it for
+        # me's holds: money, contracts and credentials, a link, an amount.
+        texts = [
+            str(value) for a in actions if isinstance(a.get("input"), dict)
+            for key, value in a["input"].items() if key in ("text", "title", "summary", "description")
+            and isinstance(value, str)
+        ]
+        held = handle_it.content_hold(*texts, link_texts=tuple(texts))
+        if held is not None:
+            return held
     day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     done_today = list_instances(
         DECISION_CLASS, status=STATUS_EXECUTED, approver_person_id=person.id,

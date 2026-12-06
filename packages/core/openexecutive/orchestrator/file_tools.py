@@ -244,12 +244,10 @@ async def _google(
         if _failed(info):
             raise SaveFailed(f"Couldn't open that folder: {_why(info)}")
         refused, outside = folder_check(info, folder, account, _team_emails())
-        if refused is not None and refused.startswith(_OUTSIDE_OWNER):
-            # Where the file goes follows the owner's level (orchestrator.levels):
-            # Hands-off saves it; below, it's their Approve card.
-            if not _place_relaxed():
-                raise FolderNeedsOK(refused + ".")
-        elif refused is not None:
+        if refused is not None:
+            # A folder someone outside the team owns is theirs: nothing is
+            # saved into it at any level, Hands-off and approved cards alike
+            # (its owner sees, and can share on, whatever lands there).
             raise SaveFailed(refused + ".")
         public = [who for who in outside if who == ANYONE_WITH_LINK or who.startswith(WHOLE_DOMAIN)]
         if public and not _place_relaxed():

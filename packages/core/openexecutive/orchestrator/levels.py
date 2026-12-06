@@ -168,7 +168,7 @@ def decide(reason: str, *, mode: str | None = None) -> str:
     try:
         # Hands-off is the owner's trust in their own Executive: it gives no
         # one else the owner's powers, and no stranger's mail its say-so.
-        if reason in (STRANGER, NOT_OWNER, SHARED, UNATTENDED):
+        if reason in (STRANGER, NOT_OWNER, SHARED, UNATTENDED, URL_FETCH):
             return CARD
         if reason == AI_APP and not _owners_ai_app():
             # The owner's own AI app, signed in as them and allowed to act,
