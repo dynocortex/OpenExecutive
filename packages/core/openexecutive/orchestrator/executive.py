@@ -3629,7 +3629,11 @@ class Executive:
                 if tu["id"] in gate_reasons
             }
             for tu in mail_touched_uses:
-                noticed.setdefault(tu["id"], (tu, levels.OWN_MAIL))
+                # The mail read's card holds at every level: a reason noticed
+                # first that would run never stands in for it.
+                current = noticed.get(tu["id"])
+                if current is None or levels.decide(current[1], mode=turn_level) != levels.CARD:
+                    noticed[tu["id"]] = (tu, levels.OWN_MAIL)
             for tu in outside_uses:
                 noticed.setdefault(tu["id"], (tu, levels.STRANGER if stranger else levels.OUTSIDE))
             held_uses = [
@@ -4247,22 +4251,24 @@ class Executive:
                     # A script's call is checked as a direct one would be:
                     # what a gate notices runs or waits on an Approve card,
                     # by the owner's level (orchestrator.levels).
-                    script_reason: str | None = None
+                    # Every reason it noticed is asked, and the first that cards
+                    # decides: an outside read never stands in for the mail
+                    # read's card, which holds at every level.
+                    script_reasons: list[str] = []
+                    if pinned_delegation is not None and mail_turn_withholds(
+                        probe_name, probe_input, pinned=pinned_delegation
+                    ):
+                        script_reasons.append(levels.OWN_MAIL)
                     if outside_content.read_outside() and outside_content.outside_withholds(
                         probe_name, probe_input
                     ):
-                        script_reason = (
+                        script_reasons.append(
                             levels.STRANGER if outside_content.answers_off_team_mail() else levels.OUTSIDE
                         )
-                    elif pinned_delegation is not None and mail_turn_withholds(
-                        probe_name, probe_input, pinned=pinned_delegation
-                    ):
-                        script_reason = levels.OWN_MAIL
-                    if (
-                        script_reason is not None
-                        and levels.decide(script_reason, mode=turn_level) == levels.CARD
-                        and not levels.only_to_owner(probe_name, probe_input)
-                    ):
+                    script_reason = next(
+                        (r for r in script_reasons if levels.decide(r, mode=turn_level) == levels.CARD), None,
+                    )
+                    if script_reason is not None and not levels.only_to_owner(probe_name, probe_input):
                         if isinstance(arguments, dict) and levels.carriable(tool, mcp=not own):
                             held = await asyncio.to_thread(
                                 levels.hold, tool, dict(arguments), mcp=not own,
