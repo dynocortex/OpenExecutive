@@ -5,8 +5,8 @@ does: under Hands-off a step runs, below it the step goes on an Approve
 card. A few rules sit outside that choice, because they don't protect the
 owner from their own Executive: they keep ERPNext's own rules, who is asking,
 what an outside tool server may do, who a turn speaks for, and what a day may
-cost. Each holds at every level and inside a step approved on a card
-(``levels.approved``). They are enforced where the call is carried out, not
+cost. Each holds at every level; each holds inside a step approved on a
+card (``levels.approved``) too, unless its entry says that card lifts it. They are enforced where the call is carried out, not
 before the level is asked: a step may still be put on an Approve card and
 then be refused when it runs.
 
@@ -117,12 +117,13 @@ HARD_RULES: tuple[HardRule, ...] = (
             "openexecutive.orchestrator.department_gate._holds_ranges",
         ),
         "A teammate's step about money or a people decision waits for someone who holds that approval "
-        "range on People, at every level, unless they hold it themselves.",
+        "range on People (or the owner), at every level, unless they hold it themselves.",
     ),
     HardRule(
         "mail_read_and_private_turns",
         (
             "openexecutive.delegation.lockdown.mail_turn_withholds",
+            "openexecutive.orchestrator.levels.decide",
             "openexecutive.orchestrator.people_tools.private_turn_holds",
             "openexecutive.orchestrator.fact_tools.words_checked",
             "openexecutive.orchestrator.workflow_change.hands_off",

@@ -137,7 +137,10 @@ def as_you(person_id: int, *, can_have_it: bool, signing: bool, is_principal: bo
     watching = drafts_on and inbox.get_watch(person_id).enabled
     settings = handle_it.get(person_id)
     handling = watching and settings.enabled
-    level = _level()
+    # What is sent as this person goes at their own level
+    # (handle_it.person_level): never above Balanced for a teammate, and
+    # Careful until a switch from before Approvals is set again.
+    level = handle_it.person_level(person_id)
     level_word = _LEVEL_WORDS.get(level, "Careful")
     careful = level == outside_mode.ASK
     sends = handling and signing and not careful

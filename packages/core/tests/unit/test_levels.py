@@ -34,7 +34,10 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 
 @pytest.mark.parametrize("reason", sorted(
-    levels.REASONS - {levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED, levels.URL_FETCH}
+    levels.REASONS - {
+        levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED, levels.URL_FETCH,
+        levels.OWN_MAIL, levels.PRIVATE,
+    }
 ))
 def test_hands_off_runs_every_noticed_step(reason: str) -> None:
     assert levels.decide(reason, mode=outside_mode.TRUST) == levels.RUN
@@ -258,3 +261,13 @@ def test_the_owners_own_ai_app_follows_their_level(monkeypatch: pytest.MonkeyPat
     assert outside_mode.for_turn(read_only) == outside_mode.OUTSIDERS
     monkeypatch.setattr(people_tools, "is_principal_on_verified_surface", lambda _s: False)
     assert outside_mode.for_turn(own) == outside_mode.OUTSIDERS
+
+
+@pytest.mark.parametrize("reason", [levels.OWN_MAIL, levels.PRIVATE])
+def test_mail_read_and_private_turn_steps_are_a_card_on_hands_off_too(reason: str) -> None:
+    """A hard rule (orchestrator.hard_rules, mail_read_and_private_turns):
+    after the owner's mail is read, the posts to everyone and roster changes,
+    and a private turn's reach past the principal, are a card at every level,
+    for the owner to approve, never run on Hands-off alone."""
+    assert levels.decide(reason, mode=outside_mode.TRUST) == levels.CARD
+

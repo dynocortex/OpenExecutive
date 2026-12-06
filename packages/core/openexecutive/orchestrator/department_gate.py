@@ -140,9 +140,9 @@ def _holds(person: Person) -> bool:
 def approval_ranges(tool: str, tool_input: dict[str, Any]) -> list[list[AuthorityScope]]:
     """The Money and Hiring approval ranges on People this action needs, one
     group per kind it touches, each closest fit first, as Take the lead
-    reads them. A hard rule (``orchestrator.hard_rules``, money_and_hiring),
-   : every group must be held, at every level.
-    Empty when it touches neither."""
+    reads them. A hard rule (``orchestrator.hard_rules``, money_and_hiring):
+    every group must be held, at every level. Empty when it touches
+    neither."""
     text = "\n".join(take_the_lead._strings(tool_input))
     kinds = []
     if take_the_lead._MONEY_RE.search(text) or take_the_lead.amounts(text):
