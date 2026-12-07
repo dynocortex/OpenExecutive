@@ -305,7 +305,10 @@ def _migrate_research_medium_floors(conn: sqlite3.Connection) -> None:
     before to low too, once: a research or suggested-by-research watch
     (``RESEARCH_ORIGINS``) at exactly MEDIUM. Any other floor, and every
     watch of another origin, is left as it is, and a watch saved after this
-    ran is never touched.
+    ran is never touched. So is one whose MEDIUM a person set: the watch
+    list's PATCH records ``severity_floor=medium`` in the audit log (raising
+    the bar from low, or picking it), and such a watch keeps it. The watches
+    moved are logged by slug.
     """
     already = conn.execute(
         "SELECT 1 FROM monitoring_migrations WHERE name = ?",
@@ -319,12 +322,29 @@ def _migrate_research_medium_floors(conn: sqlite3.Connection) -> None:
             from openexecutive.monitoring.models import RESEARCH_ORIGINS
 
             origins = sorted(RESEARCH_ORIGINS)
-            changed = conn.execute(
-                "UPDATE watchlist SET severity_floor = 'low' WHERE severity_floor = 'medium' "
-                f"AND origin IN ({', '.join('?' * len(origins))})",  # noqa: S608 — placeholders only
+            person_set = ""
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_log'"
+            ).fetchone() is not None:
+                person_set = (
+                    " AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.event_type = 'tool_invocation' "
+                    "AND a.details_json LIKE '%severity_floor=medium%' "
+                    "AND json_extract(CASE WHEN json_valid(a.details_json) THEN a.details_json END, "
+                    "'$.watchlist_id') = watchlist.id)"
+                )
+            rows = conn.execute(
+                "SELECT id, slug FROM watchlist WHERE severity_floor = 'medium' "
+                f"AND origin IN ({', '.join('?' * len(origins))}){person_set}",  # noqa: S608 — constants and placeholders only
                 origins,
-            ).rowcount
-            logger.info("monitoring: %d research watch(es) moved from the medium floor to low", changed)
+            ).fetchall()
+            conn.executemany(
+                "UPDATE watchlist SET severity_floor = 'low' WHERE id = ? AND severity_floor = 'medium'",
+                [(row[0],) for row in rows],
+            )
+            logger.info(
+                "monitoring: %d research watch(es) moved from the medium floor to low: %s",
+                len(rows), ", ".join(str(row[1]) for row in rows) or "none",
+            )
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
