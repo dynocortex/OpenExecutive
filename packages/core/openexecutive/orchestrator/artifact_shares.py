@@ -126,7 +126,7 @@ def share_keys(artifact_ids: Iterable[str]) -> dict[str, str]:
 
 ERP_SHARE_REFUSAL = "A document made from ERP data stays in the app: it isn't shared by link."
 
-_ERP_READS_TABLE = "artifact_erp_reads"
+_ERP_READS_TABLE = "artifact_erp_read_marks"
 
 
 def mark_drafted_on_erp(external_id: str) -> None:

@@ -434,7 +434,16 @@ async def handle_list_artifacts(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator import erp_files
 
     marked = erp_files.marked_among([rec.id for rec in records])
+    from openexecutive.orchestrator.artifact_shares import drafted_on_erp
+
     for rec in records:
+        if rec.id not in marked:
+            try:
+                if drafted_on_erp(rec.id):
+                    marked.add(rec.id)
+            except Exception:
+                # Unreadable: no preview, rather than one carried unmarked.
+                marked.add(rec.id)
         preview = (
             get_format(rec.format).text(rec.stored)[:_LIST_PREVIEW_CHARS]
             if rec.stored and rec.id not in marked else ""
@@ -466,7 +475,7 @@ async def handle_get_artifact(tool_input: dict[str, Any]) -> str:
         _carry_erp_mark(rec.id)
     except Exception:
         logger.warning("get_artifact: couldn't carry %s's ERP files mark; refusing", rec.id)
-        return _err("that document stands on the person's ERP files and can't be read in this conversation")
+        return _err("that document was made from ERP data and can't be read in this conversation")
 
     content = get_format(rec.format).display(rec.stored or "")
     truncated = len(content) > max_chars
@@ -638,12 +647,32 @@ def _carry_erp_mark(artifact_id: str) -> None:
         from openexecutive.audit.erpnext_reads import mark_carried
 
         session = current_session.get()
-        if session is None or getattr(session, "unattended", False) is True:
-            # Whatever such a run drafts is marked anyway (_read_erpnext).
+        if session is None:
+            # No conversation to carry it into (the command line's own
+            # work): whatever it drafts is marked anyway (_read_erpnext).
             return
+        if not _own_turn(session):
+            # A run whose result may land in a chat that never read ERPNext:
+            # it doesn't read such a document at all.
+            raise RuntimeError("not read outside someone's own turn")
         session.read_erpnext = True
         if not mark_carried(getattr(session, "session_id", None), set()):
             raise RuntimeError("couldn't record the read")
+
+
+def _own_turn(session: Any) -> bool:
+    """Whether ``session`` is someone's own turn, whose ERPNext reads the
+    audit log ties to it: the web chat, a chat channel or the command line,
+    watched, and not another AI app's call."""
+    if session is None or getattr(session, "unattended", False) is True:
+        return False
+    if getattr(session, "from_mcp_client", False) is True:
+        return False
+    return bool(
+        getattr(session, "from_web_chat", False)
+        or getattr(session, "origin_channel", "")
+        or getattr(session, "from_cli", False)
+    )
 
 
 def _erp_marked(artifact_id: str) -> bool:
@@ -657,16 +686,16 @@ def _read_erpnext(prior_id: str | None) -> bool:
     """Whether this conversation read ERPNext (``audit.erpnext_reads``:
     a forwarded call, a carried read, a meeting's brief, an approval-limit
     check, a draft card), or the document it revises was drafted on one.
-    A draft with no conversation of its own to tell by counts as one that
-    did: no session, an unattended run (a workflow step, the alert review,
-    research, the scheduler) or another AI app's call, whose reads aren't
-    tied to this draft. Fails closed: an error is yes."""
+    Only someone's own turn can tell (the web chat or a chat channel; the
+    command line): any other draft counts as one that did, since what it
+    read isn't tied to it. That is no session, an unattended run (a
+    workflow step, the scheduler), another AI app's call, and every session
+    code builds for itself (the alert review, research, reflection). Fails
+    closed: an error is yes."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
     session = current_session.get()
-    if session is None or getattr(session, "unattended", False) is True:
-        return True
-    if getattr(session, "from_mcp_client", False) is True:
+    if not _own_turn(session):
         return True
     try:
         from openexecutive.audit.erpnext_reads import conversation_read_erpnext

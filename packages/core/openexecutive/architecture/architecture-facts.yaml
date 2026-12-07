@@ -8813,10 +8813,14 @@ artifacts:
     body; no-store, noindex). Never shared (409, `built_on_erp`): a document
     made from ERP files or an ERP job (`erp_files.made_from_erp`), one
     drafted in a conversation that read ERPNext (`draft_artifact` marks it
-    in `artifact_erp_reads` before writing it, and keeps nothing if the
-    mark fails; a draft with no conversation of its own to tell by, or a
-    revision of a marked one, counts as marked), and every workflow run's
-    output (which runs read ERPNext isn't recorded). An error reading any
+    in `artifact_erp_read_marks` before writing it, and keeps nothing if the
+    mark fails; a draft outside someone's own turn in the web chat, a chat
+    channel or the command line, or a revision of a marked one, counts as
+    marked), and every workflow run's output (which runs read ERPNext isn't
+    recorded). A marked document is never indexed for retrieval, shows no
+    preview in list_artifacts, and reading it with get_artifact makes the
+    chat one that read ERPNext (mark_carried); a run nobody watches doesn't
+    read it at all. An error reading any
     of that is a yes (fails closed), and a link to such a document is
     deleted on its next open. A link also ends for good when its sharer is
     no longer active on People (`Person.active`) or could no longer open
