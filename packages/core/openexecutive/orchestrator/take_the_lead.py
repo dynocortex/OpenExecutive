@@ -703,6 +703,22 @@ def names_an_amount(text: str) -> bool:
     return bool(re.search(r"\d", rest) or _LONG_SCALE_RE.search(rest) or _NUMBER_WORD_RE.search(rest))
 
 
+def _strip_marks(text: str) -> str:
+    """``text`` without leading and trailing punctuation or symbols, in any
+    script (Unicode categories P* and S*), keeping a leading sign."""
+    import unicodedata
+
+    def mark(ch: str) -> bool:
+        return unicodedata.category(ch)[0] in ("P", "S")
+
+    start, end = 0, len(text)
+    while start < end and mark(text[start]) and text[start] not in "+-":
+        start += 1
+    while end > start and mark(text[end - 1]):
+        end -= 1
+    return text[start:end]
+
+
 def _skipped_id(key: str, value: Any) -> bool:
     """Whether ``value`` under ``key`` is an id, not a sum. In a recipient
     field the gate knows (``_TARGET_KEYS``: person_id, user_id, ...): a
@@ -735,8 +751,9 @@ def _skipped_id(key: str, value: Any) -> bool:
         return False
     # The whole token a number with a scale ("50k", "1.5m"), not a digit and
     # a letter somewhere in it (a UUID's "9b").
-    # Trailing punctuation ("50k.", "50k-") doesn't make a sum an id.
-    if re.fullmatch(rf"[+\-]?[0-9][0-9.,']*(?:{_SHORT_SCALES})s?", text.rstrip(".,;:-"), re.IGNORECASE):
+    # Punctuation or symbols around it ("50k.", "(50k)", "~50k", "«50k»")
+    # don't make a sum an id.
+    if re.fullmatch(rf"[+\-]?[0-9][0-9.,']*(?:{_SHORT_SCALES})s?", _strip_marks(text), re.IGNORECASE):
         return False
     return not re.fullmatch(r"[0-9.eE+\-]+|0[xX][0-9a-fA-F]+", text)
 

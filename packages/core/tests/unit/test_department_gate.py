@@ -895,14 +895,15 @@ def test_ids_with_a_digit_beside_a_letter_are_still_ids(token: str) -> None:
     ]
 
 
-@pytest.mark.parametrize("token", ["50k.", "50k-", "1.5m,"])
+@pytest.mark.parametrize("token", ["50k.", "50k-", "1.5m,", "50k!", "(50k)", "~50k", "«50k»", "50k…"])
 def test_a_scaled_sum_with_trailing_punctuation_is_read(token: str) -> None:
     assert gate.approval_ranges("gmail__send", {"text": "Pay $1,900", "amount_id": token}) == [
         [AuthorityScope.SPEND_GT_10K],
     ]
 
 
-@pytest.mark.parametrize("token", ["INV-0042", "ACC-SINV-2026-00042", "PO-2026-00042", "PROJ-123", "C024BE91L"])
+@pytest.mark.parametrize("token", ["INV-0042", "INV-0042.", "(INV-0042)", "ACC-SINV-2026-00042", "PO-2026-00042",
+                                  "PROJ-123", "C024BE91L", "550e8400-e29b-41d4-a716-446655440000,"])
 def test_ids_ending_in_a_number_are_still_ids(token: str) -> None:
     assert gate.approval_ranges("gmail__send", {"text": "Pay the $300 invoice", "order_id": token}) == [
         [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
