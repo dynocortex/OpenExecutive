@@ -614,3 +614,53 @@ def test_credit_with_no_sum_is_credits(team: dict[str, Person], text: str) -> No
     assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.CUSTOMER_CREDIT]]
     people_store.set_authority_scope(team["sam"].id, [AuthorityScope.CUSTOMER_CREDIT])  # type: ignore[arg-type]
     assert gate.decide(_reload(team["sam"]), "send_slack_dm", _send(text), mcp=False).run is True
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme $50 mln", "Pay Acme $50 bln", "Pay Acme $0.05 bln", "Pay Acme $50 bil", "Pay Acme $50 thous.",
+    "Pay Acme $50 kilo", "Pay Acme $50 big ones", "Pay Acme USD 50 mln", "Pay Acme 50 EUR mld", "Pay Acme $50 (mln)",
+    "Pay Acme mln $50", "Pay Acme €50 mila", "Pay Acme €50 milioni", "Pay Acme €50 miljoen", "Pay Acme $50 milhões",
+    "Pay Acme $50 juta", "Pay Acme $50 wan", "Pay Acme $50 Ks", "Pay Acme $50 mils", "Pay Acme $50 Ms",
+    "Pay Acme $50,OOO", "Pay Acme $50 OOO", "Pay Acme $50_k_", "Pay Acme $50 th͏ousand",
+    "Pay Acme $50 thоusand", "Pay Acme $50 bil-lion", "Pay Acme $50 thousnd", "Pay Acme $50 milion",
+    "Pay Acme $1,900 a month", "Pay Acme $1,900/month", "Pay Acme $1,900 monthly", "Pay Acme $1,900 ea",
+    "Pay $1,900 pp for the offsite", "Pay all the contractors $1,999", "Pay both contractors $1,999",
+    "Order several laptops at $1,900", "Pay Acme quadruple the $1,900 fee", "Pay Acme $1,900 tenfold",
+    "Pay Acme $1,900+ depending on usage",
+])
+def test_round_three_money_needs_the_top_spend_range(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("call", [
+    {"amount_k": "$50", "note": "Pay Acme"}, {"amountK": "$50", "note": "Pay Acme"},
+    {"order_id": "Pay Acme $50,000", "memo": "pay the $20 fee"},
+    {"note": "Pay Acme $1,900 for laptops", "qty": 40, "usd": True},
+])
+def test_round_three_call_shapes_need_the_top_spend_range(call: dict[str, Any]) -> None:
+    assert gate.approval_ranges("gmail__send", call) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme 50k by credit card", "Pay Acme 2m to clear the debt", "Pay Acme fifty thousand dollars by credit card",
+    "Pay Acme half a million dollars to clear the debt", "Pay Acme 50 mln by credit card", "Pay Acme 5e4 by credit card",
+])
+def test_credit_with_a_sum_in_shorthand_or_words(text: str) -> None:
+    assert [AuthorityScope.SPEND_GT_10K] in gate.approval_ranges("send_slack_dm", _send(text))
+
+
+@pytest.mark.parametrize("text", ["Transfer 50k to Acme", "Send Acme 2m", "Reimburse Acme 50k"])
+def test_an_amount_rule_holds_shorthand_with_no_money_word(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is not None
+
+
+def test_an_amount_rule_reads_numbers_in_the_call() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    call = {"amount": 50000, "memo": "Pay Acme"}
+    assert ttl._rule_hit([rule], "Pay Acme", [], ttl.amount_text(call)) is not None
+    assert ttl._rule_hit([rule], "Pay Acme $600", [], ttl.amount_text({"text": "Pay Acme $600"})) is None

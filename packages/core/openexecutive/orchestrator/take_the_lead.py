@@ -496,58 +496,90 @@ def amounts(text: str) -> list[float]:
 
 # An amount written plainly: a currency sign or code and ASCII digits,
 # commas between thousands, at most two decimals, no leading zero ($1,500,
-# €300.50, 2,000 EUR, USD 40). Nothing may follow it that carries the number
-# on (another digit after spaces or separators), scales it (a letter glued
-# to it, a scale word) or is a letter of another script.
+# €300.50, 2,000 EUR, USD 40).
 _PLAIN_NUMBER = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*|0)(?:\.[0-9]{1,2})?"
-_SEPARATORS = r"\s'’`´·.,_\-*(<&;:/\\|"
-_AFTER_AMOUNT = rf"(?![{_SEPARATORS}]*[0-9]|[A-Za-z]|[{_SEPARATORS}]*[^\x00-\x7f€£¥–—“”’])"
 _PLAIN_AMOUNT_RE = re.compile(
-    rf"(?<![\w.,'’])(?:[$€£¥]\s?({_PLAIN_NUMBER})"
-    rf"|(?:{_CURRENCY_CODES})\s?({_PLAIN_NUMBER})"
-    rf"|({_PLAIN_NUMBER})\s?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b){_AFTER_AMOUNT}",
+    rf"(?<![\w.,'’])(?:[$€£¥] ?({_PLAIN_NUMBER})"
+    rf"|(?:{_CURRENCY_CODES}) ?({_PLAIN_NUMBER})"
+    rf"|({_PLAIN_NUMBER}) ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b)",
+    re.IGNORECASE,
+)
+# What may follow a plain amount: the end, a line break, another amount, or
+# (after spaces and punctuation that ends a phrase) one of these ordinary
+# words. Anything else (a scale in any language or spelling, "a month",
+# "/mo", "ea", "+", a letter O for a zero) leaves it not plain: an
+# allow-list, since no list of scale words is ever complete.
+_FOLLOWING_WORDS = (
+    "for|to|from|by|on|in|at|of|and|or|but|the|this|that|these|those|our|their|his|her|its|your|my|which|"
+    "is|was|will|as|with|via|into|before|after|until|till|due|now|today|tomorrow|tonight|yesterday|asap|"
+    "please|thanks|thank|then|also|so|if|when|incl|including|excluding|net|gross|total|invoice|invoices|"
+    "bill|fee|fees|payment|payments|deposit|refund|budget|quote|cost|costs|charge|price|expense|expenses|"
+    "lunch|dinner|reimbursement|balance|owed|outstanding|toward|towards|against|instead|only|exactly|"
+    f"{_CURRENCY_CODES}|dollars|euros|pounds"
+)
+_FOLLOW_OK_RE = re.compile(
+    rf"[ \t]*[,.;:!?)\]]*[ \t]*(?:$|\n|[$€£¥]|(?<=[ \t,.;:!?)\]])(?:{_FOLLOWING_WORDS})\b)",
     re.IGNORECASE,
 )
 # What may stay beside plain amounts and not be one: a date or a time.
 _NOT_AN_AMOUNT_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}:\d{2}\b")
-# Anything that makes the sum more than the plain amounts say: a scale
-# (a short one as a word of its own, a long one anywhere in a word, any
-# script), a count in words, or a multiplier. Errs towards holding: "Grand
-# Hotel" or "per our call" reads as not plain, which only needs the top range.
+# Anywhere in the text, what makes the sum more than its plain amounts say:
+# a scale (a short one as a word of its own, a long one anywhere in a
+# word), a count, or a multiplier. Errs towards holding: "Grand Hotel" or
+# "per our call" reads as not plain, which only needs the top range.
+_SHORT_SCALES = (
+    r"k|kk|m|mm|mn|mln|b|bn|bln|bil|t|tn|trln|tril|g|gs|cr|crs|lacs?|lakhs?|thou|thous|thsd|ths|mil|mio|"
+    r"mrd|mld|mia|tsd|tis|tys|wan|man|bin|juta|ribu|hazaar|kilo"
+)
 _NOT_PLAIN_RE = re.compile(
-    r"(?<![\w'’])(?:k|kk|m|mm|mn|b|bn|t|tn|g|cr|crs|lacs?|lakhs?|thou|mil|mio|mrd|mia|tsd|tis|ths)\b"
-    r"|hundred|thousand|illion|milli|millon|mill|lakh|crore|grand|large|mille|tausend"
-    r"|万|千|億|亿|萬|тыс|млн|млрд"
+    rf"(?<![\w'’])(?:{_SHORT_SCALES})s?\b"
+    r"|hundred|thousand|illion|milli|millon|milion|miljo|miljard|milh|milyon|mila\b|mill|lakh|crore|grand|"
+    r"large|mille|tausend|duizend|tusen|tisíc|big ones"
     r"|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
     r"|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozens?|scores?"
-    r"|twice|double|triple|half)\b"
-    r"|\b(?:each|per|apiece|times|every|multipl\w*)\b|×|[0-9]\s*x\b|\bx\s*[0-9]",
+    r"|twice|double|triple|quadruple|half|\w*fold|all|both|several|couple|few|many|everyone|everybody"
+    r"|whole|entire)\b"
+    r"|\b(?:each|per|apiece|times|every|multipl\w*|monthly|weekly|daily|yearly|annually|pcm)\b"
+    r"|×|[0-9]\s*x\b|\bx\s*[0-9]|[0-9][eE][0-9]|[0-9]\+",
     re.IGNORECASE,
 )
 _CURRENCY_MARK_RE = re.compile(rf"[$€£¥₹]|\b(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)\b", re.IGNORECASE)
+# A digit with a short scale glued or next to it: 50k, 2m, 1.5M.
+_GLUED_SCALE_RE = re.compile(rf"[0-9] ?(?:{_SHORT_SCALES})s?\b", re.IGNORECASE)
 
 
 def _normalized(text: str) -> str:
     """``text`` as it reads: compatibility forms folded (a fullwidth "ｋ" is
-    "k") and invisible format characters (a zero-width space) dropped."""
+    "k"), and invisible format characters and combining marks dropped."""
     import unicodedata
 
     folded = unicodedata.normalize("NFKC", text or "")
-    return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
+    return "".join(ch for ch in folded if unicodedata.category(ch) not in ("Cf", "Mn", "Me"))
+
+
+def _foreign_letters(text: str) -> bool:
+    """Whether ``text`` has a letter outside the Latin script (a Cyrillic
+    "о" for "o", 万): amounts beside it aren't read as plain."""
+    return any(ord(ch) > 0x24F and ch.isalpha() for ch in text)
 
 
 def plain_amounts(text: str) -> list[float] | None:
-    """The money amounts in ``text`` when every number in it reads plainly
-    (``_PLAIN_AMOUNT_RE``) and nothing scales or multiplies them
-    (``_NOT_PLAIN_RE``), else None. "€50.000", "50 000 EUR", "$50 000 USD",
-    "CHF 50'000", "$50 mil", "8k", "40 laptops at $1,900 each" or a number in
-    words is not plain: read as a small sum it would let a small range
-    approve a large one. A date or a time beside plain amounts is not a
-    number. Add them up: three payments of $1,999 are $5,997."""
+    """The money amounts in ``text`` when every number in it reads plainly,
+    else None. Plain: each is a ``_PLAIN_AMOUNT_RE`` amount followed only by
+    what ``_FOLLOW_OK_RE`` allows; no other digit is left (a date or a time
+    aside); and nothing anywhere scales, counts or multiplies
+    (``_NOT_PLAIN_RE``, a letter of another script). "€50.000", "50 000
+    EUR", "$50 mln", "$1,900 a month", "forty laptops at $1,900 each" are
+    not plain: read as a small sum they would let a small range approve a
+    large one. Added up: three payments of $1,999 are $5,997."""
     text = _normalized(text)
-    if _NOT_PLAIN_RE.search(text):
+    if _NOT_PLAIN_RE.search(text) or _foreign_letters(text):
         return None
-    found = [float((m.group(1) or m.group(2) or m.group(3)).replace(",", "")) for m in _PLAIN_AMOUNT_RE.finditer(text)]
+    found: list[float] = []
+    for m in _PLAIN_AMOUNT_RE.finditer(text):
+        if not _FOLLOW_OK_RE.match(text, m.end()):
+            return None
+        found.append(float((m.group(1) or m.group(2) or m.group(3)).replace(",", "")))
     rest = _NOT_AN_AMOUNT_RE.sub(" ", _PLAIN_AMOUNT_RE.sub(" ", text))
     if re.search(r"\d", rest):
         return None
@@ -557,32 +589,37 @@ def plain_amounts(text: str) -> list[float] | None:
 def unclear_amount(text: str) -> bool:
     """Whether ``text`` is about money it doesn't write plainly: not plain
     (``plain_amounts``) and naming money (a money word, a currency, a
-    scale). A number that isn't about money (a room, a time) is not one."""
+    scale, 50k). A number that isn't about money (a room, a time) is not one."""
     if plain_amounts(text) is not None:
         return False
     folded = _normalized(text)
-    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _NOT_PLAIN_RE.search(folded))
+    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _NOT_PLAIN_RE.search(folded)
+                or _GLUED_SCALE_RE.search(folded) or _foreign_letters(folded))
 
 
 def names_an_amount(text: str) -> bool:
     """Whether ``text`` names a sum, plainly or not: an amount the reader
     finds, a plain one, a number of three or more digits (not a date or a
-    time), or a currency or scale beside a number. "net 60" is a term, not
-    a sum."""
+    time), a scale beside or glued to a number (50k), a currency beside a
+    number, or a scale, count or number word with no digit at all (fifty
+    thousand, half a million). "net 60" is a term, not a sum."""
     folded = _normalized(text)
-    if amounts(folded) or plain_amounts(folded):
+    if amounts(folded) or plain_amounts(folded) or _foreign_letters(folded):
         return True
     rest = _NOT_AN_AMOUNT_RE.sub(" ", folded)
-    if re.search(r"\d{3,}|\d[,.'’ ]\d{3}", rest):
+    if re.search(r"\d{3,}|\d[,.'’ ]\d{3}|[0-9][eE][0-9]", rest) or _GLUED_SCALE_RE.search(rest):
         return True
-    return bool(re.search(r"\d", rest) and (_CURRENCY_MARK_RE.search(rest) or _NOT_PLAIN_RE.search(rest)))
+    if _NOT_PLAIN_RE.search(rest):
+        return True
+    return bool(re.search(r"\d", rest) and _CURRENCY_MARK_RE.search(rest))
 
 
 def amount_text(value: Any) -> str:
-    """Everything in a call that could say how much: its strings, its
-    numbers (``{"amount": 50000}``) and its keys (``amount_in_thousands``),
-    one per line, for ``plain_amounts``. An id's value (``person_id``) is
-    who or what it acts on, so it is left out."""
+    """Everything in a call that could say how much, one item per line, for
+    ``plain_amounts``: its strings, its numbers (``{"amount": 50000}``) and
+    its keys, split into words (``amount_k`` reads "amount k"). An id
+    (``person_id``: a number, or one word with no currency) is who or what
+    it acts on, so its value is left out."""
     out: list[str] = []
 
     def walk(item: Any) -> None:
@@ -594,10 +631,13 @@ def amount_text(value: Any) -> str:
             out.append(str(item))
         elif isinstance(item, dict):
             for key, val in item.items():
-                out.append(str(key))
-                # Who or what it acts on (person_id, chat_id), not how much.
-                if not re.search(r"(?:^|_)id$", str(key), re.IGNORECASE):
-                    walk(val)
+                name = str(key)
+                out.append(re.sub(r"(?<=[a-z])(?=[A-Z])|[_\-]", " ", name))
+                is_id = bool(re.search(r"(?:^|_)id$", name, re.IGNORECASE))
+                if is_id and (isinstance(val, (int, float)) or (
+                        isinstance(val, str) and not re.search(r"\s", val) and not _CURRENCY_MARK_RE.search(val))):
+                    continue
+                walk(val)
         elif isinstance(item, (list, tuple)):
             for val in item:
                 walk(val)
@@ -714,7 +754,10 @@ def _only_to_principal(tool: str, tool_input: dict[str, Any]) -> bool:
     return person is not None and bool(person.is_principal) and person.kind == "team"
 
 
-def _rule_hit(rules: list[Rule], text: str, recipients: list[str]) -> Hit | None:
+def _rule_hit(rules: list[Rule], text: str, recipients: list[str], money: str | None = None) -> Hit | None:
+    """The first added rule the action trips. ``money`` is what an amount
+    rule reads (``amount_text``: the call's numbers and keys too), else
+    ``text``."""
     lowered = text.lower()
     for rule in rules:
         value = rule.value
@@ -733,9 +776,10 @@ def _rule_hit(rules: list[Rule], text: str, recipients: list[str]) -> Hit | None
             limit = _number(value) or 0
             # Money it can't read plainly ("€50.000", "$50 mil") counts as
             # over the limit: read as a small sum it would slip past the rule.
-            plain = plain_amounts(text)
+            said = text if money is None else money
+            plain = plain_amounts(said)
             over = (sum(plain) >= limit) if plain is not None else (
-                any(a >= limit for a in amounts(text)) or unclear_amount(text))
+                any(a >= limit for a in amounts(said)) or unclear_amount(said))
             if over:
                 return Hit("rule", f"your rule about amounts of {value} or more", rule.id)
     return None
@@ -769,7 +813,7 @@ def check(
     recipients = sorted({
         a.lower() for a in [*_EMAIL_RE.findall(text), *addresses, *(extra_recipients or [])]
     })
-    hit = _rule_hit(rules, text, recipients)
+    hit = _rule_hit(rules, text, recipients, amount_text(tool_input))
     if hit is not None:
         return hit
     checks: list[tuple[str, bool, str]] = [
