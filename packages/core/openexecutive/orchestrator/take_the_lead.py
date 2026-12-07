@@ -733,7 +733,9 @@ def _skipped_id(key: str, value: Any) -> bool:
         return False
     if re.search(rf"(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)", text, re.IGNORECASE):
         return False
-    if _GLUED_SCALE_RE.search(text):
+    # The whole token a number with a scale ("50k", "1.5m"), not a digit and
+    # a letter somewhere in it (a UUID's "9b").
+    if re.fullmatch(rf"[+\-]?[0-9][0-9.,']*(?:{_SHORT_SCALES})s?", text, re.IGNORECASE):
         return False
     return not re.fullmatch(r"[0-9.eE+\-]+|0[xX][0-9a-fA-F]+", text)
 

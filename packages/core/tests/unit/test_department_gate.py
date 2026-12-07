@@ -885,3 +885,11 @@ def test_an_amount_rule_reads_more_money_verbs(text: str) -> None:
 
     rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
     assert ttl._rule_hit([rule], text, []) is not None
+
+
+@pytest.mark.parametrize("token", ["550e8400-e29b-41d4-a716-446655440000", "123e4567-e89b-12d3-a456-426614174000",
+                                  "msg_01HXYZ7k", "a1b", "rec9t"])
+def test_ids_with_a_digit_beside_a_letter_are_still_ids(token: str) -> None:
+    assert gate.approval_ranges("gmail__send", {"text": "Pay the $300 invoice", "message_id": token}) == [
+        [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
+    ]
