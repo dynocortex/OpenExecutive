@@ -322,21 +322,33 @@ def _migrate_research_medium_floors(conn: sqlite3.Connection) -> None:
             from openexecutive.monitoring.models import RESEARCH_ORIGINS
 
             origins = sorted(RESEARCH_ORIGINS)
-            person_set = ""
+            # The watches a person set to MEDIUM, read from the audit log in
+            # one scan (a per-watch subquery held the write lock for as long
+            # as the log is big).
+            person_set: set[int] = set()
             if conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_log'"
             ).fetchone() is not None:
-                person_set = (
-                    " AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.event_type = 'tool_invocation' "
-                    "AND a.details_json LIKE '%severity_floor=medium%' "
-                    "AND json_extract(CASE WHEN json_valid(a.details_json) THEN a.details_json END, "
-                    "'$.watchlist_id') = watchlist.id)"
-                )
-            rows = conn.execute(
-                "SELECT id, slug FROM watchlist WHERE severity_floor = 'medium' "
-                f"AND origin IN ({', '.join('?' * len(origins))}){person_set}",  # noqa: S608 — constants and placeholders only
-                origins,
-            ).fetchall()
+                person_set = {
+                    int(row[0])
+                    for row in conn.execute(
+                        "SELECT DISTINCT json_extract(details_json, '$.watchlist_id') FROM audit_log "
+                        "WHERE event_type = 'tool_invocation' AND details_json LIKE '%severity_floor=medium%' "
+                        "AND json_valid(details_json)"
+                    )
+                    if isinstance(row[0], int)
+                }
+            else:
+                logger.info("monitoring: no audit log in this database, so no floor a person set is known")
+            rows = [
+                row
+                for row in conn.execute(
+                    "SELECT id, slug FROM watchlist WHERE severity_floor = 'medium' "
+                    f"AND origin IN ({', '.join('?' * len(origins))})",  # noqa: S608 — placeholders only
+                    origins,
+                ).fetchall()
+                if int(row[0]) not in person_set
+            ]
             conn.executemany(
                 "UPDATE watchlist SET severity_floor = 'low' WHERE id = ? AND severity_floor = 'medium'",
                 [(row[0],) for row in rows],
