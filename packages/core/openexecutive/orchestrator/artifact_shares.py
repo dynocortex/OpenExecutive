@@ -126,15 +126,49 @@ def share_keys(artifact_ids: Iterable[str]) -> dict[str, str]:
 
 ERP_SHARE_REFUSAL = "A document made from ERP data stays in the app: it isn't shared by link."
 
+_ERP_READS_TABLE = "artifact_erp_reads"
+
+
+def mark_drafted_on_erp(artifact_id: str) -> None:
+    """Record that ``artifact_id`` was drafted in a conversation that read
+    ERPNext (``audit.erpnext_reads``): its text may restate what the asker
+    alone could see, so it is never shared by link. Raises when it can't be
+    recorded, so the caller can keep the document from being kept unmarked."""
+    with _get_conn() as conn:
+        conn.execute(
+            f"CREATE TABLE IF NOT EXISTS {_ERP_READS_TABLE} ("  # noqa: S608 — constant table name
+            "artifact_id TEXT PRIMARY KEY, marked_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            f"INSERT OR IGNORE INTO {_ERP_READS_TABLE} (artifact_id, marked_at) VALUES (?, ?)",  # noqa: S608
+            (artifact_id, datetime.now(UTC).isoformat()),
+        )
+
+
+def drafted_on_erp(artifact_id: str) -> bool:
+    """Whether ``artifact_id`` carries that mark. Raises on a database
+    error, so a caller can fail closed; no table yet is no."""
+    try:
+        with _get_conn() as conn:
+            row = conn.execute(
+                f"SELECT 1 FROM {_ERP_READS_TABLE} WHERE artifact_id = ?", (artifact_id,)  # noqa: S608
+            ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if _no_table(exc):
+            return False
+        raise
+    return row is not None
+
 
 def built_on_erp(artifact_id: str) -> bool:
-    """Whether ``artifact_id`` was made from ERP files or an ERP job
-    (``orchestrator.erp_files``): such a document is never shared by link,
+    """Whether ``artifact_id`` was made from ERP data: ERP files or an ERP
+    job (``orchestrator.erp_files``), or drafted in a conversation that read
+    ERPNext (``drafted_on_erp``). Such a document is never shared by link,
     since the link opens it with no sign-in. Never raises: an error is yes."""
     try:
         from openexecutive.orchestrator.erp_files import made_from_erp
 
-        return made_from_erp(artifact_id)
+        return made_from_erp(artifact_id) or drafted_on_erp(artifact_id)
     except Exception:
         logger.warning("artifact_shares: couldn't tell whether %s was made from ERP data", artifact_id, exc_info=True)
         return True
@@ -285,7 +319,10 @@ def _sharer(person_id: int) -> Viewer | Literal[False] | None:
 __all__ = [
     "KEY_PATTERN",
     "ShareRefused",
+    "built_on_erp",
+    "drafted_on_erp",
     "forget",
+    "mark_drafted_on_erp",
     "initialize_db",
     "load_shared",
     "may_share",

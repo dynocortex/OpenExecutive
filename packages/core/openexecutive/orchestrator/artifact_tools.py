@@ -362,6 +362,19 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
             if alert_id is not None:
                 delete_alert(alert_id)
             return _err("the document couldn't be kept just now; try again")
+    if _read_erpnext(prior_id):
+        from openexecutive.orchestrator import artifact_shares
+
+        try:
+            artifact_shares.mark_drafted_on_erp(artifact_id)
+        except Exception:
+            # Never kept unmarked, where a share link could open it.
+            logger.warning("draft_artifact: couldn't mark %s as drafted from ERPNext; deleting it", artifact_id)
+            from openexecutive.alerts.store import delete_alert
+
+            if alert_id is not None:
+                delete_alert(alert_id)
+            return _err("the document couldn't be kept just now; try again")
     if prior_id:
         _retire_superseded(prior_id, viewer)
         await unindex_artifact(prior_id)
@@ -622,6 +635,28 @@ def _erp_marked(artifact_id: str) -> bool:
     from openexecutive.orchestrator import erp_files
 
     return erp_files.artifact_marked(artifact_id)
+
+
+def _read_erpnext(prior_id: str | None) -> bool:
+    """Whether this conversation read ERPNext (``audit.erpnext_reads``:
+    a forwarded call, a carried read, a meeting's brief, an approval-limit
+    check, a draft card), or the document it revises was drafted on one.
+    Fails closed: an error is yes."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    try:
+        from openexecutive.audit.erpnext_reads import conversation_read_erpnext
+
+        if conversation_read_erpnext(current_session.get()):
+            return True
+        if prior_id:
+            from openexecutive.orchestrator.artifact_shares import drafted_on_erp
+
+            return drafted_on_erp(prior_id)
+        return False
+    except Exception:
+        logger.warning("draft_artifact: couldn't tell whether this conversation read ERPNext", exc_info=True)
+        return True
 
 
 def _turn_ran_erp_job() -> bool:

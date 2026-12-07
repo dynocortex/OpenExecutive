@@ -585,3 +585,106 @@ def test_audit_rows_quoting_documents_are_their_owners(db: Path) -> None:
             "private": True, "private_to_person": sam,
         }
         assert _recalled_documents_owner("[knowledge] finance basics") == {}
+
+
+
+# ── Share links: what ERP data a document was drafted from ──────────────────
+
+
+def _draft_alert_id(result: str) -> str:
+    out = json.loads(result)
+    assert out["ok"] is True, out
+    return f"alert:{out['alert_id']}"
+
+
+_ERP_DOC = {
+    "title": "Receivables summary",
+    "document": "## Summary\n\nWho owes what.",
+    "why_interesting": "Month-end review.",
+}
+
+
+@pytest.fixture()
+def erp_db(db: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """ERP files' marks (orchestrator.erp_files) in the test's database, and
+    no ERPNext read anywhere unless a test says so."""
+    from openexecutive.audit import erpnext_reads
+    from openexecutive.memory import episodic
+
+    monkeypatch.setattr(episodic, "DB_PATH", db)
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    monkeypatch.setattr(artifact_tools, "_turn_ran_erp_job", lambda: False)
+    return db
+
+
+async def test_a_document_from_erp_files_is_never_shared(erp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import artifact_shares, erp_files
+
+    marked: list[tuple] = []
+    monkeypatch.setattr(artifact_tools, "_erp_handles", lambda _files: ["erpfile:h1"])
+    monkeypatch.setattr(erp_files, "mark_artifact", lambda *a, **k: marked.append((a, k)))
+    monkeypatch.setattr(erp_files, "made_from_erp", lambda artifact_id: any(m[0][0] == artifact_id for m in marked))
+    cid = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "files": ["erpfile:h1"]}))
+    assert artifact_shares.built_on_erp(cid)
+
+
+async def test_a_document_from_an_erp_job_is_never_shared(erp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import artifact_shares, erp_files
+
+    marked: list[str] = []
+    monkeypatch.setattr(artifact_tools, "_turn_ran_erp_job", lambda: True)
+    monkeypatch.setattr(erp_files, "mark_artifact", lambda artifact_id, *a, **k: marked.append(artifact_id))
+    monkeypatch.setattr(erp_files, "made_from_erp", lambda artifact_id: artifact_id in marked)
+    cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert artifact_shares.built_on_erp(cid)
+
+
+async def test_a_document_drafted_after_a_live_erpnext_read_is_never_shared(erp_db: Path) -> None:
+    """A turn that read ERPNext (Session.read_erpnext, set by the gateway on a
+    forwarded erpnext__* call) marks what it drafts, and so does a revision
+    of such a document in a later conversation."""
+    from openexecutive.orchestrator import artifact_shares
+
+    with _speaking(session_id="s-erp", read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert artifact_shares.drafted_on_erp(cid) and artifact_shares.built_on_erp(cid)
+    with pytest.raises(artifact_shares.ShareRefused):
+        artifact_shares.share(cid, viewer=principal_viewer())
+    with _speaking(session_id="s-later"):
+        revised = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "supersedes": cid}))
+    assert artifact_shares.built_on_erp(revised)
+
+
+async def test_a_document_from_a_turn_with_no_erp_read_can_be_shared(erp_db: Path) -> None:
+    from openexecutive.orchestrator import artifact_shares
+
+    with _speaking(session_id="s-plain"):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert not artifact_shares.built_on_erp(cid)
+    assert artifact_shares.share(cid, viewer=principal_viewer())
+
+
+async def test_unreadable_erp_reads_keep_the_document_unshared(
+    erp_db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails closed twice: a read that can't be checked marks the document,
+    and a mark that can't be written keeps it from being kept at all."""
+    from openexecutive.audit import erpnext_reads
+    from openexecutive.orchestrator import artifact_shares
+
+    def broken(_session: object) -> bool:
+        raise RuntimeError("audit log gone")
+
+    monkeypatch.setattr(erpnext_reads, "conversation_read_erpnext", broken)
+    with _speaking(session_id="s-unknown"):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert artifact_shares.built_on_erp(cid)
+
+    def no_mark(_artifact_id: str) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(artifact_shares, "mark_drafted_on_erp", no_mark)
+    with _speaking(session_id="s-locked", read_erpnext=True):
+        out = json.loads(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert "ok" not in out and "couldn't be kept" in out["error"]
