@@ -5709,7 +5709,13 @@ class MCPGateway:
             # watches): recorded by time, for runs' documents.
             from openexecutive.audit.erpnext_reads import note_outside_read
 
-            note_outside_read(turn)
+            if not note_outside_read(turn):
+                # Not written down, so a run around it could look clean:
+                # the read doesn't happen.
+                return _refuse_erpnext_call(
+                    tool_name, "read-not-recorded",
+                    "ERPNext can't be read just now. Say so plainly; do not retry with another tool.",
+                )
         # Last, once every gate passed: the AI disclosure line, on what goes
         # out only; what is recorded below stays the words the model wrote.
         wire_arguments = arguments

@@ -133,6 +133,11 @@ def create_run(
             """,
             (run_id, workflow_name, title, json.dumps(inputs), now, now, owner_person_id),
         )
+    # What it was given may restate ERPNext figures the starting turn read:
+    # recorded inside the run, so its document isn't shared by link.
+    from openexecutive.audit.erpnext_reads import note_run_input
+
+    note_run_input()
 
 
 def run_visible_to(run: dict[str, Any], person_id: int | None) -> bool:
@@ -537,7 +542,13 @@ def store_resolution(
             """,
             (resolution_json, now, run_id),
         )
-        return cur.rowcount > 0
+        stored = cur.rowcount > 0
+    if stored:
+        # The answer comes from this turn's context (audit.erpnext_reads).
+        from openexecutive.audit.erpnext_reads import note_run_input
+
+        note_run_input()
+    return stored
 
 
 # ---------------------------------------------------------------------------

@@ -8819,9 +8819,11 @@ artifacts:
     marked), and a workflow run's output when ERPNext was read outside
     someone's own turn while it ran (audit.erpnext_reads records each such
     read by time in erpnext_reads_outside_turns, a workflow step's under any
-    session included; a run that started before the record began, is still
+    session included; starting a run or answering a waiting one records a
+    read inside it unless that turn is someone's own in a conversation that
+    read no ERPNext; a run that started before the record began, is still
     going, or overlaps a read that couldn't be written counts as one that
-    read). A marked document is never indexed for retrieval, shows no
+    read, and the gateway refuses an ERPNext call it can't record). A marked document is never indexed for retrieval, shows no
     preview in list_artifacts, and reading it with get_artifact makes the
     chat one that read ERPNext (mark_carried); a run nobody watches doesn't
     read it at all. An error reading any

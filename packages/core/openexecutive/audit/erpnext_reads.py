@@ -184,19 +184,9 @@ def start_recording() -> None:
         logger.warning("couldn't start the record of ERPNext reads outside a turn", exc_info=True)
 
 
-def note_outside_read(session: Any) -> None:
-    """Record that ERPNext was just read outside someone's own turn: no
-    session, an unattended or code-built one, another AI app's call, or a
-    workflow step's call (``erpnext_caller.in_workflow_call``) whatever
-    session it runs under. Never raises; a read that can't be written is
-    kept in this process's memory instead."""
-    try:
-        from openexecutive.orchestrator.erpnext_caller import in_workflow_call
-
-        if own_turn(session) and not in_workflow_call():
-            return
-    except Exception:
-        logger.warning("couldn't tell whose turn an ERPNext read was in — recording it", exc_info=True)
+def _record_read() -> bool:
+    """Write down a read now. False when it couldn't be written: it is kept
+    in this process's memory instead. Never raises."""
     at = _now()
     try:
         conn = _reads_conn()
@@ -205,9 +195,47 @@ def note_outside_read(session: Any) -> None:
             conn.commit()
         finally:
             conn.close()
+        return True
     except Exception:
         logger.error("couldn't record an ERPNext read outside a turn; runs around it count as reading ERPNext")
         _UNRECORDED.append(at)
+        return False
+
+
+def note_outside_read(session: Any) -> bool:
+    """Record that ERPNext was just read outside someone's own turn: no
+    session, an unattended or code-built one, another AI app's call, or a
+    workflow step's call (``erpnext_caller.in_workflow_call``) whatever
+    session it runs under. False when such a read couldn't be written down
+    (the gateway then refuses the call); True otherwise. Never raises."""
+    try:
+        from openexecutive.orchestrator.erpnext_caller import in_workflow_call
+
+        if own_turn(session) and not in_workflow_call():
+            return True
+    except Exception:
+        logger.warning("couldn't tell whose turn an ERPNext read was in — recording it", exc_info=True)
+    return _record_read()
+
+
+def note_run_input() -> None:
+    """A workflow run was just started, or a waiting one answered, by the
+    current turn (``workflows.persistence``): what it is given (inputs, a
+    note, an answer) comes from that turn's context. Unless that is someone's
+    own turn in a conversation that read no ERPNext, count it as a read inside
+    the run, so its document isn't shared by link: a chat that read ERPNext,
+    an unattended or code-built session, another AI app, and no session at all
+    (a scheduled run's inputs were written in some earlier turn). Never
+    raises."""
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+        if own_turn(session) and not conversation_read_erpnext(session):
+            return
+    except Exception:
+        logger.warning("couldn't tell what a run was started from — counting it as an ERPNext read", exc_info=True)
+    _record_read()
 
 
 def run_read_erpnext(run_id: str) -> bool:
