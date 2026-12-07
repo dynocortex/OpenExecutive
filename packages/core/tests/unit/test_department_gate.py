@@ -830,3 +830,17 @@ def test_recipient_and_lettered_ids_are_skipped(call: dict[str, Any]) -> None:
     assert gate.approval_ranges("send_slack_dm", call) == [
         [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
     ]
+
+
+def test_reading_a_long_text_stays_cheap() -> None:
+    """A long run of money verbs is read in bounded time, and text over the
+    cap is held as an unclear sum."""
+    import time
+
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    started = time.monotonic()
+    ttl.bare_sum_at_least("send 1 " * 11_000, 1000)
+    assert time.monotonic() - started < 5
+    assert ttl.unclear_amount("x" * (ttl.PLAIN_TEXT_MAX + 1)) is True
+    assert ttl.names_an_amount("x" * (ttl.PLAIN_TEXT_MAX + 1)) is True

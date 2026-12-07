@@ -645,6 +645,8 @@ def unclear_amount(text: str) -> bool:
     scale, 50k). A number that isn't about money (a room, a time) is not one."""
     if plain_amounts(text) is not None:
         return False
+    if len(text or "") > PLAIN_TEXT_MAX:
+        return True  # too long to read cheaply: held, as unclear
     folded = _normalized(text)
     # A money signal, so a rule doesn't hold "Thanks all, see you at the
     # weekly sync": a money word, a currency, 50k, or a long scale word.
@@ -662,7 +664,8 @@ def bare_sum_at_least(text: str, limit: float) -> bool:
         # The sentence ends at a stop followed by a space or the end ("50.000"
         # is a number), or a line break; numbers that start within 60
         # characters of the verb count, one by one and added up.
-        rest = re.split(r"[.!?](?:\s|$)|\n", folded[m.end():], maxsplit=1)[0]
+        # Bounded: a number must start within 60, 100 lets it finish.
+        rest = re.split(r"[.!?](?:\s|$)|\n", folded[m.end():m.end() + 100], maxsplit=1)[0]
         sums = [float(re.sub(r"[^0-9]", "", n.group(0))) for n in _BARE_NUMBER_RE.finditer(rest) if n.start() < 60]
         if sums and (max(sums) >= limit or sum(sums) >= limit):
             return True
@@ -685,6 +688,8 @@ def names_an_amount(text: str) -> bool:
     time), a scale beside or glued to a number (50k), a currency beside a
     number, or a scale, count or number word with no digit at all (fifty
     thousand, half a million). "net 60" is a term, not a sum."""
+    if len(text or "") > PLAIN_TEXT_MAX:
+        return True  # too long to read cheaply: a sum, so the top range
     folded = _normalized(text)
     if amounts(folded) or plain_amounts(folded) or _foreign_letters(folded) or _money_signal(folded):
         return True
