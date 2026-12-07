@@ -28,13 +28,15 @@ Routes:
                                     calendar_not_granted when their sign-in
                                     lacks it, 503 when it can't be reached)
   PUT    /delegation/reach        — {step}: What it writes as you, one dial
-                                    over Act as me and the inbox watcher
-                                    (off, when_asked, inbox; handle_it is
-                                    taken as inbox for older apps). Down turns
-                                    the higher switch off; up turns each on
-                                    through its own route and its checks.
-                                    Whether the inbox replies then go on
-                                    their own is Approvals' (delegation.handle_it)
+                                    over Act as me, the inbox watcher and
+                                    Handle it for me (off, when_asked, inbox,
+                                    handle_it). Down turns the higher switches
+                                    off; up turns each on through its own
+                                    route and its checks, and picking
+                                    handle_it on a switch from before it was
+                                    the person's choice makes it theirs.
+                                    Which replies then go on their own is the
+                                    person's level (delegation.handle_it)
   PUT    /delegation/inbox        — {enabled?, mailbox_drafts?}: "Draft
                                     replies to my inbox"; turning it on needs
                                     Act as me on and Gmail connected (409),

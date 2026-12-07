@@ -214,7 +214,7 @@ export default function AsMeCard({
             description={
               lead.training
                 ? "Everything it would do comes to you first as a card on Home, whatever Approvals says. Ticking “Do this on its own next time” takes that action out of training."
-                : "Off: Approvals decides what waits for your yes, and what it starts on its own always does, since nobody is there to see it happen."
+                : "Off: what it starts on its own still comes to you as a card on Home, since nobody is there to see it happen."
             }
             action={
               <Switch
