@@ -498,9 +498,12 @@ def amounts(text: str) -> list[float]:
 # commas between thousands, at most two decimals, no leading zero ($1,500,
 # €300.50, 2,000 EUR, USD 40).
 _PLAIN_NUMBER = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*|0)(?:\.[0-9]{1,2})?"
+# A signed or coded amount takes a code or currency word after it into the
+# match ($1,900 USD), so what follows that is still read.
+_TRAILING_CURRENCY = rf"(?: ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b)?"
 _PLAIN_AMOUNT_RE = re.compile(
-    rf"(?<![\w.,'’])(?:[$€£¥] ?({_PLAIN_NUMBER})"
-    rf"|(?:{_CURRENCY_CODES}) ?({_PLAIN_NUMBER})"
+    rf"(?<![\w.,'’])(?:[$€£¥] ?({_PLAIN_NUMBER}){_TRAILING_CURRENCY}"
+    rf"|(?:{_CURRENCY_CODES}) ?({_PLAIN_NUMBER}){_TRAILING_CURRENCY}"
     rf"|({_PLAIN_NUMBER}) ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b)",
     re.IGNORECASE,
 )
@@ -514,15 +517,14 @@ _FOLLOWING_WORDS = (
     "is|was|will|as|with|via|into|before|after|until|till|due|now|today|tomorrow|tonight|yesterday|asap|"
     "please|thanks|thank|then|also|so|if|when|incl|including|excluding|net|gross|total|invoice|invoices|"
     "bill|fee|fees|payment|payments|deposit|refund|budget|quote|cost|costs|charge|price|expense|expenses|"
-    "lunch|dinner|reimbursement|balance|owed|outstanding|toward|towards|against|instead|only|exactly|"
-    f"{_CURRENCY_CODES}|dollars|euros|pounds"
+    "lunch|dinner|reimbursement|balance|owed|outstanding|toward|towards|against|instead|only|exactly"
 )
 # Between a call's fields (``amount_text``): the only place a phrase ends
 # other than the end of the text. A line break inside a string is a space,
 # so "$1,900" with "a month" on the next line is read as one phrase.
 FIELD_BREAK = "\x1e"
 _FOLLOW_OK_RE = re.compile(
-    rf" ?[,.;:!?)\]]* ?(?:$|{FIELD_BREAK}|[$€£¥]|(?<=[ ,.;:!?)\]])(?:{_FOLLOWING_WORDS})\b)",
+    rf" ?[,.;:!?)\]]* ?(?:$|{FIELD_BREAK}|[$€£¥](?= ?[0-9])|(?<=[ ,.;:!?)\]])(?:{_FOLLOWING_WORDS})\b)",
     re.IGNORECASE,
 )
 # What may stay beside plain amounts and not be one: a date or a time.
@@ -565,9 +567,11 @@ _GLUED_SCALE_RE = re.compile(rf"[0-9] ?(?:{_SHORT_SCALES})s?\b", re.IGNORECASE)
 # "fifty K". Not "man", "bin", "kilo" or a single g, t, b or m, which are
 # ordinary words there ("send a man").
 _WORDED_SCALE_RE = re.compile(
-    r"\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|"
-    r"eighty|ninety|hundred|few|couple|several|half a|half)\s+"
-    r"(?:k|kk|mm|mn|mln|bn|bln|bil|tn|trln|tril|mil|mio|mrd|mld|thou|thous|thsd|lakhs?|lacs?|cr|crore)s?\b",
+    # Scales that are no ordinary word, on their own ("another mil", "mil 50").
+    r"(?<![\w'’])(?:mil|mln|bn|bln|bil|trln|tril|mio|mrd|mld|thou|thous|thsd|lakhs?|lacs?|crores?)s?\b"
+    # Short ones only after an article or a number word ("a k", "fifty-K").
+    r"|\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
+    r"seventy|eighty|ninety|hundred|few|couple|several|half a|half)(?:\s+|-)(?:k|kk|mn|tn|cr)s?\b",
     re.IGNORECASE,
 )
 

@@ -724,3 +724,32 @@ def test_sending_a_man_isnt_a_sum() -> None:
 
     rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
     assert ttl._rule_hit([rule], "Send a man to the front desk", []) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme $1,900 USD a month", "Pay Acme €1,900 EUR a month", "Pay Acme $1,900 USD/month",
+    "Pay Acme $1,900 USD ea", "Pay Acme $1,900 dollars a head", "Pay Acme USD 1,900 dollars a month",
+    "Pay Acme $1,900 € a month", "Pay Acme $50 USD thsnd", "Pay Acme $50 USD OOO",
+])
+def test_a_currency_after_an_amount_doesnt_end_the_check(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize(("text", "total"), [
+    ("Pay Acme $1,500 USD by Friday", 1500), ("Pay $300 USD and €250 for hosting", 550),
+    ("Pay $300 USD, €250 EUR and 40.00 GBP", 590),
+])
+def test_a_signed_amount_with_its_code_is_still_plain(text: str, total: float) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    assert sum(ttl.plain_amounts(text) or [-1]) == total
+
+
+@pytest.mark.parametrize("text", ["Transfer twelve mil to Acme", "Send Acme a couple of mil", "Send Acme a quarter mil",
+                                  "Send Acme another mil", "Send Acme mil 50", "Send Acme fifty-K"])
+def test_an_amount_rule_holds_more_worded_scales(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is not None
+    assert ttl._rule_hit([rule], "Bring a few mm of solder", []) is None
