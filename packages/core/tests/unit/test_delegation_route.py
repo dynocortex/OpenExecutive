@@ -600,3 +600,26 @@ def test_one_settings_change_asks_for_the_mailbox_status_once(monkeypatch: pytes
     assert asyncio.run(go()) == ["connected"] * 3
     # Once inside the block, and again outside it.
     assert asked == ["owner@example.com", "owner@example.com"]
+
+
+def test_picking_handle_it_again_needs_a_caller_the_api_can_vouch_for(
+    client: TestClient, ids: dict[str, int], gmail: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The choice goes through Handle it for me's own route: without a
+    caller the API can tie to the person, it is refused and the switch from
+    before stays unchosen (Careful)."""
+    import sqlite3
+
+    from openexecutive.delegation import handle_it
+    from openexecutive.memory import episodic
+
+    pid = ids["principal"]
+    gmail["status"] = "connected"
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    _reach(client, "handle_it")
+    with sqlite3.connect(str(episodic.DB_PATH)) as conn:
+        conn.execute("UPDATE delegation_handle_it SET chosen_at = NULL WHERE person_id = ?", (pid,))
+    monkeypatch.delenv("OE_LOCAL_LOGIN", raising=False)
+    resp = _reach(client, "handle_it")
+    assert resp.status_code == 409 and resp.json()["detail"]["code"] == "caller_signing_required"
+    assert not handle_it.get(pid).chosen

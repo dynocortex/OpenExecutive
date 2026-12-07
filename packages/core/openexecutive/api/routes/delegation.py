@@ -1597,10 +1597,11 @@ def _signed_caller(request: Request, *, narrowing: bool) -> Person:
     return person
 
 
-# What it writes as you: one dial over Write drafts as me and Draft replies
-# to my inbox. Each step adds to the one before it. Whether the inbox
-# replies go on their own is Approvals' call (delegation.handle_it), not a
-# step: "handle_it" from an older app means "inbox".
+# What it writes as you: one dial over Write drafts as me, Draft replies to
+# my inbox and Handle it for me. Each step adds to the one before it. The web
+# app's picker shows the first three; its Handle it for me switch moves
+# between "inbox" and "handle_it", and the person's level then decides which
+# replies go on their own (delegation.handle_it).
 REACH_STEPS: tuple[str, ...] = ("off", "when_asked", "inbox", "handle_it")
 
 
