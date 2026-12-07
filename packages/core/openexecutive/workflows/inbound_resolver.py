@@ -22,6 +22,7 @@ Returns ``WaitForHumanResolution`` on a confident match, ``None`` otherwise.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -364,6 +365,9 @@ async def resolve_inbound_message(
     )
 
 
+_NOT_RECORDED = "Your answer couldn't be recorded just now. Try again in a moment."
+
+
 async def resolve_and_acknowledge(
     *,
     channel: str,
@@ -407,7 +411,18 @@ async def resolve_and_acknowledge(
         )
         if resolution is None or not resolution.run_id:
             return False
-        if not await apply_resolution(resolution.run_id, resolution):
+        from openexecutive.workflows.persistence import RunInputNotRecorded
+
+        try:
+            applied = await apply_resolution(resolution.run_id, resolution)
+        except RunInputNotRecorded:
+            # It was an answer, but it couldn't be kept: say so, rather than
+            # letting "approve" fall through to an ordinary chat turn.
+            logger.warning("resolver: run %s's answer couldn't be recorded; asked to try again", resolution.run_id)
+            with contextlib.suppress(Exception):
+                await send(_NOT_RECORDED)
+            return True
+        if not applied:
             # Already resolved or timed out — not ours to answer.
             return False
     except Exception:

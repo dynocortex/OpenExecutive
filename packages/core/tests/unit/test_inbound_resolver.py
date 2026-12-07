@@ -677,3 +677,35 @@ def test_a_run_waiting_for_something_is_never_an_answer(tmp_path: Path) -> None:
             in_reply_to=in_reply_to,
         )
         assert result is None
+
+
+@pytest.mark.parametrize("channel", ["slack", "telegram", "discord", "google_chat", "email"])
+def test_an_answer_that_cant_be_recorded_is_said_not_passed_on(
+    channel: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every channel's answers go through resolve_and_acknowledge: when the
+    run's record can't be written, the person is told to try again and the
+    message is handled, not passed on to an ordinary chat turn."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from openexecutive.workflows import inbound_resolver, persistence, resumer
+
+    async def resolve(**_kw: object) -> object:
+        return SimpleNamespace(run_id="r1")
+
+    async def apply(run_id: str, resolution: object, db_path: object = None) -> bool:
+        raise persistence.RunInputNotRecorded("the answer couldn't be recorded")
+
+    monkeypatch.setattr(inbound_resolver, "resolve_inbound_message", resolve)
+    monkeypatch.setattr(resumer, "apply_resolution", apply)
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    handled = asyncio.run(inbound_resolver.resolve_and_acknowledge(
+        channel=channel, channel_ref="ref", person_id=7, text="approve", send=send,
+    ))
+    assert handled is True
+    assert sent == [inbound_resolver._NOT_RECORDED]

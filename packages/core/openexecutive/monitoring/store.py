@@ -330,13 +330,13 @@ def _migrate_research_medium_floors(conn: sqlite3.Connection) -> None:
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_log'"
             ).fetchone() is not None:
                 person_set = {
-                    int(row[0])
+                    int(str(row[0]))
                     for row in conn.execute(
                         "SELECT DISTINCT json_extract(details_json, '$.watchlist_id') FROM audit_log "
                         "WHERE event_type = 'tool_invocation' AND details_json LIKE '%severity_floor=medium%' "
                         "AND json_valid(details_json)"
                     )
-                    if isinstance(row[0], int)
+                    if str(row[0]).strip().isdigit()
                 }
             else:
                 logger.info("monitoring: no audit log in this database, so no floor a person set is known")
