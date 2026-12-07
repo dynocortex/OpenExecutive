@@ -2156,6 +2156,15 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
         # An attached document's title and link go out with it, unread by
         # the gate and not on the card: the principal decides it.
         return _principal_id()
+    # Only the recipient's id, a plain-text message or task and a due date:
+    # anything else given (a document, a later optional input, a message
+    # that isn't text, which would be sent whole but read in part) goes to
+    # the principal.
+    given = {key for key, value in tool_input.items() if value not in (None, "")}
+    if given - {_TARGET_KEYS[tool][0], "text", "task", "due_date"}:
+        return _principal_id()
+    if any(key in given and not isinstance(tool_input[key], str) for key in ("text", "task")):
+        return _principal_id()
     try:
         kinds = real_kinds(tool, tool_input, mcp=mcp)
     except Exception:
@@ -2166,7 +2175,8 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
     if DELETE_SHARE in kinds or BIG_SEND in kinds:
         # A delete or share, or a send to many: more than one range covers.
         return _principal_id()
-    text = "\n".join(_strings(tool_input))
+    # What the card says (not its due date, whose year would read as a figure).
+    text = "\n".join(v for v in (tool_input.get("text"), tool_input.get("task")) if isinstance(v, str))
     ranged = [k for k in kinds if k in _RANGED_KINDS]
     if len(ranged) != 1:
         return _principal_id()

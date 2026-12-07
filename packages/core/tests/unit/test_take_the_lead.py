@@ -2177,3 +2177,34 @@ def test_a_message_with_a_document_goes_to_the_principal(owner: Any, monkeypatch
     decision_id = ttl.hold("message_person", {"person_id": jo, "text": "Sign the NDA with Acme", "artifact_id": "run:ab12"},
                            ttl.Hit("contracts", "held"), source="reflection", mcp=False)
     assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(("tool", "tool_input"), [
+    ("message_person", {"text": ["Sign the NDA with Acme", 2000000]}),
+    ("message_person", {"text": {"body": "Sign the NDA with Acme"}}),
+    ("assign_open_loop", {"task": ["Sign the NDA with Acme"]}),
+    ("message_person", {"text": "Sign the NDA with Acme", "subject": "Pay Acme $2,000,000"}),
+])
+def test_a_message_that_isnt_plain_text_goes_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, tool: str, tool_input: dict[str, Any],
+) -> None:
+    """A message or task that isn't text would be sent whole but read in
+    part, and an input beyond the id, the text and a due date isn't on the
+    card: no range holder approves either."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    jo = _holder("Jo Team", "jo@co.example")
+    decision_id = ttl.hold(tool, {"person_id": jo, **tool_input}, ttl.Hit("contracts", "held"),
+                           source="reflection", mcp=False)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
+
+
+def test_a_tasks_due_date_is_not_a_figure(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    legal = _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    jo = _holder("Jo Team", "jo@co.example")
+    decision_id = ttl.hold("assign_open_loop", {"person_id": jo, "task": "Sign the NDA with Acme", "due_date": "2026-12-15"},
+                           ttl.Hit("contracts", "held"), source="reflection", mcp=False)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == legal  # type: ignore[union-attr]
