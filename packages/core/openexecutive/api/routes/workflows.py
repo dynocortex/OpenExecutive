@@ -289,7 +289,15 @@ async def decide_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
         parsed_decision={"decision": decision, "note": "answered in the web app"},
         person_id=caller,
     )
-    if not await apply_resolution(run_id, resolution):
+    from openexecutive.workflows.persistence import RunInputNotRecorded
+
+    try:
+        applied = await apply_resolution(run_id, resolution)
+    except RunInputNotRecorded:
+        raise HTTPException(
+            status_code=503, detail="Your answer couldn't be recorded just now. Try again in a moment."
+        ) from None
+    if not applied:
         raise HTTPException(status_code=409, detail="This run was answered already.")
     return {"status": "resolved", "run_id": run_id, "decision": decision}
 

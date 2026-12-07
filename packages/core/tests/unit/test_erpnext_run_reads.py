@@ -185,9 +185,10 @@ def test_a_run_whose_start_cant_be_recorded_isnt_kept(db: Path, monkeypatch: pyt
 
     monkeypatch.setattr(erpnext_reads, "_reads_conn", unwritable)
     with _turn(Session(session_id="c-read3", from_web_chat=True, read_erpnext=True)):
-        with pytest.raises(RuntimeError):
+        with pytest.raises(wf.RunInputNotRecorded):
             wf.create_run("n1", "board_prep", "Deck", {})
-        assert wf.store_resolution(waiting, "{}") is False
+        with pytest.raises(wf.RunInputNotRecorded):
+            wf.store_resolution(waiting, "{}")
     assert wf.get_run("n1") is None
     assert wf.get_run(waiting)["status"] == "awaiting_human"  # type: ignore[index]
 

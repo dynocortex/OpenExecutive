@@ -111,6 +111,12 @@ def initialize_runs_db(db_path: Path | None = None) -> None:
                         raise
 
 
+class RunInputNotRecorded(RuntimeError):
+    """A run's start, or an answer to a waiting run, couldn't be recorded as
+    a possible ERPNext read (``audit.erpnext_reads.note_run_input``), so
+    nothing was written. Try again."""
+
+
 def create_run(
     run_id: str,
     workflow_name: str,
@@ -141,7 +147,7 @@ def create_run(
     if not note_run_input():
         with _get_conn(_resolve(db_path)) as conn:
             conn.execute("DELETE FROM workflow_runs WHERE run_id = ?", (run_id,))
-        raise RuntimeError("the run's start couldn't be recorded; try again")
+        raise RunInputNotRecorded("the run's start couldn't be recorded; try again")
 
 
 def run_visible_to(run: dict[str, Any], person_id: int | None) -> bool:
@@ -535,14 +541,15 @@ def store_resolution(
     resolution_json: str,
     db_path: Path | None = None,
 ) -> bool:
-    """Store a resolution and mark the run resolved. Idempotent. The answer
-    comes from this turn's context, so it is recorded inside the run first
-    (``audit.erpnext_reads.note_run_input``); when that can't be written,
-    nothing is stored."""
+    """Store a resolution and mark the run resolved. Idempotent: False when
+    the run isn't waiting. The answer comes from this turn's context, so it
+    is recorded inside the run first (``audit.erpnext_reads.note_run_input``);
+    when that can't be written, nothing is stored and ``RunInputNotRecorded``
+    is raised, so a caller can tell it from a run answered already."""
     from openexecutive.audit.erpnext_reads import note_run_input
 
     if not note_run_input():
-        return False
+        raise RunInputNotRecorded("the answer couldn't be recorded just now; try again")
     now = datetime.now(UTC).isoformat()
     with _get_conn(_resolve(db_path)) as conn:
         cur = conn.execute(

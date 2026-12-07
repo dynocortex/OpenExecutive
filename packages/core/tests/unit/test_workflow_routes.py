@@ -878,3 +878,36 @@ def test_http_run_keeps_a_private_artifact_out_of_run_history(temp_db: Path) -> 
     run = get_run(run_id, db_path=temp_db)
     assert run is not None and run["status"] == "done"
     assert run["artifact"] == PRIVATE_RUN_ARTIFACT
+
+
+@pytest.mark.parametrize(("outcome", "status"), [("answered", 409), ("unrecorded", 503)])
+def test_a_decision_tells_an_answered_run_from_one_it_couldnt_record(
+    client: TestClient, temp_db: Path, monkeypatch: pytest.MonkeyPatch, outcome: str, status: int,
+) -> None:
+    """A run answered already is 409; an answer that couldn't be recorded as
+    a possible ERPNext read is 503, try again, not "answered already"."""
+    import sqlite3
+
+    from openexecutive.api.routes import workflows as workflows_route
+    from openexecutive.workflows import persistence, resumer
+
+    create_run("w", "board_prep", "Waits", {}, db_path=temp_db, owner_person_id=7)
+    with sqlite3.connect(temp_db) as conn:
+        conn.execute(
+            "UPDATE workflow_runs SET status = 'awaiting_human', awaiting_person_id = 7, state_json = '{}' "
+            "WHERE run_id = 'w'"
+        )
+    monkeypatch.setattr(workflows_route, "_caller_person_id", lambda request: 7)
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda request: 7)
+
+    async def apply(run_id: str, resolution: object, db_path: object = None) -> bool:
+        if outcome == "unrecorded":
+            raise persistence.RunInputNotRecorded("the answer couldn't be recorded")
+        return False
+
+    monkeypatch.setattr(resumer, "apply_resolution", apply)
+    answer = client.post("/workflows/runs/w/decision", json={"decision": "approve"})
+    assert answer.status_code == status
+    if status == 503:
+        assert "Try again" in answer.json()["detail"]
+
