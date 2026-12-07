@@ -133,9 +133,35 @@ def _drive_link(key: str, value: Any) -> str | None:
     return f"https://drive.google.com/open?id={ident}"
 
 
+# Our own tools' message or task: sent as ``str(value)``, so shown that way
+# when it isn't text.
+_SENT_AS_STR = {"text", "task"}
+
+
+def _attachment(tool_input: dict[str, Any]) -> str:
+    """What a message's attached document adds to it: its title and link,
+    as its recipient would open it (``schedule_tools._artifact_link_line``),
+    or a line saying it can't be shown now. Never raises."""
+    artifact_id = str(tool_input.get("artifact_id") or "").strip()
+    try:
+        from urllib.parse import quote
+
+        from openexecutive.config import get_settings
+        from openexecutive.orchestrator.artifact_records import load_artifact, viewer_for_person
+
+        rec = load_artifact(artifact_id, viewer=viewer_for_person(int(tool_input["person_id"])))
+        title = " ".join(rec.title.split())
+        return f"📄 {title} — {get_settings().ui_base_url.rstrip('/')}/artifacts/{quote(rec.id, safe=':')}"
+    except Exception:
+        return (f"A document ({artifact_id}) that can't be shown now. "
+                "Approve sends the message only if it opens for them then.")
+
+
 def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
     """Each field of the call worth showing, as ``{"field", "value"}`` in
-    plain words: never a file's bytes, an internal name or the plumbing."""
+    plain words: never a file's bytes, an internal name or the plumbing.
+    Everything Approve sends is here: a message's attached document by its
+    title and link, and a message that isn't text exactly as it would go."""
     if not isinstance(tool_input, dict):
         return []
     google = isinstance(tool, str) and tool.startswith("google_workspace__")
@@ -152,7 +178,11 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
             continue
         if norm in _SHOWN_UNLESS_DEFAULT and str(value).strip().lower() in _SHOWN_UNLESS_DEFAULT[norm]:
             continue
-        if _is_bytes(key, value):
+        if tool == "message_person" and norm == "artifact_id":
+            field, text = "Attached", _attachment(tool_input)
+        elif norm in _SENT_AS_STR and "__" not in tool and not isinstance(value, str):
+            field, text = f"{_label(key)} (not plain text: sent exactly like this)", str(value)
+        elif _is_bytes(key, value):
             kind = _kind(tool_input)
             field, text = "File", f"{kind + ' file' if kind else 'A file'}, {_size(value)}"
         elif google and (norm in _FOLDER_KEYS or norm in _FILE_KEYS) and _drive_link(norm, value):

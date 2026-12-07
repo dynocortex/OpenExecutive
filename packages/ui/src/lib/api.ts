@@ -7789,6 +7789,9 @@ export interface LeadCardPayload {
   reason: string;
   kind: string;
   fields: LeadCardField[];
+  // Every field of the call in full (orchestrator.card_details), shown
+  // before Approve: what it sends is never only the summary.
+  details: { field: string; value: string }[];
   allow?: { key: string; label: string };
 }
 
@@ -7802,6 +7805,10 @@ export async function getLeadCard(id: number, signal?: AbortSignal): Promise<Lea
     reason: String(payload.reason ?? ""),
     kind: String(payload.kind ?? ""),
     fields: Array.isArray(payload.fields) ? payload.fields : [],
+    details: (Array.isArray(payload.details) ? payload.details : []).map((d: { field?: unknown; value?: unknown }) => ({
+      field: String(d.field ?? ""),
+      value: String(d.value ?? ""),
+    })),
     allow: payload.allow && typeof payload.allow.key === "string" ? payload.allow : undefined,
   };
 }
