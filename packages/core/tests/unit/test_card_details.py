@@ -218,6 +218,8 @@ def test_an_empty_list_as_the_message_is_shown_too() -> None:
 
     shown = card_details.plain("message_person", {"person_id": 5, "text": []})
     assert {"field": "Message (not plain text: sent exactly like this)", "value": "[]"} in shown
+    shown = card_details.plain("message_person", {"person_id": 5, "text": None})
+    assert {"field": "Message (not plain text: sent exactly like this)", "value": "None"} in shown
 
 
 def test_a_connected_apps_text_is_shown_as_before() -> None:

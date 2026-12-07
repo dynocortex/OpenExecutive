@@ -183,10 +183,13 @@ def plain(tool: str, tool_input: Any, *, mcp: bool = False) -> list[dict[str, st
         if norm in _REFS and value not in (None, "", [], {}):
             refs.append({"field": _label(key), "value": _text(value)})
             continue
-        if norm in _SENT_AS_STR and not mcp and not isinstance(value, str) and value is not None:
-            # Sent as str(value), "[]" included: shown exactly so.
-            out.append({"field": f"{_label(key)} (not plain text: sent exactly like this)", "value": str(value)})
-            seen.add(out[-1]["field"])
+        if norm in _SENT_AS_STR and not mcp and not isinstance(value, str):
+            # Sent as str(value), "[]" and "None" included: shown exactly so.
+            field = f"{_label(key)} (not plain text: sent exactly like this)"
+            if field in seen:
+                field = f"{field} ({key.replace('_', ' ')})"
+            seen.add(field)
+            out.append({"field": field, "value": str(value)})
             continue
         if (google and norm in _GOOGLE_ACCOUNT) or norm in _HIDDEN or value is None or value == "" or value == [] or value == {}:
             continue
