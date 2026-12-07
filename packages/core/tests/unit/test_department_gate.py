@@ -782,3 +782,27 @@ def test_very_long_text_is_never_plain() -> None:
 
     assert ttl.plain_amounts("Pay Acme $300 " + "x" * ttl.PLAIN_TEXT_MAX) is None
     assert ttl.plain_amounts("Pay Acme $300") == [300.0]
+
+
+@pytest.mark.parametrize("call", [{"amount_id": "50000", "note": "Pay Acme"}, {"amount_id": 50000, "note": "Pay Acme"},
+                                  {"id": "50,000", "note": "Pay Acme"}])
+def test_an_id_key_holding_only_digits_is_read(call: dict[str, Any]) -> None:
+    assert gate.approval_ranges("gmail__send", call) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+def test_a_real_id_is_still_skipped() -> None:
+    call = {"user_id": "U12345", "invoice_id": "INV-0042", "text": "Pay the $300 invoice"}
+    assert gate.approval_ranges("send_slack_dm", call) == [
+        [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
+    ]
+
+
+@pytest.mark.parametrize(("text", "held"), [
+    ("transfer 50000 to acme", True), ("send 50000 to the supplier", True), ("Wire 12,500 to Acme today", True),
+    ("Send the 3 decks to the team", False), ("Send the notes from room 401", True),
+])
+def test_an_amount_rule_holds_a_bare_sum_after_a_money_verb(text: str, held: bool) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert (ttl._rule_hit([rule], text, []) is not None) is held

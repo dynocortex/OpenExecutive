@@ -649,7 +649,17 @@ def unclear_amount(text: str) -> bool:
     # A money signal, so a rule doesn't hold "Thanks all, see you at the
     # weekly sync": a money word, a currency, 50k, or a long scale word.
     return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _money_signal(folded)
-                or _LONG_SCALE_RE.search(folded))
+                or _LONG_SCALE_RE.search(folded) or _BARE_MONEY_RE.search(folded))
+
+
+# A bare sum after a verb that moves money, in the same sentence: "transfer
+# 50000 to Acme", "send 50000 to the supplier". Three digits or more, so
+# "send the 3 decks" isn't one.
+_BARE_MONEY_RE = re.compile(
+    r"\b(?:transfer\w*|send\w*|sent|remit\w*|wire\w*|reimburs\w*|deposit\w*|owe[sd]?|pay\s?outs?|advance\w*)\b"
+    r"[^.!?\n]{0,60}?(?<![\w.,])(?:[0-9]{3,}|[0-9]{1,3}(?:[,.' ][0-9]{3})+)",
+    re.IGNORECASE,
+)
 
 
 def names_an_amount(text: str) -> bool:
@@ -666,13 +676,26 @@ def names_an_amount(text: str) -> bool:
     return bool(re.search(r"\d", rest) or _LONG_SCALE_RE.search(rest) or _NUMBER_WORD_RE.search(rest))
 
 
+def _skipped_id(key: str, value: Any) -> bool:
+    """Whether ``value`` under ``key`` is an id, not a sum: the recipient
+    field the gate knows (``_TARGET_KEYS``: person_id, user_id, ...), or an
+    ``id`` / ``<x>_id`` that is one token with letters in it ("INV-0042",
+    "U12345"). One that is all digits ({"amount_id": "50000"}) is read."""
+    if key in {spec[0] for spec in _TARGET_KEYS.values()}:
+        return True
+    if not re.fullmatch(r"(?:.*_)?id", key, re.IGNORECASE):
+        return False
+    text = str(value) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
+    return bool(text) and not re.search(r"\s", text) and not re.fullmatch(r"[0-9,.' ]+", text) \
+        and not _CURRENCY_MARK_RE.search(text)
+
+
 def amount_text(value: Any) -> str:
     """Everything in a call that could say how much, one item per field
     (``FIELD_BREAK`` between them), for
     ``plain_amounts``: its strings, its numbers (``{"amount": 50000}``) and
     its keys, split into words (``amount_k`` reads "amount k"). An id
-    (``person_id``: a number, or one word with no currency) is who or what
-    it acts on, so its value is left out."""
+    (``_skipped_id``) is who or what it acts on, so its value is left out."""
     out: list[str] = []
 
     def walk(item: Any) -> None:
@@ -688,9 +711,7 @@ def amount_text(value: Any) -> str:
             for key, val in item.items():
                 name = str(key)
                 out.append(re.sub(r"(?<=[a-z])(?=[A-Z])|[_\-]", " ", name.replace(FIELD_BREAK, " ")))
-                is_id = bool(re.search(r"(?:^|_)id$", name, re.IGNORECASE))
-                if is_id and (isinstance(val, (int, float)) or (
-                        isinstance(val, str) and not re.search(r"\s", val) and not _CURRENCY_MARK_RE.search(val))):
+                if _skipped_id(name, val):
                     continue
                 walk(val)
         elif isinstance(item, (list, tuple)):
