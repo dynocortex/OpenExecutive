@@ -1735,10 +1735,12 @@ def decided_cards_note(session: Any, person_id: int | None) -> str:
         logger.warning("erpnext_drafts: couldn't read this conversation's decided cards", exc_info=True)
         return ""
     if note and session is not None:
-        session.read_erpnext = True
         from openexecutive.audit.erpnext_reads import note_outside_read
 
-        note_outside_read(session)
+        if not note_outside_read(session):
+            # Not written down: the decided cards' ERP figures stay out.
+            return ""
+        session.read_erpnext = True
     return note
 
 

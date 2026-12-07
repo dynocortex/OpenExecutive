@@ -370,8 +370,21 @@ async def test_list_artifacts_filters_and_limits(
     assert one["count"] == 1
 
 
+@pytest.fixture()
+def clean_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The command line's own turn, in a conversation that read no ERPNext:
+    what it drafts it can read back (a draft with no conversation is marked
+    and isn't read back)."""
+    from openexecutive.audit import erpnext_reads
+
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    with _speaking(session_id="s-cli", from_cli=True):
+        yield
+
+
 async def test_get_artifact_returns_display_content_truncated(
-    db: Path, audit_calls: list[dict],
+    db: Path, audit_calls: list[dict], clean_cli: None,
 ) -> None:
     sheet = await _draft(title="Model", format="xlsx", document="Summary",
                          sheets=[{"name": "S", "columns": ["k", "v"], "rows": [["a", 1]]}])
@@ -388,7 +401,7 @@ async def test_get_artifact_returns_display_content_truncated(
 
 
 async def test_get_artifact_html_returns_text_not_markup(
-    db: Path, audit_calls: list[dict],
+    db: Path, audit_calls: list[dict], clean_cli: None,
 ) -> None:
     page = await _draft(format="html", document="<h1>Hi</h1><p>Body text</p>")
     got = json.loads(await handle_get_artifact({"id": page["artifact_id"]}))
@@ -763,4 +776,14 @@ async def test_a_marked_document_shows_no_preview_and_isnt_read_by_a_run(
     assert item.get("preview", "") == ""
     with _speaking(session_id="s-step", unattended=True):
         refused = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+    assert "error" in refused
+
+
+async def test_a_marked_document_isnt_read_with_no_conversation_to_carry_it(erp_db: Path) -> None:
+    """No session to record the read in: refused, as a document made from
+    ERP files is (the command line is someone's own turn, from_cli)."""
+    with _speaking(session_id="s-erp", from_cli=True, read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert current_session.get() is None
+    refused = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
     assert "error" in refused

@@ -218,24 +218,24 @@ def note_outside_read(session: Any) -> bool:
     return _record_read()
 
 
-def note_run_input() -> None:
+def note_run_input() -> bool:
     """A workflow run was just started, or a waiting one answered, by the
     current turn (``workflows.persistence``): what it is given (inputs, a
     note, an answer) comes from that turn's context. Unless that is someone's
     own turn in a conversation that read no ERPNext, count it as a read inside
     the run, so its document isn't shared by link: a chat that read ERPNext,
     an unattended or code-built session, another AI app, and no session at all
-    (a scheduled run's inputs were written in some earlier turn). Never
-    raises."""
+    (a scheduled run's inputs were written in some earlier turn). False when
+    such a read couldn't be written down. Never raises."""
     try:
         from openexecutive.orchestrator.schedule_tools import current_session
 
         session = current_session.get()
         if own_turn(session) and not conversation_read_erpnext(session):
-            return
+            return True
     except Exception:
         logger.warning("couldn't tell what a run was started from — counting it as an ERPNext read", exc_info=True)
-    _record_read()
+    return _record_read()
 
 
 def run_read_erpnext(run_id: str) -> bool:

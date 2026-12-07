@@ -876,14 +876,16 @@ def _check_refused_words(refusals: tuple[dict[str, Any], ...]) -> str:
     return " ".join(parts)
 
 
-def _mark_erp_read(session: Any, person: Any) -> None:
+def _mark_erp_read(session: Any, person: Any) -> bool:
     """The check answered (a card or not): the turn read the ERP, as any ERP
     read marks it (``outside_content.mark_erpnext_read``), the session's own
     flag is set, and a lasting record is written for the conversation
     (``audit.erpnext_reads.RULE_CHECK_EVENT``, private to the person, ids
     only), so its later turns on a new Session, or after a restart, still
-    count as having read the ERP and keep out of shared memory. Never
-    raises."""
+    count as having read the ERP and keep out of shared memory. False when
+    a read outside someone's own turn couldn't be written down
+    (``audit.erpnext_reads.note_outside_read``): the caller then gives no
+    answer. Never raises."""
     try:
         from openexecutive.orchestrator import outside_content
 
@@ -894,10 +896,11 @@ def _mark_erp_read(session: Any, person: Any) -> None:
         session.read_erpnext = True
     from openexecutive.audit.erpnext_reads import note_outside_read
 
-    note_outside_read(session)
+    if not note_outside_read(session):
+        return False
     session_id = getattr(session, "session_id", None)
     if not isinstance(session_id, str) or not session_id:
-        return
+        return True
     try:
         from openexecutive.audit.erpnext_reads import RULE_CHECK_EVENT
         from openexecutive.audit.logger import get_audit_logger
@@ -910,6 +913,7 @@ def _mark_erp_read(session: Any, person: Any) -> None:
         )
     except Exception:
         logger.warning("erpnext_rules: couldn't record that the conversation read the ERP")
+    return True
 
 
 async def handle_propose(tool_input: dict[str, Any]) -> str:
@@ -977,7 +981,8 @@ async def _check_and_leave(
     except Exception as exc:
         logger.warning("erpnext_rules: rule_check failed (%s)", type(exc).__name__)
         return _error("The ERP didn't answer the check, so no card was left. Try again in a moment."), False
-    _mark_erp_read(session, person)
+    if not _mark_erp_read(session, person):
+        return _error("The ERP's answer couldn't be kept private just now, so no card was left. Try again in a moment."), False
     parsed = _result(raw)
     if "error" in parsed or not parsed:
         code = refusal_code(_said(raw))

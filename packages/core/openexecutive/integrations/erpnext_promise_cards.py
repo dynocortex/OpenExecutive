@@ -703,7 +703,8 @@ async def handle_list(tool_input: dict[str, Any]) -> str:
         return _error("Your promises can't be listed right now. Try again in a moment.")
     from openexecutive.audit.erpnext_reads import note_outside_read
 
-    note_outside_read(session)
+    if not note_outside_read(session):
+        return _error("Your promises can't be listed right now. Try again in a moment.")
     try:
         session.read_erpnext = True
     except Exception:

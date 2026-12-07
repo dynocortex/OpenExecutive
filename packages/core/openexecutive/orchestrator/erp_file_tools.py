@@ -572,7 +572,8 @@ async def handle_erp_file(tool_input: dict[str, Any]) -> str:
         return _error("This conversation couldn't be kept private just now, so nothing was read. Try again.")
     from openexecutive.audit.erpnext_reads import note_outside_read
 
-    note_outside_read(session)
+    if not note_outside_read(session):
+        return _error("This conversation couldn't be kept private just now, so nothing was read. Try again.")
     try:
         session.read_erpnext = True
     except Exception:

@@ -647,11 +647,7 @@ def _carry_erp_mark(artifact_id: str) -> None:
         from openexecutive.audit.erpnext_reads import mark_carried
 
         session = current_session.get()
-        if session is None:
-            # No conversation to carry it into (the command line's own
-            # work): whatever it drafts is marked anyway (_read_erpnext).
-            return
-        if not _own_turn(session):
+        if session is None or not _own_turn(session):
             # A run whose result may land in a chat that never read ERPNext:
             # it doesn't read such a document at all.
             raise RuntimeError("not read outside someone's own turn")

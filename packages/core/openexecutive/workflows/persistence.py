@@ -134,10 +134,14 @@ def create_run(
             (run_id, workflow_name, title, json.dumps(inputs), now, now, owner_person_id),
         )
     # What it was given may restate ERPNext figures the starting turn read:
-    # recorded inside the run, so its document isn't shared by link.
+    # recorded inside the run, so its document isn't shared by link. A run
+    # whose start can't be recorded isn't kept.
     from openexecutive.audit.erpnext_reads import note_run_input
 
-    note_run_input()
+    if not note_run_input():
+        with _get_conn(_resolve(db_path)) as conn:
+            conn.execute("DELETE FROM workflow_runs WHERE run_id = ?", (run_id,))
+        raise RuntimeError("the run's start couldn't be recorded; try again")
 
 
 def run_visible_to(run: dict[str, Any], person_id: int | None) -> bool:
@@ -531,7 +535,14 @@ def store_resolution(
     resolution_json: str,
     db_path: Path | None = None,
 ) -> bool:
-    """Store a resolution and mark the run resolved. Idempotent."""
+    """Store a resolution and mark the run resolved. Idempotent. The answer
+    comes from this turn's context, so it is recorded inside the run first
+    (``audit.erpnext_reads.note_run_input``); when that can't be written,
+    nothing is stored."""
+    from openexecutive.audit.erpnext_reads import note_run_input
+
+    if not note_run_input():
+        return False
     now = datetime.now(UTC).isoformat()
     with _get_conn(_resolve(db_path)) as conn:
         cur = conn.execute(
@@ -542,13 +553,7 @@ def store_resolution(
             """,
             (resolution_json, now, run_id),
         )
-        stored = cur.rowcount > 0
-    if stored:
-        # The answer comes from this turn's context (audit.erpnext_reads).
-        from openexecutive.audit.erpnext_reads import note_run_input
-
-        note_run_input()
-    return stored
+        return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------------------

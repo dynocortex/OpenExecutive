@@ -170,3 +170,49 @@ def test_a_read_that_cant_be_written_says_so(db: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(erpnext_reads, "_reads_conn", unwritable)
     assert erpnext_reads.note_outside_read(None) is False
     assert erpnext_reads.note_outside_read(CLEAN_CHAT) is True  # nothing to write for a chat's own read
+
+
+def test_a_run_whose_start_cant_be_recorded_isnt_kept(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its inputs may restate ERPNext figures: with no record of that, the
+    run isn't started at all, and an answer to a waiting run isn't stored."""
+    erpnext_reads.start_recording()
+    waiting = _run("w2", finish=False)
+    with wf._get_conn(wf._resolve(None)) as conn:
+        conn.execute("UPDATE workflow_runs SET status = 'awaiting_human' WHERE run_id = ?", (waiting,))
+
+    def unwritable() -> Any:
+        raise OSError("database is locked")
+
+    monkeypatch.setattr(erpnext_reads, "_reads_conn", unwritable)
+    with _turn(Session(session_id="c-read3", from_web_chat=True, read_erpnext=True)):
+        with pytest.raises(RuntimeError):
+            wf.create_run("n1", "board_prep", "Deck", {})
+        assert wf.store_resolution(waiting, "{}") is False
+    assert wf.get_run("n1") is None
+    assert wf.get_run(waiting)["status"] == "awaiting_human"  # type: ignore[index]
+
+
+def test_every_read_outside_a_turn_is_refused_when_it_cant_be_written() -> None:
+    """A read whose record can't be written (note_outside_read -> False)
+    gives no answer at every place that marks one, not only the gateway:
+    an in-memory fallback is lost on restart and unseen by other workers."""
+    import ast
+
+    import openexecutive
+
+    root = Path(openexecutive.__file__).parent
+    calls = 0
+    for path in sorted(root.rglob("*.py")):
+        if path.name == "erpnext_reads.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        guarded = {
+            id(node.test.operand)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.If) and isinstance(node.test, ast.UnaryOp) and isinstance(node.test.op, ast.Not)
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "note_outside_read":
+                calls += 1
+                assert id(node) in guarded, f"{path.relative_to(root)}:{node.lineno} ignores whether the read was kept"
+    assert calls >= 8  # the gateway and the seven other places
