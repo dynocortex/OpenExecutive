@@ -679,11 +679,12 @@ def test_a_run_waiting_for_something_is_never_an_answer(tmp_path: Path) -> None:
         assert result is None
 
 
-@pytest.mark.parametrize("channel", ["slack", "telegram", "discord", "google_chat", "email"])
+@pytest.mark.parametrize("channel", ["slack", "telegram", "discord"])
 def test_an_answer_that_cant_be_recorded_is_said_not_passed_on(
     channel: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every channel's answers go through resolve_and_acknowledge: when the
+    """Slack, Telegram and Discord answer a waiting run through
+    resolve_and_acknowledge (Google Chat and email don't call it): when the
     run's record can't be written, the person is told to try again and the
     message is handled, not passed on to an ordinary chat turn."""
     import asyncio
