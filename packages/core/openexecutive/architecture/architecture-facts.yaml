@@ -17538,8 +17538,13 @@ delegation:
     _gated (plain code): the company's Waits rules, then Careful, then In
     training, then levels.decide(levels.UNATTENDED), which is a card at
     every level, Hands-off included — so every call is held as a
-    take_the_lead_action decision (Hit kind "level", "rule" or "training")
-    with an Approve card on Today. Neither a Goes rule nor an allowance
+    take_the_lead_action decision with an Approve card on Today. The Hit
+    carries the action's real kind (real_kind: check with every kind
+    asked) when it is one of the six, else "level"; a Waits rule's hold is
+    "rule" and training's "training", and hold() routes a rule's or a
+    level's hold by real_kind too (the principal when that can't be read),
+    so a payment that mentions the board needs a spend range and a hiring
+    decision Hiring sign-off. Neither a Goes rule nor an allowance
     lets one go; an allowance only takes it out of In training. A direct message
     whose only recipient is the principal skips it and is sent
     (_only_to_principal / _mail_only_to_principal): the principal is who

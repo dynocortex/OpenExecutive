@@ -233,7 +233,8 @@ def test_a_held_action_waits_on_today_for_the_principal(owner: Any) -> None:
     [decision] = ledger.list_instances(ttl.DECISION_CLASS)
     assert decision.approver_person_id == owner.id and decision.status == ledger.STATUS_PROPOSED
     payload = json.loads(decision.proposed_payload_json)
-    assert payload["tool"] == "message_person" and payload["kind"] == "level"
+    # The hold carries what the action is: "Pay the invoice" is money.
+    assert payload["tool"] == "message_person" and payload["kind"] == "money"
     [alert] = alerts_store.list_alerts(limit=10)
     assert alert.routed_to_person_id == owner.id and "private:principal" in alert.topic_tags
     assert ttl.done([ttl.SCOPE_EXECUTIVE])[0].status == "waiting"
@@ -1453,7 +1454,7 @@ def test_the_route_adds_a_goes_rule_for_a_provable_owner(
 def test_a_goes_rule_never_lets_a_delete_go(owner: Any, balanced: None) -> None:
     _go("amount", "500")
     hit, _ = ttl._hit("cancel_calendar_event", {"event_id": "e1", "title": "$100 standup"}, mcp=False)
-    assert hit is not None and hit.kind == "level"
+    assert hit is not None and hit.kind == "delete_share"
 
 
 def test_a_goes_rule_lets_go_only_what_it_covers(owner: Any, balanced: None) -> None:
@@ -1808,3 +1809,86 @@ def test_today_is_the_owners_day(monkeypatch: pytest.MonkeyPatch, db: Path) -> N
     # Late evening in Los Angeles is the next UTC day: still today there.
     afternoon = datetime.now(UTC).astimezone(ZoneInfo("America/Los_Angeles")).replace(hour=23, minute=59)
     assert ttl.done_today(now=afternoon.astimezone(UTC))[0] == 1
+
+
+# ── Unattended holds route by what the action is ────────────────────────────
+
+
+def _gated_hold(owner: Any, text: str, person_id: int | None = None) -> Any:
+    """Run a reflection step that messages ``person_id`` (the owner by
+    default) below Hands-off, and return the card it waits on."""
+    calls: list[Any] = []
+    gated = ttl.gated_handlers(_handlers(calls), source="reflection")
+    out = json.loads(asyncio.run(gated["message_person"]({"person_id": person_id or _teammate(), "text": text})))
+    assert out["status"] == "waiting_for_approval" and calls == []
+    decision = ledger.get_decision_instance(out["decision_instance_id"])
+    assert decision is not None
+    ledger.mark_resolved(decision.id, ledger.STATUS_REJECTED)  # the next hold is a new card
+    return decision
+
+
+def test_a_payment_that_mentions_the_board_needs_a_spend_range(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its words touch the board, but it is money: it goes to whoever holds
+    the spend range its amount needs (or the principal), never to someone
+    who holds only Board communications."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    held = _gated_hold(owner, "Pay the board's $50,000 retainer")
+    assert json.loads(held.proposed_payload_json)["kind"] == "money"
+    assert held.approver_person_id == owner.id  # nobody else holds spend over $10k
+    big = _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    assert _gated_hold(owner, "Pay the board's $50,000 retainer").approver_person_id == big
+
+
+def test_a_hiring_decision_that_mentions_the_board_goes_to_hiring(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    hiring = _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
+    held = _gated_hold(owner, "Send Jo the offer letter the board approved")
+    assert json.loads(held.proposed_payload_json)["kind"] == "people_decisions"
+    assert held.approver_person_id == hiring
+
+
+def test_a_hold_of_no_kind_still_routes_as_level(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    held = _gated_hold(owner, "Are we on for Thursday?")
+    assert json.loads(held.proposed_payload_json)["kind"] == "level"
+    assert held.approver_person_id == owner.id
+
+
+def test_outside_the_team_or_in_training_the_principal_decides(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whatever its kind, a hold that reaches someone off the team, or one in
+    training, goes to the principal."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    contact = people_store.upsert_person(full_name="Cora Contact", email="cora@else.example", kind="contact")
+    people_registry.invalidate()
+    outside = ttl.hold("message_person", {"person_id": contact, "text": "Pay the $50,000 retainer"},
+                       ttl.Hit("money", "held"), source="reflection", mcp=False)
+    assert ledger.get_decision_instance(outside).approver_person_id == owner.id  # type: ignore[union-attr]
+    _training()
+    assert _gated_hold(owner, "Pay the board's $50,000 retainer").approver_person_id == owner.id
+
+
+def test_an_unreadable_kind_leaves_it_to_the_principal(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _team(monkeypatch)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("rules unreadable")
+
+    monkeypatch.setattr(ttl, "real_kind", broken)
+    decision_id = ttl.hold("message_person", {"person_id": owner.id, "text": "Pay the board's $50,000 retainer"},
+                           ttl.Hit("level", "held"), source="reflection", mcp=False)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
+

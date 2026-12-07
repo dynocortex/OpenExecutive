@@ -1910,7 +1910,19 @@ def hold(
         # Teaching it is the principal's: only they can allow anything.
         approver = _principal_id()
     elif _team_only(tool, tool_input):
-        approver = _approver_for(hit.kind, "\n".join(_strings(tool_input)), hit.reason)
+        # Routed by what the action is, not by why it waits: a Waits rule's
+        # or a level's hold on a payment still needs a spend range. If that
+        # can't be read, the principal decides.
+        route: str | None = hit.kind
+        if route not in KINDS:
+            try:
+                route = real_kind(tool, tool_input, mcp=mcp) or hit.kind
+            except Exception:
+                logger.warning("take_the_lead: couldn't tell what kind of action %s is — the principal decides", tool)
+                route = None
+        approver = (
+            _approver_for(route, "\n".join(_strings(tool_input)), hit.reason) if route is not None else _principal_id()
+        )
     else:
         approver = _principal_id()
     private = _is_principal(approver)
@@ -2031,7 +2043,10 @@ def _hit(name: str, tool_input: dict[str, Any], *, mcp: bool) -> tuple[Hit | Non
         if rule is not None:
             return rule, None
         if _careful():
-            return Hit("level", "it came up while nobody was chatting, and Approvals is on Careful"), None
+            return _kind_hit(
+                name, tool_input, mcp=mcp,
+                reason="it came up while nobody was chatting, and Approvals is on Careful",
+            ), None
         found: Allowed | None = None
         if lead.training:
             grant = allowance(name, tool_input, mcp=mcp)
@@ -2042,11 +2057,38 @@ def _hit(name: str, tool_input: dict[str, Any], *, mcp: bool) -> tuple[Hit | Non
         # (levels.decide, UNATTENDED), whatever its kind. Neither a Goes
         # rule nor an allowance lets one go at Balanced.
         if not _level_runs():
-            return Hit("level", "it came up while nobody was chatting, and Approvals is below Hands-off"), None
+            return _kind_hit(
+                name, tool_input, mcp=mcp,
+                reason="it came up while nobody was chatting, and Approvals is below Hands-off",
+            ), None
         return None, found
     except Exception:
         logger.warning("take_the_lead: the gate failed — holding the action", exc_info=True)
         return Hit("rule", "its rules couldn't be read"), None
+
+
+def real_kind(name: str, tool_input: dict[str, Any], *, mcp: bool) -> str | None:
+    """Which of the six ``KINDS`` an action is (money, contracts, people
+    decisions, deleting or sharing, someone new, a big send), by ``check``
+    with every kind asked first; None when it is none of them. Raises when
+    it can't be read, so a caller can fail closed."""
+    asks = Lead(scope=SCOPE_EXECUTIVE, ask_first=dict.fromkeys(KINDS, True))
+    hit = check(name, tool_input, lead=asks, rules=[], mcp=mcp)
+    return hit.kind if hit is not None and hit.kind in KINDS else None
+
+
+def _kind_hit(name: str, tool_input: dict[str, Any], *, mcp: bool, reason: str) -> Hit:
+    """A hold for ``reason`` that carries the action's real kind, so its
+    card routes to the approval range that kind needs (``approval_ranges``):
+    a payment to a spend range, a hiring decision to Hiring sign-off, not to
+    whoever holds a range its words happen to touch. "level" when it is none
+    of the six, or can't be read (``hold`` then sends it to the principal)."""
+    try:
+        kind = real_kind(name, tool_input, mcp=mcp)
+    except Exception:
+        logger.warning("take_the_lead: couldn't tell what kind of action %s is", name, exc_info=True)
+        kind = None
+    return Hit(kind or "level", reason)
 
 
 def _level_runs() -> bool:
