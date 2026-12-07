@@ -164,7 +164,9 @@ _MCP_DELETE_RE = re.compile(r"(delete|remove|trash|cancel|share|permission|clear
 
 _MONEY_RE = re.compile(
     r"\b(invoices?|payments?|pay|paid|refunds?|pricing|price|quotes?|discounts?|budgets?|wire|bank|"
-    r"purchase|spend|fees?|costs?)\b|[$€£¥]\s?\d|\b\d[\d,.]*\s?(usd|eur|gbp|dollars|euros|pounds)\b",
+    # Number runs are bounded ({0,60}) so a long "1,1,1,..." is read in
+    # linear time.
+    r"purchase|spend|fees?|costs?)\b|[$€£¥]\s?\d|\b\d[\d,.]{0,60}\s?(usd|eur|gbp|dollars|euros|pounds)\b",
     re.IGNORECASE,
 )
 _CONTRACTS_RE = re.compile(
@@ -176,7 +178,7 @@ _PEOPLE_RE = re.compile(
     r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
     re.IGNORECASE,
 )
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,63}")
 # A word after the number that scales it ("$2 million", "2k EUR", "$1.5bn").
 _MULTIPLIERS: dict[str, int] = {
     "k": 1_000, "thousand": 1_000,
@@ -185,10 +187,11 @@ _MULTIPLIERS: dict[str, int] = {
 }
 _MULT = r"(thousand|million|billion|mn|bn|k|m|b)\b"
 _CURRENCY_CODES = r"usd|eur|gbp|chf|jpy|cad|aud|inr|cny"
+# Number runs bounded, as in _MONEY_RE, so reading stays linear.
 _AMOUNT_VALUE_RE = re.compile(
-    rf"(?:[$€£¥]\s?)(\d[\d,]*(?:\.\d+)?)\s?(?:{_MULT})?"
-    rf"|\b(\d[\d,]*(?:\.\d+)?)\s?(?:{_MULT})?\s?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b"
-    rf"|\b(?:{_CURRENCY_CODES})\s?(\d[\d,]*(?:\.\d+)?)\s?(?:{_MULT})?",
+    rf"(?:[$€£¥]\s?)(\d[\d,]{{0,60}}(?:\.\d{{1,20}})?)\s?(?:{_MULT})?"
+    rf"|\b(\d[\d,]{{0,60}}(?:\.\d{{1,20}})?)\s?(?:{_MULT})?\s?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b"
+    rf"|\b(?:{_CURRENCY_CODES})\s?(\d[\d,]{{0,60}}(?:\.\d{{1,20}})?)\s?(?:{_MULT})?",
     re.IGNORECASE,
 )
 _DOMAIN_RE = re.compile(r"^[a-z0-9.-]+\.[a-z]{2,}$")

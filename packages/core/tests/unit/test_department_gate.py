@@ -844,3 +844,19 @@ def test_reading_a_long_text_stays_cheap() -> None:
     assert time.monotonic() - started < 5
     assert ttl.unclear_amount("x" * (ttl.PLAIN_TEXT_MAX + 1)) is True
     assert ttl.names_an_amount("x" * (ttl.PLAIN_TEXT_MAX + 1)) is True
+
+
+def test_a_long_run_of_digits_and_commas_is_read_quickly() -> None:
+    """A pasted column of numbers ("1,1,1,...") is read in linear time by
+    every pattern a rule check and the gate run."""
+    import time
+
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    text = "1," * 10_000
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    started = time.monotonic()
+    ttl._rule_hit([rule], text, [], ttl.amount_text({"text": text}))
+    gate.approval_ranges("send_slack_dm", {"text": text})
+    ttl._EMAIL_RE.findall("x" * 80_000)
+    assert time.monotonic() - started < 5
