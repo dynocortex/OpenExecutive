@@ -17543,8 +17543,9 @@ delegation:
     asked) when it is one of the six, else "level"; a Waits rule's hold is
     "rule" and training's "training". hold() hands a team-only card to a
     teammate only when what it is reads clearly (_range_approver): a
-    built-in tool whose recipients the gate reads, and exactly one of money,
-    contracts or a people decision among every kind it is (real_kinds); it
+    built-in send to one team member by id (never a broadcast, which is a
+    big send too), and exactly one of money, contracts or a people decision
+    among every kind it is, read from its own text (real_kinds); it
     then goes to that kind's one range (_UNATTENDED_RANGE: money to
     spend_gt_10k, which may approve any amount, so no amount is read to
     pick a lower range or Credit; contracts to legal_sign; people decisions
@@ -17555,11 +17556,8 @@ delegation:
     lets one go; an allowance only takes it out of In training. A direct message
     whose only recipient is the principal skips it and is sent
     (_only_to_principal / _mail_only_to_principal): the principal is who
-    it would wait for. A held action goes to the first non-principal
-    teammate holding one of its People approval ranges
-    (take_the_lead.approval_ranges, closest first), else the principal;
-    one that reaches anyone off the team always goes to the principal
-    (_team_only). Approve claims the row and runs the exact call once
+    it would wait for. One that reaches anyone off the team always goes
+    to the principal (_team_only). Approve claims the row and runs the exact call once
     (carry_out); reject drops it. take_the_lead_log feeds Recent activity
     (kind took_the_lead, named not quoted); /today/activity adds the
     caller's own Handle it sends (sent_as_you).

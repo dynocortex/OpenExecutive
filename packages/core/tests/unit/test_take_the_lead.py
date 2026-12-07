@@ -1904,9 +1904,9 @@ def test_an_unreadable_kind_leaves_it_to_the_principal(owner: Any, monkeypatch: 
 
 
 def test_every_kind_an_action_is_counts_for_its_approver(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A payment that also goes to many people still needs a spend range,
-    not a Board one; an offer with a salary is money and a people decision
-    at once, more than any one range covers, so the principal decides."""
+    """A payment sent as a department message is money and a big send at
+    once; an offer with a salary is money and a people decision. Each is
+    more than any one range covers, so the principal decides."""
     _team(monkeypatch)
     _balanced(monkeypatch)
     _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
@@ -1917,11 +1917,10 @@ def test_every_kind_an_action_is_counts_for_its_approver(owner: Any, monkeypatch
         ttl.Hit("level", "held"), source="reflection", mcp=False,
     )
     broadcast = ledger.get_decision_instance(decision_id)
-    bea = people_store.find_person_by_address("bea@co.example")
-    assert broadcast is not None and bea is not None
+    assert broadcast is not None
     kinds = ttl.real_kinds("send_department_message", {"text": "Pay the board's $50,000 retainer"}, mcp=False)
     assert {"money", "big_send"} <= set(kinds)
-    assert broadcast.approver_person_id == bea.id
+    assert broadcast.approver_person_id == owner.id
     offer = _gated_hold(owner, "Send Jo the offer letter: a $120,000 salary")
     assert offer.approver_person_id == owner.id
 
@@ -1984,7 +1983,7 @@ def test_waiting_cards_go_to_the_principal_once_at_deploy(owner: Any, monkeypatc
     """A card already routed to a Board approver moves to the principal
     with its Today card, private to them; one the principal holds, or one
     answered already, stays; a second start does nothing, so a card the
-    principal hands on afterwards stays where they put it."""
+    principal's card is never touched again."""
     from openexecutive.alerts.models import PRIVATE_ALERT_TAG
     from openexecutive.memory import episodic
 
@@ -2144,3 +2143,25 @@ def test_a_recipients_name_never_sets_a_cards_kind(
     teammate = _holder(name, email)
     assert ttl.real_kinds("message_person", {"person_id": teammate, "text": "See you at the offsite"}, mcp=False) == []
     assert _gated_hold(owner, "See you at the offsite", person_id=teammate).approver_person_id == owner.id
+
+
+
+@pytest.mark.parametrize(("tool", "tool_input"), [
+    ("send_company_broadcast", {"text": "We're announcing layoffs in Ops on Friday"}),
+    ("send_department_message", {"department_slug": "ops", "text": "We're announcing layoffs in Ops on Friday"}),
+    ("send_department_message", {"department_slug": "ops", "text": "Pay the board's retainer"}),
+    ("send_company_broadcast", {"text": "Pay the board's retainer"}),
+])
+def test_a_broadcast_never_goes_to_a_range(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, tool: str, tool_input: dict[str, Any],
+) -> None:
+    """A send to many is a big send as well as what it says: the principal
+    decides it, and its Today card is private to them."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    decision_id = ttl.hold(tool, tool_input, ttl.Hit("level", "held"), source="reflection", mcp=False)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
+    card = alerts_store.get_alert_by_external(ledger.DECISION_ALERT_SOURCE, ledger.decision_alert_external_id(decision_id))
+    assert card is not None and "private:principal" in card.topic_tags

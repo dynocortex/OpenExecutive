@@ -2138,9 +2138,10 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
     approval range it needs, only when what it is reads clearly; else the
     principal.
 
-    - Only a built-in tool whose recipients the gate reads (a person by id,
-      a team broadcast) can go to a range holder. A connected app's call,
-      or any other tool (a workflow run), goes to the principal.
+    - Only a built-in send to one team member the gate reads by id can go
+      to a range holder. A team broadcast is a big send as well as what it
+      says, so two kinds; it, a connected app's call and any other tool (a
+      workflow run) go to the principal.
     - Exactly one of money, contracts or a people decision among every kind
       it is (``real_kinds``): the top spend range, Legal sign-off or Hiring
       sign-off (``_UNATTENDED_RANGE``), a teammate holding it (or the
@@ -2149,7 +2150,7 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
       offer with a salary), any delete or share, only a big send or someone
       new, none of the six (a level's or a rule's hold), or a kind that
       can't be read."""
-    if mcp or (tool not in _TARGET_KEYS and tool not in _BROADCAST_TOOLS):
+    if mcp or tool not in _TARGET_KEYS or tool in _BROADCAST_TOOLS:
         return _principal_id()
     try:
         kinds = real_kinds(tool, tool_input, mcp=mcp)
@@ -2158,7 +2159,8 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
         return _principal_id()
     if hit.kind in KINDS and hit.kind not in kinds:
         kinds = [hit.kind, *kinds]
-    if DELETE_SHARE in kinds:
+    if DELETE_SHARE in kinds or BIG_SEND in kinds:
+        # A delete or share, or a send to many: more than one range covers.
         return _principal_id()
     text = "\n".join(_strings(tool_input))
     ranged = [k for k in kinds if k in _RANGED_KINDS]
@@ -3138,8 +3140,7 @@ def move_waiting_holds_to_principal(db_path: Path | None = None) -> list[int]:
         if claimed.rowcount == 0:
             # Ran already. Its Today cards, which a failed start may have
             # left on the old approver, are checked again below, once this
-            # connection is closed (any card the principal still holds; one
-            # the principal handed on is not).
+            # connection is closed (only cards the principal holds).
             recheck = [int(r[0]) for r in conn.execute(
                 "SELECT id FROM decision_instances WHERE decision_class = ? AND status = ? AND approver_person_id = ?",
                 (DECISION_CLASS, STATUS_PROPOSED, principal),
