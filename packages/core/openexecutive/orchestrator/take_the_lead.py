@@ -165,8 +165,9 @@ _MCP_DELETE_RE = re.compile(r"(delete|remove|trash|cancel|share|permission|clear
 _MONEY_RE = re.compile(
     r"\b(invoices?|payments?|pay|paid|refunds?|pricing|price|quotes?|discounts?|budgets?|wire|bank|"
     # Number runs are bounded ({0,60}) so a long "1,1,1,..." is read in
-    # linear time.
-    r"purchase|spend|fees?|costs?)\b|[$€£¥]\s?\d|\b\d[\d,.]{0,60}\s?(usd|eur|gbp|dollars|euros|pounds)\b",
+    # linear time; a run longer than that counts as money outright.
+    r"purchase|spend|fees?|costs?)\b|[$€£¥]\s?\d|\b\d[\d,.]{0,60}\s?(usd|eur|gbp|dollars|euros|pounds)\b"
+    r"|\d[\d,.]{61}",
     re.IGNORECASE,
 )
 _CONTRACTS_RE = re.compile(

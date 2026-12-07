@@ -860,3 +860,12 @@ def test_a_long_run_of_digits_and_commas_is_read_quickly() -> None:
     gate.approval_ranges("send_slack_dm", {"text": text})
     ttl._EMAIL_RE.findall("x" * 80_000)
     assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("text", ["Give Acme " + "0" * 60 + "50000 usd", "Give Acme 50000" + "," * 60 + " usd",
+                                  "Give Acme " + "9" * 80 + " usd"])
+def test_a_padded_sum_is_still_money(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    assert ttl._MONEY_RE.search(text)
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
