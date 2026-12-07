@@ -208,6 +208,7 @@ def initialize_db(db_path: Path | None = None) -> None:
         # The goal a watch is for, and what its last check found in words.
         _ensure_column(conn, "watchlist", "goal_id", "INTEGER")
         _ensure_column(conn, "watchlist", "last_check_note", "TEXT NOT NULL DEFAULT ''")
+        _migrate_research_medium_floors(conn)
         # _migrate_floor_to_trigger is not run here: the watch list's
         # screens still set the severity floor, and the pipeline still
         # applies it. It runs once those screens move to only_big.
@@ -292,6 +293,42 @@ def _migrate_vendor_status_rekey(conn: sqlite3.Connection) -> None:
 
 
 _MIGRATION_FLOOR_TO_TRIGGER = "severity_floor_to_only_big"
+_MIGRATION_RESEARCH_MEDIUM_FLOORS = "research_medium_floors_to_low"
+
+
+def _migrate_research_medium_floors(conn: sqlite3.Connection) -> None:
+    """One-time: research watches saved at the old MEDIUM floor go to low.
+
+    Research watches used to land at a MEDIUM floor (watch_policy's quiet
+    defaults), while feeds, page watches and searches emit LOW, so they never
+    told anyone anything. New ones land at low. This brings the ones saved
+    before to low too, once: a research or suggested-by-research watch
+    (``RESEARCH_ORIGINS``) at exactly MEDIUM. Any other floor, and every
+    watch of another origin, is left as it is, and a watch saved after this
+    ran is never touched.
+    """
+    already = conn.execute(
+        "SELECT 1 FROM monitoring_migrations WHERE name = ?",
+        (_MIGRATION_RESEARCH_MEDIUM_FLOORS,),
+    ).fetchone()
+    if already is not None:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if _apply_once(conn, _MIGRATION_RESEARCH_MEDIUM_FLOORS):
+            from openexecutive.monitoring.models import RESEARCH_ORIGINS
+
+            origins = sorted(RESEARCH_ORIGINS)
+            changed = conn.execute(
+                "UPDATE watchlist SET severity_floor = 'low' WHERE severity_floor = 'medium' "
+                f"AND origin IN ({', '.join('?' * len(origins))})",  # noqa: S608 — placeholders only
+                origins,
+            ).rowcount
+            logger.info("monitoring: %d research watch(es) moved from the medium floor to low", changed)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def _migrate_floor_to_trigger(conn: sqlite3.Connection) -> None:

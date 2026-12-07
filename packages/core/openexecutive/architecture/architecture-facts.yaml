@@ -7039,7 +7039,11 @@ external_monitoring:
       severity_floor still holds back a signal below it, beside
       trigger_json.only_big (big changes only): the Watch list's screens
       still set the floor, and the too-noisy answer raises it. Research
-      watches land at 'low'. The migration that turns a high/urgent floor
+      watches land at 'low'; a one-time migration
+      (research_medium_floors_to_low, in monitoring_migrations) moved
+      research and research_proposed watches saved at exactly 'medium' to
+      'low', and touches nothing saved after it ran. The migration that
+      turns a high/urgent floor
       into only_big and resets every floor (store._migrate_floor_to_trigger)
       is not run at start-up while the floor still filters.
     watchlist_declines / watchlist_policy_outcomes (in episodic_memory.db): |
