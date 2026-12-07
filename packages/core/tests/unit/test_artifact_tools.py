@@ -414,9 +414,16 @@ class _FakeStore:
 async def test_draft_indexes_artifact_into_research_collection(
     db: Path, audit_calls: list[dict], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from openexecutive.audit import erpnext_reads
+
     store = _FakeStore()
     monkeypatch.setattr(artifact_tools, "_knowledge_store", lambda: store)
-    result = await _draft(title="Churn memo", document="Churn is up in SMB.")
+    # A chat that read no ERPNext: a draft with no conversation to tell by is
+    # kept out of the index, as one drafted from ERPNext reads is.
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    with _speaking(session_id="s-memo"):
+        result = await _draft(title="Churn memo", document="Churn is up in SMB.")
 
     assert len(store.added) == 1
     added = store.added[0]
@@ -625,7 +632,8 @@ async def test_a_document_from_erp_files_is_never_shared(erp_db: Path, monkeypat
     monkeypatch.setattr(artifact_tools, "_erp_handles", lambda _files: ["erpfile:h1"])
     monkeypatch.setattr(erp_files, "mark_artifact", lambda *a, **k: marked.append((a, k)))
     monkeypatch.setattr(erp_files, "made_from_erp", lambda artifact_id: any(m[0][0] == artifact_id for m in marked))
-    cid = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "files": ["erpfile:h1"]}))
+    with _speaking(session_id="s-files"):
+        cid = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "files": ["erpfile:h1"]}))
     assert artifact_shares.built_on_erp(cid)
 
 
@@ -636,7 +644,8 @@ async def test_a_document_from_an_erp_job_is_never_shared(erp_db: Path, monkeypa
     monkeypatch.setattr(artifact_tools, "_turn_ran_erp_job", lambda: True)
     monkeypatch.setattr(erp_files, "mark_artifact", lambda artifact_id, *a, **k: marked.append(artifact_id))
     monkeypatch.setattr(erp_files, "made_from_erp", lambda artifact_id: artifact_id in marked)
-    cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    with _speaking(session_id="s-job"):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
     assert artifact_shares.built_on_erp(cid)
 
 
@@ -688,3 +697,44 @@ async def test_unreadable_erp_reads_keep_the_document_unshared(
     with _speaking(session_id="s-locked", read_erpnext=True):
         out = json.loads(await handle_draft_artifact(dict(_ERP_DOC)))
     assert "ok" not in out and "couldn't be kept" in out["error"]
+
+
+async def test_a_draft_with_no_conversation_to_tell_by_is_never_shared(erp_db: Path) -> None:
+    """A workflow step, the alert review, research, the scheduler or another
+    AI app's call: what it read isn't tied to the draft, so it counts as
+    drafted from ERPNext reads."""
+    from openexecutive.orchestrator import artifact_shares
+
+    cids = [_draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))]
+    for fields in ({"unattended": True}, {"from_mcp_client": True}):
+        with _speaking(session_id="s-run", **fields):
+            cids.append(_draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC))))
+    assert all(artifact_shares.built_on_erp(c) for c in cids)
+
+
+async def test_reading_a_marked_document_carries_the_mark(erp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its text may restate ERPNext figures: the chat that reads it counts as
+    one that read ERPNext, lastingly, so a copy drafted there is marked too,
+    and a marked document is never indexed for retrieval."""
+    from openexecutive.audit import erpnext_reads
+    from openexecutive.orchestrator import artifact_shares
+
+    store = _FakeStore()
+    monkeypatch.setattr(artifact_tools, "_knowledge_store", lambda: store)
+    with _speaking(session_id="s-erp", read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert store.added == []
+
+    carried: list[str | None] = []
+    monkeypatch.setattr(erpnext_reads, "mark_carried", lambda sid, _from: carried.append(sid) or True)
+    with _speaking(session_id="s-other"):
+        out = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+        assert "error" not in out
+        assert current_session.get().read_erpnext is True  # type: ignore[union-attr]
+        copy = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "title": "Shorter copy"}))
+    assert carried == ["s-other"] and artifact_shares.built_on_erp(copy)
+
+    monkeypatch.setattr(erpnext_reads, "mark_carried", lambda _sid, _from: False)
+    with _speaking(session_id="s-third"):
+        refused = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+    assert "error" in refused

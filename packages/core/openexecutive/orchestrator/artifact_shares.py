@@ -129,29 +129,41 @@ ERP_SHARE_REFUSAL = "A document made from ERP data stays in the app: it isn't sh
 _ERP_READS_TABLE = "artifact_erp_reads"
 
 
-def mark_drafted_on_erp(artifact_id: str) -> None:
-    """Record that ``artifact_id`` was drafted in a conversation that read
-    ERPNext (``audit.erpnext_reads``): its text may restate what the asker
-    alone could see, so it is never shared by link. Raises when it can't be
-    recorded, so the caller can keep the document from being kept unmarked."""
+def mark_drafted_on_erp(external_id: str) -> None:
+    """Record that the drafted document with ``external_id`` (its alert row's
+    own id, known before the row is written) comes from a conversation that
+    read ERPNext (``audit.erpnext_reads``): its text may restate what the
+    asker alone could see, so it is never shared by link. Written before the
+    document, so it never exists unmarked. Raises when it can't be recorded."""
     with _get_conn() as conn:
         conn.execute(
             f"CREATE TABLE IF NOT EXISTS {_ERP_READS_TABLE} ("  # noqa: S608 — constant table name
-            "artifact_id TEXT PRIMARY KEY, marked_at TEXT NOT NULL)"
+            "external_id TEXT PRIMARY KEY, marked_at TEXT NOT NULL)"
         )
         conn.execute(
-            f"INSERT OR IGNORE INTO {_ERP_READS_TABLE} (artifact_id, marked_at) VALUES (?, ?)",  # noqa: S608
-            (artifact_id, datetime.now(UTC).isoformat()),
+            f"INSERT OR IGNORE INTO {_ERP_READS_TABLE} (external_id, marked_at) VALUES (?, ?)",  # noqa: S608
+            (external_id, datetime.now(UTC).isoformat()),
         )
 
 
 def drafted_on_erp(artifact_id: str) -> bool:
-    """Whether ``artifact_id`` carries that mark. Raises on a database
-    error, so a caller can fail closed; no table yet is no."""
+    """Whether document ``artifact_id`` carries that mark. A workflow run's
+    document (``run:``) always does: which runs read ERPNext isn't recorded.
+    Raises on a database error, so a caller can fail closed; no table yet
+    is no."""
+    if artifact_id.startswith("run:"):
+        return True
+    if not artifact_id.startswith("alert:"):
+        return False
+    from openexecutive.alerts.store import get_alert
+
+    alert = get_alert(int(artifact_id.split(":", 1)[1]))
+    if alert is None or not alert.external_id:
+        return False
     try:
         with _get_conn() as conn:
             row = conn.execute(
-                f"SELECT 1 FROM {_ERP_READS_TABLE} WHERE artifact_id = ?", (artifact_id,)  # noqa: S608
+                f"SELECT 1 FROM {_ERP_READS_TABLE} WHERE external_id = ?", (alert.external_id,)  # noqa: S608
             ).fetchone()
     except sqlite3.OperationalError as exc:
         if _no_table(exc):
@@ -160,18 +172,25 @@ def drafted_on_erp(artifact_id: str) -> bool:
     return row is not None
 
 
-def built_on_erp(artifact_id: str) -> bool:
-    """Whether ``artifact_id`` was made from ERP data: ERP files or an ERP
-    job (``orchestrator.erp_files``), or drafted in a conversation that read
-    ERPNext (``drafted_on_erp``). Such a document is never shared by link,
-    since the link opens it with no sign-in. Never raises: an error is yes."""
+def _erp_state(artifact_id: str) -> bool | None:
+    """Whether ``artifact_id`` was made from ERP data, or None when that
+    couldn't be read just now."""
     try:
         from openexecutive.orchestrator.erp_files import made_from_erp
 
         return made_from_erp(artifact_id) or drafted_on_erp(artifact_id)
     except Exception:
         logger.warning("artifact_shares: couldn't tell whether %s was made from ERP data", artifact_id, exc_info=True)
-        return True
+        return None
+
+
+def built_on_erp(artifact_id: str) -> bool:
+    """Whether ``artifact_id`` was made from ERP data: ERP files or an ERP
+    job (``orchestrator.erp_files``), drafted in a conversation that read
+    ERPNext, or a workflow run's (``drafted_on_erp``). Such a document is
+    never shared by link, since the link opens it with no sign-in. Never
+    raises: an error is yes."""
+    return _erp_state(artifact_id) is not False
 
 
 def share(composite_id: str, *, viewer: Viewer) -> str:
@@ -254,7 +273,11 @@ def load_shared(key: str) -> ArtifactRecord | None:
     if row is None or row["shared_by"] is None:
         return None
     artifact_id = str(row["artifact_id"])
-    if built_on_erp(artifact_id):
+    erp = _erp_state(artifact_id)
+    if erp is None:
+        # Couldn't be read just now: not this time, but the link stays.
+        return None
+    if erp:
         # Made from ERP data after it was shared: the link stops working.
         forget(artifact_id)
         return None

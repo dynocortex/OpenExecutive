@@ -233,10 +233,13 @@ async def test_who_may_share(db: dict[str, Any]) -> None:
         assert exc.value.status_code == 404
     assert artifact_shares.share_keys([teammates]) != {}
 
-    # The principal shares the team's run.
+    # The principal may share the team's documents, but a run's never: which
+    # runs read ERPNext isn't recorded.
     db["viewer"] = PRINCIPAL
-    await artifacts_route.share_artifact(team_run, _REQ)
-    # A teammate who can open it never sees its link.
+    with pytest.raises(HTTPException) as refused:
+        await artifacts_route.share_artifact(team_run, _REQ)
+    assert refused.value.status_code == 409
+    # A teammate who can open it sees no link.
     db["viewer"] = TEAMMATE
     listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
     assert listed[team_run].can_share is False and listed[team_run].share_path is None
@@ -288,7 +291,7 @@ async def test_a_busy_people_list_doesnt_end_a_link(db: dict[str, Any], monkeypa
 
 
 async def test_a_new_principal_gets_a_new_link(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    run = _run(db, "r1", "board_prep", "Deck", "# Deck")
+    run = _draft(db, "r1", "Deck", "# Deck")  # the team's: the principal shares it
     old = _key((await artifacts_route.share_artifact(run, _REQ))["share_path"])
     successor = Viewer(person_id=3, is_principal=True)
     db["viewer"] = successor
@@ -363,3 +366,34 @@ async def test_a_document_made_from_erp_data_is_never_shared(
     with pytest.raises(HTTPException) as refused:
         await artifacts_route.share_artifact(other, _REQ)
     assert refused.value.status_code == 409
+
+
+async def test_a_workflow_runs_document_is_never_shared(db: dict[str, Any]) -> None:
+    """Which runs read ERPNext isn't recorded, so no run's document is
+    shared by link (artifact_shares.drafted_on_erp)."""
+    run = _run(db, "r9", "board_prep", "Deck", "# Deck")
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.share_artifact(run, _REQ)
+    assert exc.value.status_code == 409 and "ERP data" in exc.value.detail
+
+
+async def test_an_erp_check_that_errors_on_open_keeps_the_link(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check that can't be read just now refuses that open but doesn't end
+    the link: a busy database never deletes a share."""
+    from openexecutive.orchestrator import erp_files
+
+    cid = _draft(db, "a7", "Plan", "text")
+    key = _key((await artifacts_route.share_artifact(cid, _REQ))["share_path"])
+
+    def broken(_artifact_id: str) -> bool:
+        raise RuntimeError("database is locked")
+
+    real = erp_files.made_from_erp
+    monkeypatch.setattr(erp_files, "made_from_erp", broken)
+    with pytest.raises(HTTPException):
+        await artifacts_route.shared_document(key, Response())
+    assert artifact_shares.share_keys([cid]) == {cid: key}
+    monkeypatch.setattr(erp_files, "made_from_erp", real)
+    assert (await artifacts_route.shared_document(key, Response())).title == "Plan"

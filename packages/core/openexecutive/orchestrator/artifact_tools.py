@@ -326,10 +326,22 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
     except ValueError:
         severity = AlertSeverity.MEDIUM
 
+    external_id = str(uuid.uuid4())
+    read_erp = _read_erpnext(prior_id)
+    if read_erp:
+        from openexecutive.orchestrator import artifact_shares
+
+        try:
+            # Before the document exists, so it is never kept unmarked.
+            artifact_shares.mark_drafted_on_erp(external_id)
+        except Exception:
+            logger.warning("draft_artifact: couldn't mark a draft as made from ERPNext; not keeping it", exc_info=True)
+            return _err("the document couldn't be kept just now; try again")
+
     try:
         alert_id = insert_alert(
             source="artifact",
-            external_id=str(uuid.uuid4()),
+            external_id=external_id,
             severity=severity.value,
             headline=title[:160],
             body=built.stored,
@@ -362,24 +374,11 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
             if alert_id is not None:
                 delete_alert(alert_id)
             return _err("the document couldn't be kept just now; try again")
-    if _read_erpnext(prior_id):
-        from openexecutive.orchestrator import artifact_shares
-
-        try:
-            artifact_shares.mark_drafted_on_erp(artifact_id)
-        except Exception:
-            # Never kept unmarked, where a share link could open it.
-            logger.warning("draft_artifact: couldn't mark %s as drafted from ERPNext; deleting it", artifact_id)
-            from openexecutive.alerts.store import delete_alert
-
-            if alert_id is not None:
-                delete_alert(alert_id)
-            return _err("the document couldn't be kept just now; try again")
     if prior_id:
         _retire_superseded(prior_id, viewer)
         await unindex_artifact(prior_id)
-    if not (listed or from_job):
-        # A document made from ERP files is never indexed: retrieval would
+    if not (listed or from_job or read_erp):
+        # A document made from ERP data is never indexed: retrieval would
         # bring its content into another conversation with no mark carried.
         await index_artifact(artifact_id, title, fmt_name, built.stored, viewer.person_id)
 
@@ -510,11 +509,14 @@ async def index_artifact(
 ) -> None:
     """Index an artifact's text so retrieval can surface it to its owner
     (``owner_person_id``, None = the principal). Never one made from ERP
-    files (``erp_files.artifact_marked``, failing closed): retrieval would
+    files (``erp_files.artifact_marked``) or drafted from ERPNext reads
+    (``artifact_shares.drafted_on_erp``), failing closed: retrieval would
     bring it into another conversation with no mark carried, whoever calls
     this (a draft, a restore). Never raises."""
     try:
-        if _erp_marked(artifact_id):
+        from openexecutive.orchestrator.artifact_shares import drafted_on_erp
+
+        if _erp_marked(artifact_id) or drafted_on_erp(artifact_id):
             return
         store = _knowledge_store()
         if store is None:
@@ -622,12 +624,26 @@ def _carry_erp_mark(artifact_id: str) -> None:
     from openexecutive.orchestrator import erp_files
     from openexecutive.orchestrator.schedule_tools import current_session
 
-    if not erp_files.artifact_marked(artifact_id):
-        return
-    session_id = getattr(current_session.get(), "session_id", None)
-    if not session_id:
-        raise RuntimeError("no conversation to record the read in")
-    erp_files.note_job_conversation(str(session_id))
+    if erp_files.artifact_marked(artifact_id):
+        session_id = getattr(current_session.get(), "session_id", None)
+        if not session_id:
+            raise RuntimeError("no conversation to record the read in")
+        erp_files.note_job_conversation(str(session_id))
+    from openexecutive.orchestrator.artifact_shares import drafted_on_erp
+
+    if drafted_on_erp(artifact_id):
+        # Its text may restate ERPNext figures: this conversation now counts
+        # as one that read ERPNext, lastingly, so what it drafts next is kept
+        # off share links too (audit.erpnext_reads.mark_carried).
+        from openexecutive.audit.erpnext_reads import mark_carried
+
+        session = current_session.get()
+        if session is None or getattr(session, "unattended", False) is True:
+            # Whatever such a run drafts is marked anyway (_read_erpnext).
+            return
+        session.read_erpnext = True
+        if not mark_carried(getattr(session, "session_id", None), set()):
+            raise RuntimeError("couldn't record the read")
 
 
 def _erp_marked(artifact_id: str) -> bool:
@@ -641,13 +657,21 @@ def _read_erpnext(prior_id: str | None) -> bool:
     """Whether this conversation read ERPNext (``audit.erpnext_reads``:
     a forwarded call, a carried read, a meeting's brief, an approval-limit
     check, a draft card), or the document it revises was drafted on one.
-    Fails closed: an error is yes."""
+    A draft with no conversation of its own to tell by counts as one that
+    did: no session, an unattended run (a workflow step, the alert review,
+    research, the scheduler) or another AI app's call, whose reads aren't
+    tied to this draft. Fails closed: an error is yes."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
+    session = current_session.get()
+    if session is None or getattr(session, "unattended", False) is True:
+        return True
+    if getattr(session, "from_mcp_client", False) is True:
+        return True
     try:
         from openexecutive.audit.erpnext_reads import conversation_read_erpnext
 
-        if conversation_read_erpnext(current_session.get()):
+        if conversation_read_erpnext(session):
             return True
         if prior_id:
             from openexecutive.orchestrator.artifact_shares import drafted_on_erp
