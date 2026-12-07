@@ -180,20 +180,16 @@ _MCP_DELETE_RE = re.compile(r"(delete|remove|trash|cancel|share|permission|clear
 
 _MONEY_RE = re.compile(
     r"\b(invoices?|payments?|pay|paid|refunds?|pricing|price|quotes?|discounts?|budgets?|wire|bank|"
-    r"purchase|spend|fees?|costs?|transfer\w*|remit\w*|deposits?|charges?|funds?|funding|owe[sd]?|payouts?|"
-    r"reimburs\w*)\b|[$€£¥]\s?\d|\b\d[\d,.]*\s?(usd|eur|gbp|dollars|euros|pounds)\b",
+    r"purchase|spend|fees?|costs?)\b|[$€£¥]\s?\d|\b\d[\d,.]*\s?(usd|eur|gbp|dollars|euros|pounds)\b",
     re.IGNORECASE,
 )
 _CONTRACTS_RE = re.compile(
-    r"\b(contracts?|agreements?|sign|signed|signature|nda|terms|legal|lawyers?|liabilit\w*|lawsuit|"
-    r"msa|sow|statement of work|execute|executed|lease|leases|renew\w*|countersign\w*|settlement|"
-    r"amend\w*|addend\w*)\b",
+    r"\b(contracts?|agreements?|sign|signed|signature|nda|terms|legal|lawyers?|liabilit\w*|lawsuit)\b",
     re.IGNORECASE,
 )
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
-    r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary|let \w+ go|dismissal|"
-    r"job offer|bonus\w*|demot\w*|severance|sack\w*)\b",
+    r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
     re.IGNORECASE,
 )
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -2105,7 +2101,25 @@ def real_kind(name: str, tool_input: dict[str, Any], *, mcp: bool) -> str | None
 # holds it unattended. Money goes only to the top spend range, which may
 # approve any amount: no amount is read to pick a lower one or Credit, since
 # a misread amount would hand a large payment to a small range.
-_FIGURE_RE = re.compile(r"\d{3,}|\d[\d,.]*\s?(?:k|m|mm|bn|thousand|million|billion)\b", re.IGNORECASE)
+_FIGURE_RE = re.compile(
+    r"\d{3,}|\d[\d,.]*\s?(?:k|m|mm|bn)\b|\b(?:hundred|thousand|million|billion|grand|lakh|crore|mio|mil)\b",
+    re.IGNORECASE,
+)
+# Words that make an action money, a contract or a people decision when
+# Take the lead routes its card, beyond what check() reads. Kept apart from
+# the shared lists: those also decide people's own turns
+# (department_gate), where these words would hold everyday messages.
+_ROUTING_MONEY_RE = re.compile(
+    r"\b(transfer\w*|remit\w*|deposits?|charges?|funds?|funding|owe[sd]?|payouts?|reimburs\w*)\b", re.IGNORECASE,
+)
+_ROUTING_CONTRACTS_RE = re.compile(
+    r"\b(msa|sow|statement of work|execute|executed|lease|leases|renew\w*|countersign\w*|settlement|amend\w*|"
+    r"addend\w*)\b",
+    re.IGNORECASE,
+)
+_ROUTING_PEOPLE_RE = re.compile(
+    r"\b(let \w+ go|dismissal|job offer|bonus\w*|demot\w*|severance|sack\w*)\b", re.IGNORECASE,
+)
 _UNATTENDED_RANGE = {
     MONEY: "spend_gt_10k",
     CONTRACTS: "legal_sign",
@@ -2140,10 +2154,14 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
         kinds = [hit.kind, *kinds]
     if DELETE_SHARE in kinds:
         return _principal_id()
+    text = "\n".join(_strings(tool_input))
+    for kind, words in ((MONEY, _ROUTING_MONEY_RE), (CONTRACTS, _ROUTING_CONTRACTS_RE),
+                        (PEOPLE_DECISIONS, _ROUTING_PEOPLE_RE)):
+        if kind not in kinds and words.search(text):
+            kinds.append(kind)
     ranged = [k for k in kinds if k in _RANGED_KINDS]
     if len(ranged) != 1:
         return _principal_id()
-    text = "\n".join(_strings(tool_input))
     if _CREDIT_RE.search(text):
         # Credit is its own authority, which unattended cards never go to.
         return _principal_id()

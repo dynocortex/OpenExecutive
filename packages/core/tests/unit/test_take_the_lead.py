@@ -2069,3 +2069,30 @@ def test_a_today_card_left_on_the_old_approver_is_moved_on_a_later_start(
     assert ttl.move_waiting_holds_to_principal() == []
     card = alerts_store.get_alert_by_external(ledger.DECISION_ALERT_SOURCE, ledger.decision_alert_external_id(card_id))
     assert card is not None and card.routed_to_person_id == owner.id and PRIVATE_ALERT_TAG in card.topic_tags
+
+
+@pytest.mark.parametrize("text", [
+    "Sign the renewal and send Acme two million",
+    "Sign the renewal and send Acme 80 grand",
+    "Execute the lease and transfer the deposit",
+])
+def test_an_amount_in_words_beside_a_contract_goes_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, text: str,
+) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    assert _gated_hold(owner, text).approver_person_id == owner.id
+
+
+@pytest.mark.parametrize("text", [
+    "I'll transfer this ticket to Sam, he is in charge of it",
+    "You owe me a reply on the deposit question",
+    "Let it go for now, we can fund the idea later",
+])
+def test_routing_words_dont_reach_peoples_own_turns(text: str) -> None:
+    """The extra words only route an unattended card: the shared lists the
+    department gate and Ask first read for people's own turns don't have them."""
+    assert not ttl._MONEY_RE.search(text)
+    assert not ttl._PEOPLE_RE.search(text)
+    assert not ttl._CONTRACTS_RE.search(text)
