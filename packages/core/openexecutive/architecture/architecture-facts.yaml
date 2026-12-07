@@ -17542,13 +17542,16 @@ delegation:
     carries the action's real kind (real_kind: check with every kind
     asked) when it is one of the six, else "level"; a Waits rule's hold is
     "rule" and training's "training". hold() hands a team-only card to a
-    range holder only when what it is reads clearly (_range_approver):
-    exactly one of money, contracts or a people decision among every kind
-    it is (real_kinds), money only with every amount read plainly
-    (_amounts_clear) and Credit only with no amount named, or only a big
-    send or someone new. Two such kinds, any delete or share, none of the
-    six, a connected app's call, an unreadable kind, training and anything
-    off the team go to the principal. Neither a Goes rule nor an allowance
+    teammate only when what it is reads clearly (_range_approver): a
+    built-in tool whose recipients the gate reads, and exactly one of money,
+    contracts or a people decision among every kind it is (real_kinds); it
+    then goes to that kind's one range (_UNATTENDED_RANGE: money to
+    spend_gt_10k, which may approve any amount, so no amount is read to
+    pick a lower range or Credit; contracts to legal_sign; people decisions
+    to hiring_signoff), else the principal. Everything else goes to the
+    principal. Once at deploy, move_waiting_holds_to_principal (claimed in
+    app_migrations) moved every take_the_lead_action card still waiting on
+    someone else to the principal, its Today card made private to them. Neither a Goes rule nor an allowance
     lets one go; an allowance only takes it out of In training. A direct message
     whose only recipient is the principal skips it and is sent
     (_only_to_principal / _mail_only_to_principal): the principal is who

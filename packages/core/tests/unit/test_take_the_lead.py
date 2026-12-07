@@ -241,17 +241,23 @@ def test_a_held_action_waits_on_today_for_the_principal(owner: Any) -> None:
 
 
 def test_money_goes_to_whoever_holds_spending_authority(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unattended money goes only to the top spend range, which may approve
+    any amount: no amount is read to pick a lower range."""
     from openexecutive.memory import workspace_settings
 
     monkeypatch.setattr(workspace_settings, "effective_workspace_mode", lambda session=None: "team")
-    cfo = people_store.upsert_person(full_name="Casey Finance", email="casey@co.example")
-    people_store.set_authority_scope(cfo, [AuthorityScope.SPEND_LT_10K])
-    people_registry.invalidate()
+    _holder("Casey Finance", "casey@co.example", AuthorityScope.SPEND_LT_10K)
+    decision_id = ttl.hold("message_person", {"person_id": owner.id, "text": "the $5,000 budget"},
+                           ttl.Hit("money", "it's about money"), source="research", mcp=False)
+    decision = ledger.get_decision_instance(decision_id)
+    assert decision is not None and decision.approver_person_id == owner.id
+    ledger.mark_resolved(decision_id, ledger.STATUS_REJECTED)
+    cfo = _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
     decision_id = ttl.hold("message_person", {"person_id": owner.id, "text": "the $5,000 budget"},
                            ttl.Hit("money", "it's about money"), source="research", mcp=False)
     decision = ledger.get_decision_instance(decision_id)
     assert decision is not None and decision.approver_person_id == cfo
-    [alert] = alerts_store.list_alerts(limit=10)
+    [alert, *_] = [a for a in alerts_store.list_alerts(limit=10) if a.routed_to_person_id == cfo]
     assert "private:principal" not in alert.topic_tags  # a team approval, like a department's
     # On the team's Today it shows only the plain line, not what it would say.
     assert "budget" not in alert.headline and "budget" not in (alert.body or "")
@@ -309,25 +315,27 @@ def _approver(owner: Any, kind: str, text: str) -> int | None:
     return decision.approver_person_id
 
 
-def test_a_small_spend_goes_up_to_the_next_range_held(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_any_amount_goes_to_the_top_spend_range(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     _team(monkeypatch)
+    _holder("Sam Small", "sam@co.example", AuthorityScope.SPEND_LT_2K)
+    assert _approver(owner, "money", "Pay the $300 invoice") == owner.id
     big = _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
     assert _approver(owner, "money", "Pay the $300 invoice") == big
-    small = _holder("Sam Small", "sam@co.example", AuthorityScope.SPEND_LT_2K)
-    assert _approver(owner, "money", "Pay the $300 invoice") == small
     assert _approver(owner, "money", "Pay the $30,000 invoice") == big
 
 
-def test_credit_vendors_and_board_reach_their_holders(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_credit_vendors_and_board_dont_get_unattended_cards(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unattended holds go to the top spend range, Legal sign-off or Hiring
+    sign-off only; Credit, Vendors and Board holders get none of them."""
     _team(monkeypatch)
-    credit = _holder("Cal Credit", "cal@co.example", AuthorityScope.CUSTOMER_CREDIT)
-    vendors = _holder("Val Vendor", "val@co.example", AuthorityScope.VENDOR_ONBOARDING)
-    board = _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
-    assert _approver(owner, "money", "Give Acme a line of credit") == credit
-    assert _approver(owner, "contracts", "Sign the supplier agreement") == vendors
-    assert _approver(owner, "big_send", "Note to all investors") == board
-    # Nobody holds Legal or the spend ranges: those come to the principal.
-    assert _approver(owner, "contracts", "Sign the NDA") == owner.id
+    _holder("Cal Credit", "cal@co.example", AuthorityScope.CUSTOMER_CREDIT)
+    _holder("Val Vendor", "val@co.example", AuthorityScope.VENDOR_ONBOARDING)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    assert _approver(owner, "money", "Give Acme a line of credit") == owner.id
+    assert _approver(owner, "contracts", "Sign the supplier agreement") == owner.id
+    assert _approver(owner, "big_send", "Note to all investors") == owner.id
+    legal = _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    assert _approver(owner, "contracts", "Sign the supplier agreement") == legal
     assert _approver(owner, "delete_share", "Share the board deck") == owner.id
 
 
@@ -349,8 +357,8 @@ def test_just_me_routes_to_approval_ranges_too(owner: Any, monkeypatch: pytest.M
     from openexecutive.memory import workspace_settings
 
     monkeypatch.setattr(workspace_settings, "effective_workspace_mode", lambda session=None: "solo")
-    credit = _holder("Cal Credit", "cal@co.example", AuthorityScope.CUSTOMER_CREDIT)
-    assert _approver(owner, "money", "Give Acme a line of credit") == credit
+    big = _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    assert _approver(owner, "money", "Pay the $300 invoice") == big
     assert _approver(owner, "contracts", "Sign the NDA") == owner.id
 
 
@@ -1969,3 +1977,45 @@ def test_a_connected_apps_hold_goes_to_the_principal(owner: Any, monkeypatch: py
     decision_id = ttl.hold("quickbooks__create_bill_payment", {"amount": 50000, "memo": "Board retainer Q4"},
                            ttl.Hit("level", "held"), source="reflection", mcp=True)
     assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
+
+
+
+def test_waiting_cards_go_to_the_principal_once_at_deploy(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A card already routed to a Board approver moves to the principal
+    with its Today card, private to them; one the principal holds, or one
+    answered already, stays; a second start does nothing, so a card the
+    principal hands on afterwards stays where they put it."""
+    from openexecutive.alerts.models import PRIVATE_ALERT_TAG
+    from openexecutive.memory import episodic
+
+    _team(monkeypatch)
+    # Cards made before: routed to someone other than the principal.
+    board = _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    moved_card = ttl.hold("message_person", {"person_id": owner.id, "text": "Update for the board"},
+                          ttl.Hit("big_send", "held"), source="reflection", mcp=False)
+    answered = ttl.hold("message_person", {"person_id": owner.id, "text": "Note for the board"},
+                        ttl.Hit("big_send", "held"), source="reflection", mcp=False)
+    with episodic._get_conn(episodic.DB_PATH) as conn:
+        conn.execute("UPDATE decision_instances SET approver_person_id = ? WHERE id IN (?, ?)",
+                     (board, moved_card, answered))
+    with alerts_store._get_conn() as conn:
+        conn.execute("UPDATE alerts SET routed_to_person_id = ?, topic_tags = '[]'", (board,))
+    ledger.mark_resolved(answered, ledger.STATUS_REJECTED)
+    assert ledger.get_decision_instance(moved_card).approver_person_id == board  # type: ignore[union-attr]
+    with episodic._get_conn(episodic.DB_PATH) as conn:
+        conn.execute("DELETE FROM app_migrations WHERE name = ?", (ttl._HOLDS_TO_PRINCIPAL,))
+
+    assert ttl.move_waiting_holds_to_principal() == [moved_card]
+    assert ledger.get_decision_instance(moved_card).approver_person_id == owner.id  # type: ignore[union-attr]
+    assert ledger.get_decision_instance(answered).approver_person_id == board  # type: ignore[union-attr]
+    card = alerts_store.get_alert_by_external(
+        ledger.DECISION_ALERT_SOURCE, ledger.decision_alert_external_id(moved_card),
+    )
+    assert card is not None
+    assert card.routed_to_person_id == owner.id and PRIVATE_ALERT_TAG in card.topic_tags
+
+    # Handed on by hand afterwards: a later start leaves it there.
+    with episodic._get_conn(episodic.DB_PATH) as conn:
+        conn.execute("UPDATE decision_instances SET approver_person_id = ? WHERE id = ?", (board, moved_card))
+    assert ttl.move_waiting_holds_to_principal() == []
+    assert ledger.get_decision_instance(moved_card).approver_person_id == board  # type: ignore[union-attr]

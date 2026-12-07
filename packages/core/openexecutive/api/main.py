@@ -467,6 +467,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # workflows left pending on the principal's DM channel (see the function's
     # docstring for the removal schedule). Runs after `initialize_db()` so the
     # `app_migrations` table exists.
+    # Once: Take the lead cards still waiting on someone other than the
+    # principal go to the principal (cards routed before holds named their
+    # kind). Needs People (above) and the decision and alert tables.
+    from openexecutive.orchestrator.take_the_lead import move_waiting_holds_to_principal
+
+    try:
+        move_waiting_holds_to_principal()
+    except Exception:
+        logging.getLogger("openexecutive").exception(
+            "take_the_lead: couldn't move waiting cards to the principal; it runs on the next start"
+        )
     from openexecutive.memory.episodic import cancel_orphaned_talent_reminders
     try:
         _swept = cancel_orphaned_talent_reminders()

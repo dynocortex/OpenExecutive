@@ -184,12 +184,14 @@ _MONEY_RE = re.compile(
     re.IGNORECASE,
 )
 _CONTRACTS_RE = re.compile(
-    r"\b(contracts?|agreements?|sign|signed|signature|nda|terms|legal|lawyers?|liabilit\w*|lawsuit)\b",
+    r"\b(contracts?|agreements?|sign|signed|signature|nda|terms|legal|lawyers?|liabilit\w*|lawsuit|"
+    r"msa|sow|statement of work|execute|executed|lease|leases|renew\w*|countersign\w*|settlement)\b",
     re.IGNORECASE,
 )
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
-    r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
+    r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary|let \w+ go|dismissal|"
+    r"job offer|bonus\w*|demot\w*|severance)\b",
     re.IGNORECASE,
 )
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -2087,50 +2089,35 @@ def real_kind(name: str, tool_input: dict[str, Any], *, mcp: bool) -> str | None
     return first[0] if first else None
 
 
-_SPACED_THOUSANDS_RE = re.compile(r"\d{1,3}(?:[   ]\d{3})+(?!\d)")
-_DOTTED_THOUSANDS_RE = re.compile(r"\d{1,3}(?:\.\d{3})+(?![\d.])")
-_GRAND_RE = re.compile(r"\bgrand\b", re.IGNORECASE)
-_BIG_BARE_NUMBER_RE = re.compile(r"(?<![\d.,])\d[\d,]{3,}(?![\d.,]*\d)")
-
-
-def _amounts_clear(text: str) -> bool:
-    """Whether every amount in ``text`` is read plainly enough to pick a
-    spend range by: none, or all of them parsed (``_all_parsed``), none zero,
-    no thousands grouped by spaces or dots (50 000, 50.000), no "grand", and
-    no bare number bigger than the largest amount read. Fails closed."""
-    try:
-        odd = bool(_SPACED_THOUSANDS_RE.search(text) or _DOTTED_THOUSANDS_RE.search(text) or _GRAND_RE.search(text))
-        found = amounts(text)
-        if not found:
-            # No amount reads as a large one: the top spend range.
-            return not odd
-        if odd or any(v <= 0 for v in found) or not _all_parsed(text, found):
-            return False
-        bare = [float(n.replace(",", "")) for n in _BIG_BARE_NUMBER_RE.findall(text)]
-        return not bare or max(bare) <= max(found)
-    except Exception:
-        return False
+# The one approval range each ranged kind is handed to when Take the lead
+# holds it unattended. Money goes only to the top spend range, which may
+# approve any amount: no amount is read to pick a lower one or Credit, since
+# a misread amount would hand a large payment to a small range.
+_UNATTENDED_RANGE = {
+    MONEY: "spend_gt_10k",
+    CONTRACTS: "legal_sign",
+    PEOPLE_DECISIONS: "hiring_signoff",
+}
 
 
 def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: bool) -> int | None:
-    """Who approves a team-only held action: a teammate holding the approval
-    range it needs, only when what it is reads clearly; else the principal.
+    """Who approves a team-only held action: a teammate holding the one
+    approval range it needs, only when what it is reads clearly; else the
+    principal.
 
-    - A connected app's call: the principal (its arguments and who it
-      reaches aren't read well enough to hand it to a range).
-    - Deleting or sharing, or two of money, contracts and a people decision
-      (an offer with a salary): the principal, since no one range covers it.
-    - Money: a spend range only when every amount reads plainly
-      (``_amounts_clear``), and Credit only when no amount is named.
-    - One of money, contracts or a people decision: its range, even when
-      another kind matched too (a payment sent to many people).
-    - Only a big send or someone new: that kind's range (Board for one about
-      the board or investors). None of the six (a level's or a rule's
-      hold): the principal.
-    - What it is can't be read: the principal."""
-    if mcp:
+    - Only a built-in tool whose recipients the gate reads (a person by id,
+      a team broadcast) can go to a range holder. A connected app's call,
+      or any other tool (a workflow run), goes to the principal.
+    - Exactly one of money, contracts or a people decision among every kind
+      it is (``real_kinds``): the top spend range, Legal sign-off or Hiring
+      sign-off (``_UNATTENDED_RANGE``), a teammate holding it (or the
+      wildcard), else the principal.
+    - Anything else goes to the principal: two of those kinds at once (an
+      offer with a salary), any delete or share, only a big send or someone
+      new, none of the six (a level's or a rule's hold), or a kind that
+      can't be read."""
+    if mcp or (tool not in _TARGET_KEYS and tool not in _BROADCAST_TOOLS):
         return _principal_id()
-    text = "\n".join(_strings(tool_input))
     try:
         kinds = real_kinds(tool, tool_input, mcp=mcp)
     except Exception:
@@ -2141,16 +2128,18 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
     if DELETE_SHARE in kinds:
         return _principal_id()
     ranged = [k for k in kinds if k in _RANGED_KINDS]
-    if len(ranged) > 1:
+    if len(ranged) != 1:
         return _principal_id()
-    if ranged:
-        if ranged[0] == MONEY and (not _amounts_clear(text) or (_CREDIT_RE.search(text) and amounts(text))):
-            return _principal_id()
-        return _approver_for(ranged[0], text, hit.reason)
-    others = [k for k in kinds if k in (BIG_SEND, SOMEONE_NEW)]
-    if others:
-        return _approver_for(others[0], text, hit.reason)
-    return _principal_id()
+    from openexecutive.people.models import AuthorityScope
+    from openexecutive.people.store import find_approvers
+
+    try:
+        scope = AuthorityScope(_UNATTENDED_RANGE[ranged[0]])
+        delegated = [p for p in find_approvers(scope) if not p.is_principal]
+    except Exception:
+        logger.warning("take_the_lead: couldn't read who holds a range — the principal decides", exc_info=True)
+        return _principal_id()
+    return delegated[0].id if delegated else _principal_id()
 
 
 def _kind_hit(name: str, tool_input: dict[str, Any], *, mcp: bool, reason: str) -> Hit:
@@ -3066,3 +3055,87 @@ def watch(now: datetime | None = None) -> str | None:
         return None
     _WATCHED.pending = []
     return reason
+
+
+# --------------------------------------------------------------------------- #
+# Once at deploy: cards routed before holds named their kind
+# --------------------------------------------------------------------------- #
+
+_HOLDS_TO_PRINCIPAL = "take_the_lead_holds_to_principal"
+
+
+def move_waiting_holds_to_principal(db_path: Path | None = None) -> list[int]:
+    """Once: every ``take_the_lead_action`` card still waiting (proposed)
+    whose approver isn't the principal goes to the principal, with its card
+    on Today (routed to them and private to them). Cards made before holds
+    were routed by what the action is may have gone to someone with fewer
+    rights than it needs; this never re-classifies them, only takes them to
+    the one approver who may decide anything. The principal can still hand
+    a card on by hand afterwards: the step is claimed in ``app_migrations``
+    in the same transaction as the moves, so it never runs again. With no
+    principal on People it does nothing and runs on a later start. Returns
+    the ids it moved, each logged."""
+    from openexecutive.memory import episodic
+    from openexecutive.memory.decision_ledger import STATUS_PROPOSED
+
+    principal = _principal_id()
+    if principal is None:
+        return []
+    path = Path(db_path) if db_path is not None else Path(episodic.DB_PATH)
+    with episodic._get_conn(path) as conn:
+        claimed = conn.execute(
+            "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES (?, ?)",
+            (_HOLDS_TO_PRINCIPAL, datetime.now(UTC).isoformat()),
+        )
+        if claimed.rowcount == 0:
+            return []
+        rows = conn.execute(
+            "SELECT id, approver_person_id FROM decision_instances WHERE decision_class = ? AND status = ? "
+            "AND (approver_person_id IS NULL OR approver_person_id != ?)",
+            (DECISION_CLASS, STATUS_PROPOSED, principal),
+        ).fetchall()
+        moved = [int(row[0]) for row in rows]
+        conn.executemany(
+            "UPDATE decision_instances SET approver_person_id = ? WHERE id = ? AND status = ?",
+            [(principal, decision_id, STATUS_PROPOSED) for decision_id in moved],
+        )
+        for row in rows:
+            logger.info(
+                "take_the_lead: card %s moved from person %s to the principal (%s)", row[0], row[1], principal,
+            )
+    _route_cards_to_principal(moved, principal)
+    return moved
+
+
+def _route_cards_to_principal(decision_ids: list[int], principal: int) -> None:
+    """The moved cards' Today cards: routed to the principal and private to
+    them. A card that can't be moved is logged; its decision has moved, so
+    only the principal can answer it anyway."""
+    if not decision_ids:
+        return
+    from openexecutive.alerts.models import PRIVATE_ALERT_TAG
+    from openexecutive.alerts.store import _get_conn as alerts_conn
+    from openexecutive.memory.decision_ledger import (
+        DECISION_ALERT_SOURCE,
+        decision_alert_external_id,
+    )
+
+    for decision_id in decision_ids:
+        try:
+            with alerts_conn() as conn:
+                row = conn.execute(
+                    "SELECT id, topic_tags FROM alerts WHERE source = ? AND external_id = ?",
+                    (DECISION_ALERT_SOURCE, decision_alert_external_id(decision_id)),
+                ).fetchone()
+                if row is None:
+                    continue
+                tags = json.loads(row["topic_tags"] or "[]")
+                if PRIVATE_ALERT_TAG not in tags:
+                    tags.append(PRIVATE_ALERT_TAG)
+                conn.execute(
+                    "UPDATE alerts SET routed_to_person_id = ?, topic_tags = ? WHERE id = ?",
+                    (principal, json.dumps(tags), row["id"]),
+                )
+        except Exception:
+            logger.warning("take_the_lead: couldn't move card %s's Today card to the principal", decision_id,
+                           exc_info=True)
