@@ -5705,6 +5705,11 @@ class MCPGateway:
             turn = current_session.get()
             if turn is not None:
                 turn.read_erpnext = True
+            # Outside someone's own turn (a workflow step, a run nobody
+            # watches): recorded by time, for runs' documents.
+            from openexecutive.audit.erpnext_reads import note_outside_read
+
+            note_outside_read(turn)
         # Last, once every gate passed: the AI disclosure line, on what goes
         # out only; what is recorded below stays the words the model wrote.
         wire_arguments = arguments

@@ -148,11 +148,14 @@ def mark_drafted_on_erp(external_id: str) -> None:
 
 def drafted_on_erp(artifact_id: str) -> bool:
     """Whether document ``artifact_id`` carries that mark. A workflow run's
-    document (``run:``) always does: which runs read ERPNext isn't recorded.
-    Raises on a database error, so a caller can fail closed; no table yet
-    is no."""
+    document (``run:``) does when ERPNext was read outside someone's own turn
+    while it ran, or when that can't be told (``audit.erpnext_reads
+    .run_read_erpnext``). Raises on a database error, so a caller can fail
+    closed; no table yet is no."""
     if artifact_id.startswith("run:"):
-        return True
+        from openexecutive.audit.erpnext_reads import run_read_erpnext
+
+        return run_read_erpnext(artifact_id.split(":", 1)[1])
     if not artifact_id.startswith("alert:"):
         return False
     from openexecutive.alerts.store import get_alert

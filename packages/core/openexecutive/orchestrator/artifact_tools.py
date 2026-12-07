@@ -661,18 +661,10 @@ def _carry_erp_mark(artifact_id: str) -> None:
 
 
 def _own_turn(session: Any) -> bool:
-    """Whether ``session`` is someone's own turn, whose ERPNext reads the
-    audit log ties to it: the web chat, a chat channel or the command line,
-    watched, and not another AI app's call."""
-    if session is None or getattr(session, "unattended", False) is True:
-        return False
-    if getattr(session, "from_mcp_client", False) is True:
-        return False
-    return bool(
-        getattr(session, "from_web_chat", False)
-        or getattr(session, "origin_channel", "")
-        or getattr(session, "from_cli", False)
-    )
+    """Whether ``session`` is someone's own turn (``audit.erpnext_reads.own_turn``)."""
+    from openexecutive.audit.erpnext_reads import own_turn
+
+    return own_turn(session)
 
 
 def _erp_marked(artifact_id: str) -> bool:

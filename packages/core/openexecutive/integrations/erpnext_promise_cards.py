@@ -701,6 +701,9 @@ async def handle_list(tool_input: dict[str, Any]) -> str:
     session_id = getattr(session, "session_id", None)
     if not mark_carried(session_id, set()):
         return _error("Your promises can't be listed right now. Try again in a moment.")
+    from openexecutive.audit.erpnext_reads import note_outside_read
+
+    note_outside_read(session)
     try:
         session.read_erpnext = True
     except Exception:

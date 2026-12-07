@@ -1736,6 +1736,9 @@ def decided_cards_note(session: Any, person_id: int | None) -> str:
         return ""
     if note and session is not None:
         session.read_erpnext = True
+        from openexecutive.audit.erpnext_reads import note_outside_read
+
+        note_outside_read(session)
     return note
 
 

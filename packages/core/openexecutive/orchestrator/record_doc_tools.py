@@ -195,6 +195,9 @@ async def handle_documents_about(tool_input: dict[str, Any]) -> str:
     # other people's turns read.
     if not mark_carried(getattr(session, "session_id", None), set()):
         return _error("This conversation couldn't be kept private just now, so nothing was read. Try again.")
+    from openexecutive.audit.erpnext_reads import note_outside_read
+
+    note_outside_read(session)
     try:
         session.read_erpnext = True
     except Exception:

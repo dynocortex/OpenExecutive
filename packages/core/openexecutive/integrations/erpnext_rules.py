@@ -892,6 +892,9 @@ def _mark_erp_read(session: Any, person: Any) -> None:
         logger.warning("erpnext_rules: couldn't mark the turn as an ERP read")
     with contextlib.suppress(Exception):
         session.read_erpnext = True
+    from openexecutive.audit.erpnext_reads import note_outside_read
+
+    note_outside_read(session)
     session_id = getattr(session, "session_id", None)
     if not isinstance(session_id, str) or not session_id:
         return

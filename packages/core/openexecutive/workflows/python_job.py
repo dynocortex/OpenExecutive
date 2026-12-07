@@ -875,6 +875,9 @@ def _take_erp_job() -> str | None:
     except Exception:
         return _err("this conversation couldn't be marked just now, so the job didn't run; try again")
     state.erp_jobs += 1
+    from openexecutive.audit.erpnext_reads import note_outside_read
+
+    note_outside_read(session)
     try:
         session.read_erpnext = True
     except Exception:

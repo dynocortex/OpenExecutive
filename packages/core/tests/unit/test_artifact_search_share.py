@@ -32,6 +32,10 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     wf_persistence.initialize_runs_db(db_path)
     monkeypatch.setattr(alerts_store, "DB_PATH", db_path)
     monkeypatch.setattr(wf_persistence, "DB_PATH", db_path)
+    # The record of ERPNext reads outside a turn (audit.erpnext_reads).
+    from openexecutive.memory import episodic
+
+    monkeypatch.setattr(episodic, "DB_PATH", db_path)
     who: dict[str, Any] = {"viewer": PRINCIPAL, "left": set(), "path": db_path}
     monkeypatch.setattr(artifacts_route, "_viewer", lambda request: who["viewer"])
     # The roster: 1 is the principal, 2 and 3 teammates; "left" are archived.
@@ -368,9 +372,10 @@ async def test_a_document_made_from_erp_data_is_never_shared(
     assert refused.value.status_code == 409
 
 
-async def test_a_workflow_runs_document_is_never_shared(db: dict[str, Any]) -> None:
-    """Which runs read ERPNext isn't recorded, so no run's document is
-    shared by link (artifact_shares.drafted_on_erp)."""
+async def test_a_run_from_before_the_record_is_never_shared(db: dict[str, Any]) -> None:
+    """A run that started before ERPNext reads outside a turn were recorded
+    can't show it read none, so its document isn't shared by link
+    (audit.erpnext_reads.run_read_erpnext)."""
     run = _run(db, "r9", "board_prep", "Deck", "# Deck")
     with pytest.raises(HTTPException) as exc:
         await artifacts_route.share_artifact(run, _REQ)
