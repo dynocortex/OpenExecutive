@@ -2165,3 +2165,15 @@ def test_a_broadcast_never_goes_to_a_range(
     assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
     card = alerts_store.get_alert_by_external(ledger.DECISION_ALERT_SOURCE, ledger.decision_alert_external_id(decision_id))
     assert card is not None and "private:principal" in card.topic_tags
+
+
+def test_a_message_with_a_document_goes_to_the_principal(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The document's title and link go out with the message, unread by the
+    gate and not on the card, so no range holder approves it."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    jo = _holder("Jo Team", "jo@co.example")
+    decision_id = ttl.hold("message_person", {"person_id": jo, "text": "Sign the NDA with Acme", "artifact_id": "run:ab12"},
+                           ttl.Hit("contracts", "held"), source="reflection", mcp=False)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]

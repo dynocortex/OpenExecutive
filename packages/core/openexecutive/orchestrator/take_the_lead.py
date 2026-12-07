@@ -2152,6 +2152,10 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
       can't be read."""
     if mcp or tool not in _TARGET_KEYS or tool in _BROADCAST_TOOLS:
         return _principal_id()
+    if tool_input.get("artifact_id") not in (None, ""):
+        # An attached document's title and link go out with it, unread by
+        # the gate and not on the card: the principal decides it.
+        return _principal_id()
     try:
         kinds = real_kinds(tool, tool_input, mcp=mcp)
     except Exception:
