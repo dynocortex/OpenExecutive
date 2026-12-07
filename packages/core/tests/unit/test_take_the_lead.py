@@ -263,7 +263,8 @@ def test_the_same_waiting_action_is_one_card(owner: Any) -> None:
     ("kind", "text", "ranges"),
     [
         ("money", "Pay the $450 invoice", ["spend_lt_2k", "spend_lt_10k", "spend_gt_10k"]),
-        ("money", "Approve the 8k EUR quote", ["spend_lt_10k", "spend_gt_10k"]),
+        ("money", "Approve the 8,000 EUR quote", ["spend_lt_10k", "spend_gt_10k"]),
+        ("money", "Approve the 8k EUR quote", ["spend_gt_10k"]),  # a scaled amount isn't plain
         ("money", "Wire $25,000 to the agency", ["spend_gt_10k"]),
         ("money", "Pay the invoice", ["spend_gt_10k"]),  # no amount reads as a large one
         ("money", "Extend net 60 payment terms to Acme", ["customer_credit"]),

@@ -494,6 +494,51 @@ def amounts(text: str) -> list[float]:
     return found
 
 
+# An amount written plainly: a currency sign or code and digits, with
+# commas between thousands and at most two decimals ($1,500, €300.50,
+# 2,000 EUR, USD 40). Nothing after it may scale it or carry on the number.
+_PLAIN_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"
+_NOT_CONTINUED = r"(?![.,']?\d|\s?(?:k|m|mm|mn|b|bn|mil|mio|thousand|million|billion|grand|lakh|crore)s?\b)"
+_PLAIN_AMOUNT_RE = re.compile(
+    rf"(?<![\w.,'])(?:[$€£¥]\s?({_PLAIN_NUMBER}){_NOT_CONTINUED}"
+    rf"|(?:{_CURRENCY_CODES})\s?({_PLAIN_NUMBER}){_NOT_CONTINUED}"
+    rf"|({_PLAIN_NUMBER})\s?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b)",
+    re.IGNORECASE,
+)
+# What may stay beside plain amounts and not be one: a date or a time.
+_NOT_AN_AMOUNT_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}:\d{2}\b")
+_SCALE_WORD_RE = re.compile(
+    r"\b(?:hundred|thousand|million|billion|grand|lakh|crore|mio|mil)s?\b", re.IGNORECASE,
+)
+_CURRENCY_MARK_RE = re.compile(rf"[$€£¥]|\b(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?)\b", re.IGNORECASE)
+
+
+def plain_amounts(text: str) -> list[float] | None:
+    """The money amounts in ``text`` when every number in it reads plainly
+    (``_PLAIN_AMOUNT_RE``), else None. "€50.000", "50 000 EUR", "CHF
+    50'000", "$50 mil", "40 laptops at $1,900 each" or a number in words
+    is not plain: read as a small sum it would let a small range approve
+    a large one. A date or a time beside plain amounts is not a number."""
+    text = text or ""
+    found = [float((m.group(1) or m.group(2) or m.group(3)).replace(",", "")) for m in _PLAIN_AMOUNT_RE.finditer(text)]
+    rest = _NOT_AN_AMOUNT_RE.sub(" ", _PLAIN_AMOUNT_RE.sub(" ", text))
+    if re.search(r"\d", rest) or _SCALE_WORD_RE.search(rest):
+        return None
+    return found
+
+
+def unclear_amount(text: str) -> bool:
+    """Whether ``text`` names money it doesn't write plainly: a currency
+    sign or word, or a scale word, beside a number that isn't a plain
+    amount. A number that isn't about money (a room, a count with no
+    currency) is not one."""
+    text = text or ""
+    rest = _NOT_AN_AMOUNT_RE.sub(" ", _PLAIN_AMOUNT_RE.sub(" ", text))
+    has_number = bool(re.search(r"\d", rest) or _SCALE_WORD_RE.search(rest))
+    return has_number and bool(_CURRENCY_MARK_RE.search(rest) or _SCALE_WORD_RE.search(rest)
+                               or re.search(r"\d\s?(?:k|m|mm|mn|bn|mil|mio)\b", rest, re.IGNORECASE))
+
+
 def _strings(value: Any) -> Iterator[str]:
     if isinstance(value, str):
         yield value
@@ -619,7 +664,9 @@ def _rule_hit(rules: list[Rule], text: str, recipients: list[str]) -> Hit | None
                 return Hit("rule", f'your rule about "{value}"', rule.id)
         elif rule.kind == RULE_AMOUNT:
             limit = _number(value) or 0
-            if any(a >= limit for a in amounts(text)):
+            # Money it can't read plainly ("€50.000", "$50 mil") counts as
+            # over the limit: read as a small sum it would slip past the rule.
+            if any(a >= limit for a in amounts(text)) or unclear_amount(text):
                 return Hit("rule", f"your rule about amounts of {value} or more", rule.id)
     return None
 
@@ -1364,8 +1411,9 @@ SPEND_LARGE = 10_000
 def approval_ranges(kind: str, text: str) -> list[AuthorityScope]:
     """The People approval ranges that can say yes to a held action, the
     closest fit first. Money picks Credit, or the spend range its largest
-    amount falls in (no amount reads as a large one), and a higher spend
-    range may approve a lower one; a contract with a vendor goes to Vendors,
+    amount falls in when every number in it reads plainly
+    (``plain_amounts``; otherwise, or with no amount, it reads as a large
+    one), and a higher spend range may approve a lower one; a contract with a vendor goes to Vendors,
     any other to Legal; a people decision to Hiring; anything else that's
     about the board or investors to Board. Deletes, shares and the rest have
     no range: they go to the principal."""
@@ -1374,7 +1422,8 @@ def approval_ranges(kind: str, text: str) -> list[AuthorityScope]:
     if kind == MONEY:
         if _CREDIT_RE.search(text):
             return [AuthorityScope.CUSTOMER_CREDIT]
-        largest = max(amounts(text), default=None)
+        plain = plain_amounts(text)
+        largest = max(plain, default=None) if plain is not None else None
         if largest is not None and largest < SPEND_SMALL:
             return [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K]
         if largest is not None and largest < SPEND_LARGE:

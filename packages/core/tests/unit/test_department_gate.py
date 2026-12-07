@@ -497,3 +497,46 @@ def test_a_teammates_chat_turn_goes_through_the_gate(
     assert json.loads(results["tu-slack"])["status"] == "waiting_for_approval"
     assert "waiting_for_approval" in results["tu-mail"]
     assert len(alerts_store.list_alerts(limit=10)) == 2
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme €50.000 for the licence",
+    "Pay Acme 50 000 EUR",
+    "Pay Acme CHF 50'000",
+    "Pay Acme $50 mil",
+    "Pay Acme $50k",
+    "Order 40 laptops at $1,900 each",
+    "$500 deposit now, the remaining fifty thousand dollars on delivery",
+    "Pay Acme fifty thousand dollars",
+])
+def test_money_it_cant_read_plainly_needs_the_top_spend_range(team: dict[str, Person], text: str) -> None:
+    """A small spend range approves only amounts written plainly: anything
+    else could be a large sum read as a small one."""
+    _level("marketing", AuthorityLevel.PROPOSE_ONLY)
+    people_store.set_authority_scope(team["sam"].id, [AuthorityScope.SPEND_LT_2K])  # type: ignore[arg-type]
+    sam = _reload(team["sam"])
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+    assert gate.decide(sam, "send_slack_dm", _send(text), mcp=False).run is False
+
+
+@pytest.mark.parametrize(("text", "ranges"), [
+    ("Pay the $1,500 invoice by 2026-12-15", [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K,
+                                              AuthorityScope.SPEND_GT_10K]),
+    ("Pay Acme 4,000.50 EUR at 15:00", [AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K]),
+    ("Pay Acme USD 300 and $250", [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K,
+                                   AuthorityScope.SPEND_GT_10K]),
+])
+def test_plain_amounts_still_pick_their_range(text: str, ranges: list[AuthorityScope]) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [ranges]
+
+
+def test_an_amount_rule_holds_money_it_cant_read_plainly() -> None:
+    """A rule about amounts of $1,000 or more holds "€50.000" too, which
+    reads as 50; a number that isn't money doesn't trip it."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], "Pay Acme €50.000", []) is not None
+    assert ttl._rule_hit([rule], "Pay Acme $50 mil", []) is not None
+    assert ttl._rule_hit([rule], "Pay Acme $500", []) is None
+    assert ttl._rule_hit([rule], "Meet in room 401 at 15:00", []) is None

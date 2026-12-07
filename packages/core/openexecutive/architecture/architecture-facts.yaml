@@ -17224,7 +17224,11 @@ delegation:
     routed to the first non-principal teammate holding one of its People
     approval ranges (take_the_lead.approval_ranges, plain code, closest
     first: money spend_lt_2k / spend_lt_10k / spend_gt_10k by its largest
-    amount, a higher range approving a lower one, no amount = gt_10k, or
+    amount only when every number in it reads plainly (plain_amounts; the
+    department gate reads the same), a higher range approving a lower one,
+    no amount or one not plain ("€50.000", "50 000 EUR", "$50 mil") =
+    gt_10k; an amount rule counts money it can't read plainly as over
+    its figure (unclear_amount); or
     customer_credit for credit and terms; contracts vendor_onboarding then
     legal_sign for vendors, else legal_sign; hiring hiring_signoff; anything
     else about the board or investors board_comms; deletes and shares none;
