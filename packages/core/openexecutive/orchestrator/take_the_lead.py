@@ -649,17 +649,31 @@ def unclear_amount(text: str) -> bool:
     # A money signal, so a rule doesn't hold "Thanks all, see you at the
     # weekly sync": a money word, a currency, 50k, or a long scale word.
     return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _money_signal(folded)
-                or _LONG_SCALE_RE.search(folded) or _BARE_MONEY_RE.search(folded))
+                or _LONG_SCALE_RE.search(folded))
+
+
+def bare_sum_at_least(text: str, limit: float) -> bool:
+    """Whether a bare number after a verb that moves money, in the same
+    sentence, reaches ``limit`` ("transfer 50000 to acme" for a $1,000
+    rule). Only one that reaches it, so "send the 3 decks" or "room 401"
+    doesn't trip a larger rule."""
+    folded = _normalized(text)
+    for m in _BARE_MONEY_RE.finditer(folded):
+        sentence = re.split(r"[.!?\n]", folded[m.end():m.end() + 60], maxsplit=1)[0]
+        for number in _BARE_NUMBER_RE.findall(sentence):
+            if float(re.sub(r"[^0-9]", "", number)) >= limit:
+                return True
+    return False
 
 
 # A bare sum after a verb that moves money, in the same sentence: "transfer
 # 50000 to Acme", "send 50000 to the supplier". Three digits or more, so
 # "send the 3 decks" isn't one.
 _BARE_MONEY_RE = re.compile(
-    r"\b(?:transfer\w*|send\w*|sent|remit\w*|wire\w*|reimburs\w*|deposit\w*|owe[sd]?|pay\s?outs?|advance\w*)\b"
-    r"[^.!?\n]{0,60}?(?<![\w.,])(?:[0-9]{3,}|[0-9]{1,3}(?:[,.' ][0-9]{3})+)",
+    r"\b(?:transfer\w*|send\w*|sent|remit\w*|wire\w*|reimburs\w*|deposit\w*|owe[sd]?|pay\s?outs?|advance\w*)\b",
     re.IGNORECASE,
 )
+_BARE_NUMBER_RE = re.compile(r"(?<![\w.,])[0-9]{1,3}(?:[,.' ][0-9]{3})+(?![0-9])|(?<![\w.,])[0-9]+(?![0-9])")
 
 
 def names_an_amount(text: str) -> bool:
@@ -677,17 +691,30 @@ def names_an_amount(text: str) -> bool:
 
 
 def _skipped_id(key: str, value: Any) -> bool:
-    """Whether ``value`` under ``key`` is an id, not a sum: the recipient
-    field the gate knows (``_TARGET_KEYS``: person_id, user_id, ...), or an
-    ``id`` / ``<x>_id`` that is one token with letters in it ("INV-0042",
-    "U12345"). One that is all digits ({"amount_id": "50000"}) is read."""
-    if key in {spec[0] for spec in _TARGET_KEYS.values()}:
-        return True
-    if not re.fullmatch(r"(?:.*_)?id", key, re.IGNORECASE):
+    """Whether ``value`` under ``key`` is an id, not a sum. In a recipient
+    field the gate knows (``_TARGET_KEYS``: person_id, user_id, ...): a
+    number, or one token with no currency. Under another ``id`` /
+    ``<x>_id``: one token with an ASCII letter and no currency code in it
+    ("INV-0042"). Anything else is read: a list or a dict, words, a
+    currency, digits only ({"amount_id": "50000"}, fullwidth ones too)."""
+    recipient = key in {spec[0] for spec in _TARGET_KEYS.values()}
+    if not recipient and not re.fullmatch(r"(?:.*_)?id", key, re.IGNORECASE):
         return False
-    text = str(value) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ""
-    return bool(text) and not re.search(r"\s", text) and not re.fullmatch(r"[0-9,.' ]+", text) \
-        and not _CURRENCY_MARK_RE.search(text)
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        # A bare number is an id only in a recipient field (a chat id).
+        return recipient
+    if not isinstance(value, str):
+        return False  # a list or a dict is always read
+    text = _normalized(value)
+    if not text or re.search(r"\s", text) or _CURRENCY_MARK_RE.search(text):
+        return False
+    if recipient:
+        return True  # "U12345", "-1001234567890"
+    # Elsewhere one token with an ASCII letter and no currency code in it
+    # ("INV-0042"); digits only, or "50000USD", is read.
+    return bool(re.search(r"[A-Za-z]", text)) and not re.search(rf"(?:{_CURRENCY_CODES})", text, re.IGNORECASE)
 
 
 def amount_text(value: Any) -> str:
@@ -855,7 +882,7 @@ def _rule_hit(rules: list[Rule], text: str, recipients: list[str], money: str | 
             said = text.replace(FIELD_BREAK, " ") if money is None else money
             plain = plain_amounts(said)
             over = (sum(plain) >= limit) if plain is not None else (
-                any(a >= limit for a in amounts(said)) or unclear_amount(said))
+                any(a >= limit for a in amounts(said)) or unclear_amount(said) or bare_sum_at_least(said, limit))
             if over:
                 return Hit("rule", f"your rule about amounts of {value} or more", rule.id)
     return None

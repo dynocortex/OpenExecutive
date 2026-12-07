@@ -799,10 +799,32 @@ def test_a_real_id_is_still_skipped() -> None:
 
 @pytest.mark.parametrize(("text", "held"), [
     ("transfer 50000 to acme", True), ("send 50000 to the supplier", True), ("Wire 12,500 to Acme today", True),
-    ("Send the 3 decks to the team", False), ("Send the notes from room 401", True),
+    ("Send the 3 decks to the team", False), ("Send the notes from room 401", False),
+    ("Send 150 chairs and 50000 to Acme", True), ("Send Acme 150", False),
 ])
 def test_an_amount_rule_holds_a_bare_sum_after_a_money_verb(text: str, held: bool) -> None:
     from openexecutive.orchestrator import take_the_lead as ttl
 
     rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
     assert (ttl._rule_hit([rule], text, []) is not None) is held
+
+
+@pytest.mark.parametrize("call", [
+    {"user_id": "Pay Acme $50,000", "memo": "Pay Acme the $20 fee"},
+    {"person_id": "50000 USD", "memo": "Pay Acme the $20 fee"},
+    {"chat_id": {"amount": 50000}, "memo": "Pay Acme the $20 fee"},
+    {"amount_id": "５００００", "memo": "Pay Acme the $20 fee"},
+    {"amount_id": "50000USD", "memo": "Pay Acme the $20 fee"},
+    {"amount_id": -50000, "memo": "Pay Acme the $20 fee"},
+])
+def test_an_id_field_holding_a_sum_is_read(call: dict[str, Any]) -> None:
+    assert gate.approval_ranges("gmail__send", call) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("call", [{"chat_id": "-1001234567890", "text": "Pay the $300 invoice"},
+                                  {"chat_id": -1001234567890, "text": "Pay the $300 invoice"},
+                                  {"user_id": "U12345", "invoice_id": "ACC-SINV-2026-00042", "text": "Pay the $300 invoice"}])
+def test_recipient_and_lettered_ids_are_skipped(call: dict[str, Any]) -> None:
+    assert gate.approval_ranges("send_slack_dm", call) == [
+        [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
+    ]
