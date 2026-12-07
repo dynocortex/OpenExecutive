@@ -753,3 +753,25 @@ def test_an_amount_rule_holds_more_worded_scales(text: str) -> None:
     rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
     assert ttl._rule_hit([rule], text, []) is not None
     assert ttl._rule_hit([rule], "Bring a few mm of solder", []) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme a $1,900 fee a month", "Approve the $1,900 payment a month", "Pay the $190 charge an hour",
+    "Bill the client $190 by the hour", "Pay Acme a $95 fee a seat", "Pay Acme $1,900 total a month",
+    "Pay Acme $1,900 from now on", "Pay Acme $1,900 on an ongoing basis", "Order 900 pounds of copper at $12",
+])
+def test_a_rate_after_an_allowed_word_needs_the_top_spend_range(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("text", ["Pay Acme $500 in a week", "Pay Acme $1,900 for a month"])
+def test_a_deadline_isnt_a_rate(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) != [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("text", ["Send Acme fifteen k", "Send Acme a dozen k", "Send Acme fifty mm"])
+def test_an_amount_rule_holds_the_last_worded_scales(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is not None

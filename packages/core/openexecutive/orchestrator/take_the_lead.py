@@ -547,7 +547,15 @@ _NOT_PLAIN_RE = re.compile(
     r"|whole|entire|thrice|treble|\w+uple|pair|trio|handful|numerous|same|again|least|more|up|until)\b"
     r"|\b(?:each|per|apiece|times|every|multipl\w*|monthly|weekly|daily|yearly|annually|pcm|recurring|"
     r"subscriptions?|retainers?|hourly|quarterly|annual|instal?lments?|rate)\b"
-    r"|×|[0-9]\s*x\b|\bx\s*[0-9]|[0-9][eE][0-9]|[0-9]\+",
+    r"|×|[0-9]\s*x\b|\bx\s*[0-9]|[0-9][eE][0-9]|[0-9]\+"
+    # A rate anywhere ("a $1,900 fee a month", "by the hour", "from now
+    # on"), not a deadline ("in a week", "for a month").
+    r"|(?<!\bin )(?<!\bwithin )(?<!\bfor )(?<!\bafter )(?<!\bover )\b(?:a|an) (?:month|week|year|day|hour|quarter|"
+    r"night|head|person|seat|user|unit|piece|item|licen[cs]e|employee|copy)\b"
+    r"|\bby the (?:month|week|year|day|hour|quarter)\b|\b(?:ongoing|indefinitely)\b|\bfrom now on\b"
+    r"|\bgoing forward\b|\bfirst of the month\b"
+    # A weight, not money: "900 pounds of copper".
+    r"|\bpounds of\b",
     re.IGNORECASE,
 )
 _LONG_SCALE_RE = re.compile(
@@ -570,8 +578,13 @@ _WORDED_SCALE_RE = re.compile(
     # Scales that are no ordinary word, on their own ("another mil", "mil 50").
     r"(?<![\w'’])(?:mil|mln|bn|bln|bil|trln|tril|mio|mrd|mld|thou|thous|thsd|lakhs?|lacs?|crores?)s?\b"
     # Short ones only after an article or a number word ("a k", "fifty-K").
-    r"|\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|"
-    r"seventy|eighty|ninety|hundred|few|couple|several|half a|half)(?:\s+|-)(?:k|kk|mn|tn|cr)s?\b",
+    r"|\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+    r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozen|"
+    r"few|couple|several|half a|half)(?:\s+|-)(?:k|kk|mn|tn|cr)s?\b"
+    # "mm" only after a number word ("fifty mm"), not "a few mm of solder".
+    r"|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
+    r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|dozen)"
+    r"(?:\s+|-)mms?\b",
     re.IGNORECASE,
 )
 
