@@ -257,7 +257,7 @@ SECTIONS: list[SectionSpec] = [
     SectionSpec(
         id="delegation",
         title="Act as me (Delegation)",
-        sub="The one place the Executive writes as a person instead of itself: drafts in that person's own mailbox, in their voice, on their own verified turn; sent when they tap Send, or on their own once they turn on Handle it for me.",
+        sub="The one place the Executive writes as a person instead of itself: drafts in that person's own mailbox, in their voice, from their own verified turn or the inbox watcher; sent when they tap Send, or, once they turn on Handle it for me, some inbox replies on their own within its checks and their approval level.",
         kb_query="act as me delegation ghostwrite draft own gmail voice profile how I write principal verified turn",
         wants_mermaid=True,
         diagram_kind="flowchart",
