@@ -869,3 +869,19 @@ def test_a_padded_sum_is_still_money(text: str) -> None:
 
     assert ttl._MONEY_RE.search(text)
     assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("token", ["50k", "1.5m", "50000dollars", "5e4", "0xC350", "50​k"])
+def test_a_sum_under_an_id_key_is_read(token: str) -> None:
+    assert gate.approval_ranges("gmail__send", {"text": "Pay $1,900", "amount_id": token}) == [
+        [AuthorityScope.SPEND_GT_10K],
+    ]
+
+
+@pytest.mark.parametrize("text", ["Move 50000 to Acme", "Give Acme 50000", "Route 50000 to Acme",
+                                  "Forward 50000 to Acme"])
+def test_an_amount_rule_reads_more_money_verbs(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is not None

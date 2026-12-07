@@ -680,7 +680,8 @@ def bare_sum_at_least(text: str, limit: float) -> bool:
 # 50000 to Acme", "send 50000 to the supplier". Three digits or more, so
 # "send the 3 decks" isn't one.
 _BARE_MONEY_RE = re.compile(
-    r"\b(?:transfer\w*|send\w*|sent|remit\w*|wire\w*|reimburs\w*|deposit\w*|owe[sd]?|pay\s?outs?|advance\w*)\b",
+    r"\b(?:transfer\w*|send\w*|sent|remit\w*|wire\w*|reimburs\w*|deposit\w*|owe[sd]?|pay\s?outs?|advance\w*|"
+    r"move[sd]?|moving|give[sn]?|gave|giving|route[sd]?|routing|forward\w*)\b",
     re.IGNORECASE,
 )
 _BARE_NUMBER_RE = re.compile(r"(?<![\w.,])[0-9]{1,3}(?:[,.' ][0-9]{3})+(?![0-9])|(?<![\w.,])[0-9]+(?![0-9])")
@@ -724,9 +725,17 @@ def _skipped_id(key: str, value: Any) -> bool:
         return False
     if recipient:
         return True  # "U12345", "-1001234567890"
-    # Elsewhere one token with an ASCII letter and no currency code in it
-    # ("INV-0042"); digits only, or "50000USD", is read.
-    return bool(re.search(r"[A-Za-z]", text)) and not re.search(rf"(?:{_CURRENCY_CODES})", text, re.IGNORECASE)
+    # Elsewhere one token with an ASCII letter that reads as no sum
+    # ("INV-0042"). Read: digits only, a currency code or word inside it
+    # ("50000USD", "50000dollars"), a scale glued on ("50k", "1.5m"), or a
+    # number in another notation ("5e4", "0xC350").
+    if not re.search(r"[A-Za-z]", text):
+        return False
+    if re.search(rf"(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)", text, re.IGNORECASE):
+        return False
+    if _GLUED_SCALE_RE.search(text):
+        return False
+    return not re.fullmatch(r"[0-9.eE+\-]+|0[xX][0-9a-fA-F]+", text)
 
 
 def amount_text(value: Any) -> str:
