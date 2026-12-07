@@ -1454,7 +1454,9 @@ def test_the_route_adds_a_goes_rule_for_a_provable_owner(
 def test_a_goes_rule_never_lets_a_delete_go(owner: Any, balanced: None) -> None:
     _go("amount", "500")
     hit, _ = ttl._hit("cancel_calendar_event", {"event_id": "e1", "title": "$100 standup"}, mcp=False)
-    assert hit is not None and hit.kind == "delete_share"
+    # Money and a cancel at once: the card names money, and a delete or a
+    # share always goes to the principal (_range_approver).
+    assert hit is not None and hit.kind in ("money", "delete_share")
 
 
 def test_a_goes_rule_lets_go_only_what_it_covers(owner: Any, balanced: None) -> None:
@@ -1892,3 +1894,78 @@ def test_an_unreadable_kind_leaves_it_to_the_principal(owner: Any, monkeypatch: 
                            ttl.Hit("level", "held"), source="reflection", mcp=False)
     assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
 
+
+def test_every_kind_an_action_is_counts_for_its_approver(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A payment that also goes to many people still needs a spend range,
+    not a Board one; an offer with a salary is money and a people decision
+    at once, more than any one range covers, so the principal decides."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    decision_id = ttl.hold(
+        "send_department_message", {"department_slug": "ops", "text": "Pay the board's $50,000 retainer"},
+        ttl.Hit("level", "held"), source="reflection", mcp=False,
+    )
+    broadcast = ledger.get_decision_instance(decision_id)
+    bea = people_store.find_person_by_address("bea@co.example")
+    assert broadcast is not None and bea is not None
+    kinds = ttl.real_kinds("send_department_message", {"text": "Pay the board's $50,000 retainer"}, mcp=False)
+    assert {"money", "big_send"} <= set(kinds)
+    assert broadcast.approver_person_id == bea.id
+    offer = _gated_hold(owner, "Send Jo the offer letter: a $120,000 salary")
+    assert offer.approver_person_id == owner.id
+
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme €50.000 for the licence",
+    "Pay Acme 50 000 EUR",
+    "$500 deposit now, the remaining fifty thousand dollars on delivery",
+    "Pay 50000 to Acme, plus the $20 wire fee",
+    "Send Acme $50 grand",
+    "Pay Acme $250,000 by credit card today",
+    "Approve the $80,000 purchase from Acme, net 30",
+])
+def test_money_it_cant_read_plainly_goes_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, text: str,
+) -> None:
+    """An amount written in a way it may misread, or a credit word beside an
+    amount, never picks a low spend range or Credit: the principal decides."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Sam Small", "sam@co.example", AuthorityScope.SPEND_LT_2K)
+    _holder("Cal Credit", "cal@co.example", AuthorityScope.CUSTOMER_CREDIT)
+    assert _gated_hold(owner, text).approver_person_id == owner.id
+
+
+@pytest.mark.parametrize("text", [
+    "Sign the MSA with Acme today; $1,500 setup fee",
+    "Terminate John's employment on Friday and reimburse his $40 parking",
+])
+def test_money_with_a_contract_or_a_people_decision_goes_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, text: str,
+) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Sam Small", "sam@co.example", AuthorityScope.SPEND_LT_2K)
+    assert _gated_hold(owner, text).approver_person_id == owner.id
+
+
+def test_a_hold_of_no_kind_about_the_board_goes_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    assert _gated_hold(owner, "Move 80000 from reserves to the directors' escrow").approver_person_id == owner.id
+
+
+def test_a_connected_apps_hold_goes_to_the_principal(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _team(monkeypatch)
+    _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    decision_id = ttl.hold("quickbooks__create_bill_payment", {"amount": 50000, "memo": "Board retainer Q4"},
+                           ttl.Hit("level", "held"), source="reflection", mcp=True)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]

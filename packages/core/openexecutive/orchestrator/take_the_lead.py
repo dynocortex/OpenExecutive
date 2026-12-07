@@ -1913,16 +1913,7 @@ def hold(
         # Routed by what the action is, not by why it waits: a Waits rule's
         # or a level's hold on a payment still needs a spend range. If that
         # can't be read, the principal decides.
-        route: str | None = hit.kind
-        if route not in KINDS:
-            try:
-                route = real_kind(tool, tool_input, mcp=mcp) or hit.kind
-            except Exception:
-                logger.warning("take_the_lead: couldn't tell what kind of action %s is — the principal decides", tool)
-                route = None
-        approver = (
-            _approver_for(route, "\n".join(_strings(tool_input)), hit.reason) if route is not None else _principal_id()
-        )
+        approver = _range_approver(tool, tool_input, hit, mcp=mcp)
     else:
         approver = _principal_id()
     private = _is_principal(approver)
@@ -2067,14 +2058,99 @@ def _hit(name: str, tool_input: dict[str, Any], *, mcp: bool) -> tuple[Hit | Non
         return Hit("rule", "its rules couldn't be read"), None
 
 
+# The kinds whose approval ranges say who may approve them.
+_RANGED_KINDS = (MONEY, CONTRACTS, PEOPLE_DECISIONS)
+
+
+def real_kinds(name: str, tool_input: dict[str, Any], *, mcp: bool) -> list[str]:
+    """Every one of the six ``KINDS`` an action is (money, contracts, people
+    decisions, deleting or sharing, someone new, a big send), each by
+    ``check`` with only that kind asked, in ``KINDS`` order. Raises when it
+    can't be read, so a caller can fail closed."""
+    found: list[str] = []
+    for kind in KINDS:
+        only = Lead(scope=SCOPE_EXECUTIVE, ask_first={k: k == kind for k in KINDS})
+        hit = check(name, tool_input, lead=only, rules=[], mcp=mcp)
+        if hit is not None and hit.kind == kind:
+            found.append(kind)
+    return found
+
+
 def real_kind(name: str, tool_input: dict[str, Any], *, mcp: bool) -> str | None:
-    """Which of the six ``KINDS`` an action is (money, contracts, people
-    decisions, deleting or sharing, someone new, a big send), by ``check``
-    with every kind asked first; None when it is none of them. Raises when
-    it can't be read, so a caller can fail closed."""
-    asks = Lead(scope=SCOPE_EXECUTIVE, ask_first=dict.fromkeys(KINDS, True))
-    hit = check(name, tool_input, lead=asks, rules=[], mcp=mcp)
-    return hit.kind if hit is not None and hit.kind in KINDS else None
+    """The kind an action's card names: the one of money, contracts or a
+    people decision it is (the first of them in ``KINDS`` order when it is
+    several, though such a card goes to the principal, ``hold``), else the
+    first other kind it is, else None. Raises when it can't be read."""
+    kinds = real_kinds(name, tool_input, mcp=mcp)
+    ranged = [k for k in kinds if k in _RANGED_KINDS]
+    first = ranged or kinds
+    return first[0] if first else None
+
+
+_SPACED_THOUSANDS_RE = re.compile(r"\d{1,3}(?:[   ]\d{3})+(?!\d)")
+_DOTTED_THOUSANDS_RE = re.compile(r"\d{1,3}(?:\.\d{3})+(?![\d.])")
+_GRAND_RE = re.compile(r"\bgrand\b", re.IGNORECASE)
+_BIG_BARE_NUMBER_RE = re.compile(r"(?<![\d.,])\d[\d,]{3,}(?![\d.,]*\d)")
+
+
+def _amounts_clear(text: str) -> bool:
+    """Whether every amount in ``text`` is read plainly enough to pick a
+    spend range by: none, or all of them parsed (``_all_parsed``), none zero,
+    no thousands grouped by spaces or dots (50 000, 50.000), no "grand", and
+    no bare number bigger than the largest amount read. Fails closed."""
+    try:
+        odd = bool(_SPACED_THOUSANDS_RE.search(text) or _DOTTED_THOUSANDS_RE.search(text) or _GRAND_RE.search(text))
+        found = amounts(text)
+        if not found:
+            # No amount reads as a large one: the top spend range.
+            return not odd
+        if odd or any(v <= 0 for v in found) or not _all_parsed(text, found):
+            return False
+        bare = [float(n.replace(",", "")) for n in _BIG_BARE_NUMBER_RE.findall(text)]
+        return not bare or max(bare) <= max(found)
+    except Exception:
+        return False
+
+
+def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: bool) -> int | None:
+    """Who approves a team-only held action: a teammate holding the approval
+    range it needs, only when what it is reads clearly; else the principal.
+
+    - A connected app's call: the principal (its arguments and who it
+      reaches aren't read well enough to hand it to a range).
+    - Deleting or sharing, or two of money, contracts and a people decision
+      (an offer with a salary): the principal, since no one range covers it.
+    - Money: a spend range only when every amount reads plainly
+      (``_amounts_clear``), and Credit only when no amount is named.
+    - One of money, contracts or a people decision: its range, even when
+      another kind matched too (a payment sent to many people).
+    - Only a big send or someone new: that kind's range (Board for one about
+      the board or investors). None of the six (a level's or a rule's
+      hold): the principal.
+    - What it is can't be read: the principal."""
+    if mcp:
+        return _principal_id()
+    text = "\n".join(_strings(tool_input))
+    try:
+        kinds = real_kinds(tool, tool_input, mcp=mcp)
+    except Exception:
+        logger.warning("take_the_lead: couldn't tell what kind of action %s is — the principal decides", tool)
+        return _principal_id()
+    if hit.kind in KINDS and hit.kind not in kinds:
+        kinds = [hit.kind, *kinds]
+    if DELETE_SHARE in kinds:
+        return _principal_id()
+    ranged = [k for k in kinds if k in _RANGED_KINDS]
+    if len(ranged) > 1:
+        return _principal_id()
+    if ranged:
+        if ranged[0] == MONEY and (not _amounts_clear(text) or (_CREDIT_RE.search(text) and amounts(text))):
+            return _principal_id()
+        return _approver_for(ranged[0], text, hit.reason)
+    others = [k for k in kinds if k in (BIG_SEND, SOMEONE_NEW)]
+    if others:
+        return _approver_for(others[0], text, hit.reason)
+    return _principal_id()
 
 
 def _kind_hit(name: str, tool_input: dict[str, Any], *, mcp: bool, reason: str) -> Hit:

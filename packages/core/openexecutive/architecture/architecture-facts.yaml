@@ -17541,10 +17541,14 @@ delegation:
     take_the_lead_action decision with an Approve card on Today. The Hit
     carries the action's real kind (real_kind: check with every kind
     asked) when it is one of the six, else "level"; a Waits rule's hold is
-    "rule" and training's "training", and hold() routes a rule's or a
-    level's hold by real_kind too (the principal when that can't be read),
-    so a payment that mentions the board needs a spend range and a hiring
-    decision Hiring sign-off. Neither a Goes rule nor an allowance
+    "rule" and training's "training". hold() hands a team-only card to a
+    range holder only when what it is reads clearly (_range_approver):
+    exactly one of money, contracts or a people decision among every kind
+    it is (real_kinds), money only with every amount read plainly
+    (_amounts_clear) and Credit only with no amount named, or only a big
+    send or someone new. Two such kinds, any delete or share, none of the
+    six, a connected app's call, an unreadable kind, training and anything
+    off the team go to the principal. Neither a Goes rule nor an allowance
     lets one go; an allowance only takes it out of In training. A direct message
     whose only recipient is the principal skips it and is sent
     (_only_to_principal / _mail_only_to_principal): the principal is who
