@@ -801,6 +801,8 @@ def test_a_real_id_is_still_skipped() -> None:
     ("transfer 50000 to acme", True), ("send 50000 to the supplier", True), ("Wire 12,500 to Acme today", True),
     ("Send the 3 decks to the team", False), ("Send the notes from room 401", False),
     ("Send 150 chairs and 50000 to Acme", True), ("Send Acme 150", False),
+    ("Send Acme 50.000", True), ("Send Acme 50.000 today. Thanks", True), ("Transfer 1.500.000 to Acme", True),
+    ("Send Acme 600 and Bolt 600", True), ("Send the report dated 12.05.2026", False),
 ])
 def test_an_amount_rule_holds_a_bare_sum_after_a_money_verb(text: str, held: bool) -> None:
     from openexecutive.orchestrator import take_the_lead as ttl

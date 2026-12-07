@@ -659,10 +659,13 @@ def bare_sum_at_least(text: str, limit: float) -> bool:
     doesn't trip a larger rule."""
     folded = _normalized(text)
     for m in _BARE_MONEY_RE.finditer(folded):
-        sentence = re.split(r"[.!?\n]", folded[m.end():m.end() + 60], maxsplit=1)[0]
-        for number in _BARE_NUMBER_RE.findall(sentence):
-            if float(re.sub(r"[^0-9]", "", number)) >= limit:
-                return True
+        # The sentence ends at a stop followed by a space or the end ("50.000"
+        # is a number), or a line break; numbers that start within 60
+        # characters of the verb count, one by one and added up.
+        rest = re.split(r"[.!?](?:\s|$)|\n", folded[m.end():], maxsplit=1)[0]
+        sums = [float(re.sub(r"[^0-9]", "", n.group(0))) for n in _BARE_NUMBER_RE.finditer(rest) if n.start() < 60]
+        if sums and (max(sums) >= limit or sum(sums) >= limit):
+            return True
     return False
 
 
