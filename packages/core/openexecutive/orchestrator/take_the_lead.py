@@ -517,8 +517,12 @@ _FOLLOWING_WORDS = (
     "lunch|dinner|reimbursement|balance|owed|outstanding|toward|towards|against|instead|only|exactly|"
     f"{_CURRENCY_CODES}|dollars|euros|pounds"
 )
+# Between a call's fields (``amount_text``): the only place a phrase ends
+# other than the end of the text. A line break inside a string is a space,
+# so "$1,900" with "a month" on the next line is read as one phrase.
+FIELD_BREAK = "\x1e"
 _FOLLOW_OK_RE = re.compile(
-    rf"[ \t]*[,.;:!?)\]]*[ \t]*(?:$|\n|[$€£¥]|(?<=[ \t,.;:!?)\]])(?:{_FOLLOWING_WORDS})\b)",
+    rf" ?[,.;:!?)\]]* ?(?:$|{FIELD_BREAK}|[$€£¥]|(?<=[ ,.;:!?)\]])(?:{_FOLLOWING_WORDS})\b)",
     re.IGNORECASE,
 )
 # What may stay beside plain amounts and not be one: a date or a time.
@@ -538,9 +542,20 @@ _NOT_PLAIN_RE = re.compile(
     r"|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
     r"|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozens?|scores?"
     r"|twice|double|triple|quadruple|half|\w*fold|all|both|several|couple|few|many|everyone|everybody"
-    r"|whole|entire)\b"
-    r"|\b(?:each|per|apiece|times|every|multipl\w*|monthly|weekly|daily|yearly|annually|pcm)\b"
+    r"|whole|entire|thrice|treble|\w+uple|pair|trio|handful|numerous|same|again|least|more|up|until)\b"
+    r"|\b(?:each|per|apiece|times|every|multipl\w*|monthly|weekly|daily|yearly|annually|pcm|recurring|"
+    r"subscriptions?|retainers?|hourly|quarterly|annual|instal?lments?|rate)\b"
     r"|×|[0-9]\s*x\b|\bx\s*[0-9]|[0-9][eE][0-9]|[0-9]\+",
+    re.IGNORECASE,
+)
+_LONG_SCALE_RE = re.compile(
+    r"hundred|thousand|illion|milli|millon|milion|miljo|miljard|milh|milyon|mila\b|mill|lakh|crore|grand|"
+    r"mille|tausend|duizend|tusen|tisíc",
+    re.IGNORECASE,
+)
+_NUMBER_WORD_RE = re.compile(
+    r"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
+    r"|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozens?|half)\b",
     re.IGNORECASE,
 )
 _CURRENCY_MARK_RE = re.compile(rf"[$€£¥₹]|\b(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)\b", re.IGNORECASE)
@@ -572,7 +587,7 @@ def plain_amounts(text: str) -> list[float] | None:
     EUR", "$50 mln", "$1,900 a month", "forty laptops at $1,900 each" are
     not plain: read as a small sum they would let a small range approve a
     large one. Added up: three payments of $1,999 are $5,997."""
-    text = _normalized(text)
+    text = re.sub(rf"[^\S{FIELD_BREAK}]+", " ", _normalized(text))
     if _NOT_PLAIN_RE.search(text) or _foreign_letters(text):
         return None
     found: list[float] = []
@@ -593,8 +608,10 @@ def unclear_amount(text: str) -> bool:
     if plain_amounts(text) is not None:
         return False
     folded = _normalized(text)
-    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _NOT_PLAIN_RE.search(folded)
-                or _GLUED_SCALE_RE.search(folded) or _foreign_letters(folded))
+    # A money signal, so a rule doesn't hold "Thanks all, see you at the
+    # weekly sync": a money word, a currency, 50k, or a long scale word.
+    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _GLUED_SCALE_RE.search(folded)
+                or _LONG_SCALE_RE.search(folded))
 
 
 def names_an_amount(text: str) -> bool:
@@ -606,16 +623,14 @@ def names_an_amount(text: str) -> bool:
     folded = _normalized(text)
     if amounts(folded) or plain_amounts(folded) or _foreign_letters(folded):
         return True
-    rest = _NOT_AN_AMOUNT_RE.sub(" ", folded)
-    if re.search(r"\d{3,}|\d[,.'’ ]\d{3}|[0-9][eE][0-9]", rest) or _GLUED_SCALE_RE.search(rest):
-        return True
-    if _NOT_PLAIN_RE.search(rest):
-        return True
-    return bool(re.search(r"\d", rest) and _CURRENCY_MARK_RE.search(rest))
+    rest = re.sub(r"\bnet\s*\d{1,3}\b", " ", _NOT_AN_AMOUNT_RE.sub(" ", folded), flags=re.IGNORECASE)
+    # Any other digit names a sum ("5O,OOO"), as does a scale or count word.
+    return bool(re.search(r"\d", rest) or _LONG_SCALE_RE.search(rest) or _NUMBER_WORD_RE.search(rest))
 
 
 def amount_text(value: Any) -> str:
-    """Everything in a call that could say how much, one item per line, for
+    """Everything in a call that could say how much, one item per field
+    (``FIELD_BREAK`` between them), for
     ``plain_amounts``: its strings, its numbers (``{"amount": 50000}``) and
     its keys, split into words (``amount_k`` reads "amount k"). An id
     (``person_id``: a number, or one word with no currency) is who or what
@@ -643,7 +658,7 @@ def amount_text(value: Any) -> str:
                 walk(val)
 
     walk(value)
-    return "\n".join(out)
+    return FIELD_BREAK.join(out)
 
 
 def _strings(value: Any) -> Iterator[str]:

@@ -664,3 +664,34 @@ def test_an_amount_rule_reads_numbers_in_the_call() -> None:
     call = {"amount": 50000, "memo": "Pay Acme"}
     assert ttl._rule_hit([rule], "Pay Acme", [], ttl.amount_text(call)) is not None
     assert ttl._rule_hit([rule], "Pay Acme $600", [], ttl.amount_text({"text": "Pay Acme $600"})) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme $1,900\na month", "Pay Acme $1,900\nea", "Pay Acme $50\nOOO", "Pay Acme $50,\nOOO",
+    "Pay Acme $50\nthsnd", "Set up quarterly payments of $1,900", "Start a subscription at $1,900",
+    "Approve the hourly rate of $190", "Pay Acme $1,900 and the same again tomorrow", "Pay Acme sextuple the $1,999 fee",
+    "Order a pair of servers at $1,900", "Pay Acme $1,900 or more", "Pay Acme at least $1,900",
+])
+def test_round_four_money_needs_the_top_spend_range(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("text", ["Pay Acme $500\n\nThanks,\nSam", "Reimburse Sam $45.50 for lunch"])
+def test_a_plain_amount_across_lines_keeps_its_range(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [
+        [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
+    ]
+
+
+@pytest.mark.parametrize("text", ["Pay Acme 50 OOO by credit card", "Pay Acme 5O,OOO by credit card"])
+def test_credit_with_any_digit_names_a_sum(text: str) -> None:
+    assert [AuthorityScope.SPEND_GT_10K] in gate.approval_ranges("send_slack_dm", _send(text))
+
+
+@pytest.mark.parametrize("text", ["Thanks all, see you at the weekly sync", "Email Ms Novak about Friday",
+                                  "Send both decks to the team", "Ask the man at the front desk"])
+def test_an_amount_rule_doesnt_hold_text_with_no_money(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is None
