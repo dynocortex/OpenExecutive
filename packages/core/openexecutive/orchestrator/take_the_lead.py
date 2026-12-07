@@ -494,49 +494,116 @@ def amounts(text: str) -> list[float]:
     return found
 
 
-# An amount written plainly: a currency sign or code and digits, with
-# commas between thousands and at most two decimals ($1,500, €300.50,
-# 2,000 EUR, USD 40). Nothing after it may scale it or carry on the number.
-_PLAIN_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"
-_NOT_CONTINUED = r"(?![.,']?\d|\s?(?:k|m|mm|mn|b|bn|mil|mio|thousand|million|billion|grand|lakh|crore)s?\b)"
+# An amount written plainly: a currency sign or code and ASCII digits,
+# commas between thousands, at most two decimals, no leading zero ($1,500,
+# €300.50, 2,000 EUR, USD 40). Nothing may follow it that carries the number
+# on (another digit after spaces or separators), scales it (a letter glued
+# to it, a scale word) or is a letter of another script.
+_PLAIN_NUMBER = r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*|0)(?:\.[0-9]{1,2})?"
+_SEPARATORS = r"\s'’`´·.,_\-*(<&;:/\\|"
+_AFTER_AMOUNT = rf"(?![{_SEPARATORS}]*[0-9]|[A-Za-z]|[{_SEPARATORS}]*[^\x00-\x7f€£¥–—“”’])"
 _PLAIN_AMOUNT_RE = re.compile(
-    rf"(?<![\w.,'])(?:[$€£¥]\s?({_PLAIN_NUMBER}){_NOT_CONTINUED}"
-    rf"|(?:{_CURRENCY_CODES})\s?({_PLAIN_NUMBER}){_NOT_CONTINUED}"
-    rf"|({_PLAIN_NUMBER})\s?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b)",
+    rf"(?<![\w.,'’])(?:[$€£¥]\s?({_PLAIN_NUMBER})"
+    rf"|(?:{_CURRENCY_CODES})\s?({_PLAIN_NUMBER})"
+    rf"|({_PLAIN_NUMBER})\s?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b){_AFTER_AMOUNT}",
     re.IGNORECASE,
 )
 # What may stay beside plain amounts and not be one: a date or a time.
 _NOT_AN_AMOUNT_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}:\d{2}\b")
-_SCALE_WORD_RE = re.compile(
-    r"\b(?:hundred|thousand|million|billion|grand|lakh|crore|mio|mil)s?\b", re.IGNORECASE,
+# Anything that makes the sum more than the plain amounts say: a scale
+# (a short one as a word of its own, a long one anywhere in a word, any
+# script), a count in words, or a multiplier. Errs towards holding: "Grand
+# Hotel" or "per our call" reads as not plain, which only needs the top range.
+_NOT_PLAIN_RE = re.compile(
+    r"(?<![\w'’])(?:k|kk|m|mm|mn|b|bn|t|tn|g|cr|crs|lacs?|lakhs?|thou|mil|mio|mrd|mia|tsd|tis|ths)\b"
+    r"|hundred|thousand|illion|milli|millon|mill|lakh|crore|grand|large|mille|tausend"
+    r"|万|千|億|亿|萬|тыс|млн|млрд"
+    r"|\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen"
+    r"|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozens?|scores?"
+    r"|twice|double|triple|half)\b"
+    r"|\b(?:each|per|apiece|times|every|multipl\w*)\b|×|[0-9]\s*x\b|\bx\s*[0-9]",
+    re.IGNORECASE,
 )
-_CURRENCY_MARK_RE = re.compile(rf"[$€£¥]|\b(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?)\b", re.IGNORECASE)
+_CURRENCY_MARK_RE = re.compile(rf"[$€£¥₹]|\b(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)\b", re.IGNORECASE)
+
+
+def _normalized(text: str) -> str:
+    """``text`` as it reads: compatibility forms folded (a fullwidth "ｋ" is
+    "k") and invisible format characters (a zero-width space) dropped."""
+    import unicodedata
+
+    folded = unicodedata.normalize("NFKC", text or "")
+    return "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
 
 
 def plain_amounts(text: str) -> list[float] | None:
     """The money amounts in ``text`` when every number in it reads plainly
-    (``_PLAIN_AMOUNT_RE``), else None. "€50.000", "50 000 EUR", "CHF
-    50'000", "$50 mil", "40 laptops at $1,900 each" or a number in words
-    is not plain: read as a small sum it would let a small range approve
-    a large one. A date or a time beside plain amounts is not a number."""
-    text = text or ""
+    (``_PLAIN_AMOUNT_RE``) and nothing scales or multiplies them
+    (``_NOT_PLAIN_RE``), else None. "€50.000", "50 000 EUR", "$50 000 USD",
+    "CHF 50'000", "$50 mil", "8k", "40 laptops at $1,900 each" or a number in
+    words is not plain: read as a small sum it would let a small range
+    approve a large one. A date or a time beside plain amounts is not a
+    number. Add them up: three payments of $1,999 are $5,997."""
+    text = _normalized(text)
+    if _NOT_PLAIN_RE.search(text):
+        return None
     found = [float((m.group(1) or m.group(2) or m.group(3)).replace(",", "")) for m in _PLAIN_AMOUNT_RE.finditer(text)]
     rest = _NOT_AN_AMOUNT_RE.sub(" ", _PLAIN_AMOUNT_RE.sub(" ", text))
-    if re.search(r"\d", rest) or _SCALE_WORD_RE.search(rest):
+    if re.search(r"\d", rest):
         return None
     return found
 
 
 def unclear_amount(text: str) -> bool:
-    """Whether ``text`` names money it doesn't write plainly: a currency
-    sign or word, or a scale word, beside a number that isn't a plain
-    amount. A number that isn't about money (a room, a count with no
-    currency) is not one."""
-    text = text or ""
-    rest = _NOT_AN_AMOUNT_RE.sub(" ", _PLAIN_AMOUNT_RE.sub(" ", text))
-    has_number = bool(re.search(r"\d", rest) or _SCALE_WORD_RE.search(rest))
-    return has_number and bool(_CURRENCY_MARK_RE.search(rest) or _SCALE_WORD_RE.search(rest)
-                               or re.search(r"\d\s?(?:k|m|mm|mn|bn|mil|mio)\b", rest, re.IGNORECASE))
+    """Whether ``text`` is about money it doesn't write plainly: not plain
+    (``plain_amounts``) and naming money (a money word, a currency, a
+    scale). A number that isn't about money (a room, a time) is not one."""
+    if plain_amounts(text) is not None:
+        return False
+    folded = _normalized(text)
+    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _NOT_PLAIN_RE.search(folded))
+
+
+def names_an_amount(text: str) -> bool:
+    """Whether ``text`` names a sum, plainly or not: an amount the reader
+    finds, a plain one, a number of three or more digits (not a date or a
+    time), or a currency or scale beside a number. "net 60" is a term, not
+    a sum."""
+    folded = _normalized(text)
+    if amounts(folded) or plain_amounts(folded):
+        return True
+    rest = _NOT_AN_AMOUNT_RE.sub(" ", folded)
+    if re.search(r"\d{3,}|\d[,.'’ ]\d{3}", rest):
+        return True
+    return bool(re.search(r"\d", rest) and (_CURRENCY_MARK_RE.search(rest) or _NOT_PLAIN_RE.search(rest)))
+
+
+def amount_text(value: Any) -> str:
+    """Everything in a call that could say how much: its strings, its
+    numbers (``{"amount": 50000}``) and its keys (``amount_in_thousands``),
+    one per line, for ``plain_amounts``. An id's value (``person_id``) is
+    who or what it acts on, so it is left out."""
+    out: list[str] = []
+
+    def walk(item: Any) -> None:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, bool) or item is None:
+            return
+        elif isinstance(item, (int, float)):
+            out.append(str(item))
+        elif isinstance(item, dict):
+            for key, val in item.items():
+                out.append(str(key))
+                # Who or what it acts on (person_id, chat_id), not how much.
+                if not re.search(r"(?:^|_)id$", str(key), re.IGNORECASE):
+                    walk(val)
+        elif isinstance(item, (list, tuple)):
+            for val in item:
+                walk(val)
+
+    walk(value)
+    return "\n".join(out)
 
 
 def _strings(value: Any) -> Iterator[str]:
@@ -666,7 +733,10 @@ def _rule_hit(rules: list[Rule], text: str, recipients: list[str]) -> Hit | None
             limit = _number(value) or 0
             # Money it can't read plainly ("€50.000", "$50 mil") counts as
             # over the limit: read as a small sum it would slip past the rule.
-            if any(a >= limit for a in amounts(text)) or unclear_amount(text):
+            plain = plain_amounts(text)
+            over = (sum(plain) >= limit) if plain is not None else (
+                any(a >= limit for a in amounts(text)) or unclear_amount(text))
+            if over:
                 return Hit("rule", f"your rule about amounts of {value} or more", rule.id)
     return None
 
@@ -1410,7 +1480,8 @@ SPEND_LARGE = 10_000
 
 def approval_ranges(kind: str, text: str) -> list[AuthorityScope]:
     """The People approval ranges that can say yes to a held action, the
-    closest fit first. Money picks Credit, or the spend range its largest
+    closest fit first. Money picks Credit (the top spend range when it
+    names a sum, ``names_an_amount``), or the spend range its largest
     amount falls in when every number in it reads plainly
     (``plain_amounts``; otherwise, or with no amount, it reads as a large
     one), and a higher spend range may approve a lower one; a contract with a vendor goes to Vendors,
@@ -1421,9 +1492,13 @@ def approval_ranges(kind: str, text: str) -> list[AuthorityScope]:
 
     if kind == MONEY:
         if _CREDIT_RE.search(text):
-            return [AuthorityScope.CUSTOMER_CREDIT]
+            # Credit with a sum in it ("$250,000 by credit card", "a limit
+            # of $50,000") needs the top spend range: Credit alone covers
+            # only terms and limits with no amount (department_gate adds
+            # Credit beside it on a teammate's turn).
+            return [AuthorityScope.SPEND_GT_10K] if names_an_amount(text) else [AuthorityScope.CUSTOMER_CREDIT]
         plain = plain_amounts(text)
-        largest = max(plain, default=None) if plain is not None else None
+        largest = sum(plain) if plain else None
         if largest is not None and largest < SPEND_SMALL:
             return [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K]
         if largest is not None and largest < SPEND_LARGE:
@@ -1521,7 +1596,12 @@ def hold(
         # Teaching it is the principal's: only they can allow anything.
         approver = _principal_id()
     elif _team_only(tool, tool_input):
-        approver = _approver_for(hit.kind, "\n".join(_strings(tool_input)), hit.reason)
+        # Money reads every number and key in the call too (amount_text).
+        approver = _approver_for(
+            hit.kind,
+            amount_text(tool_input) if hit.kind == MONEY else "\n".join(_strings(tool_input)),
+            hit.reason,
+        )
     else:
         approver = _principal_id()
     private = _is_principal(approver)

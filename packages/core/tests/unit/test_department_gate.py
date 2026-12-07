@@ -540,3 +540,77 @@ def test_an_amount_rule_holds_money_it_cant_read_plainly() -> None:
     assert ttl._rule_hit([rule], "Pay Acme $50 mil", []) is not None
     assert ttl._rule_hit([rule], "Pay Acme $500", []) is None
     assert ttl._rule_hit([rule], "Meet in room 401 at 15:00", []) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme $50 000 USD", "Pay Acme €50 000 EUR", "Pay Acme $50\u00a0000 CAD", "Pay Acme $50\u2019000 USD",
+    "Pay Acme $50 100 USD", "Pay Acme USD 50 000 USD", "Pay Acme 12:50 000 USD",
+    "Pay Acme $50 trillion", "Pay Acme $50 lac", "Pay Acme $50 cr", "Pay Acme $50 thou", "Pay Acme $50 G",
+    "Pay Acme $50 (in K)", "Pay Acme €50 Millionen", "Pay Acme EUR 50 tis.", "Pay Acme €50 Tsd.",
+    "Pay Acme €50 Mrd", "Pay Acme $50 millones", "Pay Acme $50 тыс.", "Pay Acme ¥500万",
+    "Pay Acme 50 USD mn", "Pay Acme 50 dollars K", "Pay Acme $50  k", "Pay Acme $50-k", "Pay Acme $50\u200bk",
+    "Pay Acme $50к", "Pay Acme $50ｋ", "Pay Acme $5O,OOO",
+    "Pay each of the fifty contractors $1,999", "Pay Acme $1,000 times fifty",
+    "$500 deposit now, the remaining fifty K on delivery",
+])
+def test_money_the_reviews_found_needs_the_top_spend_range(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("call", [
+    {"amount": 50000, "memo": "Pay Acme, incl. $50 fee"},
+    {"qty": 40, "rate": 1900, "note": "laptops at $1,900"},
+    {"amount_in_thousands": "$50", "note": "Pay Acme"},
+    {"a": "Pay Acme $50", "b": "", "c": "k"},
+    {"a": "Pay Acme $50", "b": "000 USD"},
+])
+def test_numbers_and_keys_in_the_call_count_too(call: dict[str, Any]) -> None:
+    assert gate.approval_ranges("gmail__send", call) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+def test_split_payments_add_up() -> None:
+    assert gate.approval_ranges("send_slack_dm", _send("Pay Acme $1,999 today, $1,999 tomorrow")) == [
+        [AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
+    ]
+
+
+@pytest.mark.parametrize("text", [
+    "Pay Acme 50 000 EUR", "Pay Acme $1 000 000", "Pay Acme $1.5e6", "Pay Acme $50 x 1000", "Pay Acme 50000",
+    "Order 40 laptops at $1,900 each", "Pay Acme $999 today and $999 tomorrow",
+])
+def test_an_amount_rule_holds_what_the_reviews_found(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is not None
+
+
+def test_an_id_is_not_an_amount() -> None:
+    assert gate.approval_ranges("send_slack_dm", {"user_id": "U12345", "text": "Pay the $300 invoice"}) == [
+        [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
+    ]
+
+
+@pytest.mark.parametrize("text", ["Pay Acme $250,000 by credit card", "Raise Acme's credit limit to $50,000",
+                                  "Raise Acme's credit limit to 50000", "Raise Acme's credit limit to $500"])
+def test_credit_with_a_sum_needs_the_top_spend_range_too(team: dict[str, Person], text: str) -> None:
+    """Holding Credit alone no longer covers a sum: it needs the top spend
+    range as well."""
+    _level("marketing", AuthorityLevel.PROPOSE_ONLY)
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [
+        [AuthorityScope.SPEND_GT_10K], [AuthorityScope.CUSTOMER_CREDIT],
+    ]
+    people_store.set_authority_scope(team["sam"].id, [AuthorityScope.CUSTOMER_CREDIT])  # type: ignore[arg-type]
+    assert gate.decide(_reload(team["sam"]), "send_slack_dm", _send(text), mcp=False).run is False
+    people_store.set_authority_scope(  # type: ignore[arg-type]
+        team["sam"].id, [AuthorityScope.CUSTOMER_CREDIT, AuthorityScope.SPEND_GT_10K],
+    )
+    assert gate.decide(_reload(team["sam"]), "send_slack_dm", _send(text), mcp=False).run is True
+
+
+@pytest.mark.parametrize("text", ["Move Acme's payments to net 60", "Raise Acme's credit limit for their invoices"])
+def test_credit_with_no_sum_is_credits(team: dict[str, Person], text: str) -> None:
+    _level("marketing", AuthorityLevel.PROPOSE_ONLY)
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.CUSTOMER_CREDIT]]
+    people_store.set_authority_scope(team["sam"].id, [AuthorityScope.CUSTOMER_CREDIT])  # type: ignore[arg-type]
+    assert gate.decide(_reload(team["sam"]), "send_slack_dm", _send(text), mcp=False).run is True

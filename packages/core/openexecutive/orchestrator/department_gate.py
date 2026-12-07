@@ -144,14 +144,21 @@ def approval_ranges(tool: str, tool_input: dict[str, Any]) -> list[list[Authorit
     lunch in a termination letter still needs Hiring. Empty when it needs
     no particular range."""
     text = "\n".join(take_the_lead._strings(tool_input))
+    # Money reads every number and key in the call too: {"amount": 50000}.
+    money_text = take_the_lead.amount_text(tool_input)
+    credit_sum = bool(take_the_lead._CREDIT_RE.search(money_text) and take_the_lead.names_an_amount(money_text))
     kinds = []
-    if take_the_lead._MONEY_RE.search(text) or take_the_lead.amounts(text):
+    if take_the_lead._MONEY_RE.search(text) or take_the_lead.amounts(text) or credit_sum:
         kinds.append(take_the_lead.MONEY)
     if take_the_lead._CONTRACTS_RE.search(text):
         kinds.append(take_the_lead.CONTRACTS)
     if take_the_lead._PEOPLE_RE.search(text):
         kinds.append(take_the_lead.PEOPLE_DECISIONS)
-    groups = [take_the_lead.approval_ranges(kind, text) for kind in kinds]
+    groups = [take_the_lead.approval_ranges(kind, money_text if kind == take_the_lead.MONEY else text)
+              for kind in kinds]
+    if credit_sum:
+        # Credit with a sum: the top spend range and Credit, both.
+        groups.append([AuthorityScope.CUSTOMER_CREDIT])
     board = take_the_lead.approval_ranges("", text)
     if board:
         groups.append(board)
