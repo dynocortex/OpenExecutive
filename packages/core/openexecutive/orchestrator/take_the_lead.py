@@ -180,18 +180,20 @@ _MCP_DELETE_RE = re.compile(r"(delete|remove|trash|cancel|share|permission|clear
 
 _MONEY_RE = re.compile(
     r"\b(invoices?|payments?|pay|paid|refunds?|pricing|price|quotes?|discounts?|budgets?|wire|bank|"
-    r"purchase|spend|fees?|costs?)\b|[$€£¥]\s?\d|\b\d[\d,.]*\s?(usd|eur|gbp|dollars|euros|pounds)\b",
+    r"purchase|spend|fees?|costs?|transfer\w*|remit\w*|deposits?|charges?|funds?|funding|owe[sd]?|payouts?|"
+    r"reimburs\w*)\b|[$€£¥]\s?\d|\b\d[\d,.]*\s?(usd|eur|gbp|dollars|euros|pounds)\b",
     re.IGNORECASE,
 )
 _CONTRACTS_RE = re.compile(
     r"\b(contracts?|agreements?|sign|signed|signature|nda|terms|legal|lawyers?|liabilit\w*|lawsuit|"
-    r"msa|sow|statement of work|execute|executed|lease|leases|renew\w*|countersign\w*|settlement)\b",
+    r"msa|sow|statement of work|execute|executed|lease|leases|renew\w*|countersign\w*|settlement|"
+    r"amend\w*|addend\w*)\b",
     re.IGNORECASE,
 )
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
     r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary|let \w+ go|dismissal|"
-    r"job offer|bonus\w*|demot\w*|severance)\b",
+    r"job offer|bonus\w*|demot\w*|severance|sack\w*)\b",
     re.IGNORECASE,
 )
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -606,6 +608,16 @@ def _team_only(tool: str, tool_input: dict[str, Any]) -> bool:
     approval opens contact egress, and contacts are private to them."""
     from openexecutive.people.store import find_person_by_address
 
+    spec = _TARGET_KEYS.get(tool)
+    if spec is not None and tool_input.get(spec[0]) not in (None, ""):
+        # Someone named by id: a team member, whether or not they have an
+        # email on file (a contact with none is not the team).
+        try:
+            person = _target_person(tool, tool_input)
+        except Exception:
+            return False
+        if person is None or person.kind != "team":
+            return False
     addresses, _ = _targets(tool, tool_input)
     text = "\n".join(_strings(tool_input))
     for address in {a.lower() for a in [*_EMAIL_RE.findall(text), *addresses]}:
@@ -2093,6 +2105,7 @@ def real_kind(name: str, tool_input: dict[str, Any], *, mcp: bool) -> str | None
 # holds it unattended. Money goes only to the top spend range, which may
 # approve any amount: no amount is read to pick a lower one or Credit, since
 # a misread amount would hand a large payment to a small range.
+_FIGURE_RE = re.compile(r"\d{3,}|\d[\d,.]*\s?(?:k|m|mm|bn|thousand|million|billion)\b", re.IGNORECASE)
 _UNATTENDED_RANGE = {
     MONEY: "spend_gt_10k",
     CONTRACTS: "legal_sign",
@@ -2129,6 +2142,14 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
         return _principal_id()
     ranged = [k for k in kinds if k in _RANGED_KINDS]
     if len(ranged) != 1:
+        return _principal_id()
+    text = "\n".join(_strings(tool_input))
+    if _CREDIT_RE.search(text):
+        # Credit is its own authority, which unattended cards never go to.
+        return _principal_id()
+    if ranged[0] != MONEY and _FIGURE_RE.search(text):
+        # A figure under a contract or people card may be money its words
+        # don't name: no one range covers both.
         return _principal_id()
     from openexecutive.people.models import AuthorityScope
     from openexecutive.people.store import find_approvers
@@ -3082,35 +3103,50 @@ def move_waiting_holds_to_principal(db_path: Path | None = None) -> list[int]:
     if principal is None:
         return []
     path = Path(db_path) if db_path is not None else Path(episodic.DB_PATH)
+    recheck: list[int] | None = None
     with episodic._get_conn(path) as conn:
         claimed = conn.execute(
             "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES (?, ?)",
             (_HOLDS_TO_PRINCIPAL, datetime.now(UTC).isoformat()),
         )
         if claimed.rowcount == 0:
-            return []
-        rows = conn.execute(
-            "SELECT id, approver_person_id FROM decision_instances WHERE decision_class = ? AND status = ? "
-            "AND (approver_person_id IS NULL OR approver_person_id != ?)",
-            (DECISION_CLASS, STATUS_PROPOSED, principal),
-        ).fetchall()
-        moved = [int(row[0]) for row in rows]
-        conn.executemany(
-            "UPDATE decision_instances SET approver_person_id = ? WHERE id = ? AND status = ?",
-            [(principal, decision_id, STATUS_PROPOSED) for decision_id in moved],
-        )
-        for row in rows:
-            logger.info(
-                "take_the_lead: card %s moved from person %s to the principal (%s)", row[0], row[1], principal,
+            # Ran already. Its Today cards, which a failed start may have
+            # left on the old approver, are checked again below, once this
+            # connection is closed (any card the principal still holds; one
+            # the principal handed on is not).
+            recheck = [int(r[0]) for r in conn.execute(
+                "SELECT id FROM decision_instances WHERE decision_class = ? AND status = ? AND approver_person_id = ?",
+                (DECISION_CLASS, STATUS_PROPOSED, principal),
+            ).fetchall()]
+            moved: list[int] = []
+        else:
+            # The claim and the moves commit together.
+            rows = conn.execute(
+                "SELECT id, approver_person_id FROM decision_instances WHERE decision_class = ? AND status = ? "
+                "AND (approver_person_id IS NULL OR approver_person_id != ?)",
+                (DECISION_CLASS, STATUS_PROPOSED, principal),
+            ).fetchall()
+            moved = [int(row[0]) for row in rows]
+            conn.executemany(
+                "UPDATE decision_instances SET approver_person_id = ? WHERE id = ? AND status = ?",
+                [(principal, decision_id, STATUS_PROPOSED) for decision_id in moved],
             )
+            for row in rows:
+                logger.info(
+                    "take_the_lead: card %s moved from person %s to the principal (%s)", row[0], row[1], principal,
+                )
+    if recheck is not None:
+        _route_cards_to_principal(recheck, principal, only_misrouted=True)
+        return []
     _route_cards_to_principal(moved, principal)
     return moved
 
 
-def _route_cards_to_principal(decision_ids: list[int], principal: int) -> None:
+def _route_cards_to_principal(decision_ids: list[int], principal: int, *, only_misrouted: bool = False) -> None:
     """The moved cards' Today cards: routed to the principal and private to
-    them. A card that can't be moved is logged; its decision has moved, so
-    only the principal can answer it anyway."""
+    them. A card that can't be moved is logged (the next start tries again);
+    its decision has moved, so only the principal can answer it anyway.
+    ``only_misrouted``: touch only a card routed elsewhere or not private."""
     if not decision_ids:
         return
     from openexecutive.alerts.models import PRIVATE_ALERT_TAG
@@ -3130,6 +3166,12 @@ def _route_cards_to_principal(decision_ids: list[int], principal: int) -> None:
                 if row is None:
                     continue
                 tags = json.loads(row["topic_tags"] or "[]")
+                if only_misrouted:
+                    routed = conn.execute(
+                        "SELECT routed_to_person_id FROM alerts WHERE id = ?", (row["id"],)
+                    ).fetchone()
+                    if routed is not None and routed[0] == principal and PRIVATE_ALERT_TAG in tags:
+                        continue
                 if PRIVATE_ALERT_TAG not in tags:
                     tags.append(PRIVATE_ALERT_TAG)
                 conn.execute(

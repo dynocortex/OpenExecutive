@@ -2019,3 +2019,53 @@ def test_waiting_cards_go_to_the_principal_once_at_deploy(owner: Any, monkeypatc
         conn.execute("UPDATE decision_instances SET approver_person_id = ? WHERE id = ?", (board, moved_card))
     assert ttl.move_waiting_holds_to_principal() == []
     assert ledger.get_decision_instance(moved_card).approver_person_id == board  # type: ignore[union-attr]
+
+
+def test_a_contact_with_no_email_is_not_the_team(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Named by id, a contact counts as off the team whether or not they
+    have an email on file: the card goes to the principal."""
+    _team(monkeypatch)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    contact = people_store.upsert_person(full_name="Cora Contact", kind="contact")
+    people_registry.invalidate()
+    decision_id = ttl.hold("message_person", {"person_id": contact, "text": "We accept your price of $48,000"},
+                           ttl.Hit("money", "held"), source="reflection", mcp=False)
+    assert ledger.get_decision_instance(decision_id).approver_person_id == owner.id  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("text", [
+    "Sign the renewal with Acme and remit 80k today",
+    "Promote Jane and send 80000 for her relocation",
+    "Sack John on Friday and reimburse his $40 parking",
+    "Extend Acme's line of credit and pay the $900 invoice",
+])
+def test_figures_and_credit_beside_another_kind_go_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, text: str,
+) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    assert _gated_hold(owner, text).approver_person_id == owner.id
+
+
+def test_a_today_card_left_on_the_old_approver_is_moved_on_a_later_start(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The step ran, but its Today card stayed routed elsewhere: a later
+    start routes it to the principal and makes it private."""
+    from openexecutive.alerts.models import PRIVATE_ALERT_TAG
+    from openexecutive.memory import episodic
+
+    _team(monkeypatch)
+    board = _holder("Bo Board", "bo@co.example", AuthorityScope.BOARD_COMMS)
+    card_id = ttl.hold("message_person", {"person_id": owner.id, "text": "Update for the board"},
+                       ttl.Hit("big_send", "held"), source="reflection", mcp=False)
+    ttl.move_waiting_holds_to_principal()  # claims the step (the card is the principal's already)
+    with alerts_store._get_conn() as conn:
+        conn.execute("UPDATE alerts SET routed_to_person_id = ?, topic_tags = '[]'", (board,))
+    assert episodic.DB_PATH  # the step's marker is in this database
+    assert ttl.move_waiting_holds_to_principal() == []
+    card = alerts_store.get_alert_by_external(ledger.DECISION_ALERT_SOURCE, ledger.decision_alert_external_id(card_id))
+    assert card is not None and card.routed_to_person_id == owner.id and PRIVATE_ALERT_TAG in card.topic_tags

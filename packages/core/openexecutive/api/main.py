@@ -463,10 +463,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from openexecutive.integrations.roster_intake import bind_loop
     bind_loop()
 
-    # One-shot cleanup of reminders the removed talent / staff-onboarding
-    # workflows left pending on the principal's DM channel (see the function's
-    # docstring for the removal schedule). Runs after `initialize_db()` so the
-    # `app_migrations` table exists.
     # Once: Take the lead cards still waiting on someone other than the
     # principal go to the principal (cards routed before holds named their
     # kind). Needs People (above) and the decision and alert tables.
@@ -478,6 +474,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logging.getLogger("openexecutive").exception(
             "take_the_lead: couldn't move waiting cards to the principal; it runs on the next start"
         )
+    # One-shot cleanup of reminders the removed talent / staff-onboarding
+    # workflows left pending on the principal's DM channel (see the function's
+    # docstring for the removal schedule). Runs after `initialize_db()` so the
+    # `app_migrations` table exists.
     from openexecutive.memory.episodic import cancel_orphaned_talent_reminders
     try:
         _swept = cancel_orphaned_talent_reminders()
