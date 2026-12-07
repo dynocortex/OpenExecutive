@@ -434,10 +434,12 @@ def _held_key(session: Any, state: TurnOutside) -> str | None:
 
 def pending_held(session: Any) -> tuple[str, ...]:
     """What the last turn in ``session``'s conversation held for its speaker
-    and still waits on their go, in plain words (``step_words``). The web
-    chat shows it as Approve / Not now buttons under the reply; Approve sends
-    a go (``GO_RE``) as the person's own next message. Empty in a shared
-    chat, with no conversation, or once it has expired. Never raises."""
+    and still waits on their go, in plain words (``step_words``). Always
+    empty: a step held for what the turn read goes on an Approve card
+    (``levels.card_or``), and nothing fills ``TurnOutside.held``, so the web
+    chat's Approve / Not now buttons for held steps never appear. It also
+    answers empty in a shared chat, with no conversation, or once a hold has
+    expired. Never raises."""
     try:
         if session is None or getattr(session, "shared_chat", False) is True:
             return ()
