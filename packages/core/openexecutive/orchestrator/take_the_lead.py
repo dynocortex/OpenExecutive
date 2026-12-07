@@ -561,6 +561,15 @@ _NUMBER_WORD_RE = re.compile(
 _CURRENCY_MARK_RE = re.compile(rf"[$€£¥₹]|\b(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)\b", re.IGNORECASE)
 # A digit with a short scale glued or next to it: 50k, 2m, 1.5M.
 _GLUED_SCALE_RE = re.compile(rf"[0-9] ?(?:{_SHORT_SCALES})s?\b", re.IGNORECASE)
+# A short scale after an article or a number word: "a mil", "two mil",
+# "fifty K". Not "man", "bin", "kilo" or a single g, t, b or m, which are
+# ordinary words there ("send a man").
+_WORDED_SCALE_RE = re.compile(
+    r"\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|"
+    r"eighty|ninety|hundred|few|couple|several|half a|half)\s+"
+    r"(?:k|kk|mm|mn|mln|bn|bln|bil|tn|trln|tril|mil|mio|mrd|mld|thou|thous|thsd|lakhs?|lacs?|cr|crore)s?\b",
+    re.IGNORECASE,
+)
 
 
 def _normalized(text: str) -> str:
@@ -576,6 +585,13 @@ def _foreign_letters(text: str) -> bool:
     """Whether ``text`` has a letter outside the Latin script (a Cyrillic
     "о" for "o", 万): amounts beside it aren't read as plain."""
     return any(ord(ch) > 0x24F and ch.isalpha() for ch in text)
+
+
+def _money_signal(folded: str) -> bool:
+    """A shorthand or worded sum (50k, "a mil", "fifty K"), or a number
+    beside a letter of another script (5万, 50 тыс.)."""
+    return bool(_GLUED_SCALE_RE.search(folded) or _WORDED_SCALE_RE.search(folded)
+                or (_foreign_letters(folded) and re.search(r"\d", folded)))
 
 
 def plain_amounts(text: str) -> list[float] | None:
@@ -610,7 +626,7 @@ def unclear_amount(text: str) -> bool:
     folded = _normalized(text)
     # A money signal, so a rule doesn't hold "Thanks all, see you at the
     # weekly sync": a money word, a currency, 50k, or a long scale word.
-    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _GLUED_SCALE_RE.search(folded)
+    return bool(_MONEY_RE.search(folded) or _CURRENCY_MARK_RE.search(folded) or _money_signal(folded)
                 or _LONG_SCALE_RE.search(folded))
 
 
@@ -621,7 +637,7 @@ def names_an_amount(text: str) -> bool:
     number, or a scale, count or number word with no digit at all (fifty
     thousand, half a million). "net 60" is a term, not a sum."""
     folded = _normalized(text)
-    if amounts(folded) or plain_amounts(folded) or _foreign_letters(folded):
+    if amounts(folded) or plain_amounts(folded) or _foreign_letters(folded) or _money_signal(folded):
         return True
     rest = re.sub(r"\bnet\s*\d{1,3}\b", " ", _NOT_AN_AMOUNT_RE.sub(" ", folded), flags=re.IGNORECASE)
     # Any other digit names a sum ("5O,OOO"), as does a scale or count word.
@@ -639,7 +655,9 @@ def amount_text(value: Any) -> str:
 
     def walk(item: Any) -> None:
         if isinstance(item, str):
-            out.append(item)
+            # A field break typed inside a string is a space: only a real
+            # boundary between fields ends a phrase.
+            out.append(item.replace(FIELD_BREAK, " "))
         elif isinstance(item, bool) or item is None:
             return
         elif isinstance(item, (int, float)):
@@ -647,7 +665,7 @@ def amount_text(value: Any) -> str:
         elif isinstance(item, dict):
             for key, val in item.items():
                 name = str(key)
-                out.append(re.sub(r"(?<=[a-z])(?=[A-Z])|[_\-]", " ", name))
+                out.append(re.sub(r"(?<=[a-z])(?=[A-Z])|[_\-]", " ", name.replace(FIELD_BREAK, " ")))
                 is_id = bool(re.search(r"(?:^|_)id$", name, re.IGNORECASE))
                 if is_id and (isinstance(val, (int, float)) or (
                         isinstance(val, str) and not re.search(r"\s", val) and not _CURRENCY_MARK_RE.search(val))):
@@ -791,7 +809,7 @@ def _rule_hit(rules: list[Rule], text: str, recipients: list[str], money: str | 
             limit = _number(value) or 0
             # Money it can't read plainly ("€50.000", "$50 mil") counts as
             # over the limit: read as a small sum it would slip past the rule.
-            said = text if money is None else money
+            said = text.replace(FIELD_BREAK, " ") if money is None else money
             plain = plain_amounts(said)
             over = (sum(plain) >= limit) if plain is not None else (
                 any(a >= limit for a in amounts(said)) or unclear_amount(said))

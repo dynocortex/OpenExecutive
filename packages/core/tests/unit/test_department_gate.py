@@ -695,3 +695,32 @@ def test_an_amount_rule_doesnt_hold_text_with_no_money(text: str) -> None:
 
     rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
     assert ttl._rule_hit([rule], text, []) is None
+
+
+@pytest.mark.parametrize("text", ["Pay Acme $1,900 \x1ea month", "Pay Acme $1,900\x1ea month",
+                                  "Pay Acme $50\x1ethsnd", "Pay Acme $50 \x1e OOO"])
+def test_a_typed_field_break_is_a_space(text: str) -> None:
+    assert gate.approval_ranges("send_slack_dm", _send(text)) == [[AuthorityScope.SPEND_GT_10K]]
+
+
+@pytest.mark.parametrize("text", ["Send Acme half a mil", "Send Acme a mil", "Transfer two mil to Acme",
+                                  "Send Acme fifty K", "Remit one bn to Acme", "Send Acme 5万", "Send Acme 50 тыс.",
+                                  "Transfer 50к to Acme", "Pay Acme $50\x1ethsnd"])
+def test_an_amount_rule_holds_worded_and_foreign_sums(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], text, []) is not None
+
+
+@pytest.mark.parametrize("text", ["Pay Acme a mil by credit card", "Pay Acme one bn to clear the debt",
+                                  "Pay Acme net 50 k by credit card", "Pay Acme net 50 mln by credit card"])
+def test_credit_with_a_worded_sum_needs_the_top_spend_range(text: str) -> None:
+    assert [AuthorityScope.SPEND_GT_10K] in gate.approval_ranges("send_slack_dm", _send(text))
+
+
+def test_sending_a_man_isnt_a_sum() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    assert ttl._rule_hit([rule], "Send a man to the front desk", []) is None
