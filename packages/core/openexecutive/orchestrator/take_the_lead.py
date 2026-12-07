@@ -2102,7 +2102,7 @@ def real_kind(name: str, tool_input: dict[str, Any], *, mcp: bool) -> str | None
 # approve any amount: no amount is read to pick a lower one or Credit, since
 # a misread amount would hand a large payment to a small range.
 _FIGURE_RE = re.compile(
-    r"\d{3,}|\d[\d,.]*\s?(?:k|m|mm|bn)\b|\b(?:hundred|thousand|million|billion|grand|lakh|crore|mio|mil)\b",
+    r"\d{3,}|\d[\d,.]*\s?(?:k|m|mm|bn)\b|\b(?:hundred|thousand|million|billion|grand|lakh|crore|mio|mil)s?\b",
     re.IGNORECASE,
 )
 # Words that make an action money, a contract or a people decision when
@@ -2155,13 +2155,15 @@ def _range_approver(tool: str, tool_input: dict[str, Any], hit: Hit, *, mcp: boo
     if DELETE_SHARE in kinds:
         return _principal_id()
     text = "\n".join(_strings(tool_input))
-    for kind, words in ((MONEY, _ROUTING_MONEY_RE), (CONTRACTS, _ROUTING_CONTRACTS_RE),
-                        (PEOPLE_DECISIONS, _ROUTING_PEOPLE_RE)):
-        if kind not in kinds and words.search(text):
-            kinds.append(kind)
     ranged = [k for k in kinds if k in _RANGED_KINDS]
     if len(ranged) != 1:
         return _principal_id()
+    # The routing words only ever send a card to the principal: one that
+    # names a ranged kind other than the one check() read means two kinds.
+    for kind, words in ((MONEY, _ROUTING_MONEY_RE), (CONTRACTS, _ROUTING_CONTRACTS_RE),
+                        (PEOPLE_DECISIONS, _ROUTING_PEOPLE_RE)):
+        if kind != ranged[0] and words.search(text):
+            return _principal_id()
     if _CREDIT_RE.search(text):
         # Credit is its own authority, which unattended cards never go to.
         return _principal_id()

@@ -2096,3 +2096,37 @@ def test_routing_words_dont_reach_peoples_own_turns(text: str) -> None:
     assert not ttl._MONEY_RE.search(text)
     assert not ttl._PEOPLE_RE.search(text)
     assert not ttl._CONTRACTS_RE.search(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Sign the NDA and send Acme several millions",
+    "Sign the NDA and send Acme 50 lakhs",
+    "Promote Jane and give her hundreds of thousands in stock",
+])
+def test_plural_amount_words_beside_another_kind_go_to_the_principal(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, text: str,
+) -> None:
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
+    assert _gated_hold(owner, text).approver_person_id == owner.id
+
+
+@pytest.mark.parametrize("text", [
+    "Transfer admin rights on the billing workspace to Jo",
+    "Execute the deployment tonight",
+    "Renew the TLS certificate before it lapses",
+    "Let it go for now and move on",
+])
+def test_a_routing_word_alone_never_hands_a_card_to_a_range(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, text: str,
+) -> None:
+    """Routing words can only send a card to the principal, never make the
+    one kind it is routed by."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
+    _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
+    assert _gated_hold(owner, text).approver_person_id == owner.id
