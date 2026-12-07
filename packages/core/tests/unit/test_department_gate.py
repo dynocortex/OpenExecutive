@@ -775,3 +775,10 @@ def test_an_amount_rule_holds_the_last_worded_scales(text: str) -> None:
 
     rule = ttl.Rule(id=1, scope="executive", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
     assert ttl._rule_hit([rule], text, []) is not None
+
+
+def test_very_long_text_is_never_plain() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    assert ttl.plain_amounts("Pay Acme $300 " + "x" * ttl.PLAIN_TEXT_MAX) is None
+    assert ttl.plain_amounts("Pay Acme $300") == [300.0]

@@ -523,6 +523,8 @@ _FOLLOWING_WORDS = (
 # other than the end of the text. A line break inside a string is a space,
 # so "$1,900" with "a month" on the next line is read as one phrase.
 FIELD_BREAK = "\x1e"
+# Longer text is never plain (it needs the top range): reading bounded.
+PLAIN_TEXT_MAX = 20_000
 _FOLLOW_OK_RE = re.compile(
     rf" ?[,.;:!?)\]]* ?(?:$|{FIELD_BREAK}|[$€£¥](?= ?[0-9])|(?<=[ ,.;:!?)\]])(?:{_FOLLOWING_WORDS})\b)",
     re.IGNORECASE,
@@ -620,6 +622,9 @@ def plain_amounts(text: str) -> list[float] | None:
     EUR", "$50 mln", "$1,900 a month", "forty laptops at $1,900 each" are
     not plain: read as a small sum they would let a small range approve a
     large one. Added up: three payments of $1,999 are $5,997."""
+    if len(text or "") > PLAIN_TEXT_MAX:
+        # Too long to read cheaply: not plain, so the top range.
+        return None
     text = re.sub(rf"[^\S{FIELD_BREAK}]+", " ", _normalized(text))
     if _NOT_PLAIN_RE.search(text) or _foreign_letters(text):
         return None
