@@ -2130,3 +2130,17 @@ def test_a_routing_word_alone_never_hands_a_card_to_a_range(
     _holder("Lee Legal", "lee@co.example", AuthorityScope.LEGAL_SIGN)
     _holder("Hana Hiring", "hana@co.example", AuthorityScope.HIRING_SIGNOFF)
     assert _gated_hold(owner, text).approver_person_id == owner.id
+
+
+@pytest.mark.parametrize(("name", "email"), [("Pat Price", "pat@co.example"), ("Bill Moss", "bill@co.example")])
+def test_a_recipients_name_never_sets_a_cards_kind(
+    owner: Any, monkeypatch: pytest.MonkeyPatch, name: str, email: str,
+) -> None:
+    """A teammate called Price or Bill doesn't make a card to them money:
+    the kind comes from what the card says, not who it goes to."""
+    _team(monkeypatch)
+    _balanced(monkeypatch)
+    _holder("Bea Big", "bea@co.example", AuthorityScope.SPEND_GT_10K)
+    teammate = _holder(name, email)
+    assert ttl.real_kinds("message_person", {"person_id": teammate, "text": "See you at the offsite"}, mcp=False) == []
+    assert _gated_hold(owner, "See you at the offsite", person_id=teammate).approver_person_id == owner.id

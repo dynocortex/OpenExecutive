@@ -925,19 +925,25 @@ def check(
     rules: list[Rule],
     extra_recipients: list[str] | None = None,
     mcp: bool = False,
+    names_count_for_kind: bool = True,
 ) -> Hit | None:
     """Why this action must wait for someone, or None when it may go.
     Plain code; an added rule always holds, a base kind only while its Ask
-    first switch is on."""
-    text = "\n".join(_strings(tool_input))
+    first switch is on. The recipients' names are read by the rules (a
+    person rule names someone); ``names_count_for_kind`` False keeps them
+    out of the kinds, so a teammate called Price or Bill doesn't make every
+    card to them money (``real_kinds``, which routes a card)."""
+    own_text = "\n".join(_strings(tool_input))
     addresses, names = _targets(tool, tool_input)
-    text = "\n".join([text, *names])
+    text = "\n".join([own_text, *names])
     recipients = sorted({
         a.lower() for a in [*_EMAIL_RE.findall(text), *addresses, *(extra_recipients or [])]
     })
     hit = _rule_hit(rules, text, recipients)
     if hit is not None:
         return hit
+    if not names_count_for_kind:
+        text = own_text
     checks: list[tuple[str, bool, str]] = [
         (DELETE_SHARE, tool in _DELETE_TOOLS or (mcp and _mcp_deletes(tool, tool_input)),
          "it deletes, cancels or shares something"),
@@ -2080,7 +2086,7 @@ def real_kinds(name: str, tool_input: dict[str, Any], *, mcp: bool) -> list[str]
     found: list[str] = []
     for kind in KINDS:
         only = Lead(scope=SCOPE_EXECUTIVE, ask_first={k: k == kind for k in KINDS})
-        hit = check(name, tool_input, lead=only, rules=[], mcp=mcp)
+        hit = check(name, tool_input, lead=only, rules=[], mcp=mcp, names_count_for_kind=False)
         if hit is not None and hit.kind == kind:
             found.append(kind)
     return found
