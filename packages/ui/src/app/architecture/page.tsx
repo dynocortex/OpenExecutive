@@ -36,7 +36,7 @@ const SECTIONS = [
   { id: 'mcp_server', label: 'MCP Server', sub: 'Exposed as an MCP server — company context as resources and the specialist council as tools, over Streamable-HTTP at /mcp for external agents.' },
   { id: 'user_guide', label: 'User Guide Surface', sub: "The /guide page — plain-language, per-feature overviews served from static prebuilt JSON, sharing this page's loader and renderer but separate from this technical reference." },
   { id: 'clients', label: 'Client Companies (Slots)', sub: 'Multi-client mode for fractional executives: named save files of the full company context, one active at a time, with save-back switching and per-client MCP tool configs.' },
-  { id: 'delegation', label: 'Act as me (Delegation)', sub: "The one place it writes as a person instead of itself: drafts in the principal's own Gmail, in their voice, offered only on their own verified turn and never sent." },
+  { id: 'delegation', label: 'Act as me (Delegation)', sub: "The one place it writes as a person instead of itself: drafts in that person's own mailbox, in their voice, on their own verified turn; sent when they tap Send, or on their own once they turn on Handle it for me." },
   { id: 'watch', label: 'Watch Jobs', sub: 'Unattended ERPNext runs defined in code: once a day each, a fixed set of reads signed as the job, rules in code, and private notices for the principal.' },
 ];
 
