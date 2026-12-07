@@ -294,7 +294,7 @@ def hold(
         "fields": take_the_lead.editable_fields(tool, tool_input, mcp=mcp),
         # Everything the call says, in full: the card shows this before it
         # can be approved, since the summary keeps only the start.
-        "details": card_details.plain(tool, tool_input),
+        "details": card_details.plain(tool, tool_input, mcp=mcp),
         **({"held": True} if held else {}),
     }
     decision_id = create_decision_instance(

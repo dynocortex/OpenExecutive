@@ -140,28 +140,37 @@ _SENT_AS_STR = {"text", "task"}
 
 def _attachment(tool_input: dict[str, Any]) -> str:
     """What a message's attached document adds to it: its title and link,
-    as its recipient would open it (``schedule_tools._artifact_link_line``),
-    or a line saying it can't be shown now. Never raises."""
+    when Approve would attach it (``schedule_tools._artifact_link_line``:
+    Approve runs unattended, as nobody, and the recipient must open it too);
+    else a line saying Approve won't send it. Never raises. Only a document
+    anyone may see qualifies, so the card never shows the title of
+    someone's private document to whoever reads it."""
     artifact_id = str(tool_input.get("artifact_id") or "").strip()
     try:
         from urllib.parse import quote
 
         from openexecutive.config import get_settings
-        from openexecutive.orchestrator.artifact_records import load_artifact, viewer_for_person
+        from openexecutive.orchestrator.artifact_records import (
+            NOBODY,
+            load_artifact,
+            viewer_for_person,
+        )
 
-        rec = load_artifact(artifact_id, viewer=viewer_for_person(int(tool_input["person_id"])))
+        rec = load_artifact(artifact_id, viewer=NOBODY)
+        load_artifact(artifact_id, viewer=viewer_for_person(int(tool_input["person_id"])))
         title = " ".join(rec.title.split())
         return f"📄 {title} — {get_settings().ui_base_url.rstrip('/')}/artifacts/{quote(rec.id, safe=':')}"
     except Exception:
-        return (f"A document ({artifact_id}) that can't be shown now. "
-                "Approve sends the message only if it opens for them then.")
+        return (f"A document ({artifact_id}) that can't be shown here, and that Approve "
+                "won't attach: the message isn't sent while it can't be.")
 
 
-def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
+def plain(tool: str, tool_input: Any, *, mcp: bool = False) -> list[dict[str, str]]:
     """Each field of the call worth showing, as ``{"field", "value"}`` in
     plain words: never a file's bytes, an internal name or the plumbing.
     Everything Approve sends is here: a message's attached document by its
-    title and link, and a message that isn't text exactly as it would go."""
+    title and link, and our own tool's message that isn't text exactly as
+    it would go (``mcp``: a connected app's call, which gets JSON)."""
     if not isinstance(tool_input, dict):
         return []
     google = isinstance(tool, str) and tool.startswith("google_workspace__")
@@ -174,14 +183,17 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
         if norm in _REFS and value not in (None, "", [], {}):
             refs.append({"field": _label(key), "value": _text(value)})
             continue
+        if norm in _SENT_AS_STR and not mcp and not isinstance(value, str) and value is not None:
+            # Sent as str(value), "[]" included: shown exactly so.
+            out.append({"field": f"{_label(key)} (not plain text: sent exactly like this)", "value": str(value)})
+            seen.add(out[-1]["field"])
+            continue
         if (google and norm in _GOOGLE_ACCOUNT) or norm in _HIDDEN or value is None or value == "" or value == [] or value == {}:
             continue
         if norm in _SHOWN_UNLESS_DEFAULT and str(value).strip().lower() in _SHOWN_UNLESS_DEFAULT[norm]:
             continue
-        if tool == "message_person" and norm == "artifact_id":
+        if tool == "message_person" and not mcp and norm == "artifact_id":
             field, text = "Attached", _attachment(tool_input)
-        elif norm in _SENT_AS_STR and "__" not in tool and not isinstance(value, str):
-            field, text = f"{_label(key)} (not plain text: sent exactly like this)", str(value)
         elif _is_bytes(key, value):
             kind = _kind(tool_input)
             field, text = "File", f"{kind + ' file' if kind else 'A file'}, {_size(value)}"
@@ -207,7 +219,7 @@ def served(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(tool_input, dict):
         return payload
     out = dict(payload)
-    out["details"] = plain(str(payload.get("tool") or ""), tool_input)
+    out["details"] = plain(str(payload.get("tool") or ""), tool_input, mcp=bool(payload.get("mcp")))
     out["input"] = {
         k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in tool_input.items()
     }

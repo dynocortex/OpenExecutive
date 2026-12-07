@@ -212,7 +212,7 @@ def card_text(decision_id: int) -> str | None:
         from openexecutive.orchestrator import card_details
 
         lines.append("")
-        for detail in card_details.plain(str(payload.get("tool") or ""), tool_input):
+        for detail in card_details.plain(str(payload.get("tool") or ""), tool_input, mcp=bool(payload.get("mcp"))):
             lines.append(f"{detail['field']}: {detail['value']}")
     elif instance.decision_class == "app_action":
         # Written by the server from the change itself (workflow_change.card_text).
