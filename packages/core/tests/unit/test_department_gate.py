@@ -1150,3 +1150,13 @@ def test_reading_a_long_number_run_on_the_goes_path_is_quick() -> None:
     started = time.monotonic()
     ttl.rule_goes([rule], "Pay $20 " + "1," * 16_000, [])
     assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("money", ["50 000 EUR", "$50 000", "USD 50 000", "$50 000", "$1'000'000", "50 000 €",
+                                   "$5​0,000"])
+def test_an_amount_goes_rule_never_lets_grouped_or_hidden_sums_go(money: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], f"The total comes to {money} as agreed. The $20 handling is fine.", []) is None
+    assert ttl.rule_goes([rule], "Thanks… the $20 handling is fine, see you at 10:30.", []) is not None

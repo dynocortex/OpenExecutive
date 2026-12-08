@@ -1183,6 +1183,18 @@ def _all_parsed(text: str, found: list[float]) -> bool:
     if re.search(r"\d[\d,.]{61}", text):
         # Longer than the number readers' bound ("$000…050000"): unread.
         return False
+    import unicodedata
+
+    folded = _normalized(text)
+    if _CURRENCY_MARK_RE.search(folded) and any(
+            unicodedata.category(ch) in ("Cf", "Mn", "Me") for ch in text):
+        # An invisible character beside money ("$5​0,000"): unread.
+        return False
+    if _CURRENCY_MARK_RE.search(folded) and (
+            re.search(r"\d[\s'’`´]\d{3}(?!\d)", folded) or re.search(r"\d\s?[$€£¥₹]", folded)):
+        # Thousands grouped by a space or an apostrophe ("50 000 EUR",
+        # "$1'000'000"), or a sign after the number ("50 000 €"): unread.
+        return False
     if len(_AMOUNT_SIGN_RE.findall(text)) > len(found):
         return False
     for m in _MONEY_NUMBER_RE.finditer(text):
