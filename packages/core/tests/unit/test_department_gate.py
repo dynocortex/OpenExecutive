@@ -1205,3 +1205,59 @@ def test_a_goes_rule_holds_a_scaled_sum_or_a_multiplier_beside_what_it_read(text
     rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="10000", created_at="", effect=ttl.EFFECT_GO)
     assert ttl.rule_goes([rule], text, []) is None
     assert ttl.rule_goes([rule], "Pay $9,000", []) is not None
+
+
+def _goes_10k(text: str, thread: str | None = None) -> bool:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="10000", created_at="", effect=ttl.EFFECT_GO)
+    if thread is None:
+        return bool(ttl.rule_goes([rule], text, []))
+    return bool(ttl.goes_rules([rule], thread, [], words_text=text))
+
+
+@pytest.mark.parametrize("text", ["Pay $6,000 and $6,000", "$9,000 USD and $9,000 USD",
+                                  "Invoice A: $9,000. Invoice B: $9,000."])
+def test_a_goes_amount_rule_compares_the_total(text: str) -> None:
+    """Like a Waits rule, a Goes amount rule adds the amounts up, in the
+    reply and in the thread alike."""
+    assert not _goes_10k(text)
+    assert not _goes_10k("Agreed, $20 is fine.", thread=text)
+    assert _goes_10k("Pay $6,000")
+
+
+@pytest.mark.parametrize("money", [
+    "50k", "2m", "50 thousand", "half a mil", "fifty K", "$450 per month", "$450 a month", "$450 each for 200 seats",
+    "$499 x 100", "forty payments of $450", "$50 in thousands", "TEUR 50", "T€ 50", "K$50", "kUSD 50",
+    "50,000 USDT", "Rs 50,000", "50,000 kr", "$50 OOO", "$50 тыс.", "50000", "50,000",
+    "the full 50000 balance", "six figures", "50 000", "1 500 000", "5 BTC",
+])
+def test_a_goes_amount_rule_holds_the_reviewed_sums(money: str) -> None:
+    assert not _goes_10k(f"Confirmed for {money}, as agreed. Also fine with the $20 for the courier.")
+
+
+@pytest.mark.parametrize("text", [
+    "Confirmed for $50 thsnd, as agreed.", "Confirmed for $50 large, as agreed.",
+    "Confirmed for $50 big ones, as agreed.", "Confirmed for $50 racks, as agreed.",
+    "Confirmed for $450 or more, as agreed.", "Confirmed for at least $450, as agreed.",
+    "Confirmed for £499, as agreed.", "Confirmed for 5O,OOO, as agreed. Also fine with the $20.",
+    "Confirmed for 4 9 9 9 9, as agreed. Also fine with the $20.",
+    "Confirmed for $499 (and the same next week), as agreed.",
+    "Confirmed for 499, as agreed. Also fine with the $20.",
+])
+def test_known_limits_of_a_goes_amount_rule_go_today(text: str) -> None:
+    """These kinds still go under a Goes amount rule ($500 here): its known
+    limits, listed in the docs. Pinned so a change is noticed."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], text, []) is not None
+
+
+def test_a_reply_restating_the_threads_sum_is_not_counted_twice() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    reply = "Yes, $300 by wire is fine."
+    assert ttl.goes_rules([rule], f"Can we pay the $300 fee by wire?\n{reply}", [], words_text=reply)
+    assert not ttl.goes_rules([rule], f"Can we pay $300 and $300 by wire?\n{reply}", [], words_text=reply)

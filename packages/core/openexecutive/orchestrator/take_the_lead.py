@@ -1122,15 +1122,20 @@ def goes_rules(
     """Every Goes rule that matches. Stricter than a Waits rule, since it
     lets something go: a person or domain must be every recipient (and
     there must be one), and an amount rule needs an amount in
-    ``words_text`` (what it would send; ``text`` when not given) and every
-    amount in ``text`` under its limit. Words rules only wait. What each
-    one lets go is ``goes_kinds``."""
+    ``words_text`` (what it would send; ``text`` when not given), the total
+    of the amounts in each of ``text`` and ``words_text`` under its limit,
+    and nothing beside them that could make the sum more
+    (``_goes_amounts_ok``). Words rules only wait. What each one lets go is
+    ``goes_kinds``."""
     # Read as it shows: look-alikes folded, invisible characters dropped
     # ("$5​0,000" is $50,000).
     text = _normalized(text)
     own = text if words_text is None else _normalized(words_text)
     found = amounts(text)
     mine = amounts(own)
+    # The thread on its own, for its total: ``text`` usually carries the
+    # reply too, and a reply that restates the sum isn't a second payment.
+    thread = text.replace(own, " ", 1) if words_text is not None and own and own in text else text
     out: list[Rule] = []
     for rule in rules:
         if rule.effect != EFFECT_GO:
@@ -1145,9 +1150,78 @@ def goes_rules(
                 out.append(rule)
         elif rule.kind == RULE_AMOUNT:
             limit = _number(value) or 0
-            if mine and all(a < limit for a in [*found, *mine]) and _all_parsed(text, found) and _all_parsed(own, mine):
+            if (mine and all(a < limit for a in [*found, *mine]) and _all_parsed(text, found)
+                    and _all_parsed(own, mine) and _goes_amounts_ok(thread, limit)
+                    and _goes_amounts_ok(own, limit)):
                 out.append(rule)
     return out
+
+
+# A Goes amount rule's checks beyond reading the amounts (``_goes_amounts_ok``).
+_PHONE_RE = re.compile(
+    r"(?<![\w.,$€£¥])(?:\+\d|\(\d|0\d)[\d ()./-]{5,60}\d|(?<![\w.,$€£¥])\d{3}[-.]\d{3,4}[-.]\d{4}\b"
+)
+_YEAR_RE = re.compile(r"(?<![\d.,])(?:19|20)\d\d(?!\d|[.,]\d)")
+_GOES_REPEAT_RE = re.compile(
+    r"\b(?:each|per|apiece|times|every|monthly|weekly|daily|yearly|annually|quarterly|hourly|recurring|"
+    r"subscriptions?|retainers?|instal?lments?)\b|×|[0-9]\s*x\b|\bx\s*[0-9]"
+    r"|\ban? (?:month|week|year|day|hour|quarter|seat|user|unit|head|person)\b",
+    re.IGNORECASE,
+)
+_GOES_SCALE_WORD_RE = re.compile(
+    r"hundred|thousand|illion|milli|millon|milion|miljo|miljard|milh|milyon|mila\b|lakh|crore|grand|tausend|"
+    r"duizend|tusen|tis[ií]c|\bfigures\b|\bin (?:k|kk|m|mm|mn|bn|b)\b"
+    r"|(?<![\w'’])(?:mil|mln|bn|bln|bil|trln|tril|mio|mrd|mld|thou|thous|thsd|tsd|tys|lacs?)s?\b",
+    re.IGNORECASE,
+)
+_ANY_NUMBER_RE = re.compile(r"[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3}(?![0-9])|[0-9]{1,3}(?:[,.' ][0-9]{3})+(?![0-9])|[0-9]+")
+_NEXT_WORD_RE = re.compile(r"[\s.,;:!?)\]\"'’]*([^\W\d_]+)")
+_SCALE_BEFORE_CODE_RE = re.compile(
+    rf"\b[kmt](?:{_CURRENCY_CODES})\b|[0-9] ?(?:k|kk|m|mm|mn|b|bn|t)(?:{_CURRENCY_CODES})\b|[0-9][eE][0-9]",
+    re.IGNORECASE,
+)
+
+
+def _goes_amounts_ok(folded: str, limit: float) -> bool:
+    """Whether nothing in ``folded`` (already ``_normalized``) could make the
+    money more than the amounts read: their total is under ``limit``; none
+    starts with a zero ("000 dollars"); no scale is glued before a sign or
+    code ("T€ 50", "K$50", "kUSD", "50kEUR"); no other script or run of
+    letter O follows one; no count, repeat or rate word ("each", "per",
+    "a month", "x 100", "forty"); and outside the amounts, dates, times,
+    phone numbers and years, no scale word ("in thousands", "six figures")
+    and no number at or over ``limit``. Fails closed."""
+    spans = []
+    for m in _AMOUNT_VALUE_RE.finditer(folded):
+        s, e = m.start(), m.start() + len(m.group(0).rstrip())
+        code = _TRAILING_CODE_RE.match(folded, e)
+        spans.append((s, code.end() if code else e, m))
+    if sum(amounts(folded)) >= limit:
+        return False
+    for s, e, m in spans:
+        number = m.group(1) or m.group(3) or m.group(5) or ""
+        if re.match(r"0[\d,]", number):
+            return False
+        if s > 0 and folded[s] in "$€£¥₹" and folded[s - 1].isalpha():
+            before = re.search(r"[^\W\d_]+$", folded[max(0, s - 6):s])
+            if before and re.fullmatch(r"k|kk|m|mm|mn|mio|b|bn|t|tsd|tn", before.group(0), re.IGNORECASE):
+                return False
+        word = _NEXT_WORD_RE.match(folded, e)
+        if word and (_foreign_letters(word.group(1)) or re.fullmatch(r"[Oo]{2,}", word.group(1))):
+            return False
+    if _SCALE_BEFORE_CODE_RE.search(folded):
+        return False
+    outside = list(folded)
+    for s, e, _ in spans:
+        outside[s:e] = " " * (e - s)
+    rest = "".join(outside)
+    for pattern in (_NOT_AN_AMOUNT_RE, _PHONE_RE, _YEAR_RE):
+        rest = pattern.sub(lambda m: " " * len(m.group(0)), rest)
+    if _GLUED_SCALE_RE.search(rest) or _WORDED_SCALE_RE.search(rest) or _GOES_SCALE_WORD_RE.search(rest):
+        return False
+    if _GOES_REPEAT_RE.search(folded) or _NUMBER_WORD_RE.search(folded):
+        return False
+    return not any(float(re.sub(r"[^0-9]", "", n.group(0))) >= limit for n in _ANY_NUMBER_RE.finditer(rest))
 
 
 # What a Goes rule lets go where Balanced would ask: a person or company
