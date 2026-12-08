@@ -180,16 +180,23 @@ _BLOCK_PARTS_RE = re.compile(
 # Longer text is shown as stored: unwrapping stays cheap.
 FOR_PEOPLE_MAX = 20_000
 # Markdown's own escapable characters: escaped, a record's "_x_" or "*y*"
-# shows as written, "1." stays text, not a list, and ">" not a quote.
-_MD_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!>])")
+# shows as written and "1." stays text, not a list.
+_MD_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!])")
 
 
 def _as_written(line: str) -> str:
     """One line of a record as Markdown that shows it as written: its
-    special characters escaped, its indent kept as no-break spaces."""
+    special characters escaped, its indent kept as no-break spaces. ">" is
+    never backslash-escaped: a renderer that escapes HTML first (the desk's)
+    would show "\\>" as "&gt;". Mid-line it is no Markdown; first on a line
+    it would start a quote, so a no-break space goes before it, which no
+    renderer reads as indentation."""
     stripped = line.lstrip(" ")
     indent = " " * (len(line) - len(stripped))
-    return indent + _MD_SPECIAL_RE.sub(r"\\\1", stripped)
+    escaped = _MD_SPECIAL_RE.sub(r"\\\1", stripped)
+    if not indent and escaped.startswith(">"):
+        indent = " "
+    return indent + escaped
 
 
 def for_people(text: str, *, markdown: bool = True) -> str:

@@ -29,6 +29,8 @@ test("it says what happened", () => {
   assert.equal(approvedLine("alert", "failed", "It couldn't be queued."), "It couldn't be done: It couldn't be queued.");
   // A card that proposed no action: approved at once, no chat.
   assert.equal(approvedLine("alert", "done", "Noted."), "Noted.");
+  // Only that case: any other done outcome keeps the Approve wording.
+  assert.match(approvedLine("alert", "done", "Something else."), /new chat/);
 });
 
 test("Approve is offered only on the host's ask for this very card", () => {
@@ -114,5 +116,11 @@ test("a card with no action reads Got it in the approve frame and on the card pa
   assert.match(frame, /const gotIt = proposal != null && proposal\.decision_instance_id == null && !proposal\.suggested_action;/);
   assert.match(frame, /gotIt \? \(busy \? "Closing…" : "Got it"\)/);
   const page = readFileSync(new URL("../src/app/cards/alert/[id]/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /approval\.status === "done" \? approval\.outcome \|\| "Noted\." : "Approved\."/);
+  // The card page says "Noted" (heading and line) and shows no "Done: …" row for it.
+  assert.match(page, /return noted\(approval\) \? \{ line: "Noted\.", heading: "Noted" \} : "Approved\.";/);
+  assert.match(page, /\{approval && !noted\(approval\) && \(/);
+  // Home settles it under the heading "Noted".
+  const home = readFileSync(new URL("../src/components/Briefing.tsx", import.meta.url), "utf8");
+  assert.match(home, /if \(approval\.status === "done" && approval\.outcome === "Noted\."\) heading = "Noted";/);
+  assert.match(home, /heading=\{settled\[p\.alert_id\]\.heading\}/);
 });

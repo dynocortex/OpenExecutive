@@ -36,6 +36,11 @@ import { BACK_TO_LIST, type Decided } from "@/lib/cardDecided";
 // short pause, and in a host's frame tells the host so it goes back to its
 // own list; on a failure it stays (useCardPageReturn, lib/cardDecided.ts).
 // Never to a host's page on its own. The card is named by what it is about, never its number.
+// A card closed with "Got it": it proposed no action, so nothing was done.
+function noted(approval: { status: string; outcome?: string | null }): boolean {
+  return approval.status === "done" && approval.outcome === "Noted.";
+}
+
 export default function AlertCardPage() {
   const params = useParams<{ id: string }>();
   const id = /^\d+$/.test(params?.id ?? "") ? Number(params.id) : null;
@@ -63,12 +68,14 @@ export default function AlertCardPage() {
   // Run one action; on success the card leaves the page with a line saying
   // what happened, on failure it stays with the reason.
   const act = useCallback(
-    async (run: () => Promise<string>, outcome: Decided = "approved", heading?: string) => {
+    async (run: () => Promise<string | { line: string; heading: string }>, outcome: Decided = "approved", heading?: string) => {
       setBusy(true);
       setFailed(null);
       try {
-        setDone(await run());
-        setDecided({ outcome, heading });
+        const result = await run();
+        // A card closed with "Got it" says "Noted", not "Approved".
+        setDone(typeof result === "string" ? result : result.line);
+        setDecided({ outcome, heading: typeof result === "string" ? heading : result.heading });
       } catch (e) {
         setFailed(e instanceof Error ? e.message : "That didn't work. Try again.");
         setDecided({ outcome: "failed" });
@@ -91,8 +98,8 @@ export default function AlertCardPage() {
       }
       const approval = await approveAlert(p.alert_id);
       setApproval(approval);
-      // A card with no action closes at once ("Noted.").
-      return approval.status === "done" ? approval.outcome || "Noted." : "Approved.";
+      // A card with no action closes at once ("Noted."), with nothing done.
+      return noted(approval) ? { line: "Noted.", heading: "Noted" } : "Approved.";
     });
   const onApproveWithEdits = (p: ProposalItem, editedBody: string) =>
     void act(async () => {
@@ -131,7 +138,7 @@ export default function AlertCardPage() {
         <>
           <DecidedHead decided={decided.outcome} heading={decided.heading} line={done} />
           <p className="text-sm text-fg-muted break-words">{card.proposal.headline}</p>
-          {approval && (
+          {approval && !noted(approval) && (
             <ApprovedRow
               approval={approval}
               headline={card.proposal.headline}

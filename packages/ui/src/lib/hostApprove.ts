@@ -34,7 +34,8 @@ export function offersApprove(actions: readonly { key: string }[] | null | undef
 export function approvedLine(kind: "decision" | "alert", status?: string, outcome?: string): string {
   if (kind === "decision") return "Approved.";
   if (status === "failed") return outcome ? `It couldn't be done: ${outcome}` : "It couldn't be done.";
-  // Finished at once, with no chat: a card that proposed no action ("Noted.").
-  if (status === "done") return outcome || "Noted.";
+  // Closed at once, with no chat: only a card that proposed no action
+  // ("Got it") comes back done, with the outcome "Noted.".
+  if (status === "done" && outcome === "Noted.") return "Noted.";
   return "Approved. It's being done in a new chat, which you'll find in Conversations.";
 }

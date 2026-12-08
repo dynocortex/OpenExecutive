@@ -136,3 +136,15 @@ def test_a_block_not_written_by_a_watch_notice_is_shown_as_stored() -> None:
     ):
         body = "Preamble.\n\n" + block
         assert for_people(body) == body
+
+
+def test_a_greater_than_sign_shows_as_written_on_both_homes() -> None:
+    """">" is never backslash-escaped (the desk escapes HTML first, so "\>"
+    would show as "&gt;"); first on a line a no-break space keeps it from
+    starting a quote."""
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
+
+    block = wrap_untrusted("Amount > limit\n> quoted", source="erpnext", author="watch:collections")
+    shown = for_people("Found:\n\n" + block)
+    assert "Amount > limit  " in shown and "\n > quoted" in shown
+    assert "\>" not in shown

@@ -203,9 +203,9 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // with the reason) in place of the card: a success leaves Needs you after
   // AUTO_RETURN_MS, a failure stays with the card under it to try again
   // (lib/cardDecided.ts).
-  const [settled, setSettled] = useState<Record<number, { decided: Decided; line: string | null }>>({});
-  const settle = useCallback((alertId: number, decided: Decided, line: string | null) => {
-    setSettled((prev) => ({ ...prev, [alertId]: { decided, line } }));
+  const [settled, setSettled] = useState<Record<number, { decided: Decided; line: string | null; heading?: string }>>({});
+  const settle = useCallback((alertId: number, decided: Decided, line: string | null, heading?: string) => {
+    setSettled((prev) => ({ ...prev, [alertId]: { decided, line, heading } }));
     if (decided === "failed") return;
     window.setTimeout(() => {
       setActedAlertIds((prev) => new Set(prev).add(alertId));
@@ -270,13 +270,16 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Done for you follows that work until it is done.
   const handleApprove = useCallback(async (proposal: ProposalItem) => {
     try {
+      let heading: string | undefined;
       if (proposal.decision_instance_id != null) {
         await approveDecision(proposal.decision_instance_id);
       } else {
         // Its progress shows in Done for you, read from the server.
-        await approveAlert(proposal.alert_id);
+        const approval = await approveAlert(proposal.alert_id);
+        // A card that proposed no action, closed with "Got it": "Noted".
+        if (approval.status === "done" && approval.outcome === "Noted.") heading = "Noted";
       }
-      settle(proposal.alert_id, "approved", proposal.headline);
+      settle(proposal.alert_id, "approved", proposal.headline, heading);
       refreshToday();  // re-sync narrative + counts (no chat nav to trigger it)
     } catch (e) {
       // Stays, saying why, with the card under it to try again.
@@ -735,7 +738,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
           settled[p.alert_id]?.decided === "approved" ? (
             // Approved: said first, then the card leaves Needs you.
             <article className="rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
-              <DecidedHead decided="approved" line={settled[p.alert_id].line} />
+              <DecidedHead decided="approved" line={settled[p.alert_id].line} heading={settled[p.alert_id].heading} />
             </article>
           ) : (
             <>
