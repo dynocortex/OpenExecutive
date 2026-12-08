@@ -432,13 +432,17 @@ def card_actions(
         )
     rerun = CardAction(key="run_again", label="Run again") if failed else None
     open_run = CardAction(key="open_run", label="Open the run", href=f"/jobs/runs/{_uri_component(failed)}") if failed else None
+    # A card that proposes no action (its suggested action empty, or a
+    # "none" read as empty): "Got it" closes it, nothing to edit or run.
+    no_action = not is_decision and not (proposal.suggested_action or "").strip()
     approve = (
-        CardAction(key="approve", label="Approve")
+        CardAction(key="approve", label="Got it" if no_action else "Approve")
         if not is_monitoring and not is_artifact and not failed and may_approve else None
     )
     edit_approve = (
         CardAction(key="approve_with_edits", label="Edit & approve")
-        if not is_monitoring and not is_artifact and not is_decision and not failed and may_approve else None
+        if not is_monitoring and not is_artifact and not is_decision and not failed and may_approve
+        and not no_action else None
     )
     if is_artifact:
         dismiss = CardAction(key="dismiss", label="Mark reviewed")

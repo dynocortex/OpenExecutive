@@ -375,3 +375,11 @@ def test_a_card_with_a_real_action_still_starts_its_turn(client: TestClient, db:
     aid = _insert(db, "Look into Acme's earnings", suggested_action="Research it")
     assert client.post(f"/alerts/{aid}/approve", json={}).json()["status"] == "running"
     assert len(turns.calls) == 1
+
+
+def test_a_card_with_no_action_refuses_edits(client: TestClient, db: Path, turns: _Turns) -> None:
+    aid = _insert(db, "Acme's statement arrived", suggested_action="none")
+    res = client.post(f"/alerts/{aid}/approve", json={"edited_body": "Pay them $9,000."})
+    assert res.status_code == 409 and turns.calls == []
+    alert = alert_store.get_alert(aid)
+    assert alert is not None and alert.status != "ack"

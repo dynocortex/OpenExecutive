@@ -145,6 +145,8 @@ export default function InlineApprove() {
   };
 
   const proposal = card?.proposal;
+  // A card that proposes no action: "Got it" closes it, nothing runs.
+  const gotIt = proposal != null && proposal.decision_instance_id == null && !proposal.suggested_action;
   const cardPage = proposal ? `/cards/alert/${proposal.alert_id}` : id !== null ? `/cards/alert/${id}` : "/";
   const canApprove = proposal ? host !== null && offersApprove(proposal.actions) : false;
 
@@ -197,7 +199,7 @@ export default function InlineApprove() {
                   onClick={(event) => void approve(event)}
                   disabled={!ready || busy}
                 >
-                  {busy ? "Approving…" : "Approve"}
+                  {gotIt ? (busy ? "Closing…" : "Got it") : busy ? "Approving…" : "Approve"}
                 </button>
               </div>
               {/* Hidden, not removed, while approving: the height the host is

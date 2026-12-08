@@ -493,6 +493,10 @@ async def approve_alert(
     if alert.needs == NEEDS_FYI:
         raise HTTPException(status_code=409, detail="Nothing to approve: it's for you to know.")
 
+    if body.edited_body is not None and not alert.suggested_action:
+        # A card that proposes no action is closed with "Got it": there is
+        # nothing to edit and approve.
+        raise HTTPException(status_code=409, detail="This card proposes no action to edit and approve.")
     approval = approvals.claim(
         alert_id, approved_by_person_id=approver, edited_body=body.edited_body,
     )

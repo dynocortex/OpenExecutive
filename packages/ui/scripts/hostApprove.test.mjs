@@ -107,3 +107,12 @@ test("only the inline Approve lets a request past the frame's gate, and only aft
   const judged = INLINE.indexOf("if (!counts) return;");
   assert.ok(judged > 0 && INLINE.indexOf("passOnce(") > judged);
 });
+
+test("a card with no action reads Got it in the approve frame and on the card page", async () => {
+  const { readFileSync } = await import("node:fs");
+  const frame = readFileSync(new URL("../src/app/embed/approve/[id]/page.tsx", import.meta.url), "utf8");
+  assert.match(frame, /const gotIt = proposal != null && proposal\.decision_instance_id == null && !proposal\.suggested_action;/);
+  assert.match(frame, /gotIt \? \(busy \? "Closing…" : "Got it"\)/);
+  const page = readFileSync(new URL("../src/app/cards/alert/[id]/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /approval\.status === "done" \? approval\.outcome \|\| "Noted\." : "Approved\."/);
+});

@@ -461,3 +461,15 @@ def test_an_erp_alert_with_what_moved_asks_why_in_place_of_discuss() -> None:
     assert ask.memory_text == 'Why did this happen.\n"Marketing is over budget"'
     assert [a.label for a in offered(proposal()) if a.key == "discuss"] == ["Discuss"]
     assert [a.label for a in offered(proposal(evidence=None)) if a.key == "discuss"] == ["Discuss"]
+
+
+def test_a_card_with_no_action_offers_got_it_not_approve() -> None:
+    """A card that proposes no action closes with "Got it": no Approve, and
+    nothing to edit and approve. A card with an action is unchanged."""
+    keys = {a.key: a.label for a in offered(proposal(suggested_action=""))}
+    assert keys.get("approve") == "Got it" and "approve_with_edits" not in keys
+    keys = {a.key: a.label for a in offered(proposal())}
+    assert keys.get("approve") == "Approve" and keys.get("approve_with_edits") == "Edit & approve"
+    # A decision-backed card keeps its Approve: the decision is its action.
+    keys = {a.key: a.label for a in offered(proposal(suggested_action="", decision_instance_id=7))}
+    assert keys.get("approve") == "Approve"

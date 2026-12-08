@@ -89,8 +89,10 @@ export default function AlertCardPage() {
         await approveDecision(p.decision_instance_id);
         return "Approved.";
       }
-      setApproval(await approveAlert(p.alert_id));
-      return "Approved.";
+      const approval = await approveAlert(p.alert_id);
+      setApproval(approval);
+      // A card with no action closes at once ("Noted.").
+      return approval.status === "done" ? approval.outcome || "Noted." : "Approved.";
     });
   const onApproveWithEdits = (p: ProposalItem, editedBody: string) =>
     void act(async () => {
