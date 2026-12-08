@@ -1,8 +1,25 @@
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# A model's way of saying there is nothing to do ("none", "N/A", "-"):
+# read as no action, so no card shows the word as if it were one.
+_NO_ACTION_RE = re.compile(
+    r"(?:none|null|nil|n/?a|no action(?: needed| required| to take)?|no further action|nothing(?: to do)?|"
+    r"not applicable|-+|\u2013|\u2014)",
+    re.IGNORECASE,
+)
+
+
+def no_action_to_empty(value: str | None) -> str:
+    """``value``, or empty when it only says there is nothing to do."""
+    text = value or ""
+    core = text.strip().strip(".!").strip()
+    return "" if not core or _NO_ACTION_RE.fullmatch(core) else text
+
 
 # Topic tag on an alert only the principal may see: one raised on a turn
 # about mail from one of their contacts or mail they forwarded, or a meeting
@@ -236,6 +253,11 @@ class TriageDecision(BaseModel):
     topic_tags: list[str] = Field(default_factory=list)
     dedup_key: str = ""
     reason_if_suppressed: str = ""
+
+    @field_validator("suggested_action", mode="before")
+    @classmethod
+    def _no_action(cls, value: str | None) -> str:
+        return no_action_to_empty(value)
     # Shift 3 broadcast routing. Set when `channels` contains
     # DEPARTMENT_CHANNEL or COMPANY_BROADCAST so the dispatcher knows
     # WHERE to post. Empty strings when the alert is per-person or
@@ -248,6 +270,12 @@ class Alert(BaseModel):
     """A persisted alert row."""
 
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("suggested_action", "recommended_move", mode="before")
+    @classmethod
+    def _no_action(cls, value: str | None) -> str:
+        # Rows stored before the triage step read "none" as empty too.
+        return no_action_to_empty(value)
 
     id: int | None = None
     external_id: str = ""

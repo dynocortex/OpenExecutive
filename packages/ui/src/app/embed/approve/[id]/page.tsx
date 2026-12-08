@@ -183,9 +183,6 @@ export default function InlineApprove() {
           )}
           {canApprove && supported ? (
             <>
-              {proposal.decision_instance_id == null && (
-                <p className="text-xs text-fg-subtle"><ProductName /> then does it as you, in a new chat.</p>
-              )}
               <div className="flex items-center justify-end gap-2">
                 <a href={cardPage} target="_top" rel="noopener" className="mr-auto text-xs text-accent hover:underline">
                   Open the card
