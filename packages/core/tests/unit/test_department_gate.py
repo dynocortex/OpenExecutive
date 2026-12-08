@@ -1182,8 +1182,8 @@ def test_an_amount_goes_rule_holds_every_format_it_cant_read(money: str) -> None
 @pytest.mark.parametrize("text", [
     "Call +1 415 555 0100 about the $45 plan.", "Thanks ❤️ the $20 handling is fine.",
     "The $20 hand­ling is fine.", "Regards, Jana, +420 603 123 456. The $20 handling is fine.",
-    "Meet at 12 300 Main St, the $20 handling is fine.", "Pay $1,500 USD by Friday", "$2k works.",
-    "1.5m USD is the cap.", "That's 2k EUR.", "Card ending 4242, $20 charged on 2026-12-08 at 14:30.",
+    "Pay $1,500 USD by Friday", "$2k works.",
+    "1.5m USD is the cap.", "That's 2k EUR.",
 ])
 def test_an_amount_goes_rule_still_lets_ordinary_mail_go(text: str) -> None:
     """Only the text around each amount is checked, so a phone number, an
@@ -1239,11 +1239,8 @@ def test_a_goes_amount_rule_holds_the_reviewed_sums(money: str) -> None:
 @pytest.mark.parametrize("text", [
     "Confirmed for $50 thsnd, as agreed.", "Confirmed for $50 large, as agreed.",
     "Confirmed for $50 big ones, as agreed.", "Confirmed for $50 racks, as agreed.",
-    "Confirmed for $450 or more, as agreed.", "Confirmed for at least $450, as agreed.",
-    "Confirmed for £499, as agreed.", "Confirmed for 5O,OOO, as agreed. Also fine with the $20.",
-    "Confirmed for 4 9 9 9 9, as agreed. Also fine with the $20.",
-    "Confirmed for $499 (and the same next week), as agreed.",
-    "Confirmed for 499, as agreed. Also fine with the $20.",
+    "Confirmed for £499, as agreed.", "Confirmed for €499, as agreed.", "Confirmed for ¥499, as agreed.",
+    "Confirmed for ₹499, as agreed.", "Confirmed for CHF 499, as agreed.",
 ])
 def test_known_limits_of_a_goes_amount_rule_go_today(text: str) -> None:
     """These kinds still go under a Goes amount rule ($500 here): its known
@@ -1261,3 +1258,53 @@ def test_a_reply_restating_the_threads_sum_is_not_counted_twice() -> None:
     reply = "Yes, $300 by wire is fine."
     assert ttl.goes_rules([rule], f"Can we pay the $300 fee by wire?\n{reply}", [], words_text=reply)
     assert not ttl.goes_rules([rule], f"Can we pay $300 and $300 by wire?\n{reply}", [], words_text=reply)
+
+
+@pytest.mark.parametrize(("thread", "reply"), [
+    ("Please find the $6,000 invoice attached.", "Approved, and $6,000 more on top."),
+    ("Please pay $6,000.", "I'll also send an extra $6,000 for the next order."),
+    ("Our quote is $8,000.", "OK, and add $3,000 for setup."),
+    ("Please pay $6,000.", "Paying $5,000 now."),
+    ("We received your $9,000 deposit.", "Great, sending $9,000 again on Friday."),
+    ("Please pay $9,000.", "Let's make it $9,500 instead."),
+])
+def test_a_goes_amount_rule_adds_the_reply_to_the_thread(thread: str, reply: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="10000", created_at="", effect=ttl.EFFECT_GO)
+    assert not ttl.goes_rules([rule], f"{thread}\n{reply}", [], words_text=reply)
+
+
+@pytest.mark.parametrize("money", [
+    "$499.99 plus tax", "$499 plus VAT", "$499 + shipping", "$499 p.m.", "$499 pa", "$499 p/m", "$499 ea",
+    "$499 fortnightly", "$499 bi-weekly", "$499 a pop", "$499 a go", "$499 a piece", "$499 twice", "$499 double",
+    "$499*20", "$499 for 12 months", "$499 for the first month", "$499 for 20 stores", "$499 across 30 suppliers",
+    "$499 to all 30 suppliers", "$499 and up", "$499 minimum", "from $499", "$499 upwards", "$499 to start",
+    "$499 upfront, remainder on delivery", "$499 (first of 3)", "$499 now, same again later",
+    "$499 and the same next week", "$499 each time", "$499 or more", "at least $499",
+])
+def test_a_goes_amount_rule_holds_rates_counts_add_ons_and_open_ends(money: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], f"Confirmed for {money}, as agreed.", []) is None
+
+
+def test_a_reply_doubling_the_threads_sum_is_held() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    reply = "$300 and $300"
+    assert not ttl.goes_rules([rule], "The $300 fee is due.\n" + reply, [], words_text=reply)
+
+
+@pytest.mark.parametrize("text", ["Meet at 12 300 Main St, the $20 handling is fine.",
+                                  "Card ending 4242, $20 charged on 2026-12-08 at 14:30.",
+                                  "Order 4521: the $45 is fine.", "Room 401 is booked, the $45 is fine."])
+def test_an_amount_goes_rule_holds_mail_with_another_number(text: str) -> None:
+    """Any other number beside an amount could be a count ("for 20
+    stores"), so mail naming one waits: an accepted false hold."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="5000000", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], text, []) is None

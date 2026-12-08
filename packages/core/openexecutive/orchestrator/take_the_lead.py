@@ -1152,9 +1152,42 @@ def goes_rules(
             limit = _number(value) or 0
             if (mine and all(a < limit for a in [*found, *mine]) and _all_parsed(text, found)
                     and _all_parsed(own, mine) and _goes_amounts_ok(thread, limit)
-                    and _goes_amounts_ok(own, limit)):
+                    and _goes_amounts_ok(own, limit)
+                    # The thread and the reply together, as one total (a
+                    # single text was already added up on its own).
+                    and (words_text is None or _combined_total(thread, own) < limit)):
                 out.append(rule)
     return out
+
+
+# A word beside a reply's amount that makes it money on top of the
+# thread's, never the same sum restated.
+_ADDITIVE_RE = re.compile(
+    r"\b(?:more|extra|additional|another|again|add(?:ed|ing|s)?|plus|also|further|remaining|top-?up|on top)\b",
+    re.IGNORECASE,
+)
+
+
+def _combined_total(thread: str, reply: str) -> float:
+    """The thread's amounts and the reply's together, as one sum. A reply
+    amount equal to a thread amount not yet matched is the same money
+    restated and counts once, unless a word beside it in its sentence says
+    it is more ("another $6,000", "$6,000 more on top")."""
+    total = sum(amounts(thread))
+    unmatched = list(amounts(thread))
+    for m in _AMOUNT_VALUE_RE.finditer(reply):
+        values = amounts(m.group(0))
+        if not values:
+            continue
+        value = values[0]
+        start = max(reply.rfind(ch, 0, m.start()) for ch in ".!?\n") + 1
+        ends = [i for i in (reply.find(ch, m.end()) for ch in ".!?\n") if i != -1]
+        sentence = reply[start:min(ends) if ends else len(reply)]
+        if not _ADDITIVE_RE.search(sentence) and value in unmatched:
+            unmatched.remove(value)
+            continue
+        total += value
+    return total
 
 
 # A Goes amount rule's checks beyond reading the amounts (``_goes_amounts_ok``).
@@ -1164,8 +1197,29 @@ _PHONE_RE = re.compile(
 _YEAR_RE = re.compile(r"(?<![\d.,])(?:19|20)\d\d(?!\d|[.,]\d)")
 _GOES_REPEAT_RE = re.compile(
     r"\b(?:each|per|apiece|times|every|monthly|weekly|daily|yearly|annually|quarterly|hourly|recurring|"
-    r"subscriptions?|retainers?|instal?lments?)\b|×|[0-9]\s*x\b|\bx\s*[0-9]"
-    r"|\ban? (?:month|week|year|day|hour|quarter|seat|user|unit|head|person)\b",
+    r"subscriptions?|retainers?|instal?lments?|fortnightly|bi-?weekly|bi-?monthly|semi-?monthly|"
+    r"semi-?annual(?:ly)?|twice|double|triple|thrice|per diem)\b|×|[0-9]\s*x\b|\bx\s*[0-9]|[0-9)]\s*\*\s*[0-9]"
+    r"|\ban? (?:month|week|year|day|hour|quarter|seat|user|unit|head|person|pop|go|piece)\b"
+    r"|\bfor (?:the first|\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) "
+    r"(?:months?|weeks?|days?|years?|quarters?)\b"
+    # Repeats by reference.
+    r"|\bfirst of \d+|\bsame again\b|\band the same\b|\beach time\b"
+    # Add-ons on top.
+    r"|\bplus\s+(?:tax|vat|gst|shipping|fees?|delivery|postage|handling)\b"
+    r"|\+\s*(?:tax|vat|gst|shipping|fees?|delivery|postage|handling)\b"
+    # Open-ended.
+    r"|\band up\b|\bminimum\b|\bmin\b\.?|\bupwards?\b|\bto start\b|\bup-?\s?front\b|\bremainder\b|\bbalance\b"
+    r"|\bdeposit\b|\bat least\b|\bor more\b|\bfrom\s*(?:[$€£¥₹]|usd|eur|gbp)",
+    re.IGNORECASE,
+)
+# A rate written right after an amount: "$499 p.m.", "pa", "p/m", "ea", "pcm".
+_RATE_AFTER_RE = re.compile(r"\s?(?:p\.?\s?[maw]\.?|p/[amw]|ea|pcm|pd)(?![^\W\d_])", re.IGNORECASE)
+# Dates written with a month name ("Dec 15", "15th of March") and clock
+# times ("3 pm", "10:30"): not counts.
+_NAMED_DATE_RE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?\b"
+    r"|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b"
+    r"|\b\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)(?![^\W\d_])|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b",
     re.IGNORECASE,
 )
 _GOES_SCALE_WORD_RE = re.compile(
@@ -1209,19 +1263,25 @@ def _goes_amounts_ok(folded: str, limit: float) -> bool:
         word = _NEXT_WORD_RE.match(folded, e)
         if word and (_foreign_letters(word.group(1)) or re.fullmatch(r"[Oo]{2,}", word.group(1))):
             return False
+        if _RATE_AFTER_RE.match(folded, e):
+            return False
     if _SCALE_BEFORE_CODE_RE.search(folded):
         return False
     outside = list(folded)
     for s, e, _ in spans:
         outside[s:e] = " " * (e - s)
     rest = "".join(outside)
-    for pattern in (_NOT_AN_AMOUNT_RE, _PHONE_RE, _YEAR_RE):
+    for pattern in (_NOT_AN_AMOUNT_RE, _NAMED_DATE_RE, _PHONE_RE, _YEAR_RE):
         rest = pattern.sub(lambda m: " " * len(m.group(0)), rest)
     if _GLUED_SCALE_RE.search(rest) or _WORDED_SCALE_RE.search(rest) or _GOES_SCALE_WORD_RE.search(rest):
         return False
     if _GOES_REPEAT_RE.search(folded) or _NUMBER_WORD_RE.search(folded):
         return False
-    return not any(float(re.sub(r"[^0-9]", "", n.group(0))) >= limit for n in _ANY_NUMBER_RE.finditer(rest))
+    # Outside the amounts, any number of 2 or more could be a count ("for 20
+    # stores") or a sum: with an amount read, it holds.
+    # A number at or over the limit holds whether or not one was read.
+    floor = 2 if spans else limit
+    return not any(float(re.sub(r"[^0-9]", "", n.group(0)) or 0) >= floor for n in _ANY_NUMBER_RE.finditer(rest))
 
 
 # What a Goes rule lets go where Balanced would ask: a person or company

@@ -17509,15 +17509,20 @@ delegation:
     address, the main address of the one People entry by that name
     (several: none; aliases don't count), or exactly @that domain (Waits
     also takes subdomains); an amount rule
-    needs an amount in what it sends and the total of the amounts read, in
-    the reply and in the thread alike, under the limit, and fails closed on
+    needs an amount in what it sends and the total of the amounts in the
+    reply and the thread together under the limit (a reply amount equal
+    to one in the thread counts once, unless a word like 'more' or
+    'another' beside it adds it), and fails closed on
     a percentage, a currency sign it can't parse or anything beside the
     amounts that could make the sum more: a scale, count, repeat or rate
-    word, a multiplier, a number at or over the limit outside the amounts
+    word, a multiplier, an add-on ('plus tax'), open-ended wording ('or
+    more', 'at least', 'deposit'), a repeat by reference ('same again'),
+    a rate after an amount ('p.m.', 'ea'), any other number of 2 or more
+    outside the amounts
     (dates, times, phone numbers and years aside), another currency mark
     (take_the_lead._all_parsed, _around_amounts_ok, _goes_amounts_ok).
     Known limits (tests/unit/test_department_gate.py pins each as going):
-    It reads money from words, so some sums still get past it: a scale word it doesn't know after an amount ('$50 thsnd', '$50 large', '$50 big ones', '$50 racks'), open-ended wording ('$450 or more', 'at least $450'), another currency compared as a number ('£499' under a $500 rule), letters or spaces inside digits ('5O,OOO', '4 9 9 9 9'), a repeat by reference ('$499 (and the same next week)'), a bare number under the figure next to an amount it read ('499' beside '$20' is not added up), and a sum that isn't in the mail at all. A delete or share
+    It reads money from words, so some sums still get past it: a scale word it doesn't know after an amount ('$50 thsnd', '$50 large', '$50 big ones', '$50 racks'), an amount in another currency, which is compared as a number ('£499', '€499', '¥499', '₹499' or 'CHF 499' under a $500 rule), and a sum that isn't in the mail at all. A delete or share
     (DELETE_SHARE) always waits under a Goes rule. Goes only lifts the level's topic holds:
     levels.decide's always-card reasons (STRANGER, outside content giving
     orders, NOT_OWNER, SHARED) are decided before and never see it.
