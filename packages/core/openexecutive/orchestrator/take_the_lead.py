@@ -1185,6 +1185,10 @@ _CURRENCY_WORD_RE = re.compile(
     r"kč|kc|czk)\b",
     re.IGNORECASE,
 )
+_CLOSING_RE = re.compile(r"[.,;:!?)\]\"'’]*")
+_SPACE_RUN_RE = re.compile(r"\s*")
+_SEP_DIGIT_RE = re.compile(r"[,.'’`´·]\s*\d")
+_LETTERS_RE = re.compile(r"[^\W\d_]+")
 _TRAILING_CODE_RE = re.compile(rf" ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b", re.IGNORECASE)
 _CODE_BESIDE_NUMBER_RE = re.compile(r"\d[\d,.' ]{0,60}\s?[A-Z]{3}\b|\b[A-Z]{3}\s?\d")
 
@@ -1233,14 +1237,17 @@ def _around_amounts_ok(folded: str) -> bool:
         # A digit group right before it, on the same line ("50 000 EUR").
         if re.search(r"\d[^\w\n]?$|\d_$", folded[max(0, s - 2):s]):
             return False
-        # Only what follows (bounded), never a copy of the rest of the text.
-        after = re.sub(r"^[.,;:!?)\]\"'’]*", "", folded[e:e + 80])
-        if after and not after[0].isspace():
+        # What follows, read in place (no copy, no window): closing
+        # punctuation, then a space or the end; after any run of space, no
+        # digit, separated digit, scale or currency word. Each gap is read
+        # once per amount, and gaps between amounts don't overlap.
+        p = _CLOSING_RE.match(folded, e).end()  # type: ignore[union-attr]
+        if p < len(folded) and not folded[p].isspace():
             return False
-        nxt = after.lstrip()
-        if nxt and (nxt[0].isdigit() or re.match(r"[,.'’`´·]\s*\d", nxt)):
+        q = _SPACE_RUN_RE.match(folded, p).end()  # type: ignore[union-attr]
+        if q < len(folded) and (folded[q].isdigit() or _SEP_DIGIT_RE.match(folded, q)):
             return False
-        word = re.match(r"[^\W\d_]+", nxt)
+        word = _LETTERS_RE.match(folded, q)
         if word and (re.fullmatch(rf"(?:{_SHORT_SCALES})s?", word.group(0), re.IGNORECASE)
                      or _LONG_SCALE_RE.search(word.group(0)) or _CURRENCY_WORD_RE.fullmatch(word.group(0))):
             return False

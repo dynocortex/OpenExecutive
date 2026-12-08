@@ -144,8 +144,10 @@ _SENSITIVE_RE = re.compile(
 # A scheme, www., a bare host with a path ("bit.ly/x9Z"), or a bare host on
 # a common top-level domain.
 _LINK_RE = re.compile(
-    r"(?:https?://|www\.|\b[\w-]+(?:\.[\w-]+)+/\S*"
-    r"|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|io|co|ly|ai|app|dev|me|info|biz|us|uk|link|xyz|gl|to|site|online)\b)",
+    # Dotted parts bounded per start (a host has at most 127 labels), so a
+    # long "a.b.a.b..." reads in linear time.
+    r"(?:https?://|www\.|\b[\w-]+(?:\.[\w-]+){1,126}/\S*"
+    r"|\b[\w-]+(?:\.[\w-]+){0,126}\.(?:com|net|org|io|co|ly|ai|app|dev|me|info|biz|us|uk|link|xyz|gl|to|site|online)\b)",
     re.IGNORECASE,
 )
 # An email address (a signature's, say) is not a link: its domain alone would

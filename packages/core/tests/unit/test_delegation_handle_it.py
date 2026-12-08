@@ -1172,3 +1172,20 @@ def test_a_goes_rule_reads_many_amounts_quickly() -> None:
     ttl.rule_goes([rule], "$1 " * 10_000, [])
     ttl.rule_goes([rule], "$1, " * 8_000, [])
     assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("gap", [" " * 90, "\n" * 90, " " + "\t" * 90, " " * 78])
+@pytest.mark.parametrize("tail", ["000 by Friday.", "mil by Friday.", "thsd by Friday."])
+def test_a_long_gap_after_an_amount_hides_nothing(gap: str, tail: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], f"Total due: $50{gap}{tail} Agreed, the $20 is fine.", []) is None
+
+
+def test_a_long_dotted_word_reads_quickly() -> None:
+    import time
+
+    started = time.monotonic()
+    handle_it.content_hold("ok", link_texts=("a.b" * 10_000,), below_hands_off=True)
+    assert time.monotonic() - started < 5
