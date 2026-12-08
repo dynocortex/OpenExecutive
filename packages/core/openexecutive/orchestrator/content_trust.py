@@ -166,6 +166,42 @@ def strip_untrusted(text: str) -> str:
     return _BLOCK_RE.sub("", text).strip()
 
 
+# A block's own content: what follows the notice and its "---" line.
+_BLOCK_PARTS_RE = re.compile(
+    r"<" + UNTRUSTED_TAG + r"\b[^>]*>\n(?:[^\n]*\n)?---\n(.*?)\n?</" + UNTRUSTED_TAG + r">",
+    re.DOTALL,
+)
+# Markdown's own escapable characters: escaped, a record's "_x_" or "*y*"
+# shows as written, and "1." stays text, not a list.
+_MD_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!])")
+
+
+def _as_written(line: str) -> str:
+    """One line of a record as Markdown that shows it as written: its
+    special characters escaped, its indent kept as no-break spaces."""
+    stripped = line.lstrip(" ")
+    indent = " " * (len(line) - len(stripped))
+    return indent + _MD_SPECIAL_RE.sub(r"\\\1", stripped)
+
+
+def for_people(text: str, *, markdown: bool = True) -> str:
+    """``text`` as a person reads it: each ``<untrusted_content>`` block
+    without its tag or the model's notice, only what it holds, one line per
+    line. With ``markdown`` (a card a page renders as Markdown) the
+    content is shown as written (escaped, each line its own) and set apart
+    from the text around it; without it, plain text. The stored text, and
+    what the model reads, keep the whole block."""
+
+    def unwrap(match: re.Match[str]) -> str:
+        lines = match.group(1).strip("\n").split("\n")
+        if not markdown:
+            return "\n".join(lines)
+        return "\n\n" + "  \n".join(_as_written(line) for line in lines) + "\n\n"
+
+    shown = _BLOCK_PARTS_RE.sub(unwrap, text)
+    return re.sub(r"\n{3,}", "\n\n", shown).strip()
+
+
 def _is_principal(person_id: int | None) -> bool:
     if person_id is None:
         return False

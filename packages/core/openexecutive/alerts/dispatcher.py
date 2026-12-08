@@ -7,6 +7,7 @@ from pathlib import Path
 from openexecutive.alerts import sse_bus
 from openexecutive.alerts.models import Alert, AlertChannel
 from openexecutive.alerts.store import DB_PATH, update_delivery
+from openexecutive.orchestrator.content_trust import for_people
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ def _alert_to_event(alert: Alert) -> dict:
         "source": alert.source,
         "severity": alert.severity,
         "headline": alert.headline,
-        "body": alert.body,
+        "body": for_people(alert.body or ""),
         "suggested_action": alert.suggested_action,
         "topic_tags": alert.topic_tags,
         "status": alert.status,
@@ -95,7 +96,9 @@ async def dispatch_email(alert: Alert) -> bool:
     provider = get_mail_provider(settings)
     try:
         subject = f"[{alert.severity.upper()}] {alert.headline}"
-        body = f"{alert.body}\n\nSuggested action: {alert.suggested_action or 'None'}"
+        body = for_people(alert.body or "", markdown=False) + (
+            f"\n\nSuggested action: {alert.suggested_action}" if alert.suggested_action else ""
+        )
         # A self-send to the Executive's own mailbox, through whichever backend
         # EMAIL_PROVIDER names; the provider spells the tool's argument shape.
         result = await gateway.call_tool({
@@ -242,7 +245,7 @@ def _format_broadcast_body(alert: Alert) -> str:
     Discord renders it as italic; Telegram MarkdownV2 needs escaping.
     Cross-platform plain text is the safest cut.
     """
-    parts = [alert.headline, "", alert.body]
+    parts = [alert.headline, "", for_people(alert.body or "", markdown=False)]
     if alert.suggested_action:
         parts.append("")
         parts.append(f"Suggested action: {alert.suggested_action}")

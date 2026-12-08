@@ -197,7 +197,7 @@ export default function ProposalCard({
     return <HeldActionCard proposal={proposal} emphasized={emphasized} onResolved={() => onDismiss?.(proposal)} />;
   }
   function startEditing() {
-    setEditedBody(proposal.body || proposal.headline);
+    setEditedBody(proposal.body_plain || proposal.body || proposal.headline);
     setEditing(true);
   }
   function cancelEditing() {
@@ -227,7 +227,7 @@ export default function ProposalCard({
   // opened, and artifacts show the document.
   const description = (() => {
     if (isMonitoring || isArtifact) return "";
-    const body = proposal.body.trim();
+    const body = (proposal.body_plain || proposal.body).trim();
     const headline = proposal.headline.trim();
     if (!body || body === headline) return "";
     if (headline && body.startsWith(headline)) {
@@ -353,8 +353,10 @@ export default function ProposalCard({
   const surfacedNote = proposal.surfaced_reason ? (
     <p className="text-sm text-fg-muted leading-snug">{proposal.surfaced_reason}</p>
   ) : null;
+  // Shown as plain text: the unwrapped, unescaped body.
+  const plainBody = proposal.body_plain || proposal.body;
   const radarBody =
-    isMonitoring && proposal.body && proposal.body !== proposal.headline ? proposal.body : null;
+    isMonitoring && plainBody && plainBody !== proposal.headline ? plainBody : null;
   const hasDetails = Boolean(
     reviewLine ||
       lifecycleRow ||
