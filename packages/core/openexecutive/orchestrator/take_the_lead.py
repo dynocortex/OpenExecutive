@@ -1163,28 +1163,29 @@ def goes_rules(
 # A word beside a reply's amount that makes it money on top of the
 # thread's, never the same sum restated.
 _ADDITIVE_RE = re.compile(
-    r"\b(?:more|extra|additional|another|again|add(?:ed|ing|s)?|plus|also|further|remaining|top-?up|on top)\b",
+    r"\b(?:more|extra|additional|another|again|add(?:ed|ing|s)?|plus|also|further|remaining|top-?up|on top|"
+    r"second|third|next|repeat(?:ed|ing|s)?|separate(?:ly)?|follow(?:s|ing)?)\b",
     re.IGNORECASE,
 )
 
 
 def _combined_total(thread: str, reply: str) -> float:
-    """The thread's amounts and the reply's together, as one sum. A reply
-    amount equal to a thread amount not yet matched is the same money
-    restated and counts once, unless a word beside it in its sentence says
-    it is more ("another $6,000", "$6,000 more on top")."""
-    total = sum(amounts(thread))
-    unmatched = list(amounts(thread))
-    for m in _AMOUNT_VALUE_RE.finditer(reply):
-        values = amounts(m.group(0))
-        if not values:
-            continue
-        value = values[0]
-        start = max(reply.rfind(ch, 0, m.start()) for ch in ".!?\n") + 1
-        ends = [i for i in (reply.find(ch, m.end()) for ch in ".!?\n") if i != -1]
-        sentence = reply[start:min(ends) if ends else len(reply)]
-        if not _ADDITIVE_RE.search(sentence) and value in unmatched:
-            unmatched.remove(value)
+    """The thread's amounts and the reply's together, as one sum, in one
+    pass. A reply amount equal to a thread amount not yet matched is the
+    same money restated and counts once, unless a word anywhere in the
+    reply says there is more ("again", "another", "a second"): then every
+    reply amount counts in full."""
+    from collections import Counter
+
+    thread_amounts = amounts(thread)
+    total = sum(thread_amounts)
+    reply_amounts = amounts(reply)
+    if _ADDITIVE_RE.search(reply):
+        return total + sum(reply_amounts)
+    unmatched = Counter(thread_amounts)
+    for value in reply_amounts:
+        if unmatched[value] > 0:
+            unmatched[value] -= 1
             continue
         total += value
     return total

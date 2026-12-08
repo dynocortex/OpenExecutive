@@ -17511,8 +17511,9 @@ delegation:
     also takes subdomains); an amount rule
     needs an amount in what it sends and the total of the amounts in the
     reply and the thread together under the limit (a reply amount equal
-    to one in the thread counts once, unless a word like 'more' or
-    'another' beside it adds it), and fails closed on
+    to one in the thread counts once, unless a word like 'more', 'again',
+    'another' or 'a second' anywhere in the reply adds it: then every
+    reply amount counts in full), and fails closed on
     a percentage, a currency sign it can't parse or anything beside the
     amounts that could make the sum more: a scale, count, repeat or rate
     word, a multiplier, an add-on ('plus tax'), open-ended wording ('or

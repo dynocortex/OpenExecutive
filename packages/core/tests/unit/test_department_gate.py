@@ -1308,3 +1308,24 @@ def test_an_amount_goes_rule_holds_mail_with_another_number(text: str) -> None:
 
     rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="5000000", created_at="", effect=ttl.EFFECT_GO)
     assert ttl.rule_goes([rule], text, []) is None
+
+
+@pytest.mark.parametrize("reply", ["$6,000. Again.", "$6,000.\nAgain next week.",
+                                   "Approved. A second $6,000 is due later."])
+def test_an_additive_word_anywhere_in_the_reply_counts_its_amounts_in_full(reply: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="10000", created_at="", effect=ttl.EFFECT_GO)
+    assert not ttl.goes_rules([rule], f"Please pay $6,000.\n{reply}", [], words_text=reply)
+
+
+def test_the_combined_total_reads_long_text_quickly() -> None:
+    import time
+
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    thread = "$1 " * 7_000
+    reply = "$1 " * 7_000
+    started = time.monotonic()
+    ttl._combined_total(thread, reply)
+    assert time.monotonic() - started < 0.5
