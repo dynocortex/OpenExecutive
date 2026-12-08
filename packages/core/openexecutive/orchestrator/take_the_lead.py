@@ -1185,6 +1185,13 @@ _CURRENCY_WORD_RE = re.compile(
     r"kč|kc|czk)\b",
     re.IGNORECASE,
 )
+_MULTIPLIER_AFTER_RE = re.compile(r"[x×]\s*\d|\d+\s*times\b|[^\W\d_]+\s+times\b|times\b", re.IGNORECASE)
+# A number with a scale on it: "50k", "1.5m", "2bn", "50 thousand".
+_SCALED_NUMBER_RE = re.compile(
+    r"[0-9](?:[0-9,.]{0,60}[0-9])?\s?(?:(?:k|kk|m|mm|mn|mln|b|bn|bln|t|tn|thou|thous|thsd|mil|mio|mrd|mld|lakhs?|"
+    r"lacs?|cr|crores?)s?\b|hundred|thousand|illion|milli|grand|lakh|crore)",
+    re.IGNORECASE,
+)
 _CLOSING_RE = re.compile(r"[.,;:!?)\]\"'’]*")
 _SPACE_RUN_RE = re.compile(r"\s*")
 _SEP_DIGIT_RE = re.compile(r"[,.'’`´·]\s*\d")
@@ -1247,11 +1254,20 @@ def _around_amounts_ok(folded: str) -> bool:
         q = _SPACE_RUN_RE.match(folded, p).end()  # type: ignore[union-attr]
         if q < len(folded) and (folded[q].isdigit() or _SEP_DIGIT_RE.match(folded, q)):
             return False
+        if _MULTIPLIER_AFTER_RE.match(folded, q):
+            # "$9,000 x 6", "$9,000 five times": more than it says.
+            return False
         word = _LETTERS_RE.match(folded, q)
         if word and (re.fullmatch(rf"(?:{_SHORT_SCALES})s?", word.group(0), re.IGNORECASE)
                      or _LONG_SCALE_RE.search(word.group(0)) or _CURRENCY_WORD_RE.fullmatch(word.group(0))):
             return False
-    return True
+    # Outside the amounts read: a number with a scale ("and 50k", "(1.5m)",
+    # "50 thousand"), or another money signal, is a sum it never read.
+    outside = list(folded)
+    for s, e in spans:
+        outside[s:e] = " " * (e - s)
+    rest = "".join(outside)
+    return not (_SCALED_NUMBER_RE.search(rest) or _money_signal(rest))
 
 
 def _all_parsed(text: str, found: list[float]) -> bool:

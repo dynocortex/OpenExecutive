@@ -1192,3 +1192,16 @@ def test_an_amount_goes_rule_still_lets_ordinary_mail_go(text: str) -> None:
 
     rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="5000000", created_at="", effect=ttl.EFFECT_GO)
     assert ttl.rule_goes([rule], text, []) is not None
+
+
+@pytest.mark.parametrize("text", [
+    "Pay $9,000 and 50k", "Pay $9,000 (50k)", "Pay $9,000 and 1.5m", "Pay $9,000 and 2bn",
+    "Pay $9,000 and 50 thousand", "Pay $9,000, then 50k next week", "Pay $9,000 now and a further 40k later",
+    "Pay $9,000 x 6", "Pay $9,000 \u00d7 6", "Pay $9,000 five times", "Pay $9,000 6 times",
+])
+def test_a_goes_rule_holds_a_scaled_sum_or_a_multiplier_beside_what_it_read(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="10000", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], text, []) is None
+    assert ttl.rule_goes([rule], "Pay $9,000", []) is not None
