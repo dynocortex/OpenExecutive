@@ -1104,3 +1104,49 @@ def test_a_run_of_signs_reads_as_one(token: str) -> None:
         [AuthorityScope.SPEND_GT_10K],
     ]
 
+
+
+Z = "0" * 61
+
+
+@pytest.mark.parametrize("text", [
+    f"We will pay ${Z}50000 to Acme. The $20 handling is fine.",
+    f"We will remit {Z}50000 USD to Acme. The $20 handling is fine.",
+    f"We will pay ${Z}5 million to Acme. The $20 handling is fine.",
+    "We will pay $" + ",".join(["000"] * 20) + ",050,000 to Acme. The $20 handling is fine.",
+    f"The total comes to USD {Z}50000 as agreed. The $20 handling is fine.",
+    "The total comes to USD 50.000 as agreed. The $20 handling is fine.",
+    "The total comes to EUR 1.200.000 as agreed. The $20 handling is fine.",
+])
+def test_an_amount_goes_rule_never_lets_a_misread_sum_go(text: str) -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], text, []) is None
+    assert ttl.rule_goes([rule], "The $20 handling is fine.", []) is not None
+
+
+@pytest.mark.parametrize("token", ["-(50k)", "+(50k)", "-~50k", "-.50k", "50thousand", "50million", "50grand", "5crore"])
+def test_more_sums_under_an_id_key_are_read(token: str) -> None:
+    assert gate.approval_ranges("gmail__send", {"text": "Pay $1,900", "amount_id": token}) == [
+        [AuthorityScope.SPEND_GT_10K],
+    ]
+
+
+def test_take_the_leads_waits_rule_reads_an_id_field_holding_a_sum() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="1000", created_at="")
+    call = {"person_id": 7, "text": "Pay Acme $300", "amount_id": "50million"}
+    assert ttl._rule_hit([rule], "Pay Acme $300", [], ttl.amount_text(call)) is not None
+
+
+def test_reading_a_long_number_run_on_the_goes_path_is_quick() -> None:
+    import time
+
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    started = time.monotonic()
+    ttl.rule_goes([rule], "Pay $20 " + "1," * 16_000, [])
+    assert time.monotonic() - started < 5

@@ -219,7 +219,8 @@ _PERCENT_RE = re.compile(r"\d\s*%|\bper\s?cent\b", re.IGNORECASE)
 # A number next to money, to check it is written the plain way amounts()
 # reads (1,200.50 or 1200), not 1.200,50 or 1.000.000.
 _MONEY_NUMBER_RE = re.compile(
-    rf"[$€£¥₹]\s?([\d.,]*\d)|\b([\d.,]*\d)\s?(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)\b",
+    rf"[$€£¥₹]\s?([\d.,]{{0,60}}\d)|\b([\d.,]{{0,60}}\d)\s?(?:{_CURRENCY_CODES}|dollars?|euros?|pounds?|bucks)\b"
+    rf"|\b(?:{_CURRENCY_CODES})\s?([\d.,]{{0,60}}\d)",
     re.IGNORECASE,
 )
 _PLAIN_NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?")
@@ -230,8 +231,8 @@ _SCALE_RE = re.compile(r"\b(hundred|thousand|million|billion|trillion|grand|cror
 # 50000 to", "pay 1200 now"): an amount amounts() can't see.
 _BARE_MONEY_RE = re.compile(
     r"\b(?:wire|pay|paid|payment|transfer|send|deposit|fee|invoice|refund|charge|cost|price|fund|funds|owe)\b"
-    r"(?:\W+\w+){0,3}?\W+\d[\d,.]{2,}\b(?![\d.,]*\s?(?:%|usd|eur|gbp|dollars?|euros?|pounds?))"
-    r"|\b\d[\d,.]{2,}\b(?:\W+\w+){0,3}?\W+(?:wire|payment|transfer|deposit|fee|invoice|refund)\b",
+    r"(?:\W+\w+){0,3}?\W+\d[\d,.]{2,60}\b(?![\d.,]{0,60}\s?(?:%|usd|eur|gbp|dollars?|euros?|pounds?))"
+    r"|\b\d[\d,.]{2,60}\b(?:\W+\w+){0,3}?\W+(?:wire|payment|transfer|deposit|fee|invoice|refund)\b",
     re.IGNORECASE,
 )
 _SPELLED_MONEY_RE = re.compile(
@@ -788,14 +789,14 @@ def names_an_amount(text: str) -> bool:
 
 def _strip_marks(text: str) -> str:
     """``text`` without leading and trailing punctuation or symbols, in any
-    script (Unicode categories P* and S*), keeping a leading sign."""
+    script (Unicode categories P* and S*), signs included."""
     import unicodedata
 
     def mark(ch: str) -> bool:
         return unicodedata.category(ch)[0] in ("P", "S")
 
     start, end = 0, len(text)
-    while start < end and mark(text[start]) and text[start] not in "+-":
+    while start < end and mark(text[start]):
         start += 1
     while end > start and mark(text[end - 1]):
         end -= 1
@@ -836,8 +837,9 @@ def _skipped_id(key: str, value: Any) -> bool:
     # a letter somewhere in it (a UUID's "9b").
     # Punctuation or symbols around it ("50k.", "(50k)", "~50k", "«50k»")
     # don't make a sum an id.
-    # A run of leading signs ("--50k", "+-50k") reads as one.
-    if re.fullmatch(rf"[0-9][0-9.,']*(?:{_SHORT_SCALES})s?", _strip_marks(text).lstrip("+-"), re.IGNORECASE):
+    # Signs and marks around it set aside ("--50k", "-(50k)"): a number
+    # followed only by letters ("50k", "50thousand", "5crore") is a sum.
+    if re.fullmatch(r"[0-9][0-9.,']*[A-Za-z]*", _strip_marks(text)):
         return False
     return not re.fullmatch(r"[0-9.eE+\-]+|0[xX][0-9a-fA-F]+", text)
 
@@ -1178,10 +1180,13 @@ def _all_parsed(text: str, found: list[float]) -> bool:
     money written plainly, and no currency sign it skipped. Fails closed."""
     if _PERCENT_RE.search(text) or _SPELLED_MONEY_RE.search(text) or _bare_money(text):
         return False
+    if re.search(r"\d[\d,.]{61}", text):
+        # Longer than the number readers' bound ("$000…050000"): unread.
+        return False
     if len(_AMOUNT_SIGN_RE.findall(text)) > len(found):
         return False
     for m in _MONEY_NUMBER_RE.finditer(text):
-        if not _PLAIN_NUMBER_RE.fullmatch(m.group(1) or m.group(2)):
+        if not _PLAIN_NUMBER_RE.fullmatch(m.group(1) or m.group(2) or m.group(3)):
             return False
     for m in _SCALE_RE.finditer(text):
         known = m.group(1).lower() in _MULTIPLIERS
