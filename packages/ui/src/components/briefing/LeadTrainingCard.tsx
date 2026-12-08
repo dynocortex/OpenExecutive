@@ -192,6 +192,16 @@ export default function LeadTrainingCard({
         </div>
       ) : (
         <>
+          {fields.length > 0 && card && card.details.length > 0 && (
+            <dl className="mt-3 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+              {card.details.map((d) => (
+                <div key={d.field} className="min-w-0">
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-fg-muted">{d.field}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-[15px] leading-snug text-fg">{d.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {allowLabel && (
             <NextTimeTick
               className="mt-3"
@@ -205,7 +215,7 @@ export default function LeadTrainingCard({
           <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <Button
               variant="primary"
-              disabled={busy}
+              disabled={busy || card == null}
               onClick={() => void run(() => approveLeadCard(decisionId, allowLabel && nextTime ? { allow: true } : {}))}
             >
               Approve
