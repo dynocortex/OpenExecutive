@@ -1160,3 +1160,35 @@ def test_an_amount_goes_rule_never_lets_grouped_or_hidden_sums_go(money: str) ->
     rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
     assert ttl.rule_goes([rule], f"The total comes to {money} as agreed. The $20 handling is fine.", []) is None
     assert ttl.rule_goes([rule], "Thanks… the $20 handling is fine, see you at 10:30.", []) is not None
+
+
+R4_HELD = [
+    "$50MM", "$50 mil", "$50 mln", "$50 mio", "$50 thou", "$50kk", "50,000 euro", "50,000 US dollars", "50000 bucks",
+    "$50_000", "$50，000", "$50  000", "$50\t\t000", "$50 ,000", "$50, 000", "$50-000", "$50·000",
+    "50,000 CZK", "CZK 50,000", "50000 Kč", "50,000 yen",
+]
+
+
+@pytest.mark.parametrize("money", R4_HELD)
+def test_an_amount_goes_rule_holds_every_format_it_cant_read(money: str) -> None:
+    """A Goes amount rule lets money go only when every amount stands alone
+    in a form it read: any other format holds it."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], f"The total comes to {money} as agreed. The $20 handling is fine.", []) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Call +1 415 555 0100 about the $45 plan.", "Thanks ❤️ the $20 handling is fine.",
+    "The $20 hand­ling is fine.", "Regards, Jana, +420 603 123 456. The $20 handling is fine.",
+    "Meet at 12 300 Main St, the $20 handling is fine.", "Pay $1,500 USD by Friday", "$2k works.",
+    "1.5m USD is the cap.", "That's 2k EUR.", "Card ending 4242, $20 charged on 2026-12-08 at 14:30.",
+])
+def test_an_amount_goes_rule_still_lets_ordinary_mail_go(text: str) -> None:
+    """Only the text around each amount is checked, so a phone number, an
+    emoji or a soft hyphen elsewhere doesn't hold it."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="5000000", created_at="", effect=ttl.EFFECT_GO)
+    assert ttl.rule_goes([rule], text, []) is not None

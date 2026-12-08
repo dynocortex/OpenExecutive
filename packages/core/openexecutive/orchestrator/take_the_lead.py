@@ -1125,7 +1125,10 @@ def goes_rules(
     ``words_text`` (what it would send; ``text`` when not given) and every
     amount in ``text`` under its limit. Words rules only wait. What each
     one lets go is ``goes_kinds``."""
-    own = text if words_text is None else words_text
+    # Read as it shows: look-alikes folded, invisible characters dropped
+    # ("$5​0,000" is $50,000).
+    text = _normalized(text)
+    own = text if words_text is None else _normalized(words_text)
     found = amounts(text)
     mine = amounts(own)
     out: list[Rule] = []
@@ -1174,6 +1177,66 @@ def _bare_money(text: str) -> bool:
     return False
 
 
+# Currency words and an ISO-style code beside a number, which a Goes rule
+# can't have read unless they sit inside an amount ``amounts`` read.
+_CURRENCY_WORD_RE = re.compile(
+    r"\b(?:dollars?|euros?|pounds?|bucks|quid|yen|yuan|renminbi|rupees?|rupiah|won|baht|pesos?|reais|real|rand|"
+    r"francs?|kron[ae]r?|krona|zloty|zł|forint|lira|lei|leu|rubles?|roubles?|dinars?|dirhams?|riyals?|shekels?|"
+    r"kč|kc|czk)\b",
+    re.IGNORECASE,
+)
+_CODE_BESIDE_NUMBER_RE = re.compile(r"\d[\d,.' ]{0,60}\s?[A-Z]{3}\b|\b[A-Z]{3}\s?\d")
+
+
+def _around_amounts_ok(folded: str) -> bool:
+    """Whether every amount ``amounts`` read in ``folded`` stands alone, so
+    what it read is the whole sum: every currency mark sits inside a read
+    amount; no digit group stands right before one; after one comes only
+    closing punctuation, then the end, or a space and something that is no
+    digit, separated digit or scale word. Checks only around the amounts,
+    so a phone number or an emoji elsewhere doesn't hold it."""
+    import unicodedata
+
+    spans = []
+    for m in _AMOUNT_VALUE_RE.finditer(folded):
+        start, end = m.start(), m.start() + len(m.group(0).rstrip())
+        # A code or currency word right after a signed amount is part of it ("$1,500 USD").
+        code = re.match(rf" ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b", folded[end:], re.IGNORECASE)
+        spans.append((start, end + (code.end() if code else 0)))
+
+    def inside(start: int, end: int) -> bool:
+        return any(s <= start and end <= e for s, e in spans)
+
+    for m in _CURRENCY_MARK_RE.finditer(folded):
+        if not inside(m.start(), m.end()):
+            return False
+    for m in _CURRENCY_WORD_RE.finditer(folded):
+        if not inside(m.start(), m.end()):
+            return False
+    for i, ch in enumerate(folded):
+        if unicodedata.category(ch) == "Sc" and not inside(i, i + 1):
+            return False
+    for m in _CODE_BESIDE_NUMBER_RE.finditer(folded):
+        if not inside(m.start(), m.end()) and not any(s <= m.start() < e for s, e in spans):
+            return False
+    for s, e in spans:
+        # A digit group right before it, on the same line ("50 000 EUR").
+        if re.search(r"\d[^\w\n]?$|\d_$", folded[max(0, s - 2):s]):
+            return False
+        rest = folded[e:]
+        after = rest[re.match(r"[.,;:!?)\]\"'’]*", rest).end():]  # type: ignore[union-attr]
+        if after and not after[0].isspace():
+            return False
+        nxt = after.lstrip()
+        if nxt and (nxt[0].isdigit() or re.match(r"[,.'’`´·]\s*\d", nxt)):
+            return False
+        word = re.match(r"[^\W\d_]+", nxt)
+        if word and (re.fullmatch(rf"(?:{_SHORT_SCALES})s?", word.group(0), re.IGNORECASE)
+                     or _LONG_SCALE_RE.search(word.group(0)) or _CURRENCY_WORD_RE.fullmatch(word.group(0))):
+            return False
+    return True
+
+
 def _all_parsed(text: str, found: list[float]) -> bool:
     """Whether ``amounts`` read every amount in ``text`` right: no
     percentage, no spelled-out or unknown-scale amount, every number next to
@@ -1183,17 +1246,7 @@ def _all_parsed(text: str, found: list[float]) -> bool:
     if re.search(r"\d[\d,.]{61}", text):
         # Longer than the number readers' bound ("$000…050000"): unread.
         return False
-    import unicodedata
-
-    folded = _normalized(text)
-    if _CURRENCY_MARK_RE.search(folded) and any(
-            unicodedata.category(ch) in ("Cf", "Mn", "Me") for ch in text):
-        # An invisible character beside money ("$5​0,000"): unread.
-        return False
-    if _CURRENCY_MARK_RE.search(folded) and (
-            re.search(r"\d[\s'’`´]\d{3}(?!\d)", folded) or re.search(r"\d\s?[$€£¥₹]", folded)):
-        # Thousands grouped by a space or an apostrophe ("50 000 EUR",
-        # "$1'000'000"), or a sign after the number ("50 000 €"): unread.
+    if not _around_amounts_ok(_normalized(text)):
         return False
     if len(_AMOUNT_SIGN_RE.findall(text)) > len(found):
         return False
