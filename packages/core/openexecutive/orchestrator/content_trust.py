@@ -171,7 +171,9 @@ def strip_untrusted(text: str) -> str:
 # Anything else shaped like a block (text a model wrote) is left as stored,
 # so nothing in it is hidden from the person while the model still reads it.
 _BLOCK_PARTS_RE = re.compile(
-    r"<" + UNTRUSTED_TAG + r' source="[^"\n<>]*"(?: author="[^"\n<>]*")? author_verified="(?:yes|no)">\n'
+    # Exactly the block a watch notice writes (watch.runner.notice_body):
+    # ERPNext's rows, its job's id as the author (watch.registry.JOB_ID).
+    r"<" + UNTRUSTED_TAG + r' source="erpnext" author="watch:[a-z0-9-]{1,40}" author_verified="no">\n'
     + re.escape(UNTRUSTED_NOTICE) + r"\n---\n(.*?)\n</" + UNTRUSTED_TAG + r">",
     re.DOTALL,
 )

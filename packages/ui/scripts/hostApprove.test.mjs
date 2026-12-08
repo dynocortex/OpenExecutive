@@ -27,6 +27,8 @@ test("it says what happened", () => {
   assert.equal(approvedLine("decision"), "Approved.");
   assert.match(approvedLine("alert", "running"), /new chat/);
   assert.equal(approvedLine("alert", "failed", "It couldn't be queued."), "It couldn't be done: It couldn't be queued.");
+  // A card that proposed no action: approved at once, no chat.
+  assert.equal(approvedLine("alert", "done", "Noted."), "Noted.");
 });
 
 test("Approve is offered only on the host's ask for this very card", () => {
