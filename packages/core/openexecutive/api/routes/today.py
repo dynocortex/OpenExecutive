@@ -351,9 +351,9 @@ def _plain_body(alert: Alert) -> str:
     """The card's text to edit before approving: unwrapped, plain."""
     if alert.source == "artifact":
         return _proposal_body(alert)
-    from openexecutive.orchestrator.content_trust import for_people
+    from openexecutive.alerts.models import body_for_people
 
-    return for_people(alert.body or "", markdown=False) or alert.headline
+    return body_for_people(alert, markdown=False) or alert.headline
 
 
 def _proposal_body(alert: Alert) -> str:
@@ -365,9 +365,9 @@ def _proposal_body(alert: Alert) -> str:
     if alert.source != "artifact":
         # A record's text the model reads inside an untrusted block shows as
         # written, without the block's tag or notice (watch notices).
-        from openexecutive.orchestrator.content_trust import for_people
+        from openexecutive.alerts.models import body_for_people
 
-        return for_people(alert.body or "") or alert.headline
+        return body_for_people(alert) or alert.headline
     from openexecutive.orchestrator.artifact_formats import get_format
 
     return get_format(alert.artifact_format).display(alert.body or "") or alert.headline

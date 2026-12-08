@@ -166,14 +166,20 @@ def strip_untrusted(text: str) -> str:
     return _BLOCK_RE.sub("", text).strip()
 
 
-# A block's own content: what follows the notice and its "---" line.
+# A block exactly as ``wrap_untrusted`` writes it: the tag and its
+# attributes on one line, the notice word for word, "---", the content.
+# Anything else shaped like a block (text a model wrote) is left as stored,
+# so nothing in it is hidden from the person while the model still reads it.
 _BLOCK_PARTS_RE = re.compile(
-    r"<" + UNTRUSTED_TAG + r"\b[^>]*>\n(?:[^\n]*\n)?---\n(.*?)\n?</" + UNTRUSTED_TAG + r">",
+    r"<" + UNTRUSTED_TAG + r' source="[^"\n<>]*"(?: author="[^"\n<>]*")? author_verified="(?:yes|no)">\n'
+    + re.escape(UNTRUSTED_NOTICE) + r"\n---\n(.*?)\n</" + UNTRUSTED_TAG + r">",
     re.DOTALL,
 )
+# Longer text is shown as stored: unwrapping stays cheap.
+FOR_PEOPLE_MAX = 20_000
 # Markdown's own escapable characters: escaped, a record's "_x_" or "*y*"
-# shows as written, and "1." stays text, not a list.
-_MD_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!])")
+# shows as written, "1." stays text, not a list, and ">" not a quote.
+_MD_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!>])")
 
 
 def _as_written(line: str) -> str:
@@ -190,7 +196,11 @@ def for_people(text: str, *, markdown: bool = True) -> str:
     line. With ``markdown`` (a card a page renders as Markdown) the
     content is shown as written (escaped, each line its own) and set apart
     from the text around it; without it, plain text. The stored text, and
-    what the model reads, keep the whole block."""
+    what the model reads, keep the whole block. Only a block exactly as
+    ``wrap_untrusted`` wrote it is unwrapped (``_BLOCK_PARTS_RE``), and only
+    in text up to ``FOR_PEOPLE_MAX``; anything else is shown as stored."""
+    if len(text) > FOR_PEOPLE_MAX:
+        return text
 
     def unwrap(match: re.Match[str]) -> str:
         lines = match.group(1).strip("\n").split("\n")

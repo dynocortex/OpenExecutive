@@ -21,6 +21,21 @@ def no_action_to_empty(value: str | None) -> str:
     return "" if not core or _NO_ACTION_RE.fullmatch(core) else text
 
 
+
+# The sources whose body code builds around an untrusted block (a watch
+# notice's rows), which people see unwrapped (content_trust.for_people).
+UNWRAPPED_SOURCES = frozenset({"watch"})
+
+
+def body_for_people(alert: Alert, *, markdown: bool = True) -> str:
+    """The alert's body as a person reads it: a watch notice's rows without
+    the block the model reads them in; any other body as stored."""
+    if alert.source not in UNWRAPPED_SOURCES:
+        return alert.body or ""
+    from openexecutive.orchestrator.content_trust import for_people
+
+    return for_people(alert.body or "", markdown=markdown)
+
 # Topic tag on an alert only the principal may see: one raised on a turn
 # about mail from one of their contacts or mail they forwarded, or a meeting
 # proposal with a contact. Every surface that serves anyone else — /today for
