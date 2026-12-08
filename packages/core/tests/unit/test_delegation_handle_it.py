@@ -1136,3 +1136,39 @@ def test_no_person_named_is_careful(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     assert handle_it.person_level(None) == outside_mode.ASK
     assert handle_it.approvals_hold() is True and handle_it.hands_off() is False
+
+
+@pytest.mark.parametrize("body", ["Confirmed for USD 50,000, as agreed.", "Confirmed for 50,000 CHF, as agreed.",
+                                  "Confirmed for CZK 50,000, as agreed.", "Confirmed for 50k, as agreed.",
+                                  "Confirmed for 50,000, as agreed.", "Confirmed, half a mil it is."])
+def test_handle_it_holds_any_sum_it_can_see(body: str) -> None:
+    """Below Hands-off, with no rule, a reply naming a sum in any form waits."""
+    assert handle_it.content_hold(body, below_hands_off=True) == "amount"
+
+
+@pytest.mark.parametrize("body", ["Thanks, see you Friday at 10:30.", "Call me on +1 415 555 0100.",
+                                  "Order 4521 shipped on 2026-12-08."])
+def test_handle_it_doesnt_hold_numbers_that_arent_money(body: str) -> None:
+    assert handle_it.content_hold(body, below_hands_off=True) is None
+
+
+def test_reading_long_mail_stays_quick() -> None:
+    """Long runs of digits and one long word are read in linear time."""
+    import time
+
+    started = time.monotonic()
+    handle_it.content_hold("1," * 16_000, below_hands_off=True)
+    handle_it.content_hold("x" * 32_000, link_texts=("x" * 32_000,), below_hands_off=True)
+    assert time.monotonic() - started < 5
+
+
+def test_a_goes_rule_reads_many_amounts_quickly() -> None:
+    import time
+
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    rule = ttl.Rule(id=1, scope="company", kind=ttl.RULE_AMOUNT, value="500", created_at="", effect=ttl.EFFECT_GO)
+    started = time.monotonic()
+    ttl.rule_goes([rule], "$1 " * 10_000, [])
+    ttl.rule_goes([rule], "$1, " * 8_000, [])
+    assert time.monotonic() - started < 5

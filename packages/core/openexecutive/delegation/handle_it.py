@@ -150,9 +150,12 @@ _LINK_RE = re.compile(
 )
 # An email address (a signature's, say) is not a link: its domain alone would
 # read as a bare host, so addresses are taken out before looking for links.
-_EMAIL_RE = re.compile(r"(?:mailto:)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
+# The local part is bounded (64, as addresses allow), so one long word reads
+# in linear time.
+_EMAIL_RE = re.compile(r"(?:mailto:)?[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+", re.IGNORECASE)
 _AMOUNT_RE = re.compile(
-    r"[$€£¥₹]\s*\d|\d\s*%|\b\d[\d,.]*\s*(?:usd|eur|gbp|dollars?|euros?|pounds?|percent)\b",
+    # Number runs bounded (linear on a long "1,1,1,..."); a longer run counts.
+    r"[$€£¥₹]\s*\d|\d\s*%|\b\d[\d,.]{0,60}\s*(?:usd|eur|gbp|dollars?|euros?|pounds?|percent)\b|\d[\d,.]{61}",
     re.IGNORECASE,
 )
 
@@ -286,9 +289,28 @@ def content_hold(
         return "sensitive"
     if topics - money:
         return "sensitive"
-    if take_the_lead.RULE_AMOUNT not in kinds and any(_AMOUNT_RE.search(t or "") for t in texts):
+    if take_the_lead.RULE_AMOUNT not in kinds and any(_names_money(t or "") for t in texts):
         return "amount"
     return None
+
+
+# A number grouped into thousands ("50,000", "1.500.000", "1'000"): a sum,
+# even with no currency beside it.
+_GROUPED_NUMBER_RE = re.compile(r"\b\d{1,3}(?:[,.'’]\d{3})+\b")
+
+
+def _names_money(text: str) -> bool:
+    """Whether ``text`` names a sum Handle it holds for: a currency or
+    percentage (``_AMOUNT_RE``), any amount the gate reads, plain or not
+    ("USD 50,000", "50,000 CHF"), a scale on a number ("50k", "a mil"), or a
+    number grouped into thousands ("50,000")."""
+    from openexecutive.orchestrator import take_the_lead
+
+    if _AMOUNT_RE.search(text) or _GROUPED_NUMBER_RE.search(text):
+        return True
+    if take_the_lead.plain_amounts(text) or take_the_lead.unclear_amount(text):
+        return True
+    return take_the_lead._money_signal(take_the_lead._normalized(text))
 
 
 def in_training(person_id: int, *, db_path: Path | None = None) -> bool:

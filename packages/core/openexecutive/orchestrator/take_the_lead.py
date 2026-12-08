@@ -1185,6 +1185,7 @@ _CURRENCY_WORD_RE = re.compile(
     r"kč|kc|czk)\b",
     re.IGNORECASE,
 )
+_TRAILING_CODE_RE = re.compile(rf" ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b", re.IGNORECASE)
 _CODE_BESIDE_NUMBER_RE = re.compile(r"\d[\d,.' ]{0,60}\s?[A-Z]{3}\b|\b[A-Z]{3}\s?\d")
 
 
@@ -1201,11 +1202,20 @@ def _around_amounts_ok(folded: str) -> bool:
     for m in _AMOUNT_VALUE_RE.finditer(folded):
         start, end = m.start(), m.start() + len(m.group(0).rstrip())
         # A code or currency word right after a signed amount is part of it ("$1,500 USD").
-        code = re.match(rf" ?(?:{_CURRENCY_CODES}|dollars|euros|pounds)\b", folded[end:], re.IGNORECASE)
-        spans.append((start, end + (code.end() if code else 0)))
+        code = _TRAILING_CODE_RE.match(folded, end)
+        spans.append((start, code.end() if code else end))
+
+    import bisect
+
+    starts = [s for s, _ in spans]  # in order, and they don't overlap
+
+    def covering(pos: int) -> tuple[int, int] | None:
+        i = bisect.bisect_right(starts, pos) - 1
+        return spans[i] if i >= 0 and spans[i][0] <= pos < spans[i][1] else None
 
     def inside(start: int, end: int) -> bool:
-        return any(s <= start and end <= e for s, e in spans)
+        span = covering(start)
+        return span is not None and end <= span[1]
 
     for m in _CURRENCY_MARK_RE.finditer(folded):
         if not inside(m.start(), m.end()):
@@ -1217,14 +1227,14 @@ def _around_amounts_ok(folded: str) -> bool:
         if unicodedata.category(ch) == "Sc" and not inside(i, i + 1):
             return False
     for m in _CODE_BESIDE_NUMBER_RE.finditer(folded):
-        if not inside(m.start(), m.end()) and not any(s <= m.start() < e for s, e in spans):
+        if covering(m.start()) is None:
             return False
     for s, e in spans:
         # A digit group right before it, on the same line ("50 000 EUR").
         if re.search(r"\d[^\w\n]?$|\d_$", folded[max(0, s - 2):s]):
             return False
-        rest = folded[e:]
-        after = rest[re.match(r"[.,;:!?)\]\"'’]*", rest).end():]  # type: ignore[union-attr]
+        # Only what follows (bounded), never a copy of the rest of the text.
+        after = re.sub(r"^[.,;:!?)\]\"'’]*", "", folded[e:e + 80])
         if after and not after[0].isspace():
             return False
         nxt = after.lstrip()
