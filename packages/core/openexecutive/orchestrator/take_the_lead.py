@@ -836,7 +836,8 @@ def _skipped_id(key: str, value: Any) -> bool:
     # a letter somewhere in it (a UUID's "9b").
     # Punctuation or symbols around it ("50k.", "(50k)", "~50k", "«50k»")
     # don't make a sum an id.
-    if re.fullmatch(rf"[+\-]?[0-9][0-9.,']*(?:{_SHORT_SCALES})s?", _strip_marks(text), re.IGNORECASE):
+    # A run of leading signs ("--50k", "+-50k") reads as one.
+    if re.fullmatch(rf"[0-9][0-9.,']*(?:{_SHORT_SCALES})s?", _strip_marks(text).lstrip("+-"), re.IGNORECASE):
         return False
     return not re.fullmatch(r"[0-9.eE+\-]+|0[xX][0-9a-fA-F]+", text)
 
@@ -2359,7 +2360,7 @@ def _hit(name: str, tool_input: dict[str, Any], *, mcp: bool) -> tuple[Hit | Non
         text = "\n".join([*_strings(tool_input), *_targets(name, tool_input)[1]])
         addresses, _ = _targets(name, tool_input)
         recipients = sorted({a.lower() for a in [*_EMAIL_RE.findall(text), *addresses]})
-        rule = _rule_hit(rules, text, recipients)
+        rule = _rule_hit(rules, text, recipients, amount_text(tool_input))
         if rule is not None:
             return rule, None
         if _careful():

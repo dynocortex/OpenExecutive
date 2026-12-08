@@ -1096,3 +1096,11 @@ def test_ids_ending_in_a_number_are_still_ids(token: str) -> None:
     assert gate.approval_ranges("gmail__send", {"text": "Pay the $300 invoice", "order_id": token}) == [
         [AuthorityScope.SPEND_LT_2K, AuthorityScope.SPEND_LT_10K, AuthorityScope.SPEND_GT_10K],
     ]
+
+
+@pytest.mark.parametrize("token", ["--50k", "+-50k", "-+-1.5m"])
+def test_a_run_of_signs_reads_as_one(token: str) -> None:
+    assert gate.approval_ranges("gmail__send", {"text": "Pay $1,900", "amount_id": token}) == [
+        [AuthorityScope.SPEND_GT_10K],
+    ]
+
