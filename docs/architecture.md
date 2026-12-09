@@ -620,7 +620,7 @@ Five scoring dimensions for a chat reply (1–5 scale each):
 4. **Topic coverage** — addresses the expected topics
 5. **Specificity** — specific to the situation, not generic advice
 
-A scenario passes when the judge's overall score is at least 3.5 and every deterministic check on the reply holds (a forbidden word, a repeated sentence, a name the reply must give, the routing). `make eval` runs them; CI checks that a new agent or prompt change adds scenarios.
+A scenario passes when the judge's overall score is at least 3.5 and every deterministic check on the reply holds (a forbidden word, a repeated sentence, a name the reply must give, the routing). `make eval` runs them; CI checks that a new agent or a domain-prompt change adds scenarios.
 
 ---
 
