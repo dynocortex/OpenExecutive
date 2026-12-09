@@ -6,7 +6,7 @@ Everything upstream does still works here. The fork adds an integration with [ER
 
 ## What this fork adds
 
-- **Reading the ERP.** The ERP joins as a URL MCP server behind the gateway, with six read tools: run a report, list records, get one record, describe a DocType, describe a report, search the catalog. Every result names its company, currency and period, and reaches the model as untrusted content.
+- **Reading the ERP.** The ERP joins as a URL MCP server behind the gateway. Its read tools include run a report, list records, get one record, describe a DocType, describe a report and search the catalog; this install pins 44 ERP tools in all, the drafts below among them. Every result names its company, currency and period, and reaches the model as untrusted content.
 - **Each call as the person asking.** The gateway adds a signed caller assertion to each ERP call: Ed25519, bound to the tool and its exact arguments, valid for 60 seconds, used once. The ERP runs the call as that person's own user, or refuses it.
 - **Pinned tool definitions.** Each ERP tool's name, description and schema is hashed, and a tool whose definition no longer matches its pin is dropped at discovery.
 - **Drafts a person approves.** The agent can propose four kinds of documents as drafts: restock requests, purchase orders, quotations and tasks. A person approves each card. The card carries a fingerprint of the draft, and the approval is refused if the draft changed since the card was proposed. Drafts are never submitted, paid, cancelled or deleted.
@@ -29,7 +29,7 @@ See it working: a free 14-day demo at https://www.dynocortex.com/try/
 
 # Open Executive
 
-[![CI](https://github.com/SenteLabsAI/OpenExecutive/actions/workflows/ci.yml/badge.svg)](https://github.com/SenteLabsAI/OpenExecutive/actions/workflows/ci.yml)
+[![CI](https://github.com/dynocortex/OpenExecutive/actions/workflows/ci.yml/badge.svg)](https://github.com/dynocortex/OpenExecutive/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-black.svg)](https://nextjs.org/)
@@ -137,7 +137,7 @@ openexecutive/
 
 ```bash
 # Clone the repo
-git clone https://github.com/SenteLabsAI/OpenExecutive.git
+git clone https://github.com/dynocortex/OpenExecutive.git
 cd OpenExecutive
 
 # Install the backend and web app dependencies
