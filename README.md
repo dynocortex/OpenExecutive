@@ -6,7 +6,7 @@ Everything upstream does still works here. The fork adds an integration with [ER
 
 ## What this fork adds
 
-- **Reading the ERP.** The ERP joins as a URL MCP server behind the gateway. Its read tools include run a report, list records, get one record, describe a DocType, describe a report and search the catalog; this install pins 44 ERP tools in all, the drafts below among them. Every result names its company, currency and period, and reaches the model as untrusted content.
+- **Reading the ERP.** The ERP joins as a URL MCP server behind the gateway. Its read tools include run a report, list records, get one record, describe a DocType, describe a report and search the catalog; the gateway pins 44 ERP tools in all, the drafts below among them. Every result names its company, currency and period, and reaches the model as untrusted content.
 - **Each call as the person asking.** The gateway adds a signed caller assertion to each ERP call: Ed25519, bound to the tool and its exact arguments, valid for 60 seconds, used once. The ERP runs the call as that person's own user, or refuses it.
 - **Pinned tool definitions.** Each ERP tool's name, description and schema is hashed, and a tool whose definition no longer matches its pin is dropped at discovery.
 - **Drafts a person approves.** The agent can propose ERP documents as drafts: tasks, restock requests, quotations, purchase orders, payment reminders and stock transfers between the company's own warehouses. It can also propose a change to an unsubmitted document or a comment on one. An operator chooses which kinds an install offers: `ERPNEXT_DRAFT_DOCTYPES` (tasks and restock requests by default), and `ERPNEXT_DRAFT_UPDATE_DOCTYPES` and `ERPNEXT_DRAFT_COMMENT_DOCTYPES` for changes and comments (none by default). A person approves each card. The card carries a fingerprint of the draft, and the approval is refused if the draft changed since the card was proposed. Drafts are never submitted, paid, cancelled or deleted.
@@ -613,7 +613,7 @@ pytest packages/core/tests/unit/ -v
 
 ## Evaluation System
 
-`evals/` contains 29 scenarios covering all 8 domains, scored by `claude-opus-5-5` as an LLM-as-judge. Each scenario defines a query, simulated company context, expected topics, required specialist routing, and a domain-specific rubric. Five scoring dimensions (persona coherence, domain accuracy, company context utilization, routing quality, actionability) are each rated 1–5. The CI gate requires ≥ 3.5/5 average; any dimension dropping > 10% vs `main` fails the PR.
+`make eval` runs 295 built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`), scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge. Each scenario defines a query, simulated company context, expected topics, required specialist routing, and a domain-specific rubric. The judge rates five dimensions (persona coherence, domain accuracy, actionability, topic coverage, specificity) 1–5, and a scenario passes when its overall score is at least 3.5 and every deterministic check on the reply holds.
 
 ## Privacy
 

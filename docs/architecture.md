@@ -613,14 +613,14 @@ Each scenario YAML defines:
 - `required_routing` — which specialists must be consulted
 - `quality_criteria` — domain-specific rubric; the judge checks each true criterion, and a miss caps overall at 2
 
-Five scoring dimensions (1–5 scale each):
-1. **Persona coherence** — sounds like a seasoned exec, not a generic AI
-2. **Domain accuracy** — frameworks, numbers, and legal basics are correct
-3. **Company context utilization** — references the specific company situation
-4. **Routing quality** — correct specialists consulted; multi-specialist for cross-domain
-5. **Actionability** — concrete next steps with timelines
+Five scoring dimensions for a chat reply (1–5 scale each):
+1. **Persona coherence** — sounds like a senior executive, not a generic AI
+2. **Domain accuracy** — the advice is factually correct and professionally sound
+3. **Actionability** — concrete next steps with clear recommendations
+4. **Topic coverage** — addresses the expected topics
+5. **Specificity** — specific to the situation, not generic advice
 
-CI gate: all evals must score ≥ 3.5/5 average. Any dimension dropping >10% vs `main` fails the PR.
+A scenario passes when the judge's overall score is at least 3.5 and every deterministic check on the reply holds (a forbidden word, a repeated sentence, a name the reply must give, the routing). `make eval` runs them; CI checks that a new agent or prompt change adds scenarios.
 
 ---
 
