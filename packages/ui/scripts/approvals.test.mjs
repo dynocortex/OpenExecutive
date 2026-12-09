@@ -41,3 +41,9 @@ test("a failed approval can be tried again", () => {
 test("no chat, no link", () => {
   assert.equal(chatHref(null), null);
 });
+
+test("a card closed with Got it reads Noted, not Done", () => {
+  const line = approvalLine({ ...base, status: "done", outcome: "Noted." }, "Acme's statement arrived");
+  assert.equal(line.text, "Noted: Acme's statement arrived");
+  assert.equal(line.chatHref, null);
+});

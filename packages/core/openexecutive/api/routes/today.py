@@ -239,10 +239,16 @@ class ProposalItem(BaseModel):
     alert_id: int
     headline: str
     # Full intent text behind the proposal. `headline` is a 160-char
-    # excerpt used as the card title; `body` is the untruncated text
-    # the UI seeds into the chat handoff so the Executive has the
-    # full context when the user taps the card.
+    # excerpt used as the card title; `body` is the untruncated text as a
+    # person reads it (Markdown; a record's text inside an untrusted block
+    # shown as written, without the block's tag or notice:
+    # content_trust.for_people). `model_body` is the stored text, block
+    # and all, which a chat hand-off seeds so the model still reads the
+    # record as untrusted; `body_plain` the text to edit before approving,
+    # unwrapped and unescaped.
     body: str
+    model_body: str = ""
+    body_plain: str = ""
     routed_to_person_id: int | None
     suggested_action: str
     created_at: str
@@ -344,6 +350,23 @@ def _erp_evidence(alert: Alert) -> list[EvidenceTable] | None:
     return [EvidenceTable(**table) for table in found] if found else None
 
 
+def _model_body(alert: Alert) -> str:
+    """The card's stored text, untrusted blocks and all: what a chat
+    hand-off quotes to the model."""
+    if alert.source == "artifact":
+        return _proposal_body(alert)
+    return alert.body or alert.headline
+
+
+def _plain_body(alert: Alert) -> str:
+    """The card's text to edit before approving: unwrapped, plain."""
+    if alert.source == "artifact":
+        return _proposal_body(alert)
+    from openexecutive.alerts.models import body_for_people
+
+    return body_for_people(alert, markdown=False) or alert.headline
+
+
 def _proposal_body(alert: Alert) -> str:
     """Markdown the card and the chat handoff can show, for any alert.
 
@@ -351,7 +374,11 @@ def _proposal_body(alert: Alert) -> str:
     else is already the text to show.
     """
     if alert.source != "artifact":
-        return alert.body or alert.headline
+        # A record's text the model reads inside an untrusted block shows as
+        # written, without the block's tag or notice (watch notices).
+        from openexecutive.alerts.models import body_for_people
+
+        return body_for_people(alert) or alert.headline
     from openexecutive.orchestrator.artifact_formats import get_format
 
     return get_format(alert.artifact_format).display(alert.body or "") or alert.headline
@@ -1524,6 +1551,8 @@ def _build_today(
             alert_id=alert.id or 0,
             headline=alert.headline,
             body=_proposal_body(alert),
+            model_body=_model_body(alert),
+            body_plain=_plain_body(alert),
             routed_to_person_id=alert.routed_to_person_id,
             suggested_action=alert.suggested_action,
             created_at=alert.created_at,

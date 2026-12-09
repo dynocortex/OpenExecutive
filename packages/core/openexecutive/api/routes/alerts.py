@@ -493,6 +493,10 @@ async def approve_alert(
     if alert.needs == NEEDS_FYI:
         raise HTTPException(status_code=409, detail="Nothing to approve: it's for you to know.")
 
+    if body.edited_body is not None and not alert.suggested_action:
+        # A card that proposes no action is closed with "Got it": there is
+        # nothing to edit and approve.
+        raise HTTPException(status_code=409, detail="This card proposes no action to edit and approve.")
     approval = approvals.claim(
         alert_id, approved_by_person_id=approver, edited_body=body.edited_body,
     )
@@ -513,6 +517,12 @@ async def approve_alert(
             return _finished(alert, approval, approvals.STATUS_FAILED, "It couldn't be queued.")
         if requeued is not None:
             return requeued
+
+    if body.edited_body is None and not alert.suggested_action:
+        # No action was proposed ("none" reads as empty): the approval is
+        # recorded, and no turn starts that would choose work from the
+        # card's text alone with the approver's tools.
+        return _finished(alert, approval, approvals.STATUS_DONE, "Noted.")
 
     def _turn_finished(answered: bool) -> None:
         if answered:
