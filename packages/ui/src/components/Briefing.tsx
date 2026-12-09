@@ -493,7 +493,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Jump from the Handled panel to the alert's card; when it is folded
   // behind "Show more" open the queue first, and land on the queue when the
   // card isn't on the page at all.
-  const jumpToAlert = (alertId: number) => {
+  const jumpToAlert = useCallback((alertId: number) => {
     // On a panel's own page there is no queue to scroll to: the card's page.
     if (panel) {
       router.push(`/cards/alert/${alertId}`);
@@ -505,7 +505,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       const target = document.getElementById(`alert-${alertId}`) ?? document.getElementById(NEEDS_YOU_ID);
       target?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 120);
-  };
+  }, [panel, router]);
 
   // A link in a message (`/?card=220`, lib/cardMentions.ts and the server's
   // alerts/card_refs.py) opens Home on that card, once the board has loaded.
@@ -521,7 +521,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       setShowOlder(true);
       jumpToAlert(cardId);
     }, 0);
-  }, [loading, today]);
+  }, [loading, today, jumpToAlert]);
 
   // What Right now's rows open: the email (and its reply card, shared with
   // Needs you). ✕ on a row clears it at once; the server keeps it out until

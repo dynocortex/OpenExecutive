@@ -1,6 +1,5 @@
 "use client";
 
-import ProductName from "@/components/ProductName";
 import { useCallback, useEffect, useState } from "react";
 
 import Switch from "@/components/Switch";
