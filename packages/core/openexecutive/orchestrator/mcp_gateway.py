@@ -50,9 +50,9 @@ _UVX_CMD = "uvx"
 # mixing shorter and 129-256-token texts fails to stack, and the Google
 # Workspace tool index is such a batch — the gateway died building it.
 # It must also admit the security fixes the gateway's env needs (the newest
-# is dnspython 2.9.2, Nov 3; docker/check-gateway-env.py lists them all and
+# is filelock 4.3.0, Nov 22; docker/check-gateway-env.py lists them all and
 # the image build checks them). It stays a couple of weeks back, so nothing
-# in the env is fresher than that. 2026-11-10 also brings fastembed 0.9.1, the
+# in the env is fresher than that. The 2026-11-10 cutoff brought fastembed 0.9.1, the
 # first that allows pillow 13, so the Dockerfile's model bake moved with it.
 # The project's fork of SenteLabsAI/extensible-mcp, dynocortex/extensible-mcp,
 # at that repository's 6862ebd2 plus one change only: the client a URL server
@@ -61,7 +61,7 @@ _UVX_CMD = "uvx"
 # slower ERPNext read. Offered upstream; pin back to SenteLabsAI once it is
 # merged.
 _EXTENSIBLE_MCP_REV = "9ddd6d9cf667688e6fa9ae9832dd5b838761bd25"
-_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-10T00:00:00Z"
+_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-23T00:00:00Z"
 _EXTENSIBLE_MCP_GIT = f"git+https://github.com/dynocortex/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
 _EXTENSIBLE_MCP_CMD = "extensible-mcp"
 # Everything after `uvx` up to the command, shared with docker/Dockerfile's pre-warm.
