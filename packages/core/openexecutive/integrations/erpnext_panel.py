@@ -754,9 +754,30 @@ def _person_for(email: str) -> Any:
     return person
 
 
+def _log_inbound(person_id: int, session_id: str, message: str) -> None:
+    """The audit row for one panel question: the asker's own, as a web
+    chat's is, and never the question itself, which would put a teammate's
+    or a demo person's words in front of the principal. Its length is
+    enough for the log. For the audit log alone: a panel turn reaches
+    nobody's brief (briefing.live_signals skips the actor and this mark)."""
+    from openexecutive.audit import log_event as audit_log
+
+    audit_log(
+        "integration_inbound",
+        f"Inbound erpnext panel from person {person_id} ({len(message)} characters)",
+        actor="erpnext_panel",
+        session_id=session_id,
+        details={
+            "channel": "erpnext", "person_id": person_id, "text_len": len(message),
+            "in_brief": False,
+        },
+        private=True,
+        private_to_person=person_id,
+    )
+
+
 @cost_caps.as_turn  # one inbound message, one turn for the cost cap
 async def _answer(person: Any, email: str, conversation_id: str, message: str, page: Any) -> str:
-    from openexecutive.audit import log_event as audit_log
     from openexecutive.config import get_settings
     from openexecutive.knowledge.retriever import follow_up_query, retrieve
     from openexecutive.onboarding.profile_builder import load_or_create_profile
@@ -792,18 +813,7 @@ async def _answer(person: Any, email: str, conversation_id: str, message: str, p
 
         if getattr(person, "demo", False) is True or await asyncio.to_thread(is_demo_person, person.id):
             session.demo_caller = True
-        audit_log(
-            "integration_inbound",
-            f"Inbound erpnext panel from person {person.id}: {message[:160]}",
-            actor="erpnext_panel",
-            session_id=session_id,
-            # For the audit log alone: a panel turn reaches nobody's brief
-            # (briefing.live_signals skips the actor and this mark).
-            details={
-                "channel": "erpnext", "person_id": person.id, "text_len": len(message),
-                "in_brief": False,
-            },
-        )
+        _log_inbound(person.id, session_id, message)
         # A short follow-up is searched with the question before it; the
         # company's standing rules come whatever the question.
         retrieved_context = await asyncio.to_thread(
