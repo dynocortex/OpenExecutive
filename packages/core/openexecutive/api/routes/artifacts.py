@@ -236,14 +236,14 @@ async def download_artifact(
     )
 
 
-def _may_change(composite_id: str, request: Request, viewer: Viewer, change: str) -> ArtifactRecord:
+def _may_change(composite_id: str, request: Request, viewer: Viewer) -> ArtifactRecord:
     """The artifact, when the caller may archive, restore or delete it: the
     principal, or the person it belongs to (a draft they asked for, a run
     they started). A draft with no owner is the principal's and a workflow
     output with none is the team's, so only the principal changes those
     (403). A run still going or waiting on someone is refused (409): Stop
-    run ends it first. Every change writes an audit row private to the
-    person the artifact belongs to."""
+    run ends it first. The route writes the audit row (``_audit_change``)
+    once the change has happened, never for one refused or failed."""
     from openexecutive.api.routes.people import caller_is_principal
 
     rec = _mutate(lambda: load_artifact(composite_id, viewer=viewer))
@@ -256,11 +256,12 @@ def _may_change(composite_id: str, request: Request, viewer: Viewer, change: str
         run = get_run(rec.id.partition(":")[2])
         if run is not None and run.get("status") in STOPPABLE:
             raise HTTPException(status_code=409, detail="This run hasn't finished. Stop it first.")
-    _audit_change(rec, change, viewer)
     return rec
 
 
 def _audit_change(rec: ArtifactRecord, change: str, viewer: Viewer) -> None:
+    """The audit row for a change that happened, private to the person the
+    artifact belongs to (none: the principal's or the team's)."""
     from openexecutive.audit import log_event
 
     owner = rec.owner_person_id
@@ -280,9 +281,10 @@ async def archive_artifact(composite_id: str, request: Request) -> dict[str, str
     from the Executive's recall (knowledge index). The principal's or its
     owner's to do (``_may_change``)."""
     viewer = _viewer(request)
-    _may_change(composite_id, request, viewer, "archived")
+    _may_change(composite_id, request, viewer)
     await _notify_collection(composite_id, request, "archived")
     rec = _mutate(lambda: set_artifact_archived(composite_id, archived=True, viewer=viewer))
+    _audit_change(rec, "archived", viewer)
     from openexecutive.orchestrator.artifact_tools import unindex_artifact
 
     await unindex_artifact(rec.id)
@@ -296,9 +298,10 @@ async def restore_artifact(composite_id: str, request: Request) -> dict[str, str
     person's ERP files (``artifact_tools.index_artifact`` skips those).
     The principal's or its owner's to do (``_may_change``)."""
     viewer = _viewer(request)
-    _may_change(composite_id, request, viewer, "restored")
+    _may_change(composite_id, request, viewer)
     await _notify_collection(composite_id, request, "restored")
     rec = _mutate(lambda: set_artifact_archived(composite_id, archived=False, viewer=viewer))
+    _audit_change(rec, "restored", viewer)
     if rec.kind == "draft" and rec.stored:
         from openexecutive.orchestrator.artifact_tools import index_artifact
 
@@ -311,9 +314,10 @@ async def delete_artifact(composite_id: str, request: Request) -> dict[str, str]
     """Permanently delete the underlying alert / workflow-run row. The
     principal's or its owner's to do (``_may_change``)."""
     viewer = _viewer(request)
-    _may_change(composite_id, request, viewer, "deleted")
+    _may_change(composite_id, request, viewer)
     await _notify_collection(composite_id, request, "deleted")
     rec = _mutate(lambda: delete_artifact_record(composite_id, viewer=viewer))
+    _audit_change(rec, "deleted", viewer)
     from openexecutive.orchestrator.artifact_tools import unindex_artifact
 
     # The canonical id (`alert:5`, not whatever spelling the path used) is

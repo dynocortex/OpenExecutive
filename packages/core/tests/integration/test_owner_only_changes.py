@@ -95,6 +95,31 @@ def test_the_principal_changes_the_teams_output(
     assert all(row["private"] is True and row["private_to_person"] is None for row in audited)
 
 
+def test_a_change_that_fails_writes_no_audit_row(
+    ids: dict[str, int], monkeypatch: pytest.MonkeyPatch, audited: list[dict[str, Any]],
+) -> None:
+    """Allowed, but the change itself fails: no row says it happened."""
+    from openexecutive.api.routes import artifacts as artifacts_route
+    from openexecutive.orchestrator.artifact_records import ArtifactNotFound
+
+    def gone(*_a: Any, **_kw: Any) -> Any:
+        raise ArtifactNotFound("gone meanwhile")
+
+    monkeypatch.setattr(artifacts_route, "set_artifact_archived", gone)
+    monkeypatch.setattr(artifacts_route, "delete_artifact_record", gone)
+    client = app_client(monkeypatch, signed=True)
+    for method, path in (
+        ("POST", f"/artifacts/run:{MINE}/archive"),
+        ("POST", f"/artifacts/run:{MINE}/restore"),
+        ("DELETE", f"/artifacts/run:{MINE}"),
+    ):
+        assert call(client, True, "teammate", method, path).status_code == 404, (method, path)
+    # Refused ones write none either.
+    assert call(client, True, "teammate", "DELETE", f"/artifacts/run:{TEAM}").status_code == 403
+    assert audited == []
+    assert wf_persistence.get_run(MINE) is not None
+
+
 # ── DELETE /workflows/runs/{id} ───────────────────────────────────────────────
 
 
