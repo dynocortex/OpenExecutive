@@ -108,6 +108,7 @@ LABELS: dict[str, str] = {
     "telegram": "Telegram",
     "google_chat": "Google Chat",
     "directory": "Identity provider directory",
+    "mcp_servers": "Connected tool servers",
     "scheduler": "Daily schedule",
     "brief": "Daily brief",
     "memory": "Long-term memory (Honcho)",
@@ -983,11 +984,11 @@ async def check_your_gmail(snap: Snapshot) -> SetupCheck:
                 return _result(
                     "your_gmail",
                     "warn",
-                    f"Connected to {owner.email}. Draft replies to my inbox: "
+                    f"Connected to {owner.email}. Draft replies to your inbox: "
                     + INBOX_STATUS_MESSAGES[watch.status],
                     link="/settings",
                 )
-            summary += " Draft replies to my inbox is on."
+            summary += " Draft replies to your inbox is on."
         return _result("your_gmail", "ok", summary, link="/settings")
     if status == "not_configured":
         return _result(
@@ -1018,6 +1019,51 @@ _DIRECTORY_STALE = timedelta(minutes=15)
 
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
+
+
+def check_mcp_servers(snap: Snapshot) -> SetupCheck:
+    """The read-only gate for URL tool servers (orchestrator.url_gate), read
+    from mcp_servers.json as the gateway reads it at start: an entry it
+    can't read has every tool refused, and is named here."""
+    from openexecutive.orchestrator import url_gate
+
+    settings = snap.settings
+    if not settings.mcp_enabled:
+        return _result("mcp_servers", "off", "No tool servers are configured.")
+    # What the running gateway enforces; before its first start, the file.
+    running, policies, errors, stale = url_gate.snapshot()
+    if not running:
+        policies, errors = url_gate.policies_from(url_gate.read_config(settings.mcp_servers_config_path))
+    if stale:
+        return _result(
+            "mcp_servers",
+            "error",
+            "mcp_servers.json couldn't be read when the app last started, so the tool servers' previous "
+            "settings are still in force.",
+            "Check the file (it must be readable JSON under 1 MiB), " + _RESTART,
+        )
+    if errors:
+        return _result(
+            "mcp_servers",
+            "error",
+            "Every tool of these servers is refused until mcp_servers.json is fixed: " + "; ".join(errors[:5])
+            + ("." if len(errors) <= 5 else f"; and {len(errors) - 5} more."),
+            "Fix those entries (docs/deployment.md, \"Outside URL tool servers\"), " + _RESTART,
+        )
+    governed = [p for p in policies.values() if p is not None]
+    listed = sorted(p.name for p in governed if p.mode == "listed")
+    approvals = sorted(p.name for p in governed if p.mode == "approvals")
+    closed = sorted(p.name for p in governed if p.mode == "denied")
+    if not (listed or approvals or closed):
+        return _result("mcp_servers", "ok", "No outside URL servers besides ERPNext, whose pin governs its tools.")
+    parts = []
+    if listed:
+        parts.append("read-only by their lists: " + ", ".join(listed))
+    if approvals:
+        parts.append("through Approvals: " + ", ".join(approvals))
+    if closed:
+        parts.append("with no list, so every tool refused: " + ", ".join(closed))
+    return _result("mcp_servers", "warn" if approvals else "ok", "URL servers " + "; ".join(parts) + ".")
 
 
 def check_directory(snap: Snapshot) -> SetupCheck:
@@ -1349,6 +1395,7 @@ def _check_runners(
         "telegram": lambda: check_telegram(snap, http),
         "google_chat": off_loop(check_google_chat),
         "directory": off_loop(check_directory),
+        "mcp_servers": off_loop(check_mcp_servers),
         "scheduler": off_loop(check_scheduler),
         "brief": off_loop(check_brief),
         "memory": lambda: check_memory(snap),
