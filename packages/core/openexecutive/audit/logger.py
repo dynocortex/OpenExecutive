@@ -585,6 +585,7 @@ class AuditLogger:
         private: bool = False,
         private_to_person: int | None = None,
         principal_only: bool = False,
+        principal_only_always: bool = False,
     ) -> int | None:
         """Insert one audit row. Returns row id, or None on failure.
 
@@ -617,7 +618,13 @@ class AuditLogger:
             # what it changed).
             # Never over someone's own mailbox work, which is theirs alone,
             # the principal included: the usual rule then (fails closed).
-            if principal_only and _mailbox_scope():
+            # ``principal_only_always``: a row that carries no one's mail, only
+            # ids and codes about colleagues (whom a draft's routing asked,
+            # ERPNext's verdict on each): the principal's alone in any scope,
+            # never the asker's, and without the mailbox check at all.
+            if principal_only_always:
+                principal_only = True
+            elif principal_only and _mailbox_scope():
                 principal_only = False
             owner = None if principal_only else _row_owner(private_to_person)
             is_private = principal_only or (
@@ -1148,6 +1155,7 @@ def log_event(
     private: bool = False,
     private_to_person: int | None = None,
     principal_only: bool = False,
+    principal_only_always: bool = False,
 ) -> None:
     """Fire-and-forget convenience wrapper around the default logger.
 
@@ -1178,6 +1186,7 @@ def log_event(
             private=private,
             private_to_person=private_to_person,
             principal_only=principal_only,
+            principal_only_always=principal_only_always,
         )
     except Exception:
         logger.warning("audit.log_event_failed event_type=%s", event_type, exc_info=True)
