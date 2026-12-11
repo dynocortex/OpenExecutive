@@ -402,3 +402,134 @@ async def test_an_erp_check_that_errors_on_open_keeps_the_link(
     assert artifact_shares.share_keys([cid]) == {cid: key}
     monkeypatch.setattr(erp_files, "made_from_erp", real)
     assert (await artifacts_route.shared_document(key, Response())).title == "Plan"
+
+
+# ---------------------------------------------------------------------------
+# SHARE_LINKS_ENABLED: one switch for the whole install
+# ---------------------------------------------------------------------------
+
+
+def _logged(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The info lines artifact_shares logs, recorded straight from its logger
+    (other tests' logging setup can keep them from pytest's capture)."""
+    lines: list[str] = []
+    monkeypatch.setattr(
+        artifact_shares.logger, "info", lambda msg, *args, **_kw: lines.append(msg % args if args else msg)
+    )
+    return lines
+
+
+@pytest.mark.parametrize("off", ["false", "0", "flase", "maybe"])
+async def test_links_off_refuses_a_new_link(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch, off: str) -> None:
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", off)
+    cid = _draft(db, "a1", "Board memo", "text")
+    lines = _logged(monkeypatch)
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.share_artifact(cid, _REQ)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == artifact_shares.SHARE_LINKS_OFF
+    assert artifact_shares.share_keys([cid]) == {}
+    assert lines == [f"artifact share refused: share links are off (artifact {cid})"]
+    assert not [e for e, _ in db["audited"] if e == "document_shared"]
+
+
+async def test_links_off_hides_share_by_link(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    cid = _draft(db, "a1", "Board memo", "text")
+    path = (await artifacts_route.share_artifact(cid, _REQ))["share_path"]
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[cid].can_share is False
+    assert listed[cid].share_path is None
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "true")
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[cid].can_share is True
+    assert listed[cid].share_path == path
+
+
+async def test_links_off_answers_not_found_and_on_again_brings_them_back(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = _draft(db, "a1", "Board memo", "Hold the price.")
+    key = _key((await artifacts_route.share_artifact(cid, _REQ))["share_path"])
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.shared_document(key, Response())
+    assert exc.value.status_code == 404
+    # Kept, not deleted: the link works again once links are back on.
+    assert artifact_shares.share_keys([cid]) == {cid: key}
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "true")
+    assert (await artifacts_route.shared_document(key, Response())).title == "Board memo"
+
+
+async def test_a_new_link_is_logged_once_without_its_key(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    cid = _draft(db, "a1", "Board memo", "text")
+    lines = _logged(monkeypatch)
+    key = artifact_shares.share(cid, viewer=PRINCIPAL)
+    # Asking again answers the same link: nothing new is created.
+    assert artifact_shares.share(cid, viewer=PRINCIPAL) == key
+    assert lines == [f"artifact share created (artifact {cid})"]
+    assert key not in " ".join(lines)
+
+
+def test_links_are_on_unless_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHARE_LINKS_ENABLED", raising=False)
+    assert artifact_shares.links_on() is True
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "0")
+    assert artifact_shares.links_on() is False
+
+
+def test_the_start_up_line_names_only_the_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHARE_LINKS_ENABLED", raising=False)
+    assert artifact_shares.state_line() == "share links: on"
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    assert artifact_shares.state_line() == "share links: off"
+
+
+def test_the_api_logs_the_start_up_line() -> None:
+    import inspect
+
+    from openexecutive.api import main as api_main
+
+    assert "log_state()" in inspect.getsource(api_main.lifespan)
+
+
+def test_the_start_up_line_is_written_whatever_the_log_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import logging
+
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    parent = logging.getLogger("openexecutive")
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    old_level, old_propagate = parent.level, parent.propagate
+    parent.addHandler(handler)
+    parent.setLevel(logging.ERROR)
+    parent.propagate = False
+    try:
+        artifact_shares.log_state()
+    finally:
+        parent.removeHandler(handler)
+        parent.setLevel(old_level)
+        parent.propagate = old_propagate
+    assert out.getvalue() == "share links: off\n"
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on", " On "])
+def test_a_clear_yes_keeps_links_on(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", value)
+    assert artifact_shares.links_on() is True
+
+
+@pytest.mark.parametrize("value", ["flase", "maybe", "2", "enabled", "  "])
+def test_anything_else_set_fails_closed_and_still_starts(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    from openexecutive.config import get_settings
+
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", value)
+    assert get_settings().share_links_enabled is False
+    assert artifact_shares.state_line() == "share links: off"
+
+
+def test_a_blank_value_is_unset_and_keeps_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    # As for every setting here, an empty value is ignored (env_ignore_empty).
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "")
+    assert artifact_shares.links_on() is True
