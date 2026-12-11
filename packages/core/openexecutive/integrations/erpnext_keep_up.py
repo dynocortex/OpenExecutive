@@ -663,6 +663,17 @@ async def erpnext_alert_updates(request: Request) -> JSONResponse:
         counts[tally] = counts.get(tally, 0) + 1
         if done.outcome == "capped":
             logger.warning("erpnext alert updates: %d closes this hour; closing paused", CLOSES_PER_HOUR)
+        try:
+            from openexecutive.integrations import erpnext_card_keep_up as cards
+
+            # The cards the closed alerts suggested close with them; a
+            # Dunning card for the invoice only gets a flag, checked by its
+            # approver's own card list.
+            await asyncio.to_thread(cards.close_suggested, done.closed)
+            if update.kind == "overdue_receivable" and done.outcome != "stale":
+                await asyncio.to_thread(cards.flag_dunning, update.key)
+        except Exception:
+            logger.exception("erpnext alert updates: keeping the cards up failed")
         for action, ids in (("closed", done.closed), ("noted", done.noted), ("updated", done.updated),
                             ("reopened", done.reopened)):
             for alert_id in ids:
