@@ -18,6 +18,10 @@ from typing import Any
 # bytes) is left out of what the page downloads. Approve reads the stored row.
 SERVED_MAX = 20_000
 
+# A served detail longer than this, or on more than one line (a message's
+# body), is marked ``long`` so the page shows it in a box that scrolls.
+LONG_AT = 160
+
 # Who a Google Workspace call runs as: always the Executive's own account,
 # which the gateway checks (``_check_acting_account``). For any other app it
 # may pick the mailbox, so it is shown.
@@ -238,13 +242,18 @@ def plain_steps(tool: str, steps: list[dict[str, Any]], *, mcp: bool = False) ->
 
 def served(payload: dict[str, Any]) -> dict[str, Any]:
     """A held step's payload as a page reads it: its details in plain words
-    (cards held before this read raw), and no field long enough to be a
-    file's bytes. Approve never reads this copy."""
+    (cards held before this read raw), each marked ``long`` when it needs a
+    box that scrolls (``LONG_AT``), and no field long enough to be a file's
+    bytes. Approve never reads this copy."""
     tool_input = payload.get("input")
     if not isinstance(tool_input, dict):
         return payload
     out = dict(payload)
-    out["details"] = plain_steps(str(payload.get("tool") or ""), held_steps(payload), mcp=bool(payload.get("mcp")))
+    out["details"] = [
+        {**detail, "long": "\n" in detail["value"] or len(detail["value"]) > LONG_AT}
+        for detail in plain_steps(str(payload.get("tool") or ""), held_steps(payload), mcp=bool(payload.get("mcp")))
+    ]
+
     def short(step: dict[str, Any]) -> dict[str, Any]:
         return {k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in step.items()}
 

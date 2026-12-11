@@ -86,9 +86,27 @@ def test_served_payload_drops_the_bytes_and_rewrites_old_details() -> None:
     }
     out = card_details.served(payload)
     assert out["input"]["base64_content"] == "" and out["input"]["file_name"] == _DRIVE_CALL["file_name"]
-    assert out["details"][1] == {"field": "File", "value": "PDF file, 293 KB"}
+    assert out["details"][1] == {"field": "File", "value": "PDF file, 293 KB", "long": False}
     # The stored copy, which Approve reads, is untouched.
     assert payload["input"]["base64_content"] == _PDF
+
+
+def test_a_served_long_message_body_is_marked_long() -> None:
+    """A connected app's mail held for Take the lead has no editable fields,
+    so the card shows the served details; its long body goes in the box that
+    scrolls, and the short lines stay inline."""
+    body = "Hi Dana,\n\n" + "Thanks for the order. " * 30 + "\n\nBest,\nAlex"
+    payload = {
+        "tool": "google_workspace__send_gmail_message", "mcp": True,
+        "input": {"to": "dana@example.com", "subject": "Your order", "body": body},
+        "summary": "Send an email to dana@example.com",
+    }
+    details = card_details.served(payload)["details"]
+    assert [d["value"] for d in details if d["long"]] == [body]
+    assert all(not d["long"] for d in details if d["value"] in ("dana@example.com", "Your order"))
+    # A single line over LONG_AT is long too.
+    one_line = card_details.served({**payload, "input": {**payload["input"], "body": "x" * (card_details.LONG_AT + 1)}})
+    assert any(d["long"] for d in one_line["details"])
 
 
 def test_chat_app_card_shows_plain_details(monkeypatch) -> None:
@@ -126,7 +144,7 @@ def test_the_decisions_route_serves_the_plain_copy() -> None:
     )
     shown = decisions._served(instance)
     assert _PDF[:50] not in shown.proposed_payload_json
-    assert json.loads(shown.proposed_payload_json)["details"][0] == {"field": "File name", "value": "Harbor Lane Q3 Report.pdf"}
+    assert json.loads(shown.proposed_payload_json)["details"][0] == {"field": "File name", "value": "Harbor Lane Q3 Report.pdf", "long": False}
     other = instance.model_copy(update={"decision_class": "meeting_scheduling"})
     assert decisions._served(other) is other
 
