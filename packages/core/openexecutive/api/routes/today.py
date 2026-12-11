@@ -531,9 +531,48 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
                 [*raw_alerts, *(a for a in own if a.id not in seen)],
                 key=lambda a: getattr(a, "id", 0) or 0, reverse=True,
             )
+        raw_alerts = _less_own_snoozes(raw_alerts, person_id, now)
     elif fold_twins:
         raw_alerts = _fold_private_twins(raw_alerts)
     return raw_alerts
+
+
+def _less_own_snoozes(alerts: list[Any], person_id: Any, now: datetime) -> list[Any]:
+    """``alerts`` less the cards not routed to ``person_id`` that they hid on
+    their own copy (their snooze, ``alerts.store.reader_states``): a
+    teammate's snooze of a card that isn't theirs to clear changes their
+    Home only, never the principal's or the card's own person's. Fails open to the shared row's state: a read that fails shows
+    the cards as everyone sees them."""
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        return alerts
+    from openexecutive.alerts.lifecycle import parse_aware
+    from openexecutive.alerts.models import is_private_alert
+    from openexecutive.alerts.store import reader_states
+
+    shared = [
+        a.id for a in alerts
+        if getattr(a, "routed_to_person_id", None) != person_id and not is_private_alert(a)
+        and isinstance(getattr(a, "id", None), int)
+    ]
+    if not shared:
+        return alerts
+    try:
+        states = reader_states(person_id, shared)
+    except Exception:
+        logger.warning(
+            "today: couldn't read person %s's own snoozes; shown as everyone sees them", person_id, exc_info=True,
+        )
+        return alerts
+
+    def hidden(alert: Any) -> bool:
+        alert_id = getattr(alert, "id", None)
+        state = states.get(alert_id) if isinstance(alert_id, int) else None
+        if not state:
+            return False
+        until = parse_aware(state.get("snoozed_until"))
+        return bool(state.get("dismissed_at")) or (until is not None and until > now)
+
+    return [a for a in alerts if not hidden(a)]
 
 
 # An ERPNext event's key names its rule and document ("erpnext:<kind>:<key>",

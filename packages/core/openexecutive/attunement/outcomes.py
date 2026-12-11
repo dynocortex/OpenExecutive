@@ -53,6 +53,7 @@ SOURCE_RESEARCH = "research"
 SOURCE_ALERT_REVIEW = "alert_review"
 SOURCE_TASK_ASSIGNED = "task_assigned"
 SOURCE_RIGHT_NOW = "right_now"
+SOURCE_WATCH_NOTICE = "watch_notice"
 
 SOURCE_LABELS: dict[str, str] = {
     SOURCE_NUDGE_STALLED: "approval nudges",
@@ -65,6 +66,7 @@ SOURCE_LABELS: dict[str, str] = {
     SOURCE_ALERT_REVIEW: "alert-review DMs",
     SOURCE_TASK_ASSIGNED: "task notices",
     SOURCE_RIGHT_NOW: "Right now pings",
+    SOURCE_WATCH_NOTICE: "watch notice pings",
 }
 
 OUTCOME_REPLIED = "replied"

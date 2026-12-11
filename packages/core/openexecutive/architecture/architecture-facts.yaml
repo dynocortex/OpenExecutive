@@ -1243,6 +1243,17 @@ routing:
     audited `alert_snoozed` / `alert_unsnoozed`) via
     `store.set_snoozed_until`, from a card's ⋯ on Home (later today,
     tomorrow 9:00, Monday 9:00 in the viewer's clock, with an Undo).
+    Only the principal and a card's own person change its shared row;
+    anyone else's snooze of a card their Home keeps (routed to no one, or a
+    decision card they asked for), and their reopen of it (403 with
+    nothing of theirs to undo), write their own alert_reader_state row only
+    (alerts._own_copy_teammate; Home drops it for them alone,
+    today._less_own_snoozes): the shared row stays the principal's.
+    alert_snoozed / alert_reopened carry person_id. A
+    caller who isn't the principal and can't be resolved at that decision
+    is a 404, never the shared row. Known limit: the narrative header and
+    the chat's board context are built from the shared rows, so a card a
+    teammate snoozed on their own copy can still be named there.
     `is_live(alert, now)` is the same predicate for one row;
     `/today`, `briefing.context`, the briefs and the reflection all read it.
     `expire_stale_alerts` (called by the scheduler loop every 15 min and once
@@ -13532,9 +13543,20 @@ watch:
     with watch.cards.reviewer_notices (newest per finding still open:
     unread, read or dismissed by the principal, not resolved or past TTL,
     the principal's snooze ignored), so the principal's dismiss and snooze
-    never change theirs either (by design). Approve, answer and
-    the chat-app message don't change (the message still goes to the
-    principal).
+    never change theirs either (by design). Approve and answer
+    don't change. The chat-app message: no watch notice goes through the
+    dispatcher (stored directly, severity medium), so no one used to be
+    messaged about one. Now, after a run has stored and marked its
+    notices, each reviewer it left one for (or rewrote one for because the
+    finding changed) gets one message for the run (watch.notice_ping): the
+    job's title, the day and how many notices wait on their Home, via
+    message_person(alert_fallback=False, telegram_groups=False) under a
+    20 s timeout, tagged proactive watch_notice keyed
+    watch_notice:<job>:<day>, so their quiet hours and digest apply and one
+    already held isn't added again; nothing when reviewer_notice_ids
+    doesn't admit them now or any read fails, and never anyone else. A
+    reader's own notice is never in that message: the reader is told of it
+    by the job's readers push (_readers_done) instead.
     GET /watch/jobs and PUT /watch/jobs/{id} (api.routes.watch_jobs) need
     delegation.verified.caller_refusal(caller, principal email) is None
     (409 caller_signing_required, 403 not_yours); PUT records the configurer
