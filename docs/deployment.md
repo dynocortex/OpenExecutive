@@ -542,6 +542,18 @@ host's Docker. Upgrade from the host instead.
 
 To go back, see **Rollback** under [Operations](#operations).
 
+### One-time data changes
+
+The API makes these itself the first time it starts on a release that has
+them, once per database (each is recorded by name in `delegation_upgrades`):
+
+- `handle_it_opt_in`: everyone with Act as me or the inbox watcher set up who
+  had never turned Handle it for me on is put In training.
+- `handle_it_kept_on`: everyone who had Handle it for me on keeps it acting at
+  their own level. The re-confirmation (the **Keep it on** notice) is skipped
+  for these existing users. To see how many it kept on:
+  `SELECT COUNT(*) FROM delegation_handle_it WHERE chosen_at = (SELECT done_at FROM delegation_upgrades WHERE name = 'handle_it_kept_on');`
+
 ---
 
 ## Microsoft 365 credentials

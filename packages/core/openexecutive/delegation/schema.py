@@ -7,8 +7,11 @@ without an import cycle.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime
+
+logger = logging.getLogger(__name__)
 
 SETTINGS_TABLE = "delegation_settings"
 VOICE_TABLE = "delegation_voice"
@@ -389,6 +392,36 @@ def _keep_the_old_opt_in(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+# The name the one-time upgrade below is recorded under in UPGRADES_TABLE;
+# its done_at is also the chosen_at it stamps, so the rows it kept on can be
+# counted afterwards.
+KEEP_HANDLE_IT_ON = "handle_it_kept_on"
+
+
+def _keep_handle_it_on(conn: sqlite3.Connection) -> None:
+    """Once, on upgrade: a Handle it for me switch that is on and was never
+    set since it became a choice of its own (``chosen_at`` NULL) is stamped
+    as chosen, so it keeps acting at the person's level without the
+    choose-again step. Only switches that are on; one that is off stays off.
+    ``chosen_at`` is the upgrade's own ``done_at``. Recorded in
+    UPGRADES_TABLE, so it never runs again: a NULL ``chosen_at`` written
+    later still holds everything (``handle_it.person_level``)."""
+    if conn.execute(f"SELECT 1 FROM {UPGRADES_TABLE} WHERE name = ?", (KEEP_HANDLE_IT_ON,)).fetchone():  # noqa: S608
+        return
+    now = datetime.now(UTC).isoformat()
+    kept = conn.execute(
+        f"UPDATE {HANDLE_IT_TABLE} SET chosen_at = ? WHERE enabled = 1 AND chosen_at IS NULL",  # noqa: S608
+        (now,),
+    ).rowcount
+    conn.execute(
+        f"INSERT INTO {UPGRADES_TABLE} (name, done_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING",  # noqa: S608
+        (KEEP_HANDLE_IT_ON, now),
+    )
+    conn.commit()
+    if kept:
+        logger.info("delegation upgrade %s: kept %d Handle it for me switches on", KEEP_HANDLE_IT_ON, kept)
+
+
 def _add_mailbox_drafts(conn: sqlite3.Connection) -> None:
     """Give a watch table made before ``mailbox_drafts`` existed the column,
     off: replies wait on their cards and no longer fill the person's Drafts."""
@@ -434,3 +467,4 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     _add_draft_replaced_by(conn)
     _move_training_off_the_dial(conn)
     _keep_the_old_opt_in(conn)
+    _keep_handle_it_on(conn)

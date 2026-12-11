@@ -17192,7 +17192,12 @@ delegation:
     level (handle_it.person_level) decides what goes - the company's
     (outside_mode: ask Careful, outsiders Balanced, trust Hands-off), at
     most Balanced for anyone but the principal, and Careful for a switch not
-    set again since the dial went (chosen_at NULL).
+    set again since the dial went (chosen_at NULL). Once, on upgrade
+    (schema._keep_handle_it_on, recorded as handle_it_kept_on in
+    delegation_upgrades), every switch that is on with chosen_at NULL is
+    stamped chosen (chosen_at = that upgrade's done_at), so people who had
+    it on keep it acting with no choose-again step; a switch that is off
+    stays off. It never runs again, so a NULL written later still holds.
     Below Hands-off a reply to someone they don't know is refused
     (stranger, like invites and levels.NEW_PERSON). Set only by PUT
     /delegation/handle-it {enabled} from a caller
