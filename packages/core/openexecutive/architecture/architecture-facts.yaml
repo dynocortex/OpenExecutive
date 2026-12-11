@@ -11582,11 +11582,13 @@ integrations:
     erpnext__draft_dispute, "Sales Invoice" (a credit note only) to
     erpnext__draft_credit_note and "Delivery Note" (a return only) to
     erpnext__draft_return_delivery. Each is off until ERPNEXT_DRAFT_DOCTYPES
-    lists it and its tool is pinned: connected_systems.
-    ERPNEXT_DRAFT_KINDS_AWAITING_PIN holds the three tools and
-    erpnext_draft_doctypes drops a kind whose tool is there and not in
-    TOOL_DIGESTS (a test holds the set apart from the pin, so the pin pair
-    removes it). Shapes: a dispute {sales_invoice, reason from
+    lists it. The three are pinned with dynocortex/oe_connector#719
+    (draft_dispute d5bef07d, draft_credit_note 4f1259b7,
+    draft_return_delivery 1ddb6654, beside draft_check 906f5fd9, whose
+    DocType list names them, and customer_payment_record bc44bdf7, which
+    names `disputed`; TOOLS_DIGEST facf494d, 47 tools);
+    erpnext_draft_doctypes drops any kind whose tool has no digest
+    (connected_systems.draft_kind_unpinned). Shapes: a dispute {sales_invoice, reason from
     DISPUTE_REASONS, lines [{row, qty, rate?}] at most 20, each row once,
     note? stored as one plain line of at most 300}; a credit note
     {sales_invoice, dispute, lines [{row, qty, rate?}], posting_date?}; a
@@ -14632,7 +14634,7 @@ watch:
     erpnext__approvals_waiting): in ERPNEXT_WITHHELD_TOOLS, in
     JOB_WITHHELD_EXCEPTIONS["stalled-approvals"] only, and pinned
     (approvals_waiting b4e71a0a with dynocortex/oe_connector#699, beside
-    draft_todo b58accc1 and draft_check be93ff0e, whose ToDo drafts take an
+    draft_todo b58accc1 and draft_check, whose ToDo drafts take an
     optional `waiting`; TOOLS_DIGEST 89388afc, 38 tools). Shape
     {company: $company, limit: $int}; code builds company from settings and
     limit = READ_LIMIT 50. The contract is
