@@ -264,13 +264,19 @@ def memory_line(action: str, subject: str) -> str:
 _NOTE_MARK = re.compile(r"\[\s*discuss\s+mode", re.IGNORECASE)
 
 
+def _model_text(proposal: Any) -> str:
+    """What a hand-off quotes of the card: the stored text, untrusted blocks
+    and all (``model_body``), not the version shown to people."""
+    return getattr(proposal, "model_body", "") or proposal.body or proposal.headline
+
+
 def _card_text(text: str | None) -> str:
     """Card text as a hand-off quotes it: never mistakable for its note."""
     return _NOTE_MARK.sub("(Discuss mode", text or "")
 
 
 def _monitoring_seed(proposal: Any) -> str:
-    body = _card_text(proposal.body or proposal.headline)
+    body = _card_text(_model_text(proposal))
     return (
         f"Help me understand this signal we're monitoring:\n\n{body}\n\n"
         f"[Discuss mode — alert_id={proposal.alert_id}] This is a passive "
@@ -292,7 +298,7 @@ def _discuss_prompt(proposal: Any, *, is_artifact: bool, is_monitoring: bool, is
         )
         return (
             "Let's discuss this artifact you flagged for my review:\n\n"
-            f"# {_card_text(proposal.headline)}\n\n{_card_text(proposal.body)}{rationale}\n\n"
+            f"# {_card_text(proposal.headline)}\n\n{_card_text(_model_text(proposal))}{rationale}\n\n"
             f"[Discuss mode — alert_id={alert_id}, artifact id "
             f"alert:{alert_id}; to revise it, publish a new version with "
             f'draft_artifact(supersedes="alert:{alert_id}")] This is a document '
@@ -304,7 +310,7 @@ def _discuss_prompt(proposal: Any, *, is_artifact: bool, is_monitoring: bool, is
     if is_monitoring:
         return _monitoring_seed(proposal)
     if is_decision:
-        body = _card_text(proposal.body or proposal.headline)
+        body = _card_text(_model_text(proposal))
         return (
             f"Let's talk through this meeting I've proposed:\n\n{body}\n\n"
             "[Discuss mode] This booking is awaiting your approval on the "
@@ -312,7 +318,7 @@ def _discuss_prompt(proposal: Any, *, is_artifact: bool, is_monitoring: bool, is
             "make sense. Do NOT book, cancel, or ack anything from chat — I'll "
             "approve or dismiss it from the card itself."
         )
-    text = _card_text(proposal.body or proposal.headline)
+    text = _card_text(_model_text(proposal))
     suggested = (
         f"\n\nIf I approve, you will:\n{_card_text(proposal.suggested_action)}"
         if proposal.suggested_action else ""
@@ -429,13 +435,17 @@ def card_actions(
         )
     rerun = CardAction(key="run_again", label="Run again") if failed else None
     open_run = CardAction(key="open_run", label="Open the run", href=f"/jobs/runs/{_uri_component(failed)}") if failed else None
+    # A card that proposes no action (its suggested action empty, or a
+    # "none" read as empty): "Got it" closes it, nothing to edit or run.
+    no_action = not is_decision and not (proposal.suggested_action or "").strip()
     approve = (
-        CardAction(key="approve", label="Approve")
+        CardAction(key="approve", label="Got it" if no_action else "Approve")
         if not is_monitoring and not is_artifact and not failed and may_approve else None
     )
     edit_approve = (
         CardAction(key="approve_with_edits", label="Edit & approve")
-        if not is_monitoring and not is_artifact and not is_decision and not failed and may_approve else None
+        if not is_monitoring and not is_artifact and not is_decision and not failed and may_approve
+        and not no_action else None
     )
     if is_artifact:
         dismiss = CardAction(key="dismiss", label="Mark reviewed")
