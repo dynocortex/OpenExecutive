@@ -164,7 +164,7 @@ def _own_copy_teammate(alert: Alert, request: Request, *, clears_anything: bool)
     principal yet; ``clears_anything``, decided once per request) and the
     person the card is routed to, on a card their Home keeps (it passed
     ``_clearable_alert``): one routed to no one, or a decision card on their
-    Home because they asked for it. The owner's L6 Q5 a: a reader's snooze
+    Home because they asked for it. A reader's snooze
     and reopen change their own copy (``store.set_reader_state``), never the
     shared row, which only the principal and the card's own person change.
     None for those two: the shared row's rules apply. A private alert is the

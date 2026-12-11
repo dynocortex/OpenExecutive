@@ -1,7 +1,7 @@
 """A teammate's snooze and reopen of a card routed to no one are their own.
 
-Such a card is on every teammate's Home and the principal's. The owner's L6
-Q5 a: a reader's snooze and reopen change their own copy only
+Such a card is on every teammate's Home and the principal's. A reader's
+snooze and reopen change their own copy only
 (``alert_reader_state``), so the shared row, and with it the principal's
 Home, stays as it was. The principal's own snooze still changes the shared
 row, and both audit rows name who did it.

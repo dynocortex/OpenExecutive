@@ -541,8 +541,7 @@ def _less_own_snoozes(alerts: list[Any], person_id: Any, now: datetime) -> list[
     """``alerts`` less the cards not routed to ``person_id`` that they hid on
     their own copy (their snooze, ``alerts.store.reader_states``): a
     teammate's snooze of a card that isn't theirs to clear changes their
-    Home only, never the principal's or the card's own person's (the owner's
-    L6 Q5 a). Fails open to the shared row's state: a read that fails shows
+    Home only, never the principal's or the card's own person's. Fails open to the shared row's state: a read that fails shows
     the cards as everyone sees them."""
     if not isinstance(person_id, int) or isinstance(person_id, bool):
         return alerts
