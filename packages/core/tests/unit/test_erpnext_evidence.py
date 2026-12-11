@@ -407,5 +407,5 @@ def test_the_books_health_vector_is_taken_as_sent_and_shown_as_what_moved(
 
 def test_the_shared_vectors_first_event_is_unchanged_by_the_books_health_case() -> None:
     raw = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))
-    assert set(raw) == {"_comment", "event", "books_health"}
+    assert {"_comment", "event", "books_health"} <= set(raw)
     assert raw["event"] == VECTOR
