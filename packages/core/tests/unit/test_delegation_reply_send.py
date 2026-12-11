@@ -114,8 +114,10 @@ def test_an_edited_draft_is_sent_as_edited(owner: Any, models: dict[str, Any]) -
 def test_it_works_while_the_executive_is_paused(owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.scheduler import pause
 
-    monkeypatch.setattr(pause, "is_paused", lambda *a, **kw: True)
+    # The card was made before the pause (a scan while paused makes none);
+    # the person's own tap still sends it.
     mailbox, card = _card(owner)
+    monkeypatch.setattr(pause, "is_paused", lambda *a, **kw: True)
     assert _send(card, mailbox, owner) == "sent-d1"
 
 

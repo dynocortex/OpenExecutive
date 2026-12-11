@@ -485,6 +485,19 @@ def test_careful_or_the_inbox_watcher_off_waits(
     assert result["status"] == "waiting_for_approval" and sends == []
 
 
+def test_while_paused_it_carries_out_nothing_on_its_own(
+    actions_on: SimpleNamespace, sends: list[Any], signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.scheduler import pause
+
+    roster = actions_on
+    person = people_store.get_person(roster.principal)
+    checked = action_cards.check([_message(roster.teammate)], person, now=datetime.now(UTC))
+    assert not isinstance(checked, str)
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    assert action_cards.on_its_own_refusal(person, checked, now=datetime.now(UTC)) == "paused"
+
+
 def test_the_daily_limit_holds_on_its_own(
     actions_on: SimpleNamespace, sends: list[Any], signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

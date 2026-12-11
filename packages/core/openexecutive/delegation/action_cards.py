@@ -665,7 +665,11 @@ def _on_its_own_refusal(person: Any, actions: list[dict[str, Any]], now: datetim
     from openexecutive.delegation import handle_it
     from openexecutive.delegation.settings import can_delegate, is_enabled
     from openexecutive.memory.decision_ledger import STATUS_EXECUTED, list_instances
+    from openexecutive.scheduler.pause import is_paused
 
+    if is_paused():
+        # Paused, it carries out nothing on its own, from a chat turn either.
+        return "paused"
     if person is None or person.id is None:
         return "handle_it_off"
     if not can_delegate(person) or not is_enabled(person.id):
