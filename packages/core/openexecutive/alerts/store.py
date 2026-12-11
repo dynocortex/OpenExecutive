@@ -14,6 +14,7 @@ from openexecutive.alerts.models import (
     Alert,
     MuteTopic,
 )
+from openexecutive.utils.text_search import words_clause
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +230,7 @@ def update_delivery(
 # A named reader's own state on an alert they share with its owner (a watch
 # job's notice and its reviewer, watch.cards.reviewer_notices): their dismiss
 # and snooze, which change only their own copy, never the row the principal
-# and the job's runner read (the owner's L6 decision Q5 a).
+# and the job's runner read (by design).
 _READER_STATE_DDL = """
     CREATE TABLE IF NOT EXISTS alert_reader_state (
         alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
@@ -285,6 +286,17 @@ def set_reader_state(
             )
 
 
+def clear_reader_dismissals(alert_id: int, db_path: Path | None = None) -> None:
+    """Every reader's own dismiss of ``alert_id`` undone: what it says
+    changed, so it is news again (a reader group's copy folded a repeat)."""
+    with _get_conn(db_path) as conn:
+        conn.execute(_READER_STATE_DDL)
+        conn.execute(
+            "UPDATE alert_reader_state SET dismissed_at = NULL, updated_at = ? WHERE alert_id = ?",
+            (datetime.now(UTC).isoformat(), alert_id),
+        )
+
+
 def get_alert(alert_id: int, db_path: Path | None = None) -> Alert | None:
     if not _resolve_db_path(db_path).exists():
         return None
@@ -293,11 +305,22 @@ def get_alert(alert_id: int, db_path: Path | None = None) -> Alert | None:
     return _row_to_alert(row) if row else None
 
 
+def _not_a_reader_copy() -> tuple[str, str]:
+    """A WHERE clause, and its parameter, that leaves out every reader
+    group's copy of an ERPNext alert (``models.READERS_ONLY_TAG``): only
+    ``alerts.readers`` and a read by id reach one."""
+    from openexecutive.alerts.models import READERS_ONLY_TAG
+
+    return "COALESCE(topic_tags, '[]') NOT LIKE ? ESCAPE '\\'", f'%"{_like_escape(READERS_ONLY_TAG)}"%'
+
+
 def list_alerts(
     status: str | None = None,
     limit: int = 200,
     db_path: Path | None = None,
     exclude_source: str | None = None,
+    *,
+    exclude_reader_copies: bool = False,
 ) -> list[Alert]:
     """Recent alerts, newest first. `status` and `exclude_source` are optional
     SQL filters — pushing `exclude_source` into the query (rather than letting
@@ -314,6 +337,10 @@ def list_alerts(
     if exclude_source:
         clauses.append("source != ?")
         params.append(exclude_source)
+    if exclude_reader_copies:
+        clause, param = _not_a_reader_copy()
+        clauses.append(clause)
+        params.append(param)
     where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
     params.append(limit)
     with _get_conn(db_path) as conn:
@@ -339,7 +366,8 @@ def search_alerts(
 
     The match runs in SQL so an old row is as findable as a new one; the
     words are LIKE-escaped, so ``%`` and ``_`` in a query match literally.
-    An empty query returns nothing rather than the whole store.
+    An empty query returns nothing rather than the whole store. A reader
+    group's copy is never found: it is its readers' alone.
     """
     words = query.split()
     if not words or not _resolve_db_path(db_path).exists():
@@ -355,6 +383,9 @@ def search_alerts(
     if exclude_source:
         clauses.append("source != ?")
         params.append(exclude_source)
+    clause, param = _not_a_reader_copy()
+    clauses.append(clause)
+    params.append(param)
     params.append(limit)
     with _get_conn(db_path) as conn:
         rows = conn.execute(
@@ -370,8 +401,10 @@ def recent_alerts(
     db_path: Path | None = None,
     exclude_source: str | None = None,
 ) -> list[Alert]:
+    # Never a reader group's copy: triage and the today feed read this.
     return list_alerts(
         status=None, limit=limit, db_path=db_path, exclude_source=exclude_source,
+        exclude_reader_copies=True,
     )
 
 
@@ -382,6 +415,7 @@ def list_artifact_alerts(
     *,
     owner_person_id: int | None,
     include_unowned: bool = False,
+    search: str = "",
 ) -> list[Alert]:
     """Alerts authored via `draft_artifact` (source='artifact'), newest first.
 
@@ -397,6 +431,9 @@ def list_artifact_alerts(
     `archived` selects which slice to return: the default (False) lists only
     active artifacts (`archived_at IS NULL`); True lists only archived ones,
     so the gallery's Active / Archived views are clean swaps, not supersets.
+
+    `search`, when set, keeps only those whose title, text or link name
+    contains every word of it (any case, any order; `utils.text_search`).
     """
     if not _resolve_db_path(db_path).exists():
         return []
@@ -412,11 +449,15 @@ def list_artifact_alerts(
     archived_clause = (
         "AND archived_at IS NOT NULL" if archived else "AND archived_at IS NULL"
     )
+    search_clause, search_params = words_clause(
+        ("headline", "body", "COALESCE(artifact_link_label, '')"), search
+    )
+    params.extend(search_params)
     params.append(limit)
     with _get_conn(db_path) as conn:
         rows = conn.execute(
             f"SELECT * FROM alerts WHERE source = 'artifact' {archived_clause} "
-            f"AND ({' OR '.join(owners)}) "
+            f"AND ({' OR '.join(owners)}) {search_clause}"
             "ORDER BY created_at DESC LIMIT ?",
             params,
         ).fetchall()
@@ -570,12 +611,16 @@ def bulk_set_status(
     only_status: str | None = "unread",
     exclude_sources: tuple[str, ...] = (),
     exclude_private: bool = False,
+    include_reader_copies: bool = False,
     db_path: Path | None = None,
 ) -> list[int]:
     """Set ``status`` on many alerts at once. Returns the ids updated.
 
     ``exclude_private`` leaves alerts private to the principal
     (``models.PRIVATE_ALERT_TAG``) untouched — for a caller who is not them.
+    A reader group's copy (``models.READERS_ONLY_TAG``) is never touched:
+    each of its readers clears their own copy only. The expiry sweep alone
+    passes ``include_reader_copies``, so a copy ages out like any card.
 
     Selects candidates by explicit ``alert_ids`` and/or ``created_at <
     before`` (ISO), restricted to ``only_status`` (default ``unread``; pass
@@ -609,6 +654,10 @@ def bulk_set_status(
     for src in exclude_sources:
         clauses.append("source != ?")
         params.append(src)
+    if not include_reader_copies:
+        clause, param = _not_a_reader_copy()
+        clauses.append(clause)
+        params.append(param)
     where = " AND ".join(clauses)
     with _get_conn(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")  # select + update under one write lock
@@ -647,9 +696,11 @@ def update_alert_content(
     headline: str | None = None,
     body: str | None = None,
     severity: str | None = None,
+    suggested_action: str | None = None,
     db_path: Path | None = None,
 ) -> bool:
-    """Rewrite headline / body / severity in place (a ``changed`` verdict)."""
+    """Rewrite headline / body / severity / suggested_action in place (a
+    ``changed`` verdict, or a document's why once it found its use)."""
     sets: list[str] = []
     params: list[object] = []
     if headline is not None:
@@ -661,6 +712,9 @@ def update_alert_content(
     if severity is not None:
         sets.append("severity = ?")
         params.append(severity)
+    if suggested_action is not None:
+        sets.append("suggested_action = ?")
+        params.append(suggested_action)
     if not sets or not _resolve_db_path(db_path).exists():
         return False
     params.append(alert_id)

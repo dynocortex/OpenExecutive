@@ -5,6 +5,8 @@ import {
   formatInterval,
   formatSize,
   mergeDocs,
+  recordLabel,
+  recordSearchText,
 } from "../src/lib/companyDocs.ts";
 
 const upload = (filename, secs, domain = "general") => ({
@@ -83,4 +85,64 @@ test("sizes and intervals read naturally", () => {
   assert.equal(formatInterval(60), "every hour");
   assert.equal(formatInterval(120), "every 2 hours");
   assert.equal(formatInterval(15), "every 15 min");
+});
+
+test("an upload linked to an ERP record carries its record and whether the viewer may change it", () => {
+  const record = { doctype: "Customer", name: "Metro Transit Works", company: "", tagged_at: "2026-11-30T14:02:11Z" };
+  const [linked, plain] = mergeDocs(
+    [
+      { ...upload("metro-supply.pdf", 2000), record, may_tag: true },
+      upload("plan.pdf", 1000),
+    ],
+    [],
+    [],
+  );
+  assert.deepEqual(linked.record, record);
+  assert.equal(linked.mayTag, true);
+  assert.equal(plain.record, null);
+  assert.equal(plain.mayTag, false);
+  assert.equal(recordLabel(record), "Linked to Customer Metro Transit Works");
+  assert.equal(
+    recordLabel({ ...record, doctype: "Sales Order", name: "SO-0001", company: "Acme" }),
+    "Linked to Sales Order SO-0001 (Acme)",
+  );
+  assert.equal(recordLabel(null), null);
+});
+
+test("the record search drops the ERP's wildcards and blank text", () => {
+  assert.equal(recordSearchText("  Metro  "), "Metro");
+  assert.equal(recordSearchText("Met%ro_"), "Metro");
+  assert.equal(recordSearchText("a\\b"), "ab");
+  assert.equal(recordSearchText(" %_ "), null);
+  assert.equal(recordSearchText("x".repeat(80))?.length, 60);
+});
+
+test("drops count only on the panel's own DOM, not a side panel portal", async () => {
+  const { dropLandsOnPanel, dragLeavesPanel } = await import("../src/lib/companyDocs.ts");
+  const child = { id: "row" };
+  const portal = { id: "viewer" };
+  const panel = { contains: (n) => n === child };
+  assert.equal(dropLandsOnPanel(panel, child), true);
+  assert.equal(dropLandsOnPanel(panel, portal), false);
+  assert.equal(dropLandsOnPanel(panel, null), false);
+  // Crossing into a child keeps the highlight; leaving the panel clears it.
+  assert.equal(dragLeavesPanel(panel, child), false);
+  assert.equal(dragLeavesPanel(panel, portal), true);
+  assert.equal(dragLeavesPanel(panel, null), true);
+});
+
+test("one upload batch at a time", async () => {
+  const { acceptsDrop } = await import("../src/lib/companyDocs.ts");
+  assert.equal(acceptsDrop(false, 2), true);
+  assert.equal(acceptsDrop(true, 2), false);
+  assert.equal(acceptsDrop(false, 0), false);
+});
+
+test("the big drop box shows only with no documents and no upload running", async () => {
+  const { showEmptyDropBox } = await import("../src/lib/companyDocs.ts");
+  assert.equal(showEmptyDropBox({ loaded: true, count: 0, uploading: false }), true);
+  assert.equal(showEmptyDropBox({ loaded: true, count: 0, uploading: true }), false);
+  assert.equal(showEmptyDropBox({ loaded: true, count: 3, uploading: false }), false);
+  assert.equal(showEmptyDropBox({ loaded: false, count: 0, uploading: false }), false);
+  assert.equal(showEmptyDropBox({ loaded: true, count: 0, uploading: false, canAdd: false }), false);
 });

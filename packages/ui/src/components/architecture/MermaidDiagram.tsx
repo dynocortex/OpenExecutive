@@ -55,7 +55,13 @@ export default function MermaidDiagram({ definition, id }: Props) {
           startOnLoad: false,
           theme: 'dark',
           darkMode: true,
-          securityLevel: 'loose', // required for <br/> in node labels
+          // 'loose' (with htmlLabels below) lets a node label carry <br/> as
+          // HTML. That is safe only because every definition rendered here is
+          // authored in this repository (the architecture and guide sections'
+          // prebuilt JSON, served as static files). A definition built from
+          // user, model or ERP text must not reach this component unless it
+          // moves to 'strict'.
+          securityLevel: 'loose',
           flowchart: {
             padding: 24,
             nodeSpacing: 60,

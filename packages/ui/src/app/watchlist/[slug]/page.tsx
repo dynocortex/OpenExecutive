@@ -17,6 +17,7 @@ import {
   type WatchlistItem,
   type WatchlistSignal,
 } from "@/lib/api";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 /** Relative time for display, e.g. "3h ago", "just now", "never". */
 function formatRelTime(iso: string | null): string {
@@ -150,7 +151,8 @@ function SignalRow({ signal }: { signal: WatchlistSignal }) {
           </a>
         )}
         {signal.promoted_alert_id != null && (
-          <span className="text-fg-subtle">alert #{signal.promoted_alert_id}</span>
+          // It became a card in Needs you; named there by what it is about.
+          <span className="text-fg-subtle">Raised a card</span>
         )}
       </div>
     </li>
@@ -255,7 +257,7 @@ export default function WatchDetailPage() {
   if (loading) {
     return (
       <div className="flex flex-col h-full bg-surface p-6">
-        <p className="text-fg-muted text-sm">Loading…</p>
+        <PageSpinner />
       </div>
     );
   }

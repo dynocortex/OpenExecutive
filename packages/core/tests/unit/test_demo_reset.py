@@ -664,6 +664,58 @@ def test_no_demo_company_closes_nothing(env: SimpleNamespace) -> None:
     assert _status(env.db, card) == ("proposed", None)
 
 
+def _dispute_card(db: Path, person_id: int, doctype: str, *, status: str = "proposed", **extra: Any) -> int:
+    """A chat-made card of a dispute kind as ``propose`` stores it, with the
+    ERP's company at the top level (``erpnext_drafts.dispute_check``)."""
+    payload = {"doctype": doctype, "fields": {"sales_invoice": "ACC-SINV-2026-00107"}, "person_id": person_id,
+               "asked_by": "pat@co.example", **extra}
+    with sqlite3.connect(str(db)) as conn:
+        cur = conn.execute(
+            "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json,"
+            " idempotency_key, gate_mode, approver_person_id, status)"
+            " VALUES ('erpnext_draft', 'now', ?, ?, 'propose', ?, ?)",
+            (json.dumps(payload), f"chat-{uuid.uuid4().hex}", person_id, status),
+        )
+        return int(cur.lastrowid or 0)
+
+
+async def test_the_demo_companys_dispute_credit_and_return_cards_close(env: SimpleNamespace) -> None:
+    pat = _person("Pat Principal", principal=True, directory=True)
+    kinds = [_dispute_card(env.db, pat, kind, company=COMPANY) for kind in ("OE Dispute", "Sales Invoice", "Delivery Note")]
+    in_flight = _dispute_card(env.db, pat, "OE Dispute", status="executing", company=COMPANY)
+    other = _dispute_card(env.db, pat, "Sales Invoice", company="Real Company Ltd")
+    unrecorded = _dispute_card(env.db, pat, "Delivery Note")
+    change = _dispute_card(env.db, pat, "Sales Invoice", operation="update", company=COMPANY)
+    reminder = _dispute_card(env.db, pat, "Dunning", company=COMPANY)
+
+    summary = await dr.demo_reset(_bundle(env.tmp), env.settings)
+
+    for card in kinds:
+        assert _status(env.db, card) == ("closed_externally", "demo_reset")
+    assert _status(env.db, in_flight) == ("executing", None)
+    for card in (other, unrecorded, change, reminder):
+        assert _status(env.db, card) == ("proposed", None)
+    assert (summary["dispute_cards_closed"], summary["dispute_cards_executing_kept"]) == (3, 1)
+    assert summary["dispute_cards_error"] is None
+    assert dr.close_dispute_cards("", env.db) == {"closed": 0, "executing_kept": 0}
+
+
+async def test_a_failing_dispute_card_close_never_fails_the_reset(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pat = _person("Pat Principal", principal=True, directory=True)
+    card = _dispute_card(env.db, pat, "OE Dispute", company=COMPANY)
+
+    def _boom(company: str, db_path: Path) -> dict[str, int]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(dr, "close_dispute_cards", _boom)
+    summary = await dr.demo_reset(_bundle(env.tmp), env.settings)
+    assert env.audited == ["demo_reset"]
+    assert (summary["dispute_cards_closed"], summary["dispute_cards_error"]) == (0, "OperationalError")
+    assert _status(env.db, card) == ("proposed", None)
+
+
 class _AsyncList(list):  # type: ignore[type-arg]
     def __aiter__(self) -> Any:
         async def _gen() -> Any:
@@ -939,3 +991,20 @@ async def test_a_fixture_load_never_carries(env: SimpleNamespace, research: Simp
     summary = await fixture_loader._apply_state_from_source(_bundle(env.tmp), env.settings)
     assert summary["research_carried"] is None
     assert _ran_rows(env.db) == []
+
+async def test_the_reset_clears_the_tags_of_the_documents_it_loads(env: SimpleNamespace) -> None:
+    """A document of the demo's tagged to an ERP record by a presenter comes
+    back untagged, in everyone's search; a row of a document no longer there
+    goes (knowledge/record_docs.py)."""
+    from openexecutive.knowledge import record_docs
+
+    _person("Pat Principal", principal=True)
+    for name in ("company_overview.md", "gone.md"):
+        record_docs.note_upload(name, None, new=True, db_path=env.db)
+        record_docs.save_tag_row(
+            record_docs.new_tag(name, "Customer", "Metro Transit Works", company="", by=None), db_path=env.db,
+        )
+    await dr.demo_reset(_bundle(env.tmp), env.settings)
+    assert record_docs.tags(db_path=env.db) == {}
+    assert record_docs.get_row("gone.md", db_path=env.db) is None
+    assert "delete_record_docs" in _FakeStore.calls

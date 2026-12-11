@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useEmbed } from "@/components/embed/EmbedProvider";
+import { safeCallbackUrl, staysOnOrigin } from "@/lib/callbackUrl";
 import { acceptsEvent, isSignedInMessage } from "@/lib/embed";
 
 // /signin in a host's frame (embedded mode): most sign-in providers refuse
@@ -13,10 +14,15 @@ import { acceptsEvent, isSignedInMessage } from "@/lib/embed";
 
 export const SIGN_IN_POPUP_PATH = `/signin?callbackUrl=${encodeURIComponent("/signin/done")}`;
 
+// The frame's next address: the destination as an address on this site,
+// with `embed=1`. Checked again here, where the browser resolves it: a path
+// that would leave this origin goes to "/" instead.
 function withEmbed(path: string): string {
-  const url = new URL(path, window.location.origin);
+  const origin = window.location.origin;
+  const safe = safeCallbackUrl(path);
+  const url = new URL(staysOnOrigin(safe, origin) ? safe : "/", origin);
   url.searchParams.set("embed", "1");
-  return url.pathname + url.search;
+  return url.href;
 }
 
 export default function EmbedSignIn({ destination, children }: { destination: string; children: React.ReactNode }) {

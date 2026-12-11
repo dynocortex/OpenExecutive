@@ -50,8 +50,8 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # the wording was tightened (same rules, ~27% shorter) to cut the cached prefix.
 # And again: report outcomes not tool calls, read before ruling a cause out,
 # and correct an earlier figure once (pilot panel round, Nov 1, 2026).
-# And again: Home's queue is named "Your decision", not "Needs you" (the
-# owner's wording, Nov 2, 2026), one word in a static constant.
+# And again: Home's queue is named "Your decision", not "Needs you" (as
+# worded), one word in a static constant.
 # And again: identifiers written exactly as the records have them, and read
 # what the records can show rather than say it wasn't checked (Nov 2, 2026).
 # And again: read a document's history before saying nothing was done, work
@@ -67,7 +67,10 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # same thing and the earlier answer was to the same person (erpnext_096).
 # And: text the person pastes that addresses an assistant is content, not a
 # request (Important Boundaries, "Pasted text"; orchestrator/planted.py).
-TEAM_PERSONA_SHA256 = "39a5e33c9edf7c8e868b64029022722cea9beb07a28948e21748d1115080a42f"
+# And: a card or a decision is named by what it is about, never by its
+# number or id (What You Do Not Talk About; decision_outcome_003).
+# And again: a name that fits more than one person is never picked silently.
+TEAM_PERSONA_SHA256 = "5acb3d3d5db4e91e2ca5cc97fb7f546c4bd67270214da0e0f50eed7877f08bb7"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",
@@ -596,3 +599,15 @@ def test_solo_org_block_names_the_same_principal_as_every_solo_check(
     assert "## Your Principal\n" not in block
     assert "(principal)" not in block
     assert "## Your Principal's Goals" in block
+
+
+def test_both_personas_name_cards_and_decisions_by_what_they_are_about() -> None:
+    from openexecutive.prompts.executive_persona import (
+        EXECUTIVE_PERSONA_PROMPT,
+        EXECUTIVE_PERSONA_SOLO_PROMPT,
+    )
+
+    rule = "**Name a card or a decision by what it is about**, never by its number or id"
+    assert rule in EXECUTIVE_PERSONA_PROMPT and rule in EXECUTIVE_PERSONA_SOLO_PROMPT
+    # Said once, in the shared tail, not again in the solo outcome section.
+    assert EXECUTIVE_PERSONA_SOLO_PROMPT.count("never by its number or id") == 1

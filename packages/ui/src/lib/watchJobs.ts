@@ -15,6 +15,7 @@ export interface WatchRun {
   // A reason code (watch/runner.py REASONS), never ERPNext's text.
   error: string;
   run_now?: boolean;
+  woken?: boolean;
 }
 
 export interface WatchJob {
@@ -66,6 +67,7 @@ const RUN_ERRORS: Record<string, string> = {
 };
 
 const RUN_NOW_PREFIX = "now@";
+const NOTICE_PREFIX = "notice@";
 
 /** When the last run happened: its day, then its slot or "on request". */
 function whenLine(run: WatchRun): string {
@@ -78,6 +80,7 @@ function whenLine(run: WatchRun): string {
     return /^\d\d:\d\d$/.test(at) ? `${run.day}, run on request at ${at}` : `${run.day}, run on request`;
   }
   if (run.run_now) return `${run.day}, run on request`;
+  if (run.woken || slot.startsWith(NOTICE_PREFIX)) return `${run.day}, after a change in ERPNext`;
   return slot ? `${run.day} at ${slot}` : run.day;
 }
 
@@ -128,5 +131,5 @@ export function runSettled(before: WatchRun | null, after: WatchRun | null): boo
   if (!after || after.status === "running") return false;
   if (!before) return true;
   return after.day !== before.day || after.slot !== before.slot || after.status !== before.status
-    || after.cards !== before.cards || after.run_now !== before.run_now;
+    || after.cards !== before.cards || after.run_now !== before.run_now || after.woken !== before.woken;
 }
