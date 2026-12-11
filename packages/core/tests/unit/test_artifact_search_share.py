@@ -490,7 +490,28 @@ def test_the_api_logs_the_start_up_line() -> None:
 
     from openexecutive.api import main as api_main
 
-    assert 'logging.getLogger("openexecutive").info(state_line())' in inspect.getsource(api_main)
+    assert "log_state()" in inspect.getsource(api_main.lifespan)
+
+
+def test_the_start_up_line_is_written_whatever_the_log_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import logging
+
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    parent = logging.getLogger("openexecutive")
+    out = io.StringIO()
+    handler = logging.StreamHandler(out)
+    old_level, old_propagate = parent.level, parent.propagate
+    parent.addHandler(handler)
+    parent.setLevel(logging.ERROR)
+    parent.propagate = False
+    try:
+        artifact_shares.log_state()
+    finally:
+        parent.removeHandler(handler)
+        parent.setLevel(old_level)
+        parent.propagate = old_propagate
+    assert out.getvalue() == "share links: off\n"
 
 
 @pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on", " On "])

@@ -8851,7 +8851,9 @@ artifacts:
     while off, "artifact share refused: share links are off (artifact
     <id>)"; neither ever holds the key. At start-up the API logs one line
     with the state and nothing else, "share links: on" or "share links:
-    off" (`artifact_shares.state_line`).
+    off" (`artifact_shares.log_state`), from its own logger
+    `openexecutive.share_links` held at INFO, so it is written whatever
+    LOG_LEVEL is; the created and refused lines follow LOG_LEVEL.
   addressing: |
     Composite id `"{kind}:{native_id}"` — `alert:<int>` or `run:<hex>`.
     The kind prefix is the dispatch key for EVERY per-artifact route

@@ -77,6 +77,19 @@ def state_line() -> str:
     return "share links: on" if links_on() else "share links: off"
 
 
+# Its own logger, held at INFO, so the start-up line is written whatever
+# LOG_LEVEL is: it goes out through the "openexecutive" logger's handler
+# (propagation doesn't check the parent's level).
+STATE_LOGGER = "openexecutive.share_links"
+
+
+def log_state() -> None:
+    """Write ``state_line`` once, at INFO, whatever ``LOG_LEVEL`` is."""
+    state_logger = logging.getLogger(STATE_LOGGER)
+    state_logger.setLevel(logging.INFO)
+    state_logger.info(state_line())
+
+
 class ShareRefused(ValueError):
     """The document can't be shared by link (a link into another app, or an
     archived one). The message is plain words for the page."""

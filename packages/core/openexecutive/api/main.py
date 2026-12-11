@@ -327,10 +327,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     settings = get_settings()
     # One fixed line with the share-link switch's state (SHARE_LINKS_ENABLED)
-    # and nothing else, for an operator's run sheet.
-    from openexecutive.orchestrator.artifact_shares import state_line
+    # and nothing else, for an operator's run sheet, whatever LOG_LEVEL is.
+    from openexecutive.orchestrator.artifact_shares import log_state
 
-    logging.getLogger("openexecutive").info(state_line())
+    log_state()
 
     # Held shared from here to the end of shutdown: `openexecutive demo-reset`
     # takes it exclusively, so it refuses while the API starts, runs or stops,
