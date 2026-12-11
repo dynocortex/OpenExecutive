@@ -62,7 +62,7 @@ HARD_RULES: tuple[HardRule, ...] = (
         (
             "openexecutive.orchestrator.mcp_gateway.MCPGateway.call_tool",
             "openexecutive.prompts.connected_systems.ERPNEXT_WITHHELD_AWAITING_PIN",
-            "openexecutive.prompts.connected_systems.ERPNEXT_DRAFT_KINDS_AWAITING_PIN",
+            "openexecutive.prompts.connected_systems.draft_kind_unpinned",
             "openexecutive.orchestrator.erpnext_tool_pin.TOOL_DIGESTS",
         ),
         "MCPGateway.call_tool refuses an ERPNext tool or draft kind still waiting for its pin pair, "
