@@ -1273,3 +1273,52 @@ def test_a_long_dotted_word_reads_quickly() -> None:
     started = time.monotonic()
     handle_it.content_hold("ok", link_texts=("a.b" * 10_000,), below_hands_off=True)
     assert time.monotonic() - started < 5
+
+
+def test_the_keep_on_upgrade_writes_one_audit_event_with_the_count_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner's trail shows that the upgrade, not the people, kept the
+    switches on: one event, the count, no one named; none when it kept none,
+    and none on a second run."""
+    import openexecutive.audit as audit
+    from openexecutive.delegation.schema import KEEP_HANDLE_IT_ON_EVENT, ensure_schema
+
+    events: list[tuple[str, str, dict[str, Any]]] = []
+    monkeypatch.setattr(audit, "log_event", lambda event, summary, **kw: events.append((event, summary, kw)))
+    conn = _table_from_before(tmp_path / "old.db", [(7, 1), (8, 1), (9, 0)])
+    ensure_schema(conn)
+    ensure_schema(conn)
+    conn.close()
+    assert len(events) == 1
+    event, summary, kw = events[0]
+    assert event == KEEP_HANDLE_IT_ON_EVENT == "delegation_handle_it_kept_on"
+    assert kw["details"] == {"kept_on": 2} and kw["principal_only"] is True and kw["actor"] == "system"
+    assert "2 people" in summary and "7" not in summary and "8" not in summary
+    # A database with no switch on keeps none, and writes no event.
+    conn = _table_from_before(tmp_path / "none.db", [(9, 0)])
+    ensure_schema(conn)
+    conn.close()
+    assert len(events) == 1
+
+
+def test_the_keep_on_upgrade_runs_even_when_its_audit_event_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import openexecutive.audit as audit
+    from openexecutive.delegation.schema import (
+        HANDLE_IT_TABLE,
+        KEEP_HANDLE_IT_ON,
+        UPGRADES_TABLE,
+        ensure_schema,
+    )
+
+    def _broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(audit, "log_event", _broken)
+    conn = _table_from_before(tmp_path / "old.db", [(7, 1)])
+    ensure_schema(conn)
+    assert conn.execute(f"SELECT 1 FROM {UPGRADES_TABLE} WHERE name = ?", (KEEP_HANDLE_IT_ON,)).fetchone()
+    assert conn.execute(f"SELECT chosen_at IS NOT NULL FROM {HANDLE_IT_TABLE} WHERE person_id = 7").fetchone() == (1,)
+    conn.close()

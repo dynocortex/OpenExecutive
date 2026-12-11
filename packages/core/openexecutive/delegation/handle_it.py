@@ -5,7 +5,9 @@ writes replies to the person's inbox (``delegation.settings.is_enabled`` and
 the inbox watcher, ``delegation.inbox.get_watch``) and the person has turned
 it on themselves (``delegation_handle_it``, one row per person;
 ``chosen_at`` set by ``PUT /delegation/handle-it``). A switch left on from
-before that choice existed is Careful until they set it again. Then whether
+before that choice existed was stamped chosen once, on upgrade
+(``schema._keep_handle_it_on``), so it keeps acting; one still without
+``chosen_at`` is Careful until they set it again. Then whether
 a reply goes on its own is the person's level (``person_level``): on
 Careful every reply waits on a card; on Balanced and Hands-off a reply goes
 on its own unless one of the checks below holds it; below Hands-off that
@@ -404,9 +406,10 @@ def get(person_id: int, *, db_path: Path | None = None) -> HandleIt:
     except Exception:
         logger.warning("delegation.handle_it: couldn't read the inbox settings — treating it as off", exc_info=True)
         return HandleIt(person_id=person_id)
-    # The switch, and whether the person set it since Approvals took over:
-    # a switch left on from before (no chosen_at) is Careful until they set
-    # it again (person_level), and the page asks them to (needs_choice).
+    # The switch, and whether the person set it since Approvals took over
+    # (or the one-time upgrade, schema._keep_handle_it_on, kept it on for
+    # them): one still without chosen_at is Careful until they set it again
+    # (person_level), and the page asks them to (needs_choice).
     chosen = row is not None and row["chosen_at"] is not None
     switch_on = row is not None and bool(row["enabled"])
     return HandleIt(person_id=person_id, enabled=enabled and switch_on, chosen=chosen, inbox_on=enabled, switch=switch_on)

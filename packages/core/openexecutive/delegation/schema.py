@@ -347,9 +347,10 @@ def _move_training_off_the_dial(conn: sqlite3.Connection) -> None:
 
 def _add_handle_it_chosen_at(conn: sqlite3.Connection) -> None:
     """Give a Handle it for me table made before ``chosen_at`` existed the
-    column, NULL for every row: a switch set under the old dial and
-    training holds everything (handle_it.person_level) until its person
-    sets it again, so nothing goes that the old dial kept back."""
+    column, NULL for every row: such a switch holds everything
+    (handle_it.person_level) until its person sets it again, except that
+    one that is on is then stamped chosen once (``_keep_handle_it_on``),
+    so it keeps acting at the person's level."""
     columns = {row[1] for row in conn.execute(f"PRAGMA table_info({HANDLE_IT_TABLE})")}
     if "chosen_at" not in columns:
         conn.execute(f"ALTER TABLE {HANDLE_IT_TABLE} ADD COLUMN chosen_at TEXT")
@@ -396,6 +397,8 @@ def _keep_the_old_opt_in(conn: sqlite3.Connection) -> None:
 # its done_at is also the chosen_at it stamps, so the rows it kept on can be
 # counted afterwards.
 KEEP_HANDLE_IT_ON = "handle_it_kept_on"
+# The audit event it writes when it keeps any switch on (the count only).
+KEEP_HANDLE_IT_ON_EVENT = "delegation_handle_it_kept_on"
 
 
 def _keep_handle_it_on(conn: sqlite3.Connection) -> None:
@@ -420,6 +423,25 @@ def _keep_handle_it_on(conn: sqlite3.Connection) -> None:
     conn.commit()
     if kept:
         logger.info("delegation upgrade %s: kept %d Handle it for me switches on", KEEP_HANDLE_IT_ON, kept)
+        _audit_kept_on(kept)
+
+
+def _audit_kept_on(kept: int) -> None:
+    """One audit event for the owner's trail: the upgrade, not the people,
+    kept ``kept`` switches on. The count only, no one named. Imported here,
+    after the upgrade is recorded, so a schema read never needs the audit
+    log; never raises."""
+    try:
+        from openexecutive.audit import log_event
+
+        log_event(
+            KEEP_HANDLE_IT_ON_EVENT,
+            f"Upgrade kept Handle it for me on for {kept} {'person' if kept == 1 else 'people'} "
+            "who had it on, without asking them again",
+            actor="system", details={"kept_on": kept}, principal_only=True,
+        )
+    except Exception:
+        logger.warning("delegation upgrade %s: couldn't write its audit event", KEEP_HANDLE_IT_ON, exc_info=True)
 
 
 def _add_mailbox_drafts(conn: sqlite3.Connection) -> None:

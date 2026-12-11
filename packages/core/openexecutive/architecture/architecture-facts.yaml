@@ -17215,6 +17215,8 @@ delegation:
     stamped chosen (chosen_at = that upgrade's done_at), so people who had
     it on keep it acting with no choose-again step; a switch that is off
     stays off. It never runs again, so a NULL written later still holds.
+    When it keeps any on it writes one principal-only audit event,
+    delegation_handle_it_kept_on, details {kept_on: N}, no one named.
     Below Hands-off a reply to someone they don't know is refused
     (stranger, like invites and levels.NEW_PERSON). Set only by PUT
     /delegation/handle-it {enabled} from a caller
