@@ -16,6 +16,7 @@ import {
   searchMeetingParties,
 } from "@/lib/api";
 import { briefPath, isMeetingRef, meetingWhen, outsideLabel, partyKind, searchText } from "@/lib/meetingsToPrepare";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // One of Home's meetings to prepare on a page of its own
 // (/briefing/prepare/<ref>), as Home's panels are at /briefing/<panel>: what
@@ -59,7 +60,7 @@ export default function PrepareMeetingPage() {
         </Link>
       </p>
       {detail === undefined ? (
-        <p className="text-[15px] text-fg-muted">Loading…</p>
+        <PageSpinner />
       ) : detail === null || ref === null ? (
         <p className="rounded-2xl border border-dashed border-line px-4 py-5 text-[15px] text-fg-muted">
           That meeting isn&apos;t on your calendar any more.

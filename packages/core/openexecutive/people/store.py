@@ -1146,8 +1146,16 @@ def archive_person(person_id: int, db_path: Path | None = None) -> bool:
 
 def _after_archive(person_id: int, db_path: Path | None) -> None:
     """What archiving someone frees: their aliases, open loops, working
-    style, promises."""
+    style, promises, and the replies kept as sent to their addresses."""
     with _get_conn(db_path) as conn:
+        # Their addresses, read before the aliases go, for the replies kept as
+        # sent to them (integrations.email_replies).
+        addresses = [str(r[0]) for r in conn.execute("SELECT email FROM people WHERE id = ?", (person_id,)) if r[0]]
+        if _table_exists(conn, "person_emails"):
+            addresses += [
+                str(r[0]) for r in conn.execute("SELECT email FROM person_emails WHERE person_id = ?", (person_id,))
+                if r[0]
+            ]
         # Free the aliases: the addresses are unique across the roster, and an
         # archived person must not keep someone else from using them.
         if _table_exists(conn, "person_emails"):
@@ -1165,6 +1173,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         except Exception:
             # Never a reason to fail the archive itself.
             logger.warning("archive_person: dropping their watch notices' rows failed", exc_info=True)
+    # The mail the Executive sent them, kept to show the next mail from them
+    # (integrations.email_replies). In its own store: a caller passing its own
+    # db_path owns that one too.
+    try:
+        from openexecutive.integrations import email_replies
+
+        email_replies.forget(addresses, db_path=db_path)
+    except Exception:
+        logger.warning("archive_person: dropping the replies kept for them failed", exc_info=True)
     # Their promises from customers and suppliers, and what was proposed to
     # them: theirs alone, with no use once they're gone. After the archive's
     # own transaction, since each proposal's card is closed first. A failure
