@@ -159,9 +159,31 @@ def _rerunnable(run: dict[str, Any]) -> bool:
 
 @router.delete("/workflows/runs/{run_id}")
 async def delete_workflow_run(run_id: str, request: Request) -> dict[str, str]:
-    _visible_run(run_id, request)
+    """Delete a finished run. The principal's, or a teammate's for a run
+    they started (a team run is the principal's alone, as with Stop); a run
+    still going or waiting on someone is refused until it is stopped."""
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.workflows.persistence import STOPPABLE
+
+    run = _visible_run(run_id, request)
+    owner = run.get("owner_person_id")
+    caller = _caller_person_id(request)
+    if not caller_is_principal(request) and (owner is None or owner != caller):
+        raise HTTPException(status_code=403, detail="Only the owner can delete the team's runs.")
+    if run.get("status") in STOPPABLE:
+        raise HTTPException(status_code=409, detail="This run hasn't finished. Stop it first.")
     if not delete_run(run_id):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    from openexecutive.audit import log_event as audit_log
+
+    audit_log(
+        "workflow_run_deleted",
+        f"Deleted run {run_id}",
+        actor="user",
+        details={"run_id": run_id, "by_person_id": caller},
+        private=True,
+        private_to_person=owner if isinstance(owner, int) else None,
+    )
     return {"status": "deleted", "run_id": run_id}
 
 

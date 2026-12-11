@@ -90,8 +90,9 @@ export default function ClientsPage() {
       } else {
         setCockpit([]);
       }
-    } catch {
-      setToast({ message: "Failed to load clients", kind: "error" });
+    } catch (e) {
+      const message = e instanceof Error && e.message.startsWith("Only the owner") ? e.message : "Failed to load clients";
+      setToast({ message, kind: "error" });
     } finally {
       setLoading(false);
     }
