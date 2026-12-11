@@ -8837,6 +8837,16 @@ artifacts:
     and share the document; an archived document's link answers 404 until
     restored. Share and stop write `document_shared` /
     `document_share_stopped`, private to the document's owner.
+    One switch for the whole install, `SHARE_LINKS_ENABLED` (default on;
+    `artifact_shares.links_on`). Off ("false" or "0"): `POST
+    /artifacts/{id}/share` is 409 with "Sharing by link is turned off on
+    this workspace.", every summary has `can_share` false and no
+    `share_path` (the Documents page offers no Share by link), and `GET
+    /shared-documents/{key}` is 404 for every key. The rows are kept, so
+    the links open again once it is turned on. The API logs one line per
+    new link, "artifact share created (artifact <id>)", and one per refusal
+    while off, "artifact share refused: share links are off (artifact
+    <id>)"; neither ever holds the key.
   addressing: |
     Composite id `"{kind}:{native_id}"` — `alert:<int>` or `run:<hex>`.
     The kind prefix is the dispatch key for EVERY per-artifact route

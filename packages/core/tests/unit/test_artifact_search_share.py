@@ -402,3 +402,73 @@ async def test_an_erp_check_that_errors_on_open_keeps_the_link(
     assert artifact_shares.share_keys([cid]) == {cid: key}
     monkeypatch.setattr(erp_files, "made_from_erp", real)
     assert (await artifacts_route.shared_document(key, Response())).title == "Plan"
+
+
+# ---------------------------------------------------------------------------
+# SHARE_LINKS_ENABLED: one switch for the whole install
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("off", ["false", "0"])
+async def test_links_off_refuses_a_new_link(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, off: str
+) -> None:
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", off)
+    cid = _draft(db, "a1", "Board memo", "text")
+    with caplog.at_level("INFO", logger=artifact_shares.__name__), pytest.raises(HTTPException) as exc:
+        await artifacts_route.share_artifact(cid, _REQ)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == artifact_shares.SHARE_LINKS_OFF
+    assert artifact_shares.share_keys([cid]) == {}
+    assert [r.getMessage() for r in caplog.records] == [
+        f"artifact share refused: share links are off (artifact {cid})"
+    ]
+    assert not [e for e, _ in db["audited"] if e == "document_shared"]
+
+
+async def test_links_off_hides_share_by_link(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    cid = _draft(db, "a1", "Board memo", "text")
+    path = (await artifacts_route.share_artifact(cid, _REQ))["share_path"]
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[cid].can_share is False
+    assert listed[cid].share_path is None
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "true")
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[cid].can_share is True
+    assert listed[cid].share_path == path
+
+
+async def test_links_off_answers_not_found_and_on_again_brings_them_back(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = _draft(db, "a1", "Board memo", "Hold the price.")
+    key = _key((await artifacts_route.share_artifact(cid, _REQ))["share_path"])
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.shared_document(key, Response())
+    assert exc.value.status_code == 404
+    # Kept, not deleted: the link works again once links are back on.
+    assert artifact_shares.share_keys([cid]) == {cid: key}
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "true")
+    assert (await artifacts_route.shared_document(key, Response())).title == "Board memo"
+
+
+async def test_a_new_link_is_logged_once_without_its_key(
+    db: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    cid = _draft(db, "a1", "Board memo", "text")
+    with caplog.at_level("INFO", logger=artifact_shares.__name__):
+        key = artifact_shares.share(cid, viewer=PRINCIPAL)
+        # Asking again answers the same link: nothing new is created.
+        assert artifact_shares.share(cid, viewer=PRINCIPAL) == key
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == [f"artifact share created (artifact {cid})"]
+    assert key not in " ".join(messages)
+
+
+def test_links_are_on_unless_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHARE_LINKS_ENABLED", raising=False)
+    assert artifact_shares.links_on() is True
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "0")
+    assert artifact_shares.links_on() is False

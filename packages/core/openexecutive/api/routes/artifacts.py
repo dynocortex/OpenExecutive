@@ -182,8 +182,9 @@ async def list_artifacts(
         search=clean_search(q),
     )
     labels: dict[str, str] = {}
-    shared = artifact_shares.share_keys(r.id for r in records)
-    return {"artifacts": [_summary(r, labels, viewer, shared) for r in records]}
+    links = artifact_shares.links_on()
+    shared = artifact_shares.share_keys(r.id for r in records) if links else {}
+    return {"artifacts": [_summary(r, labels, viewer, shared, links=links) for r in records]}
 
 
 @router.get("/artifacts/{composite_id}")
@@ -191,7 +192,8 @@ async def get_artifact(composite_id: str, request: Request) -> ArtifactDetail:
     """One artifact with its displayable body, addressed by composite id."""
     viewer = _viewer(request)
     rec = _load(composite_id, request)
-    summary = _summary(rec, {}, viewer, artifact_shares.share_keys([rec.id]))
+    links = artifact_shares.links_on()
+    summary = _summary(rec, {}, viewer, artifact_shares.share_keys([rec.id]) if links else {}, links=links)
     from openexecutive.orchestrator.erp_files import artifact_files
 
     try:
@@ -451,13 +453,16 @@ def _summary(
     labels: dict[str, str],
     viewer: Viewer | None = None,
     shared: dict[str, str] | None = None,
+    *,
+    links: bool = True,
 ) -> ArtifactSummary:
     fmt = get_format(rec.format)
     collection = get_collection(rec.collection)
     preview = fmt.text(rec.stored)[:_PREVIEW_CHARS] if rec.stored else ""
     collection_label = collection.label if collection is not None else None
     group, group_label = _group(rec, collection_label, labels)
-    can_share = viewer is not None and artifact_shares.may_share(rec, viewer)
+    # Share by link is offered only while links are on (SHARE_LINKS_ENABLED).
+    can_share = links and viewer is not None and artifact_shares.may_share(rec, viewer)
     key = (shared or {}).get(rec.id)
     return ArtifactSummary(
         id=rec.id,

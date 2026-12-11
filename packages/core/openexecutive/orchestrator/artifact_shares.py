@@ -25,6 +25,10 @@ The link is ``public_path(key)`` on the app's own address.
 * **On the record.** Sharing and stopping each write an audit row
   (``document_shared`` / ``document_share_stopped``), private to the person
   the document belongs to (the team's: visible as the team's).
+* **A switch for the whole install.** ``SHARE_LINKS_ENABLED`` off
+  (``links_on``): ``share`` refuses (``SHARE_LINKS_OFF``), ``load_shared``
+  answers not found for every key, and the Documents page offers no Share
+  by link. Rows are kept, so the links work again when it is turned on.
 * **Nothing else leaks.** ``load_shared`` returns the one record; the public
   route turns it into the title, kind and text only, never who made it,
   which workflow, or any id.
@@ -55,6 +59,16 @@ logger = logging.getLogger(__name__)
 # public route refuses anything else before touching the database.
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{32}")
 _KEY_BYTES = 24
+
+
+SHARE_LINKS_OFF = "Sharing by link is turned off on this workspace."
+
+
+def links_on() -> bool:
+    """Whether share links are on for this install (``SHARE_LINKS_ENABLED``)."""
+    from openexecutive.config import get_settings
+
+    return bool(get_settings().share_links_enabled)
 
 
 class ShareRefused(ValueError):
@@ -205,6 +219,9 @@ def share(composite_id: str, *, viewer: Viewer) -> str:
         if rec.format == "link":
             raise ShareRefused("This one lives in another app. Share it from there.")
         raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
+    if not links_on():
+        logger.info("artifact share refused: share links are off (artifact %s)", rec.id)
+        raise ShareRefused(SHARE_LINKS_OFF)
     if rec.archived_at is not None:
         raise ShareRefused("Restore it first to share it.")
     if built_on_erp(rec.id):
@@ -229,6 +246,7 @@ def share(composite_id: str, *, viewer: Viewer) -> str:
             "VALUES (?, ?, ?, ?)",
             (rec.id, key, viewer.person_id, datetime.now(UTC).isoformat()),
         )
+    logger.info("artifact share created (artifact %s)", rec.id)
     _audit("document_shared", f"Shared a document by link: {rec.title}", rec, viewer)
     return key
 
@@ -259,10 +277,10 @@ def forget(artifact_id: str) -> bool:
 
 
 def load_shared(key: str) -> ArtifactRecord | None:
-    """The document a link opens, or None: a key of the wrong shape, no
-    such link, a document gone or archived, or a sharer who could no longer
+    """The document a link opens, or None: share links turned off, a key of
+    the wrong shape, no such link, a document gone or archived, or a sharer who could no longer
     open or share it."""
-    if not KEY_PATTERN.fullmatch(key or ""):
+    if not links_on() or not KEY_PATTERN.fullmatch(key or ""):
         return None
     try:
         with _get_conn() as conn:

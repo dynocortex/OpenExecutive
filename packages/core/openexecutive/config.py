@@ -1140,6 +1140,12 @@ class Settings(BaseSettings):
     # only. "all": verified teammates too, each for themselves. Needs
     # ERPNEXT_CALLER_PRIVATE_KEY and the ERP's oe_connector_export_rows.
     erpnext_files: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_FILES")
+    # Share by link on the Documents page (orchestrator/artifact_shares.py):
+    # a read-only page anyone holding the link opens with no sign-in. On by
+    # default. Off ("false" or "0"): no one can make a link, Share by link is
+    # not offered, and every link already made answers not found; the links
+    # are kept, so turning it on again brings them back.
+    share_links_enabled: bool = Field(True, alias="SHARE_LINKS_ENABLED")
     # Promises proposed from a person's own mail (integrations/
     # erpnext_promise_mail.py), on a card they tap, never recorded on their own.
     # Unset or "off": nothing is proposed from mail. "turn": in their own chat,
