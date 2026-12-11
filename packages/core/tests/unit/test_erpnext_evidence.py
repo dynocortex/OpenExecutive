@@ -405,6 +405,28 @@ def test_the_books_health_vector_is_taken_as_sent_and_shown_as_what_moved(
     assert shown == BOOKS_HEALTH["evidence"]
 
 
+# unusual_journal, the shared vector's case (dynocortex/oe_connector#671):
+# a journal card with its rules and lines, and a "more" card with its list.
+UNUSUAL_JOURNAL = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))["unusual_journal"]
+
+
+@pytest.mark.parametrize("case", ["journal", "more"])
+def test_the_unusual_journal_vector_is_taken_as_sent_and_shown_as_what_moved(
+    alerts_db: Path, site: SimpleNamespace, case: str,
+) -> None:
+    event = UNUSUAL_JOURNAL[case]
+    assert evidence.parse_evidence(event["evidence"]) == event["evidence"]
+    assert _post(site, {"events": [event]}).json() == {"accepted": 1}
+    (scheduled,) = site.scheduled
+    assert scheduled.private is True and scheduled.named_person_ids == []
+    # Written by code: ERPNext's title and text, never triage's.
+    assert scheduled.card is not None
+    assert (scheduled.card.headline, scheduled.card.body) == (event["title"], event["text"])
+    assert scheduled.needs == "fyi"
+    shown = evidence.evidence_for(_alert(event["kind"], event["key"]))
+    assert shown == event["evidence"]
+
+
 def test_the_shared_vectors_first_event_is_unchanged_by_the_books_health_case() -> None:
     raw = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))
     assert {"_comment", "event", "books_health"} <= set(raw)

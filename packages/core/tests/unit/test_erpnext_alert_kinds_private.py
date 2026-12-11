@@ -115,6 +115,13 @@ PAYLOADS: dict[str, dict[str, Any]] = {
         # Ignored: books_health names no readers (G9), so it stays the principal's.
         "for_users": ["sara@example.com"],
     },
+    "unusual_journal": {
+        "key": "ACC-JV-2026-00412",
+        "title": "Journal ACC-JV-2026-00412 matches 3 review rules",
+        "text": "Manual journal ACC-JV-2026-00412 in Acme Ltd, dated Saturday, Nov 28, 2026, for USD 25,000.00.",
+        # Ignored: unusual_journal names no readers.
+        "for_users": ["sara@example.com"],
+    },
 }
 
 

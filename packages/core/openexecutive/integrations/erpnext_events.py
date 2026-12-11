@@ -53,7 +53,9 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from collections import deque
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -110,6 +112,14 @@ KINDS: dict[str, str] = {
         "a customer close to its credit limit: what ERPNext counts as owed, open orders and deliveries not yet "
         "billed, at or near the share of the limit the site watches for"
     ),
+    # A manual journal matching one of oe_connector's fixed review
+    # rules, one card a journal (keyed by its name), past ten a company a run
+    # one "more" card (keyed by the day and a hash of the company). Written
+    # by code, never triaged (``_journal_card``); the principal's alone.
+    "unusual_journal": (
+        "a manual journal that matched one of the fixed review rules: an income, bank or cash account, a round "
+        "amount, a day off, a hardly used account, dated back, or a quick reversal"
+    ),
     # Weekly, per company with a floor set: the lowest week of oe_connector's
     # Cash Outlook report under it; keyed {company}:{ISO week}. It is about a
     # report, not one document, so Home opens nothing (RECORD_DOCTYPES).
@@ -130,8 +140,14 @@ CREDIT_ACTION = (
     "nothing here recommends a limit."
 )
 CREDIT_KINDS = frozenset({"credit_hold", "credit_near_limit"})
+# An unusual journal's action line, written by code: who decides, and that a
+# rule matching is a reason to look, never a finding.
+JOURNAL_ACTION = (
+    "Who decides: you, or whoever you ask to review the books. A rule matching is a reason to look at a "
+    "journal, not a finding."
+)
 # Kinds whose title is checked against an exact shape, whole, never cut.
-EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit"})
+EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit", "unusual_journal"})
 MAX_NAMED = 5
 _MAX_USER = 254
 # The alerts pipeline triages 60 events a minute from every source together
@@ -175,6 +191,15 @@ _CREDIT_NEAR_DAILY_RE = re.compile(r"(?P<who>.+) is at (?P<pct>[1-9][0-9]{0,2})%
 _CREDIT_NEAR_SAVE_RE = re.compile(
     r"With (?P<order>[A-Za-z0-9-]{1,40}), (?P<who>.+) would be at (?P<pct>[1-9][0-9]{0,2})% of its credit limit"
 )
+# unusual_journal, as agreed with oe_connector: a journal card keyed
+# by the journal's name (no colon), titled with that name and how many of
+# the six rules it matched; a "more" card keyed by the day and a hash of the
+# company, titled with how many more and the company's own name.
+_JOURNAL_TITLE_RE = re.compile(r"Journal (?P<name>.+) matches (?:1 review rule|[2-6] review rules)")
+_JOURNAL_MORE_KEY_RE = re.compile(r"more:(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2}):[0-9a-f]{24}")
+_JOURNAL_MORE_TITLE_RE = re.compile(
+    r"(?:1 more manual journal|(?:[2-9]|[1-9][0-9]{1,4}) more manual journals) matched review rules in (?P<company>.+)"
+)
 _OVERNIGHT_TITLE_RE = re.compile(r"Overnight: (?:\d{1,4} failed(?:, \d{1,4} to check)?|\d{1,4} to check)")
 
 # The readers the pipeline ends a named alert's key with, or a reader
@@ -185,11 +210,16 @@ _ledger = JtiLedger()
 _recent: deque[float] = deque()
 
 
+# Kinds that are the principal's alone whatever ERPNEXT_NAMED_KINDS lists: an
+# unusual journal is for the principal to look at, never a reader group's.
+PRINCIPAL_ONLY_KINDS = frozenset({"unusual_journal"})
+
+
 def named_kinds() -> frozenset[str]:
     """The kinds whose events may name readers on this install:
-    ``ERPNEXT_NAMED_KINDS``, of the kinds there are. A kind names readers only
-    when oe_connector lists it too. Settings that can't
-    be read name none."""
+    ``ERPNEXT_NAMED_KINDS``, of the kinds there are, never one of the
+    ``PRINCIPAL_ONLY_KINDS``. A kind names readers only when oe_connector
+    lists it too. Settings that can't be read name none."""
     from openexecutive.config import get_settings
 
     try:
@@ -197,7 +227,7 @@ def named_kinds() -> frozenset[str]:
     except Exception:
         logger.exception("erpnext events: couldn't read ERPNEXT_NAMED_KINDS; no kind names readers")
         return frozenset()
-    return frozenset(listed) & frozenset(KINDS)
+    return (frozenset(listed) & frozenset(KINDS)) - PRINCIPAL_ONLY_KINDS
 
 
 def _room(count: int, now: float) -> bool:
@@ -220,6 +250,9 @@ def _record_name(kind: str, key: str) -> str:
         return key.split("@", 1)[0]
     if kind == "stalled_repost":
         return key.rsplit(":", 1)[-1]
+    if kind == "unusual_journal" and ":" in key:
+        # A "more" card lists journals; it opens none.
+        return ""
     return key
 
 
@@ -229,6 +262,7 @@ RECORD_DOCTYPES: dict[str, str] = {
     "purchase_price_rise": "Purchase Invoice",
     "stock_below_reorder": "Item",
     "stalled_repost": "Repost Item Valuation",
+    "unusual_journal": "Journal Entry",
 }
 
 
@@ -305,6 +339,17 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         if kind == "credit_near_limit" and not _credit_near_shape(key, title):
             logger.warning("erpnext events: a credit_near_limit event not in its shape was dropped")
             continue
+        if kind == "unusual_journal":
+            # Hidden characters (control, format, direction) are taken out,
+            # never a reason to drop: an account's own name could carry one.
+            # Taken out before the text's cap, so padding can't push its
+            # rules out of what is kept.
+            title = _unhidden(title)
+            raw_text = raw.get("text")
+            text = _text(_unhidden(raw_text), _MAX_TEXT) if isinstance(raw_text, str) else ""
+        if kind == "unusual_journal" and not (_journal_shape(key, title) and _journal_plain(key, title)):
+            logger.warning("erpnext events: an unusual_journal event not in its shape was dropped")
+            continue
         readers_only = raw.get("readers_only") is True
         for_users = _for_users(raw.get("for_users")) if kind in naming else []
         if readers_only and not for_users:
@@ -316,8 +361,9 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         # erpnext_alert_drafts.remember before it is stored. Never a reader
         # group's: Prepare reads the principal's event's, by ref.
         events.append({
+            # A code-written card suggests nothing (oe_connector sends none).
             "kind": kind, "key": key, "title": title, "text": text,
-            "suggest": None if readers_only else raw.get("suggest"),
+            "suggest": None if readers_only or kind == "unusual_journal" else raw.get("suggest"),
             # The records behind it, if any: checked by erpnext_evidence.remember
             # and never part of the text triage reads.
             # A credit card is code's and ERPNext's words alone: no rows.
@@ -360,6 +406,40 @@ def _credit_near_shape(key: str, title: str) -> bool:
     return bool(who.strip()) and who == who.strip()
 
 
+def _unhidden(text: str) -> str:
+    """``text`` without control, format or direction characters, which
+    could mirror or hide an unusual journal's figures on its card."""
+    kept = "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+    return " ".join(kept.split())
+
+
+def _journal_plain(key: str, title: str) -> bool:
+    """A journal card's title is shown as sent (``_inert`` leaves it
+    unchanged), so the name on the card and in Ask why is the journal Open
+    opens; and unchanged by NFKC, as Ask why's seed shows it ("ＪＶ-1"
+    would read as another journal, "JV-1")."""
+    return ":" in key or (_inert(title) == title and unicodedata.normalize("NFKC", title) == title)
+
+
+def _journal_shape(key: str, title: str) -> bool:
+    """An unusual_journal event is a journal card, keyed by the journal its
+    title names, or a "more" card, keyed by a real day and the company's
+    hash and titled with the company, no spaces at its edges."""
+    if ":" not in key:
+        said = _JOURNAL_TITLE_RE.fullmatch(title)
+        return said is not None and said.group("name") == key
+    keyed = _JOURNAL_MORE_KEY_RE.fullmatch(key)
+    said = _JOURNAL_MORE_TITLE_RE.fullmatch(title)
+    if keyed is None or said is None:
+        return False
+    try:
+        date.fromisoformat(keyed.group("day"))
+    except ValueError:
+        return False
+    company = said.group("company")
+    return bool(company.strip()) and company == company.strip()
+
+
 # What makes a customer's own words inert in a card and a chat message:
 # links masked; Slack's <url|text> and <!channel>, a Markdown link's "](",
 # and @-mentions broken. Brackets, underscores and the rest stay, and < and
@@ -400,6 +480,35 @@ def _credit_card(event: dict[str, Any]) -> Any:
         # Most specific first: "Mute this topic" mutes the first tag.
         topic_tags=[kind, "credit", "finance"],
     )
+
+
+def _journal_card(event: dict[str, Any]) -> Any:
+    """An unusual journal's card, written wholly by code: its title and
+    ERPNext's text as sent, made inert (an account's name is the company's
+    own words), and who decides. Never a model's word: a rule matching is
+    named, never called suspicious, and nothing guesses why it was posted."""
+    from openexecutive.alerts.models import AlertSeverity, CodeCard
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    headline = _inert(event["title"]) or "A manual journal matched review rules"
+    return CodeCard(
+        headline=headline,
+        body=in_product_reply(_inert(event["text"]) or headline),
+        action=in_product_reply(JOURNAL_ACTION),
+        # Nothing is held or due.
+        severity=AlertSeverity.MEDIUM,
+        # Most specific first: "Mute this topic" mutes the first tag.
+        topic_tags=["unusual_journal", "journals", "finance"],
+    )
+
+
+def _code_card(event: dict[str, Any]) -> Any:
+    """The card code writes for ``event``'s kind, or None for triage's."""
+    if event["kind"] in CREDIT_KINDS:
+        return _credit_card(event)
+    if event["kind"] == "unusual_journal":
+        return _journal_card(event)
+    return None
 
 
 def _credit_near_save_prefix(event: dict[str, Any]) -> str:
@@ -507,12 +616,15 @@ def _schedule(event: dict[str, Any]) -> None:
                 private=True,
                 named_person_ids=named,
                 readers_only=readers_only,
-                # Theirs to know and ask about; the principal's own card is
-                # the one acted on.
-                needs=NEEDS_FYI if readers_only else "",
-                # A credit card's words are code's and ERPNext's, never
-                # triage's: its title (shape-checked) and ERPNext's text.
-                card=_credit_card(event) if event["kind"] in CREDIT_KINDS else None,
+                # A reader's copy is theirs to know and ask about (the
+                # principal's own card is the one acted on), and an unusual
+                # journal is for looking at, never approving: Approve or Edit &
+                # approve would start a model's turn on it.
+                needs=NEEDS_FYI if readers_only or event["kind"] == "unusual_journal" else "",
+                # A credit card's or an unusual journal's words are code's
+                # and ERPNext's, never triage's: its title (shape-checked)
+                # and ERPNext's text.
+                card=_code_card(event),
                 # A draft order's save is a card each, but a message to each
                 # reader at most once a day per customer.
                 push_once_a_day=_credit_near_save_prefix(event),
