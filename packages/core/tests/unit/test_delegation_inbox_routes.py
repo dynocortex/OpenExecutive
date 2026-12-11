@@ -112,6 +112,28 @@ def test_check_now_needs_the_switch_on(client: TestClient, ids: dict[str, int], 
     assert client.post("/delegation/inbox/check", headers=OWNER).json()["detail"]["code"] == "in_progress"
 
 
+def test_check_now_is_refused_while_everything_is_paused(
+    client: TestClient, ids: dict[str, int], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Check now runs outside the scheduler's pause gate, so the route
+    holds it itself: no scan starts while paused."""
+    from openexecutive.scheduler import pause
+
+    set_enabled(ids["principal"], True, updated_by="t")
+    client.put("/delegation/inbox", json={"enabled": True}, headers=OWNER)
+    started: list[Any] = []
+
+    async def fake_scan(person: Any, **kw: Any) -> inbox.ScanResult:
+        started.append(person.id)
+        return inbox.ScanResult("ok")
+
+    monkeypatch.setattr(inbox, "scan_person", fake_scan)
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    resp = client.post("/delegation/inbox/check", headers=OWNER)
+    assert resp.status_code == 409 and resp.json()["detail"]["code"] == "paused"
+    assert started == []
+
+
 def _card(owner_id: int, monkeypatch: pytest.MonkeyPatch, *, cc: tuple[str, ...] = ()) -> tuple[FakeInbox, int]:
     """One card, made the way the watcher makes it."""
     from openexecutive.delegation import ghostwriter as gw

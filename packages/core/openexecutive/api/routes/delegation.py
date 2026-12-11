@@ -44,7 +44,8 @@ Routes:
                                     save each reply in their Drafts (off by
                                     default: on its card alone)
   POST   /delegation/inbox/check  — check the inbox now (202; 409 when the
-                                    switch is off or a check is running)
+                                    switch is off, everything is paused or
+                                    a check is running)
   GET    /delegation/replies      — the reply cards waiting for the caller
                                     (from the database; no Gmail call)
   POST   /delegation/drafts/{id}/send — {thread_moved_on?}: send a draft
@@ -1019,6 +1020,12 @@ async def check_delegation_inbox(request: Request) -> InboxOut:
     person_id = _person_id(person)
     if not inbox.get_watch(person_id).enabled:
         raise _refuse(409, "inbox_off", "Turn on Draft replies to your inbox first.")
+    from openexecutive.scheduler.pause import is_paused
+
+    if is_paused():
+        # Paused, it checks nothing on its own, a Check now included
+        # (scan_person settles sends already started and nothing more).
+        raise _refuse(409, "paused", "Everything is paused. Resume it to check your inbox.")
     if inbox.scanning(person_id):
         raise _refuse(409, "in_progress", "It's checking your inbox already.")
     from openexecutive.audit import cost_caps
