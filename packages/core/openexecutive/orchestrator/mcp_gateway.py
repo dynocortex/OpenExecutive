@@ -970,8 +970,9 @@ def _check_erpnext_draft(
     exactly this call (``erpnext_caller.draft_call_for``). The card
     executor's names the approver; an alert's "Prepare" tap
     (``draft_check_as``, ``draft_check`` only) names the person who
-    tapped; the card list's fresh read of a waiting credit-raise card
-    (``draft_recheck_as``, ``draft_check`` only) names that card's approver,
+    tapped; the fresh read of a waiting credit-raise card, or of a flagged
+    Dunning card (``draft_recheck_as``, ``draft_check`` only), names that
+    card's approver,
     set only once ``verified.caller_refusal`` proved the viewer is them; a
     credit raise's check as the approver ERPNext's rules chose
     (``draft_check_for_approver``, ``draft_check`` only) names that

@@ -325,7 +325,7 @@ def test_the_gate_counts_rates_and_percentiles_on_a_known_set() -> None:
     # nobody tapped (executed). Expired and replaced are counted apart.
     assert got["everyone"]["range"] == {
         "decided": 6, "approved": 4, "dismissed": 2, "approval_rate": 0.6667,
-        "median_seconds": 25.0, "p10_seconds": 13.0, "expired": 1, "replaced": 1,
+        "median_seconds": 25.0, "p10_seconds": 13.0, "expired": 1, "replaced": 1, "kept_up": 0,
     }
     assert got["everyone"]["before"] is None, "a range with no start has nothing before it"
     by = {p["resolved_by"]: p["range"] for p in got["people"]}
@@ -344,10 +344,10 @@ def test_a_range_with_nothing_decided_has_nulls_not_a_division_by_zero() -> None
     empty = {"decided": 0, "approved": 0, "dismissed": 0, "approval_rate": None, "median_seconds": None,
              "p10_seconds": None}
     got = oversight.gate([], [])
-    assert got["everyone"] == {"range": {**empty, "expired": 0, "replaced": 0}, "before": empty}
+    assert got["everyone"] == {"range": {**empty, "expired": 0, "replaced": 0, "kept_up": 0}, "before": empty}
     assert (got["people"], got["flags"]) == ([], [])
     waiting = oversight.gate([_decided(None, "proposed"), _decided(None, "closed_externally", 9, outcome="expired")])
-    assert waiting["everyone"]["range"] == {**empty, "expired": 1, "replaced": 0}
+    assert waiting["everyone"]["range"] == {**empty, "expired": 1, "replaced": 0, "kept_up": 0}
     # Someone who decided nothing in the range before has nulls there.
     (ann,) = oversight.gate(_person(10, 0, 30), [])["people"]
     assert ann["before"] == empty
