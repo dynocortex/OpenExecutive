@@ -17,7 +17,7 @@ const { prepareDestination } = require("next/dist/shared/lib/router/utils/prepar
 
 function follow(destination, query) {
   const { parsedDestination } = prepareDestination({ appendParamsToQuery: false, destination, params: {}, query });
-  return { pathname: parsedDestination.pathname, query: parsedDestination.query };
+  return { pathname: parsedDestination.pathname, query: parsedDestination.query, hash: parsedDestination.hash ?? "" };
 }
 
 for (const { source, destination } of PAGE_ALIASES) {
@@ -28,6 +28,8 @@ for (const { source, destination } of PAGE_ALIASES) {
     assert.equal(landed.query.embed, "1");
     assert.equal(landed.query.tab, "x");
     for (const [key, value] of target.searchParams) assert.equal(landed.query[key], value);
+    // A Delegate tab's #hash survives beside the query.
+    assert.equal(landed.hash, target.hash);
   });
 
   test(`${source} is served only by the redirect`, () => {

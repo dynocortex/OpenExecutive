@@ -199,7 +199,7 @@ scan runs about once a week on a demo instead of after every reset.
 | `BACKEND_SHARED_SECRET` | Gates every API route via `x-api-key`. Generate with `openssl rand -hex 32`; the UI needs the same value. |
 | `CALLER_ASSERTION_PUBLIC_KEYS` (API), `CALLER_ASSERTION_PRIVATE_KEY` (UI) | Signed callers: the UI signs who is signed in and the API checks it, so the shared secret alone can't act as the owner. Recommended. Make the pair with `scripts/make-caller-keys.py`; see [auth.md](auth.md#signed-callers). |
 | `OE_PUBLIC_DEPLOYMENT=1` | **Set this on every internet-reachable instance.** See below. |
-| `OE_FIXTURES_ENABLED` | Leave unset on a server. Serves the `/fixtures` routes (the Demo page's load, unload, snapshot, reset and generate; a reset wipes the whole install) to the principal only. Off by default and never served with `OE_PUBLIC_DEPLOYMENT` set; `make dev` turns it on. The `openexecutive demo-reset` CLI does not need it. |
+| `OE_FIXTURES_ENABLED` | Leave unset on a server. Serves the `/fixtures` routes (the Demo page's load, unload, snapshot, reset and generate; a reset wipes the whole install) to the principal only. Off by default, `make dev` included, and never served with `OE_PUBLIC_DEPLOYMENT` set. The `openexecutive demo-reset` CLI does not need it. |
 | `BACKEND_ALLOWED_ORIGINS` | Comma-separated UI origins allowed through CORS, e.g. `https://exec.example.com`. With `OE_PUBLIC_DEPLOYMENT` set these are the only ones: the `localhost:3000` origins `make dev` uses are dropped. |
 | `OE_PRODUCT_NAME` (UI and API) | Optional. What the app calls itself: on the UI's own pages (the browser tab, `/signin`, a card's page opened from a host's frame), and on the API in what the Executive tells someone to do "in <product> itself", e.g. the host product's name when Open Executive runs inside it. Set it on both. Unset: Open Executive. |
 | `OE_BRAND_ICON_PATH` (UI) | Optional. The absolute path of an SVG, mounted read-only into the UI container, used as the tab icon (`/icon.svg`) and as the mark beside the name in the header and on `/signin`. Plain drawing only: a short list of SVG shapes and their attributes, references only to ids in the same file; no script, event handler, style, link, image, external or data URL, DOCTYPE or entity; at most 64 KB (`packages/ui/src/lib/brandIcon.ts`). It's read and checked once when the UI starts, and a file that can't be read or fails the check stops the UI, with the reason in its log. `/icon.svg` is served to signed-out visitors too, with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`. Unset: Open Executive's own mark, shown in the header only under its own name. |
@@ -542,6 +542,21 @@ host's Docker. Upgrade from the host instead.
 
 To go back, see **Rollback** under [Operations](#operations).
 
+### One-time data changes
+
+The API makes these itself the first time it starts on a release that has
+them, once per database (each is recorded by name in `delegation_upgrades`):
+
+- `handle_it_opt_in`: everyone with Act as me or the inbox watcher set up who
+  had never turned Handle it for me on is put In training.
+- `handle_it_kept_on`: everyone who had Handle it for me on keeps it acting at
+  their own level. The re-confirmation (the **Keep it on** notice) is skipped
+  for these existing users. It writes one audit event,
+  `delegation_handle_it_kept_on`, with the count (`kept_on`) and no names,
+  when it keeps any on. Right after the upgrade (before anyone sets their
+  switch again), this counts how many it kept on:
+  `SELECT COUNT(*) FROM delegation_handle_it WHERE chosen_at = (SELECT done_at FROM delegation_upgrades WHERE name = 'handle_it_kept_on');`
+
 ---
 
 ## Microsoft 365 credentials
@@ -649,6 +664,74 @@ Executive's own calendar (delegated permissions cannot read attendees'
 free/busy), so it is advisory in a narrower sense than Google's.
 
 ---
+
+## Outside URL tool servers
+
+Any server in `company/mcp_servers.json` with a `url` and no `command`
+(streamable HTTP or SSE) other than `erpnext` is behind a read-only gate
+(`orchestrator/url_gate.py`). Its tools are refused unless its entry says
+otherwise, in one of two keys:
+
+```json
+"issues": {
+  "url": "https://issues.example.com/mcp",
+  "read_only_tools": ["get_issue", "list_issues", "search_issues"]
+}
+```
+
+- **`read_only_tools`**: the exact tool names the server lists, without the
+  `issues__` prefix; no globs and no prefixes. Only those are offered by
+  search and callable; every other tool of the server is refused, at every
+  approval level and inside an approved card, and the refusal is audited as
+  `mcp_url_tool_not_allowed`. A tool the server adds later is refused until
+  you list it. A call goes out under the name as the server spells it in
+  search results, and a name seen in two spellings (after case and hyphens
+  are folded) is refused until the next restart.
+- **`"writes": "approvals"`**: the server is meant to act. Its tools run
+  under the safety level like any other tool, so on a level that lets the
+  Executive act on its own they run with no card, and nothing checks that
+  they only read. The boot log and the setup check (Settings → Advanced →
+  Setup status, "Connected tool servers") name it.
+- **Neither**: no tool of that server is offered or called.
+
+`erpnext` is governed by its pin instead (only the pinned tools, each held to
+its definition's digest), so either key on it is an error. The two keys can't
+both be set and apply to URL servers only. Every server's name, stdio ones
+included, must be letters and digits with single underscores or hyphens
+between them, and can't read the same as another's: every tool call is
+matched to exactly one configured server by that name, and a call that fits
+none, or more than one, is refused. An entry that breaks one of these rules
+has every tool refused, and the setup check and the boot log name it; the
+other servers and ERPNext keep working. If the file can't be read when the
+API restarts, the gate keeps what it read last (or, with nothing read,
+refuses every server's tools).
+
+**A server connected in a chat.** The principal can connect one by its
+HTTPS address in their own conversation (`load_mcp_server`, naming in
+`read_tools` the tools that only read). It has no entry in the file, so all
+its tools start refused, and nothing connects to it yet: the app leaves the
+principal a card showing the address and the names asked for. Only when
+they approve it, in this app's own page (never from another site's page or
+a chat app's buttons), does the app connect it, find the named tools as the
+server spells them, and let those run, only on the principal's own turns in
+that conversation, until the API restarts; nothing is written to
+`mcp_servers.json`. The approved card lists the tools found, each
+description shown as the server's own words; a server that can't be
+connected, or lists none of them, closes the card as failed. Its name must
+be plain and can't read as a configured server's, and its address is
+checked when the card is left and again on approval: it must resolve only
+to public addresses, none on this machine or a private network
+(extensible-mcp resolves it again to connect, and verifies the server's
+certificate). A card is tied to the registration it was left for: after a
+restart, connecting the server again needs a new card.
+
+Calls are refused exactly; search hides an unlisted tool's description on a
+best-effort basis, since its text is the server's own. A listed tool is trusted by its name alone: unlike ERPNext's, these servers'
+descriptions and schemas aren't pinned, so list only tools the server's own
+documentation says only read, and give its token the narrowest scope it
+offers. The keys are read by the gateway at each start; extensible-mcp, which
+reads the same file, ignores them. The top-level `filters` block keeps its
+meaning and runs first: the gate never lets through what a filter denies.
 
 ## ERPNext (oe_connector)
 
@@ -1032,9 +1115,9 @@ sends nothing: the letter reaches the customer only when someone prints or
 emails it.
 
 A customer's dispute, and a credit note or a return against it, are three
-more kinds, each off until listed on both sides **and** until this install
-pins their oe_connector tools (`draft_dispute`, `draft_credit_note`,
-`draft_return_delivery`): until that release, listing them changes nothing.
+more kinds, each off until listed on both sides. Their oe_connector tools
+(`draft_dispute`, `draft_credit_note`, `draft_return_delivery`) are pinned
+with this release; with a tool unpinned, listing its kind changes nothing.
 
 - **OE Dispute** records what a customer disputes on one submitted invoice:
   its rows, a reason from a fixed list and a short plain note: the person's

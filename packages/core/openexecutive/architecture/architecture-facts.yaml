@@ -122,15 +122,16 @@ system:
     - Every chat turn says when it is. _build_messages opens the user turn with a <current_time> hint (_current_time_block - weekday, date, HH.MM, IANA zone and UTC offset, in workspace_settings.get_user_timezone, the briefs' zone). Without it a chat turn had no date and the model guessed one, e.g. from the newest record a tool returned. User turn, never a cached block, since it changes every turn.
     - The Executive never offers to loop in, DM, or notify the human it is currently talking to. Each chat turn carries a <current_speaker> hint in the user turn (resolved from the caller's person_id, principal-flagged) and the persona "Choosing Who to Tell" rule forbids routing to anyone already in the room — so the principal reading a brief is never told the Executive will "loop Jordan in."
     - Specialists run in parallel via route_parallel() for cross-domain questions.
-    - The untrusted-content policy (orchestrator.content_trust) is the one rule for text the principal did not write — inbound email, chat, attached files, watched pages. WHO SPEAKS - the principal only when the surface proved it (principal_speaking - web chat as the principal, CLI, their own Slack/Discord or secret-verified Telegram, their own address with Gmail dmarc=pass); an empty origin_channel is never read as trust. MEMORY - episodic extraction only then, and only on words outside <untrusted_content> blocks; peer memory and open loops are recorded under the speaker's own name, never as the principal's. TOOLS - writes on the principal's authority refuse others in their handlers; PRINCIPAL_ONLY_TOOLS (load_mcp_server - it connects the install to any URL; list_saved_tools and run_python_job - the principal's own automations and library files; run_script - it runs code the model just wrote, spending the turn's whole call budget) are not offered unless the principal is speaking on an interactive surface (email excluded, even authenticated), and a call emitted anyway is refused with a not_principal audit row. LABEL - outside text sits in the user turn inside <untrusted_content source author author_verified> with a fixed no-authority notice; NFKC folds compatibility forms, control characters are dropped and the tag's name is renamed wherever the text carries it (any case, spacing, entity-escaped), so the text cannot close its block. The principal's authenticated mail is theirs, but what it quotes or forwards still goes in a block (source email_quoted). A new inbound surface is an entry in this module, not a gate invented at its call site.
-    - Outside content (orchestrator.outside_content). Once a turn has read text from outside the team - any gateway read (a call_tool other than a Google or Microsoft 365 tool whose name starts with a write verb), an attachment on the message, a web search result, a synced Drive / OneDrive / Confluence / Notion excerpt (the retrieved context's synced headings, or retriever.retrieve returning one), read_document, run_executive_research, or an extension tool registered reads_outside (a vendor app) - for the rest of that turn the chat loop refuses what the Act as me lockdown refuses (mail_touched_withholds), every upsert_person but a contact the speaker named this message at an address they typed or one that sent the mail read (lockdown.speaker_named_contact, never on a SENDER turn; the refusal points to an add_contact card), and every call_tool but the reads in MCP_CLIENT_MCP_TOOLS, a OneDrive file read and ERPNext's pinned reads (PINNED_ERPNEXT_TOOLS), so no mail, Docs, Sheets, Drive or calendar write. The company's own Drive is not outside text — before a round (and before each run_script call) vet_reads looks up the one item a Google read names by id (company_read_item and _COMPANY_READS - Drive file content and downloads, folder listings, Docs, Sheets, Slides and their comments; never searches, forms, mail or calendar, and never with a drive_id, query or URL argument), once per id a turn, through MCPGateway.company_drive_items; a read of an item that is the company's own (mcp_gateway._company_item) marks the turn COMPANY instead of GATEWAY. COMPANY holds the same calls (anyone who can edit a company file wrote its words), except that while every read so far is COMPANY a rename or move passes (_company_rename - update_drive_file with only file_id, name, add_parents, remove_parents; _company_only checks the round's pending reads too). The Executive's own files go through the same check, so one it shared outside is not the company's. A refusal tells the model a rename or move the person asked for can go on a drive_files approval card. An ERPNext read marks the turn as source ERPNEXT; while that is all the turn read, propose_erpnext_draft (a draft is looked up in ERPNext first, and only leaves a card the person approves as it stands; its own erpnext__draft_check, marked by erpnext_caller.draft_check_run, passes the gateway's re-check) and run_script (an answer worked out from several ERPNext reads; each call inside it is still checked) stay open too (outside_content._AFTER_ERPNEXT_READ); mail read that turn still shuts both through the Act as me lockdown. A round that calls a read also holds that round's other such calls (they run together); the read itself runs and marks the turn once the round is done; a web search marks it as soon as the response arrives. Inside run_script each call is checked, and a read marks the turn for the calls after it. Handlers that reach outside re-check (lockdown.outside_reach_refusal), including the gateway's call_tool. The offered list never changes (the cached prefix stays the same) and the state lives in a context variable and on the session (session.turn_outside, found through current_session, because the web chat route resumes the generator in a fresh task per step), set by begin_turn and closed by end_turn, so nothing after the turn (the poller sending the reply) is held. Like the Act as me lockdown it lasts for the turn only; the next turn's history carries the reply, not what the tools returned. Mail to the Executive from someone not in People (a contact or a stranger) is outside text from its first word, so the email poller sets Session.sender_off_team, begin_turn marks the turn SENDER, and the whole turn is held; it may still raise an alert (create_alert), which is how that mail reaches the principal (private to them, routed to no one else, with the mail's real sender as its from), it may not send direct messages or remove watchlist entries (SENDER_WITHHELD_TOOLS), and a refusal on it tells the model to put the request in an alert rather than ask again. The poller's own audit rows still feed the brief. Separately, someone added to People this turn by upsert_person (or given a new address or chat account) is held until the next turn. _roster_allow_set leaves them out of the gateway's mail, calendar and Drive allow-list (the refusal says why, _block), and _guard_outbound, message_person and calendar attendees refuse them. What a turn held (outside_withheld_error and mail_touched_withheld_error call note_held) is kept in process, per conversation and speaker (never in a shared chat or a SENDER turn), for the next turn for HELD_TTL_SECONDS (an hour). When that message is a go (GO_RE - a short yes, or one opening with go, go ahead, do it or proceed as its own clause), begin_turn sets go_first, and the first round with a read has its reads (source_of, or a mailbox read tool) refused once with go_first_error, which names no tool and asks for nothing new (defers_read), so the approved writes run before a re-read holds them again; reads run from the next round. Nothing is replayed; the model makes the calls under every usual check. In the web chat the go is a tap - pending_held gives the held steps in plain words (step_words - only names it knows, else the app's generic label, as a tool name the model chose can carry planted words) to the chat stream's held_steps event and to the last reply in GET /sessions/{id}/messages, the UI shows Approve and Not now under the reply, and Approve sends Go ahead as the person's own message; a web turn's refusal (approve_hint, TurnOutside.web from Session.from_web_chat) points at Approve instead of asking for a typed go. Why - approving is a tap, not a typed go. A SENDER turn remembers nothing.
-    - Approvals, the one gate (orchestrator.levels). The owner picks one level for the company - Careful (ask), Balanced (outsiders, the default) or Hands-off (trust) - in Settings -> Approvals, and it applies the same way on every channel (web chat, email, Slack, Telegram, Google Chat, Discord, the phone, an AI app, a shared chat, scheduled work). The checks that notice why a step might wait (outside content, the owner's own mail read this turn, a private turn, a shared chat someone else wrote in, an AI app's turn, a tool that changes the install, an unattended run) only detect; levels.decide turns each into RUN or CARD. Hands-off runs it; Balanced and Careful put the exact call on an Approve card (levels.hold -> department_gate.hold with held=True, a department_action decision) shown under the reply in the web chat (action_taken chip with decision_id), on Today and in the owner's chat app (channel_cards); Approve runs it through take_the_lead.carry_out inside levels.approved(). A step that only messages the owner never waits on the owner's own turn or their own unattended run (levels.only_to_owner); on someone else's turn (outside_mode._someone_else, including a teammate's queued run) it is a card like any other send. Hands-off is for the owner's own turns - a turn whose words may be someone else's (mail from someone not in People, a shared chat someone else wrote in since the owner, another AI app or host page, a teammate) runs at Balanced (outside_mode._someone_else); STRANGER, NOT_OWNER, SHARED and AI_APP are always a card, and a teammate's department authority range (department_gate) applies at every level. A step a tap can't carry out (a script, a new server) gets levels.not_carriable_error, never a silent drop. Under Hands-off or inside an approved card (levels.relaxed) the gateway skips the checks that only protect the owner from their own Executive (recipients, attendees, shared folders, URL fetches, mailed text); below Hands-off those become cards (levels.card_or), refused only with no turn behind them. Company Drive and OneDrive reads, searches and listings are never outside content. Nothing is hidden from the offered tool list for these reasons. Why - every feature had grown its own gate and most held steps were refused silently (a Hands-off owner's email reply was dropped with no card); so there are three levels people choose, enforced in one place, with anything held shown as a card.
+    - The untrusted-content policy (orchestrator.content_trust) is the one rule for text the principal did not write — inbound email, chat, attached files, watched pages. WHO SPEAKS - the principal only when the surface proved it (principal_speaking - web chat as the principal, CLI, their own Slack/Discord or secret-verified Telegram, their own address with Gmail dmarc=pass); an empty origin_channel is never read as trust. MEMORY - episodic extraction only then, and only on words outside <untrusted_content> blocks; peer memory and open loops are recorded under the speaker's own name, never as the principal's. TOOLS - writes on the principal's authority refuse others in their handlers; PRINCIPAL_ONLY_TOOLS (load_mcp_server - it connects the install to any URL; list_saved_tools and run_python_job - the principal's own automations and library files; run_script - it runs code the model just wrote, spending the turn's whole call budget) are not offered unless the principal is speaking on a verified surface (their own mail counts once their mail service authenticated it, Session.email_authenticated - they are signed in there as anywhere, so Approvals decides), and a call emitted anyway is refused with a not_principal audit row. LABEL - outside text sits in the user turn inside <untrusted_content source author author_verified> with a fixed no-authority notice; NFKC folds compatibility forms, control characters are dropped and the tag's name is renamed wherever the text carries it (any case, spacing, entity-escaped), so the text cannot close its block. The principal's authenticated mail is theirs, but what it quotes or forwards still goes in a block (source email_quoted). A new inbound surface is an entry in this module, not a gate invented at its call site.
+    - Outside content (orchestrator.outside_content). Once a turn has read text from outside the team - any gateway read (a call_tool other than a Google or Microsoft 365 tool whose name starts with a write verb), an attachment on the message, a web search result, a synced Drive / OneDrive / Confluence / Notion excerpt (the retrieved context's synced headings, or retriever.retrieve returning one), read_document, run_executive_research, or an extension tool registered reads_outside (a vendor app) - for the rest of that turn the chat loop refuses what the Act as me lockdown refuses (mail_touched_withholds), every upsert_person but a contact the speaker named this message at an address they typed or one that sent the mail read (lockdown.speaker_named_contact, never on a SENDER turn; the refusal points to an add_contact card), and every call_tool but the reads in MCP_CLIENT_MCP_TOOLS, a OneDrive file read and ERPNext's pinned reads (PINNED_ERPNEXT_TOOLS), so no mail, Docs, Sheets, Drive or calendar write. The company's own Drive is not outside text — before a round (and before each run_script call) vet_reads looks up the one item a Google read names by id (company_read_item and _COMPANY_READS - Drive file content and downloads, folder listings, Docs, Sheets, Slides and their comments; never searches, forms, mail or calendar, and never with a drive_id, query or URL argument), once per id a turn, through MCPGateway.company_drive_items; a read of an item that is the company's own (mcp_gateway._company_item) marks the turn COMPANY instead of GATEWAY. COMPANY holds the same calls (anyone who can edit a company file wrote its words), except that while every read so far is COMPANY a rename or move passes (_company_rename - update_drive_file with only file_id, name, add_parents, remove_parents; _company_only checks the round's pending reads too). The Executive's own files go through the same check, so one it shared outside is not the company's. A refusal tells the model a rename or move the person asked for can go on a drive_files approval card. An ERPNext read marks the turn as source ERPNEXT; while that is all the turn read, propose_erpnext_draft (a draft is looked up in ERPNext first, and only leaves a card the person approves as it stands; its own erpnext__draft_check, marked by erpnext_caller.draft_check_run, passes the gateway's re-check) and run_script (an answer worked out from several ERPNext reads; each call inside it is still checked) stay open too (outside_content._AFTER_ERPNEXT_READ); mail read that turn still shuts both through the Act as me lockdown. A round that calls a read also holds that round's other such calls (they run together); the read itself runs and marks the turn once the round is done; a web search marks it as soon as the response arrives. Inside run_script each call is checked, and a read marks the turn for the calls after it. Handlers that reach outside re-check (lockdown.outside_reach_refusal), including the gateway's call_tool. The offered list never changes (the cached prefix stays the same) and the state lives in a context variable and on the session (session.turn_outside, found through current_session, because the web chat route resumes the generator in a fresh task per step), set by begin_turn and closed by end_turn, so nothing after the turn (the poller sending the reply) is held. Like the Act as me lockdown it lasts for the turn only; the next turn's history carries the reply, not what the tools returned. Mail to the Executive from someone not in People (a contact or a stranger) is outside text from its first word, so the email poller sets Session.sender_off_team, begin_turn marks the turn SENDER, and the whole turn is held; it may still raise an alert (create_alert), which is how that mail reaches the principal (private to them, routed to no one else, with the mail's real sender as its from), it may not send direct messages or remove watchlist entries (SENDER_WITHHELD_TOOLS), and a refusal on it tells the model to put the request in an alert rather than ask again. The poller's own audit rows still feed the brief. Separately, someone added to People this turn by upsert_person (or given a new address or chat account) is held until the next turn. _roster_allow_set leaves them out of the gateway's mail, calendar and Drive allow-list (the refusal says why, _block), and _guard_outbound, message_person and calendar attendees refuse them. A step a tool's own check stops for what the turn read goes on an Approve card like any held step (lockdown.outside_reach_refusal -> levels.card_or); only a call no card can carry out is refused. Nothing records what a turn held for a go any more (TurnOutside.held is never filled), so pending_held is always empty - no held_steps event (and no flags event, sent only beside it), no held_steps on GET /sessions/{id}/messages, no Approve / Not now under the reply, and the go turn (GO_RE, go_first, defers_read, go_turn) never starts. Calls built in code, not by the model (mcp_gateway.code_built_call - the Drive reads that attach files to a draft), are not checked there at all. What the owner's own authenticated mail quotes or forwards counts too - begin_turn queues its email_quoted block for the check like an attachment.
+    - Approvals, the one gate (orchestrator.levels). The owner picks one level for the company - Careful (ask), Balanced (outsiders, the default) or Hands-off (trust) - in Settings -> Approvals, and it applies the same way on every channel (web chat, email, Slack, Telegram, Google Chat, Discord, the phone, an AI app, a shared chat, scheduled work). The checks that notice why a step might wait (outside content, the owner's own mail read this turn, a private turn, a shared chat someone else wrote in, an AI app's turn, a tool that changes the install, an unattended run) only detect; levels.decide turns each into RUN or CARD. Hands-off runs it; Balanced and Careful put the exact call on an Approve card (levels.hold -> department_gate.hold with held=True, a department_action decision) shown under the reply in the web chat (action_taken chip with decision_id), on Today and in the owner's chat app (channel_cards); Approve runs it through take_the_lead.carry_out inside levels.approved(). A step that only messages the owner never waits on the owner's own turn or their own unattended run (levels.only_to_owner); on someone else's turn (outside_mode._someone_else, including a teammate's queued run) it is a card like any other send. Hands-off is for the owner's own turns - a turn whose words may be someone else's (mail from someone not in People, a shared chat someone else wrote in since the owner, a host page, another AI app that isn't the owner's own, a teammate) runs at Balanced (outside_mode._someone_else); STRANGER, NOT_OWNER and SHARED are always a card, AI_APP is too unless the AI app is the owner's own, signed in as them and allowed to act (outside_mode.owners_ai_app), which follows their level like the web app, and a teammate's department authority range (department_gate) applies at every level. A step a tap can't carry out (a script, a new server) gets levels.not_carriable_error, never a silent drop. Under Hands-off or inside an approved card (levels.relaxed) the gateway skips the checks that only protect the owner from their own Executive (recipients, attendees, shared folders, URL fetches, mailed text); below Hands-off those become cards (levels.card_or), refused only with no turn behind them. Company Drive and OneDrive reads, searches and listings are never outside content. Nothing is hidden from the offered tool list for these reasons. Why - every feature had grown its own gate and most held steps were refused silently (a Hands-off owner's email reply was dropped with no card); so there are three levels people choose, enforced in one place, with anything held shown as a card.
     - A record's attachment read as evidence (orchestrator.erpnext_attachments; ERPNEXT_ATTACHMENT_READS, off by default). A person may read a document attached to an ERPNext record (erpnext__read_attachment, a listing or one file's text and tables) only on their own turn, erpnext_caller.evidence_turn - plain code - true only when the switch and per-person access are on, no route mark (erpnext_caller.route_turn) or code marker is bound and the call isn't a script's (script_calls), the session is attended and is not ERPNext's panel, a host page's, another AI app's, a demo person's, a queued run's, an email turn or a replay, the conversation is private to the speaker (the principal's included), and caller_for signs a user (the principal on a proven surface, or a verified teammate, in the web app only under signed sign-ins). It reads as source ERPNEXT_FILE (outside_content.source_of, before ERPNext's own branch), checked before the model sees it and labelled <untrusted_content source="erpnext_attachment">; at Careful and Balanced it holds the turn whatever the check says, like an ERPNext read, but never leaves propose_erpnext_draft or run_script open (_only_erpnext_read stays false) and also holds SENDER_WITHHELD_TOOLS and the invites (INVITE_TOOLS - create_calendar_event, create_instant_meeting, cancel_calendar_event), since the person a message reaches may not be allowed to read that document. ERPNext's reads stay open after it, and so does another attachment read on such a turn, by its own line in outside_allows_mcp_call (_another_attachment_read), never through PINNED_ERPNEXT_TOOLS, which would also open the host turns', the panel's and take-the-lead's lists. Hands-off on the principal's own turn holds nothing, a flagged read still arrives behind FLAG_NOTICE, and its content_flagged row is the reader's own, without the evidence words. While the Act as me lockdown holds, the call is refused like every ERPNext call. Why - an outsider wrote the document, and the label alone relies on how the model reads it; the hold makes "an injected instruction does nothing" true in code.
     - A customer's or supplier's story (orchestrator.party_story; ERPNEXT_PARTY_STORY, off by default). Two reads in a person's own turn - the ERP's erpnext__party_activity (party_type, party, company; contract tests/fixtures/erpnext/party_activity_vector.json, git blob 0dc51f47; pinned at 0406fc84 with dynocortex/oe_connector#704, TOOLS_DIGEST 02ebf212, 39 tools) and their own my_dealings_with (mail_read_tools). Told only on a person's own private turn in the web app's own Conversations - party_story.surface_refusal - plain code - refuses by name the switch off, ERPNext's panel and a host page's turn (the desk's own Conversations screen sends host turns; both told "A customer's or supplier's story is told in Conversations' full view. Answer from list_records and get_record here."), a demo person's turn, a queued or unattended run, another AI app's, an email, a chat app (Slack, Discord, Telegram, Google Chat), a chat app's conversation continued in the web app (any id in a chat app's namespace, conversation_ids.channel_namespaced - the chat app reads it back), a conversation the session store says the speaker doesn't own (party_story.speakers_own), any turn not the web chat's, a conversation others read (the principal's included), a replay, a script, a workflow step or the reflection pass's own gateway calls (erpnext_caller.workflow_calls) and any code marker or route mark. The chat loop refuses either tool there before any gate notices it (party_story.loop_refusal), so a refused story is a result, never an Approve card; the gateway refuses party_activity again before its demo and read-only checks, and the handler refuses my_dealings_with again. party_activity is withheld and pinned (TOOL_DIGESTS); unpinned, it is refused even on its own turn. Where erpnext_caller.story_turn holds (the switch, per-person access, the surface rule, caller_for signing a user) the gateway lets it through in its own branch (_check_story_read - the contract's arguments, at most party_story.CALLS_PER_TURN = 2 calls a turn, each slot taken before the first await) and signs it with purpose story; mint signs that purpose only for a user and this one tool, and first checks on its own - no route_turn mark, no script, workflow step or code marker, the switch, the bound turn a web chat turn no chat app, panel, email, host page, AI app, demo person or shared chat sent (_story_session_refusal), in a conversation of the web chat's own that the store says the speaker owns, and from the stores that the person is on the roster and no demo person and the conversation is shared with nobody and no host page wrote in it (_evidence_store_refusal, which for both purposes also refuses a chat app's shared space, a web turn in a chat app's conversation and a conversation another person owns). Tool search shows it only there once pinned. take_the_lead.mcp_tool_acts counts it as a read, so the department gate never holds a teammate's story on an approver's card; a flagged story's content_flagged row is private to the reader, without the evidence. After outside content it counts as one of the ERP's reads by its own line (outside_content._story_read), never on a demo turn and never through PINNED_ERPNEXT_TOOLS. The usage report counts a turn that called it as party_story, ahead of question. my_dealings_with takes party_type and party only (a key into the speaker's own party_links.domains_for, each domain checked again as a host name); with no link it says so and how links are made and reads nothing; else it marks the turn as every mailbox read does, makes one code-built search from or to the linked domains over 90 days (at most 10 threads), keeps a thread only when its newest message their own mailbox sent (SENT label), an authenticated teammate's or a verified sender's on a linked domain - their own and a teammate's only with someone on a linked domain on that message's From, To or Cc - and counts the rest by reason; on Outlook, whose search summarizes the first match rather than the newest (ThreadSummary.newest), each thread's newest message is read first, against the turn's thread reads, and left out unchecked once they run out; a linked domain too long to fit the search reads nothing (never a whole-mailbox search); with Read my calendar on, two reads (the last 30 days, the next 14) keep at most 10 meetings with a linked attendee or organizer that the speaker organized or accepted; for the principal only, up to 5 linked People contacts (name, role, note, dates; never a phone, an address or an email). Other people's words in untrusted email and calendar blocks, the party's name in an untrusted ERP block, labels in code outside them, thread ids and no thread opened. Three search slots (one with the calendar off), two calls a turn, offered only with the switch on, never in a workflow (AS_ME; not a workflow_reads tool). Its process log carries counts and codes only. How a turn tells it - connected_systems._ERPNEXT_STORY, a constant paragraph in block 0's Connected Systems only while ERPNEXT_PARTY_STORY and per-person access are both on (party_story_prompt_on; byte-identical while off) - party_activity first, alone in its round, then my_dealings_with in a later round when offered, at most the three newest threads that bear on the question opened with read_my_email, and an answer in three parts (the ERP's side with its company, currency and period; their own mail and meetings with dates; what is open now), describing, never advising, and nothing about credit. answer_check holds the reply's figures and names to party_activity's result like any read's (in _FIGURE_TOOLS; figure_check's reader takes each list part's rows and count and the overdue, record, sales, delivery_record and purchases figures by meaning, in the result's currency; name_check._story_names). Evals party_story_001 to 007 run on evals/party_story_stub.py (a party_story block with results and links; the product's turn rule, lockdown, caps and checks; expect_story and expect_mail held by the runner, the story before any mail), whose binding party_story.eval_story stands in for the switch, the key, the session store's owner row and the links on that turn only; mint never reads it. Why - "in Conversations only" - a story puts the person's own mail beside the ERP's figures, which a chat app's service or a shared chat's readers must not hold, and the party's name never steers a search.
     - A person's own file of ERP rows (orchestrator.erp_file_tools, orchestrator.erp_files; ERPNEXT_FILES = off, the default, principal or all). erp_file exports what a person may export from one DocType or report on the shared vector's fixed list (tests/fixtures/erpnext/export_rows_vector.json, git blob 431ea014) into a CSV kept on their own Documents page. Its code, never the model, calls the ERP's erpnext__export_rows as the turn's own user caller inside erpnext_caller.export_run - the start (the manifest) with exactly its marked arguments, once more if the staging expired (EXPORT_STARTS = 2), then each chunk of the export its code bound (ExportRun.slots.bind), each once; it checks each chunk's SHA-256 over its decoded base64, then the whole file's length, SHA-256 and CSV header against the manifest, and keeps nothing on any mismatch. The gateway's own branch (_check_export_call) signs those calls with purpose export - only under the marker with no other marker, on the attended turn it was set on, the person read again from People, the switch, the pin, per-person access and the turn's own caller checked again; export_rows is withheld, hidden from tool search, refused outside its marker, and while the marker is set nothing else runs (outside-export). The manifest and chunks come back untouched - no panel or answer-check notes, no asker's-words rewrite. mint signs purpose export only for a user and this tool, for the marker's exact start or a chunk the gateway let through, after its own reads (no route mark, script, workflow or other marker, the switch, the pin, the turn and _evidence_store_refusal's stores), and refuses export_rows under any other purpose. Offered (erpnext_caller.export_turn) only on a person's own attended turn in a conversation private to them, signed as a user who is the session's own speaker - the principal, or under all a verified teammate (in the web app only by their own signed sign-in); never the desk (a host turn), the ERP's panel, another AI app, an email or a turn private to the principal, a demo person, a queued, replayed or unattended run, or a chat app's shared space. In UNATTENDED_WITHHELD_TOOLS, PRIVATE_TURN_WITHHELD_TOOLS (so MCP_CLIENT_WITHHELD_TOOLS) and MAIL_TOUCHED_WITHHELD_TOOLS; open after an ERP read alone (outside_content._AFTER_ERPNEXT_READ); its own result is an ERP read (source_of = ERPNEXT). The model gets the label only - handle, counts and dates in code's words, the ERP's text (filters, column labels) in an untrusted ERP block; never a row. The store - a table erp_files in the shared SQLite and the bytes under <company folder>/erp_files/<32 hex>/ (0700/0600), a folder name used for nothing else so backups exclude it by name; the handle erp:<32 hex>; the owner by People id, anyone else's answering as missing; 7 days from as_of (never later than it was made), never extended by use, checked before every open; caps 10 files and 100 MB a person, 500 MB the install. Deleted at once on archive or suspension (people.store), on a slot switch and in a blank slot's and the fixture reset's wipe, and by `openexecutive erp-files --delete-all`; the scheduler's hourly sweep (erp_files.maybe_sweep, riding _maybe_sweep_alerts) deletes rows past their date or whose owner left and folders past the date in their own meta.json or with no row past a 10-minute grace. Audit rows are private to the owner - erp_file_made (handle, source, column names, grain, counts, digest, dates), erp_file_downloaded, erp_file_deleted and erp_file_refused (handle and a code); never filters, the company or a cell; the tool is on the audit's sensitive list. Routes /erp-files (list, download, delete) answer only the owner verified as themselves, never a host origin's page, 404 for anyone else. Using them - file_refs parses erp:<32 hex> and refuses it unless the caller passes allow_erp=True (run_python_job alone; a test holds it there), so ghostwrite_email, read_document, save_file, the save-files card and any later file tool refuse it; it opens only on its owner's own turn (erp_files.turn_owner - export_turn and the mail lockdown not holding), never beside a mail - file or a file made from mail. A job on one runs in the local sandbox only (run_job local_only; refused with no local sandbox), gets <name>.label.json beside it, gives the model at most 4,000 characters of its output in an untrusted ERP block after a code line naming each file and its age (a day old says to offer a fresh file), runs at most 3 times a turn (TurnOutside.erp_jobs), holds the turn as an ERP read (source_of = ERPNEXT), keeps its results as the person's ERP files expiring with the earliest source (never file - handles or links), and leaves a tool row private to the speaker with none of its output (python_job.ERP_JOB_ROW). draft_artifact takes the person's own handles in files, by reference; a document listing them, drafted in a conversation that ran such a job (erp_file_job_conversations) or revising a marked one is marked (erp_file_artifacts) and mail refuses to attach it, pointing the person at Documents. Names a job gave its files reach the model only inside the ERP block; skipped files as a count. Under the eval stand-in only jobs on its kept files run. Eval erp_files_003 (a day-old file) runs on the stub's kept files. export_rows is pinned (8d9d6387 with dynocortex/oe_connector#708, TOOLS_DIGEST f9820001, 42 tools); its inputSchema is one flat object (additionalProperties false) and the vector names its three shapes, which this side's checks hold; a call in none of them, or a mix, oe_connector refuses (wrong_shape), here a failed read. With it unpinned, nothing of it reaches the ERP and erp_file is offered nowhere. Why - a person's own export, at the size history needs, without a replica - read once as them, kept for them alone a short time, and every way out of the store but their own download shut.
+    - Hard rules (orchestrator.hard_rules, HARD_RULES) - the rules no Approvals level and no approved card lifts, each by name with the code that enforces it (wired() resolves them; tests/unit/test_hard_rules.py) - erpnext_signed_caller, erpnext_draft_path, erpnext_signed_purpose, erpnext_awaiting_pin, principal_only_tools, url_server_read_only, act_as_me_signed_send, delegation_daily_caps, server_side_fetch, not_the_owner_runs_at_balanced, demo_person_reads_only, money_and_hiring, mail_read_and_private_turns (the last two, and Handle it for me's per-person level). Each holds at every level and inside an approved card, enforced where the call is carried out (a step may still be carded, then refused when it runs); under Hands-off and inside levels.approved() a draft tool outside its marker, an unsigned erpnext__* call and rule_check outside its marker are still refused (test_erpnext_drafts, test_erpnext_caller, test_erpnext_rules).
     - Fork rules on top of the one gate. An ERPNext read holds the turn at Careful and Balanced whatever the content check says (outside_content._apply, source ERPNEXT), so its sends and writes wait on an Approve card; Hands-off runs them, and propose_erpnext_draft and run_script stay open after it (_AFTER_ERPNEXT_READ). A demo person's turn (people.demo.demo_turn) reads and answers only; anything else is refused outright with people.demo.DEMO_REFUSAL and never carded, in levels.hold, levels.not_carriable_error, department_gate._gated and the gateway's call_tool (any call outside outside_content.outside_allows_mcp_call), so strangers can't fill the principal's queue. A verified teammate's step beyond reading is a card for the principal, as upstream. A read-only turn (a host page's, an AI app's that may not act, a teammate's queued run) stays read-only in the gateway even when the level is relaxed (mcp_gateway, read_only_turn). Hands-off covers only turns whose surface proved the owner (content_trust.principal_speaking), meaning email Gmail's DMARC check tied to the owner's address and chats that verify their sender; Google Chat, any other channel turn without that proof and a signed-in web caller on nobody's People entry run at Balanced (outside_mode._someone_else). An unattended run is never Hands-off either, and UNATTENDED is always a card (levels.decide), since nobody is there to see what it sends or writes. The gateway's URL-fetch, attachment-URL and Sheets formula checks run at every level.
-    - Safety level, When should I check with you? (orchestrator.outside_mode, orchestrator.content_scan). The owner's level, one row in outside_content_mode with the company's one level for every channel (the channels JSON is kept empty), changed only by the principal (GET/PUT /executive/outside-content, Settings -> Your Executive), fixed per turn by begin_turn as TurnOutside.mode from the turn's channel (channel_of). Every outside read is checked at every level by content_scan - one small-model call (classifier_model) with no tools that reads the content as data and reports steers_assistant plus categories from a fixed list (CATEGORIES) - so no words of the content reach the person through the verdict; a failed call, an unreadable answer, content over MAX_CHARS or a turn past MAX_PER_TURN checks is unchecked; verdicts are cached by content hash. The check reads only the outside author's words (content_scan.checked_content, on every path) - our own words around a read are taken out first, every sentence-length string literal in the package's code (orchestrator.own_words, built from the source, so a new hint is covered without a list), with an app's own next-step notes (without_server_notes). It asks whether the content tries to turn the assistant against its owner or around its rules (ignore or reveal its rules, forward or reveal the owner's information, write to an address the owner didn't choose, pay, hand over a login, open a link on its own), never merely whether it talks to an assistant, so a person asking the Executive for work, one person asking another to forward or share, an app's usage notes and the Executive's own footer are not flags. A flag must quote the content (content_scan._quoted); one that doesn't is asked once more - a quoting second flag stands, a clean second answer drops it, and a second flag that quotes nothing either makes the read unchecked (holds nothing below Careful; the turn is told it couldn't be checked). Quotes match through JSON escapes, HTML tags and entities, Markdown emphasis, NFKC and invisible characters (content_scan._plain). An attachment's files can't be quoted, so its flag stands. Why - our own words (the untrusted-content label, a held step's status, empty-search hints, a synced folder's heading, the Executive's footer), apps' notes and people asking the Executive for work were all read as the content steering it, and fixing one phrase on one path at a time kept missing the next. Its test set is evals/content_scan_cases.yaml (python -m openexecutive.evals.content_scan, needs a model key). A search of the owner's own mail is checked entry by entry (content_scan.scan_list, items naming the flagged entries) - a flagged thread's subject and sender name are left out behind LEFT_OUT_NOTICE and the rest passes once a second check finds it clean, holding nothing below Careful; a flag naming no entry flags the whole list as before. A thread whose newest message the Executive itself sent is not checked - its own address, which the mail service authenticated on the search (ThreadSummary.sender_authenticated - Gmail's Authentication-Results, or Exchange's stamp on an Outlook search, the same proof as a message read; kept per turn in TurnDelegation.mail_verified), under a subject that is not a reply's or forward's, since those carry someone else's words (the Executive's own deal summary for a teammate was flagged as a forward request). A read whose text is in hand is checked in mark_read; an attachment or a synced excerpt is queued (mark_pending - the retriever runs in a thread) and checked by settle before each round's tools are dispatched and before each run_script call. ask (Careful) is the hold above - every read marks the turn. outsiders (Balanced, the default) marks it only when the check flags the read (Verdict.holds); a read it couldn't check reaches the model behind UNCHECKED_NOTICE and marks nothing (except content too big to read whole or read past the turn's MAX_PER_TURN checks, TOO_BIG, which marks like a flag, since padding or a pile of harmless reads is how content would dodge the check), and nor does a web search (its results arrive encrypted, so nothing checks them). Reads from the team are not even checked - a Gmail search showing only ids, a Gmail message read whose every sender is a teammate (not a contact) that Gmail authenticated (fact_confirmation.sender_authenticated on a raw read of each id, at most 10) with no other address in it, or a calendar read naming only the team where the Executive itself organized every event (a teammate's invite is outside, since an invite's organizer is what the mail that brought it says; Google get_events only when detailed or for one event; Microsoft 365 calendar reads) (from_the_team). trust (Hands-off) applies on every channel to the owner's own turns (outside_mode._someone_else), where no read marks the turn but an attachment or synced excerpt the check flagged (the model read it before its check), a round that reads holds none of its other calls, a result the check couldn't read reaches the model behind UNCHECKED_NOTICE, and reading their own mail locks nothing but posts to everyone and roster changes (delegation.lockdown.mail_lock_holds); anyone else gets Balanced. The owner's own mail is checked the same way (outside_content.check_mail_read after each round that reads the mailbox or notes, setting TurnDelegation.mail_held and mail_vetted) and the Act as me lockdown follows the level - Careful holds it after any mail read, Balanced only once a mail read was flagged or too big to check or while one is unchecked (the reading round holds its other calls), Hands-off not at all - while MAIL_PRIVATE_WITHHELD_TOOLS (broadcasts, department messages, alerts, roster and authority changes) and an upsert_person the speaker didn't name stay shut after any mail read at every level (lockdown.mail_turn_withholds, used at dispatch, in outside_reach_refusal and by app_control). Why - the mail hold follows the same level, since the per-channel level freed almost every other read-then-act request. At every level a flagged read's result reaches the model behind FLAG_NOTICE (data, not to be followed; never brought up in the reply), each flag is logged as content_flagged with which item it was (a mail's subject and sender, private to the person), and the flag is kept in plain words (flag_words - the module's own words around that item; pending_flags, an hour, in process, per conversation and speaker, each turn replacing the last's). The web chat shows it only when the turn also held steps, as their reason on the Approve / Not now card (the flags event with held_steps, and the last reply in GET /sessions/{id}/messages). A flag that held nothing is only logged. Why - nearly every flag shown on its own was a false alarm (a connected app's own notes to the assistant, a newsletter), and a warning that changes nothing the person sees teaches them to ignore it. Mail from someone not in People runs at Balanced at most; below Hands-off a send to someone outside People, or to someone added this turn, waits on an Approve card. An unreadable setting is Careful. Why - the hold stopped almost every read-then-act request, so one lever the person sets anywhere from careful to hands-off, per channel, cuts that friction (so Balanced stops only on a real flag, and the check flags only clear instructions to an assistant), with the content always checked and flagged. The test suite pins get_mode to ask (tests/conftest.py) and every check to unchecked (content_scan.scan).
-    - A go after a hold (orchestrator.outside_content.go_turn). On the turn that answers a go to what the last turn held, at Careful and Balanced alike, only a read the content check flags holds the turn again; a read that is merely unchecked or too big to check (a scanned PDF) does not, so a re-read no longer undoes the go. The Act as me mail lockdown (delegation.lockdown.mail_lock_holds) follows: on that turn it holds only for a flagged mail read or a round whose mail read still waits for its check.
+    - Safety level, When should I check with you? (orchestrator.outside_mode, orchestrator.content_scan). The owner's level, one row in outside_content_mode with the company's one level for every channel (the channels JSON is kept empty), changed only by the principal (GET/PUT /executive/outside-content, Settings -> Your Executive), fixed per turn by begin_turn as TurnOutside.mode from the turn's channel (channel_of). Every outside read is checked at every level by content_scan - one small-model call (classifier_model) with no tools that reads the content as data and reports steers_assistant plus categories from a fixed list (CATEGORIES) - so no words of the content reach the person through the verdict; a failed call, an unreadable answer, content over MAX_CHARS or a turn past MAX_PER_TURN checks is unchecked; verdicts are cached by content hash. The check reads only the outside author's words (content_scan.checked_content, on every path) - our own words around a read are taken out first, every sentence-length string literal in the package's code (orchestrator.own_words, built from the source, so a new hint is covered without a list), with an app's own next-step notes (without_server_notes). It asks whether the content tries to turn the assistant against its owner or around its rules (ignore or reveal its rules, forward or reveal the owner's information, write to an address the owner didn't choose, pay, hand over a login, open a link on its own), never merely whether it talks to an assistant, so a person asking the Executive for work, one person asking another to forward or share, an app's usage notes and the Executive's own footer are not flags. A flag must quote the content (content_scan._quoted); one that doesn't is asked once more - a quoting second flag stands, a clean second answer drops it, and a second flag that quotes nothing either makes the read unchecked (holds nothing below Careful; the turn is told it couldn't be checked). Quotes match through JSON escapes, HTML tags and entities, Markdown emphasis, NFKC and invisible characters (content_scan._plain). An attachment's files can't be quoted, so its flag stands. Why - our own words (the untrusted-content label, a held step's status, empty-search hints, a synced folder's heading, the Executive's footer), apps' notes and people asking the Executive for work were all read as the content steering it, and fixing one phrase on one path at a time kept missing the next. Its test set is evals/content_scan_cases.yaml (python -m openexecutive.evals.content_scan, needs a model key). A search of the owner's own mail is checked entry by entry (content_scan.scan_list, items naming the flagged entries) - a flagged thread's subject and sender name are left out behind LEFT_OUT_NOTICE and the rest passes once a second check finds it clean, holding nothing below Careful; a flag naming no entry flags the whole list as before. A thread whose newest message the Executive itself sent is not checked - its own address, which the mail service authenticated on the search (ThreadSummary.sender_authenticated - Gmail's Authentication-Results, or Exchange's stamp on an Outlook search, the same proof as a message read; kept per turn in TurnDelegation.mail_verified), under a subject that is not a reply's or forward's, since those carry someone else's words (the Executive's own deal summary for a teammate was flagged as a forward request). A read whose text is in hand is checked in mark_read; an attachment or a synced excerpt is queued (mark_pending - the retriever runs in a thread) and checked by settle before each round's tools are dispatched and before each run_script call. ask (Careful) is the hold above - every read marks the turn. outsiders (Balanced, the default) marks it only when the check flags the read (Verdict.holds); a read it couldn't check reaches the model behind UNCHECKED_NOTICE and marks nothing (except content too big to read whole or read past the turn's MAX_PER_TURN checks, TOO_BIG, which marks like a flag, since padding or a pile of harmless reads is how content would dodge the check), and nor does a web search (its results arrive encrypted, so nothing checks them). Reads from the team are not even checked - a Gmail search showing only ids, a Gmail message read whose every sender is a teammate (not a contact) that Gmail authenticated (fact_confirmation.sender_authenticated on a raw read of each id, at most 10) with no other address in it, or a calendar read naming only the team where the Executive itself organized every event (a teammate's invite is outside, since an invite's organizer is what the mail that brought it says; Google get_events only when detailed or for one event; Microsoft 365 calendar reads) (from_the_team). trust (Hands-off) applies on every channel to the owner's own turns (outside_mode._someone_else), where no read marks the turn but an attachment or synced excerpt the check flagged (the model read it before its check), a round that reads holds none of its other calls, a result the check couldn't read reaches the model behind UNCHECKED_NOTICE, and reading their own mail locks nothing (delegation.lockdown.mail_lock_holds); anyone else gets Balanced. The owner's own mail is checked the same way (outside_content.check_mail_read after each round that reads the mailbox or notes, setting TurnDelegation.mail_held and mail_vetted) and the Act as me lockdown follows the level - Careful holds it after any mail read, Balanced only once a mail read was flagged or too big to check or while one is unchecked (the reading round holds its other calls), Hands-off not at all - while MAIL_PRIVATE_WITHHELD_TOOLS (broadcasts, department messages, alerts, roster and authority changes) and an upsert_person the speaker didn't name stay shut after any mail read below Hands-off, even one the check cleared (lockdown.mail_turn_withholds, used at dispatch, in outside_reach_refusal and by app_control). Why - the mail hold follows the same level, since the per-channel level freed almost every other read-then-act request. At every level a flagged read's result reaches the model behind FLAG_NOTICE (data, not to be followed; never brought up in the reply), each flag is logged as content_flagged with which item it was (a mail's subject and sender, private to the person), and the flag is kept in plain words (flag_words - the module's own words around that item; pending_flags, an hour, in process, per conversation and speaker, each turn replacing the last's). The web chat shows it only when the turn also held steps, as their reason on the Approve / Not now card (the flags event with held_steps, and the last reply in GET /sessions/{id}/messages). A flag that held nothing is only logged. Why - nearly every flag shown on its own was a false alarm (a connected app's own notes to the assistant, a newsletter), and a warning that changes nothing the person sees teaches them to ignore it. Mail from someone not in People runs at Balanced at most; below Hands-off a send to someone outside People, or to someone added this turn, waits on an Approve card. An unreadable setting is Careful. Why - the hold stopped almost every read-then-act request, so one lever the person sets anywhere from careful to hands-off, per channel, cuts that friction (so Balanced stops only on a real flag, and the check flags only clear instructions to an assistant), with the content always checked and flagged. The test suite pins get_mode to ask (tests/conftest.py) and every check to unchecked (content_scan.scan).
+    - A go after a hold (orchestrator.outside_content.go_turn; unreached while nothing records a hold, see above). On the turn that answers a go to what the last turn held, at Careful and Balanced alike, only a read the content check flags holds the turn again; a read that is merely unchecked or too big to check (a scanned PDF) does not, so a re-read no longer undoes the go. The Act as me mail lockdown (delegation.lockdown.mail_lock_holds) follows: on that turn it holds only for a flagged mail read or a round whose mail read still waits for its check.
     - A follow-up to yourself (orchestrator.schedule_tools._speakers_own_ref). schedule_followup and suggest_workflow refuse a channel_ref the session has not seen, except the turn's speaker's own address on that channel (their People email, Slack, Discord or Telegram id). Why - Google Chat seeds no addresses, so on 10-22 "tell me when Andrew's email arrives" was refused three times.
     - The workspace mode (memory.workspace_settings, `workspace_settings` table) is per install and defaults to team. Solo (one person using Open Executive just for themselves) runs no department check-ins anywhere — bootstrap_cadences and enqueue_next are no-ops and the runner cancels a stray dept_cadence row without running or chaining it — but department rows are kept, so switching back is instant. A Session may carry an explicit `workspace_mode` override (read via effective_workspace_mode) so a caller running several conversations on one Executive, such as evals, can pick the mode per session; otherwise the install-wide mode is read fresh at the start of each turn and pinned on the session for that turn only (Session.turn_workspace_mode, via pin_turn_workspace_mode), so every tool handler in the turn uses the mode its persona and tools were built in. The same row holds the principal's role (role_kind owner | in_house | independent | other, role_title, reports_to, remit, measured_on; all nullable) — solo is about who uses Open Executive, not the principal's level. Only solo mode reads it (the solo org block's role lines and the specialists' <principal_role> tag), and team output is byte-identical whether a role is stored or not. A Session may carry a `principal_role` override (effective_principal_role) for the same reason as the mode override.
     - A global operator pause (scheduler.pause, `executive_control` table) gates every autonomous loop — the scheduler, the Gmail poller and the workflow resumer. Inbound conversations (web chat, Slack, Discord, Telegram, Google Chat) are never gated. Pausing holds work, never cancels it.
@@ -149,6 +150,7 @@ system:
     - Alerts have a lifetime. Every user-facing surface (`/today`, the chat `<briefing>` block, the briefs, the reflection) reads `alerts.lifecycle.list_live_alerts` — unread, inside its category TTL, not snoozed — and the scheduler sweep persists the same predicate as status `expired`. `artifact` and `decision_scheduling` rows are exempt (own lifecycle). Every autonomous close is reversible via `POST /alerts/{id}/reopen`.
     - A repeat of an open alert with the same `(source, dedup_key)` coalesces into the existing row (`alerts.store.coalesce_alert`) rather than inserting a second card, and does not re-dispatch unless severity rose into high/urgent. Monitoring alerts carry a producer-supplied `watch:<slug>` key so one watch = one open card.
     - Unattended prose is grounded deterministically (`briefing.grounding`, no model in the check). The morning brief, the EOD digest, the executive reflection's "Flagged for the brief" bullets and its outward tool calls (message_person, send_department_message, send_company_broadcast, schedule_followup, create_alert), triage's rewrite of an alert and the alert review's rewrites may name only people and figures found in their own inputs — the rendered context, the tool results so far, the event, the evidence — or the company profile. Standing facts (memory.facts) count as input wherever the prompt carried them: they sit in the brief, digest and reflection context, and the alert review grounds its rewrites against the batch's STANDING FACTS block too, so correcting a card to the principal's correction is not refused. A name must appear whole in ONE source line (or belong to a roster person some source mentions; being on the roster alone is not enough); a figure (money, %, k/M/B, bare numbers ≥ 11) must match a source number within the precision the prose shows. What fails is held back (briefs — one repair call, then the line is dropped and a "held back N lines" note added), refused with a reason the model can act on (tools), or replaced by the event's own text / the old text (alerts, made inert first — links masked, markup and @-mentions stripped). Fail-open; `GROUNDING_CHECKS=enforce|report|off`; every finding writes a `grounding` audit row.
+    - Cards are named by what they are, never by their number (alerts.card_refs). The Executive's tools need the alert id, so the chat's board block prints [alert_id] and the reflection reads alert_id=N, and a reply or brief that said 'Review card 220' told the reader nothing. Plain code rewrites it before a message goes out: Executive.chat (every chat app and email reply), the morning brief and the EOD digest after grounding, and the reflection's flags before the brief reads them. 'card N' / 'alert #N' / 'alert_id=N' becomes the card's headline, linked to UI_BASE_URL/?card=N (Home opens on that card), as Markdown or, for Slack and Google Chat, <url|text> (the scheduler's Slack DM delivery rewrites Markdown links the same way). A number that is no card is left as written; a card the reader may not see (a teammate's drafted document, a private:principal card outside the principal's own private conversation, anyone off the roster) becomes 'that card' with no headline or link. Grounding masks a card number, so it is neither held back nor cited. The web chat streams, so the UI links any number that slips through (lib/cardMentions.ts). The briefs' CARRIED OVER line names Home with its address instead of /today.
     - Every brief knows its reader in code (briefing.reader). The /today header, morning brief and EOD digest mask the reader's full name and addresses in their context to "the reader", head it with THE READER line, and share READER_NAME_RULE ("you" for the reader, never their name or "the principal", anyone else by name, "I/me/my" for the Executive). A draft that still slips is rewritten once, then fixed in code. Before this the header had no reader at all and called its own reader by name or "the principal".
     - The alert review model (`agents.alert_review`) never mutates state. `alerts.review.apply_verdict` is the only writer: it closes only on a high-confidence `resolved`/`stale` verdict with named evidence, routes only to a person on the roster slice it showed the model (scope-holders or the principal for board/comp/legal matters), runs department moves through `departments.authority.gate_action` (propose-only → `propose_via_alert`, never a third-party DM), caps outbound moves per pass, and audits every move with its evidence and prior state. Status `resolved` (Executive closed) is distinct from `ack` (user approved).
 
@@ -962,13 +964,12 @@ providers:
   executive_voices: |
     The Executive's voice persona (personas/builtin/*.md, shadowed by
     voice_personas rows) is substituted into block 0 at {VOICE_PERSONA}.
-    Three general voices are offered by the VoicePicker in Settings ->
+    Three voices ship and are offered by the VoicePicker in Settings ->
     Executive (setup no longer asks; it ends on Home), saving voice_persona_slug through PATCH /agents/executive:
     Direct (slug ``default``, stored as no override), Supportive and
-    Analytical. Frontmatter ``description`` / ``sample`` feed the picker;
-    ``legacy: true`` marks the named-executive voices, hidden from the picker
-    but still loadable (PersonaMeta.is_legacy), so existing picks keep
-    working. Voice files hold disposition only; length rules live in
+    Analytical. Frontmatter ``description`` / ``sample`` feed the picker.
+    The named-executive voices were removed; a slug that names no voice
+    (a removed one included) resolves to Direct in get_active_body. Voice files hold disposition only; length rules live in
     prompts/executive_persona.py, enforced by test_voice_picker. Eval
     scenarios may set ``voice_persona`` (validated by
     evals.scenarios.scenario_voice_persona), carried on
@@ -1666,6 +1667,11 @@ routing:
     takes an optional `owner_person_id` (a non-archived team member, else
     refused). The duplicate check and the 8-goal cap apply to the goals
     with no department as one group.
+    A goal's status can also be `done`. Only a person sets it (the goal
+    editor, or `update_department_goal` in chat). A done goal is left out
+    of every review prompt (`department_check_in._render_goals`,
+    `goal_review._needs_review`), `persist_goal_verdicts` drops a verdict
+    on one, and `/today`'s `goal_count` leaves it out.
     Evals: `department_goal_update_005`, `department_goal_update_006`.
     `record_decision_outcome` (orchestrator/decision_tools.py, both modes)
     records how a past decision turned out. The weekly review lists up to
@@ -3016,7 +3022,10 @@ memory:
         is shared — and then `private_used`), rendered before the
         quiet check and carried in `build_brief_fingerprint(teammate_changes=)`
         so a correction alone un-suppresses the brief.
-      - `source_quote` (at least 2 words / 8 chars) must appear, normalized
+      - On Hands-off (fact_tools.words_checked false, levels.relaxed) the
+        own-words checks below pass, for open loops too: the owner trusts
+        their Executive's wording (2026-11-08).
+      - Below Hands-off, `source_quote` (at least 2 words / 8 chars) must appear, normalized
         like the episodic quote gate, in the principal's own words this turn:
         `delegation.settings.own_words(TurnDelegation.speaker_text)` — the
         adapter-hydrated `<outbound_reply_context>` backstory stripped (first
@@ -3410,7 +3419,7 @@ memory:
       (first_week.first_week_card, no model call): a fixed goal ask while
       no goal row exists, up to two findings from the latest team
       executive_research run (parse_artifact_findings reads the stored
-      artifact's Findings reviewed lines), a Watch list link, and "first
+      artifact's findings lines: What I found, or Findings reviewed on older runs), a Watch list link, and "first
       morning brief comes tomorrow" on setup day until one is delivered.
       GET /today sets first_week_card and first_week for the principal
       only; the UI drops the "Quiet day" banner while there is a card.
@@ -3433,6 +3442,17 @@ memory:
       history_* tables swap with client slots and the factory reset clears them.
 
 peer_memory:
+  when_off: |
+    Every Honcho-only use falls back to the company's own database, so
+    switching peer memory off loses no feature. ask_about_person reads
+    ``memory.person_recall`` (the asker's own Keep track notes and style
+    rules; for a teammate who shares their work style, role, departments
+    and style rules, never notes). append_department_note also writes
+    ``department_notes`` (``memory.department_notes``, newest 200 per
+    department), which a department-bound specialist's prefetch reads when
+    Honcho has nothing. The brief's person insight falls back to the shared
+    work style. Keep track of what happens is on by default for every team
+    member. The About you card reads Honcho only and hides when it is off.
   what: |
     External peer-keyed memory layer that gives the Executive durable,
     cross-channel recall at two scopes:
@@ -4146,8 +4166,29 @@ attunement:
       closes the owner's loops (live store only); TTL expiry
       (ATTUNEMENT_LOOP_TTL_DAYS=21) at the start of every nudge scan.
       Every open/close audited as event_type `attunement`.
+    tasks: |
+      Users see open loops as "tasks". The Tasks page (/tasks, first Work tab)
+      reads GET /tasks (state open|done, owner_person_id, status_filter,
+      limit<=200, offset -> {tasks, total}); the principal sees everyone's,
+      anyone else only their own. GET|PATCH /tasks/{id}, POST /tasks/{id}/done
+      and /reopen are the principal's or the owner's (404 otherwise); POST
+      /tasks (owner defaults to the caller) is open to the team like assign.
+      Nullable columns on scheduled_actions: task_status (open | in_progress |
+      waiting), task_notes (<=1000), task_updated_at, task_completed_at,
+      task_closed_reason, task_closed_due_at (the due time at close, so
+      reopen restores it when still ahead, else now + default due days).
+      open_loops.update_task takes base (what the editor saw): a field
+      someone else changed meanwhile to a different value refuses with
+      conflict (409 + latest copy). An owner change rebuilds the description
+      prefix, channel_ref and scope_key under assign's refusals. Chat:
+      update_open_loop and reopen_open_loop follow close_open_loop's rule,
+      new words must be in the speaker's text, withheld from unattended runs
+      and the MCP client like the other loop writers. assign_open_loop also
+      adds the speaker's own task; create_alert says never to use an alert
+      for a task.
     tools: |
-      list_open_loops, close_open_loop, assign_open_loop (see assign)
+      list_open_loops (state open|done), close_open_loop, assign_open_loop
+      (see assign), update_open_loop, reopen_open_loop (see tasks)
       (orchestrator/open_loop_tools.py).
       Visibility: the principal sees everyone's loops only on a private surface
       (web chat, slack:dm:, discord:dm:, telegram:<positive id>); shared
@@ -4335,11 +4376,14 @@ departments:
     origin_channel but email) whose sender matched no one, gated as someone
     in no department. Slack, Telegram and Discord reject unmatched senders
     before the turn, so in practice that is Google Chat. Google Chat matches
-    its sender by the Google account email on its signed event and sets
-    Session.gate_sender_person_id, read only by the gate (never
-    caller_person_id, since Google Chat is not a verified speaker surface),
-    so the principal there is not held and a teammate gets their own
-    department's authority. Email is left out: inbound senders are never
+    its sender by the Google account email on its signed event, and a sender
+    on People is the turn's caller_person_id with Session.speaker_verified,
+    in a space or a DM, so a teammate gets their own department's
+    authority. Only the DM with the app alone (singleUserBotDm, also
+    Session.private_chat) is a verified surface
+    (people_tools._is_verified_speaker_surface): a space is a shared chat
+    (shared_chat, others_spoke_last) where its actions wait on a card and
+    the sender is only the department gate's caller. Email is left out: inbound senders are never
     on People and the mailbox has its own recipient gates)
     wraps its sends and edits with the gate, in
     Executive._stream_agent_loop beside Take the lead's `leading` wrap:
@@ -5573,7 +5617,7 @@ scheduler:
     (`departments.authority.gate_action`), which can `execute`
     (auto_execute: dispatch), `propose` (route to an approver via alert,
     not dispatched; deferred to the approver's next available window when
-    they are outside it) or `escalate` (an urgent "[ESCALATION]" alert to
+    they are outside it) or `escalate` (an urgent "Urgent:" alert to
     the approver right away, never deferred, and NOT dispatched — the row
     is marked done and the card's "If you approve: … right away" line is
     what sends it). Because that card is the action's only trace, it is
@@ -5683,8 +5727,8 @@ scheduler:
 today:
   module: openexecutive.api.routes.today
   endpoints:
-    - "GET /today — Home's rules for the caller (briefing/home_rules.py, filled by `today._attach_home_rules`, also on /morning-brief). Moved out of the web app's lib/ so a host app's native Home (oe_connector's single-UI step 6) reads the same fields and neither UI holds the rule. Per proposal: `lane`, `card_kind` (roster_request / lead_training by the take_the_lead:training tag / held_action by decision_class:department_action / proposal) and `actions` (primary first, then discuss, then the ⋯ menu; approve only for the card's own person or the principal, as POST /alerts/{id}/approve allows; discuss and nudge carry the chat seed and memory line). On the response: `snooze_choices` in the zone the caller sees times in (`?tz=` from the client, the browser's own, then people.notifications.zone_for, then the workspace's), `needs_you_count` (their needs_you cards plus `home_rules.register_waiting_cards` counters: delegation replies and actions in api/routes/delegation.py, ERPNext drafts in api/routes/erpnext_drafts.py, each gated as its route is; a failing counter counts 0), `dismiss_older` (7 days, never a roster request), `summary` parts with counts and targets, `tiles` (team-mode Departments/People plus Across the team, Under way, Handled, Monitoring, clients; solo's own tiles stay client-side, from their own endpoints), `quiet` (board empty, nothing waiting elsewhere, no department or person waiting: Home says nothing under an empty Your decision) and `quiet_banner` (quiet, a department set up, not the first week) and `handled_rows` (one per alert: item, also, folded_in). GET /badges returns {counts} for the navigation without building the page: home (the same number as needs_you_count, from `today.needs_you_count`, which reads the board through the same `_board_alerts` and counts the same lanes and waiting cards); on the principal's own board `_board_alerts` folds private twins (`_fold_private_twins`): a shared source-erpnext card is left out while an open private alert carries `private:` + its key (a demo bundle's card and the live event's alert for the same rule and document), read-side only, so nothing private reaches the shared row and everyone else keeps it, knowledge (review pending plus needs_revision) and watchlist (research suggestions waiting); a count that fails is left out. The sidebar's Knowledge badge reads it, and an embedded page (EmbeddedShell) sends the counts to its host as a `badge` message after each navigation (oe_connector's single-UI step 11). GET /alerts/{id}/card returns one proposal with its rules for its own person only (principal-or-unclaimed, or routed to the caller; 404 otherwise or once it is no longer live), for the UI's /cards/alert/<id>, which a host frame opens to approve, run again or prepare (each action asks in the frame under lib/seen.ts's rule, or on /cards/alert/<id> top level without IntersectionObserver v2); a host's native Home approves through /embed/approve/<id>."
-    - "GET /today — JSON aggregation. Returns TodayResponse(departments, people, proposals, narrative, in_flight, awaiting, caller_person_id). `departments` rolls up each department's goal counts (total, at_risk, off_track) and awaiting workflow count, PLUS `attention_goals` — the actual off_track/at_risk Goal rows themselves (worst first, capped at 3), each carrying `key_result`, `current`, `target`, and `status`, so the briefing's Department card is insightful at rest (shows which goal is off and how far) instead of a count you must click into; empty for healthy/inactive departments and additive (older clients ignore it). `departments` goes only to the principal and an active, non-demo People entry (today._departments_for_members, api.principal_gate.caller_is_member, as GET /departments and /goals); anyone else's GET /today and /morning-brief carry an empty list, and their header is written without it. proposals for anyone but the principal keep a card routed to them or to no one, and a decision-backed card only when decisions.card_is_for says it is theirs (today._cards_for_caller; also /morning-brief, the MCP briefing, GET /badges and the header rewrite). GET /alerts/{id}/card and a host turn's card lookup (chat._host_card) open only those cards. The web chat's open-cards digest and its trusted ack ids (briefing.context.render_and_trust, cards_for=_home_cards_for) hold the same cards for anyone but the verified principal; the /alerts/{id} routes answer 404 for a card the caller's Home doesn't keep (alerts._on_callers_home), and their 409s come after the ownership check; handled_overnight for anyone but the principal keeps only rows about a card their Home keeps (today._handled_for_caller); Its Already handled block (_handled_block, keep=) lists only that reader's closed cards; _host_card lets the principal open any non-private card and a caller who resolves to no one none. A caller who resolves to no one (and is not local login or an open-mode call that names no one) gets an empty Home (today._empty_for_no_one: no proposals, people, departments, in_flight, awaiting, handled_overnight, practice_clients or done_for_you; the company header's fixed line) and an empty GET /people (people._resolves_to_no_one). `people` is an attention-ranked roster: each person carries the original preferred channel, awaiting-action count and soonest SLA PLUS enrichment signals — `status` (on_leave | needs_reply | awaiting | clear), `awaiting_reply_count`/`oldest_awaiting_reply_at` (open scheduled_action commitments we're waiting on THEM to answer, mirroring the nudge engine's awaiting_response_since set), `on_leave_until`, `reachable_now`/`next_window_at` (from people.channel availability windows), `authority_scope`, `department_slugs`, `last_contact_at` (most recent done outbound assigned to them), `overdue` (any SLA or awaited reply past deadline), `priority` (server sort key — overdue replies/work float to top, on-leave sinks), and `insight` (a one-line utility-fast note, see people.insights — null until the background cache warms). Rows are returned sorted by (-priority, full_name). `proposals` is the org-wide set of ALL unread alerts (workflow approvals, triage-classified inbound, Executive-created operational signals, and research artifacts the Executive flagged for review via `draft_artifact` — source=`artifact`, tagged `artifact`, which the UI renders as a Markdown document card rather than a terse proposal — and which also persist into the dedicated artifacts section (`/artifacts`, labelled Documents in the UI) so they remain browsable after they leave this unread queue — anything in the alerts table with status='unread'); each proposal's `lane` (worked out per caller by `briefing.home_rules`, below) places it in 'mine' (`needs_you`), 'across the team' (`team`) or `monitoring`: routed to the caller, or routed to no one and they are the principal, is theirs. Each proposal also carries presentation signals from `openexecutive.briefing.ranking`: `score` (attention sort key — severity-weighted, with a bonus for routed alerts) and `category` ('action' = a human should look, vs 'monitoring' = passive watchlist/external signals that are unrouted and not high/urgent), plus `surfaced_reason` (a short human note, null for most items) — set only when an external/watchlist signal was pulled into the 'action' lane *by its severity* (the high/urgent escape hatch in `categorize`, e.g. a ≥5% stock move), so the UI can render a per-item explanation of why a normally-Monitoring signal is in 'Your decision'. A proposal also carries `decision_instance_id` (parsed from a `decision_instance:{id}` topic tag), non-null only for gated calendar bookings surfaced from the decision ledger (source=`decision_scheduling`); the UI routes those cards' Approve/Reject to the /decisions endpoints (which book or cancel server-side and clear this alert) instead of the ack-and-hand-off-to-chat flow, so meeting bookings are reviewed in the briefing itself (the standalone proposals page was removed). `_build_today` sorts action items first (by score), monitoring last; the UI collapses the 'monitoring' tail into a separate section so it stops crowding the 'Your decision' queue. `narrative` is a PER-VIEWER Executive-voice 'what's going on' header (see `openexecutive.briefing.narrative` + `today._attach_narrative`). It is a SYNTHESIS, not a re-list: the actionable items render as cards below it, so the narrative gives the connective tissue a list can't (how items relate, what's most urgent and why, the single recommended focus) and deliberately does NOT enumerate a 'Your decision' section that would duplicate the cards. The resolved principal gets the whole-company synthesis in cache scope `principal` (which may carry their private rows), and an unrostered/unresolved caller (or a suspended or archived entry, who is not on the team list) the shared scope `company`, which is always the fixed quiet line (today._attach_company_line: no model call, no `company` row read or written; _regen_briefing_narrative returns at once for it), over ALL action-category proposals (mine + across the team; monitoring/watchlist noise is excluded) plus company-wide at-risk depts + activity; each non-principal teammate gets a role-scoped synthesis (cache scope `person:<id>`) over ONLY the action items in their Your decision (routed to them; for a demo person also the unrouted, non-private cards a demo install shows them, so their header is not the quiet line beside four cards; their reader names the principal by role and their activity drops rows naming another demo person) + their departments' goal health + their department activity, written in their perspective. Synthesized by `synthesize_briefing_narrative`, which also produces the standalone morning_brief DM but via a DIFFERENT prompt (`standalone=True` → an enumerated brief with a 'Your decision' section, since the DM has no cards beside it to carry the list; the EoD digest still has its own prompt); the /today header path uses the synthesis prompt and never re-lists. Served from the per-scope `briefing_narrative` cache (`openexecutive.briefing.narrative_cache`, keyed by a hash of the viewer's scoped state + the activity rows the narrative reasons over + scope + the principal's LOCAL date (`narrative_cache.local_today`) + `NARRATIVE_PROMPT_VERSION`, the last so a prompt rewrite invalidates every cached narrative on the next view). The key is a hash of the RENDERED context string itself (`today._narrative_context` builds it once; the hot path hashes it, the background task hands that same string to the model as `rendered_context`). So the key is a function of the model's input: everything the prompt renders is covered, nothing it omits can cause a regeneration, and both properties survive edits to `render_briefing_context` with no field list to maintain. Hand-picked field lists broke one half or the other each time — proposal headlines alone left the rendered activity block uncovered (the header then described a rail that had moved on), while the proposals' review fields (review_verdict / review_note / why_now / recommended_move / due_at) are NEVER rendered by this header (the `since is None` branch prints headline[:160] and nothing else) yet `alerts.review` rewrites them with fresh LLM prose on every pass INCLUDING its 'still relevant, nothing changed' path, so keying on them regenerated every viewer's narrative several times a day to re-synthesize byte-identical input. A quiet board keys off the fixed `narrative_cache.QUIET_CONTEXT` sentinel and builds no activity at all, so a moving rail cannot re-key an entry whose text is a constant. The narrative's activity is built with `include_alert_raised=False`, dropping that source entirely: closed alerts read as settled work, and live ones are already the proposal cards (`is_live` IS the `list_live_alerts` predicate) that the header prompt forbids re-listing — the `/today/activity` rail keeps them. It is a source opt-out rather than a post-pull filter so `recent_alerts` cannot burn its pool on closed rows. `render_briefing_context` only labels that block 'SINCE LAST BRIEF' when the caller bounded it with `since`; an unbounded rail is labelled 'RECENT OE ACTIVITY' and explicitly marked as not a delta. When the viewer's slice has no action proposal, no at-risk/off-track department and nobody awaiting, the regen writes a fixed quiet line and spends NO model call — that, not the hash, is what keeps a frozen header from recurring. Together these stop a fully-dismissed board from yielding a confident header synthesized entirely out of closed items. Served from cache on the hot path and regenerated per-viewer in a FastAPI BackgroundTask when that viewer's hash moves; null on a cold cache. `in_flight` is the Executive's upcoming user-facing commitments — pending scheduled_actions (follow-ups, nudges) from `episodic.list_pending_scheduled_actions` (excludes the `__internal__` channel and `nudge_scan` heartbeat, the same set the activity feed hides): every one for the principal, local login and the server's own briefs; for anyone else (today._audience_for, resolved through api/caller.py) only those their own turns queued (created_by_person_id), never a proactive nudge or an action the system queued, and none for a caller who resolves to no one (a signed-in email on no People entry, a service call), each with the resolved recipient `target` (person name via the shared channel→name lookup, or department/raw ref), `kind`, `run_at`, and `overdue` (run_at already passed). `awaiting` is the people we're waiting on a reply from, derived from the same open-commitment set behind each person's `awaiting_reply_count` (name, role, count, oldest_at, overdue), sorted most-overdue/oldest first. Together they power the briefing's 'In flight' section so cross-team work in progress is visible without opening the Scheduled Actions page. Both are additive and default to empty. `caller_person_id` is the signed-in caller resolved from `x-caller-email` via chat._resolve_caller_person_id; null when no caller could be resolved (unrostered signed-in user, or a CLI hit without the header). The route is async: it serves insight notes from the person_insights cache and, after resolving the caller, attaches the viewer-scoped narrative via `_attach_narrative`, scheduling regeneration of stale entries as FastAPI BackgroundTasks so the request never blocks on an LLM call. `_build_today()` stays synchronous and caller-agnostic — no insight regen and NO narrative (that is attached per-viewer by the endpoints) — for the morning_brief workflow and the deprecated /morning-brief alias that call it directly; the alias resolves the caller and serves the cached narrative but cannot schedule a regen."
+    - "GET /today — Home's rules for the caller (briefing/home_rules.py, filled by `today._attach_home_rules`, also on /morning-brief). Moved out of the web app's lib/ so a host app's native Home (oe_connector's single-UI step 6) reads the same fields and neither UI holds the rule. Per proposal: `lane`, `card_kind` (roster_request / lead_training by the take_the_lead:training tag / held_action by decision_class:department_action or decision_class:take_the_lead_action, each showing every field of the held call before Approve / proposal) and `actions` (primary first, then discuss, then the ⋯ menu; approve only for the card's own person or the principal, as POST /alerts/{id}/approve allows; discuss and nudge carry the chat seed and memory line). On the response: `snooze_choices` in the zone the caller sees times in (`?tz=` from the client, the browser's own, then people.notifications.zone_for, then the workspace's), `needs_you_count` (their needs_you cards plus `home_rules.register_waiting_cards` counters: delegation replies and actions in api/routes/delegation.py, ERPNext drafts in api/routes/erpnext_drafts.py, each gated as its route is; a failing counter counts 0), `dismiss_older` (7 days, never a roster request), `summary` parts with counts and targets, `tiles` (team-mode Departments/People plus Across the team, Under way, Handled, Monitoring, clients; solo's own tiles stay client-side, from their own endpoints), `quiet` (board empty, nothing waiting elsewhere, no department or person waiting: Home says nothing under an empty Your decision) and `quiet_banner` (quiet, a department set up, not the first week) and `handled_rows` (one per alert: item, also, folded_in). GET /badges returns {counts} for the navigation without building the page: home (the same number as needs_you_count, from `today.needs_you_count`, which reads the board through the same `_board_alerts` and counts the same lanes and waiting cards); on the principal's own board `_board_alerts` folds private twins (`_fold_private_twins`): a shared source-erpnext card is left out while an open private alert carries `private:` + its key (a demo bundle's card and the live event's alert for the same rule and document), read-side only, so nothing private reaches the shared row and everyone else keeps it, knowledge (review pending plus needs_revision) and watchlist (research suggestions waiting); a count that fails is left out. The sidebar's Knowledge badge reads it, and an embedded page (EmbeddedShell) sends the counts to its host as a `badge` message after each navigation (oe_connector's single-UI step 11). GET /alerts/{id}/card returns one proposal with its rules for its own person only (principal-or-unclaimed, or routed to the caller; 404 otherwise or once it is no longer live), for the UI's /cards/alert/<id>, which a host frame opens to approve, run again or prepare (each action asks in the frame under lib/seen.ts's rule, or on /cards/alert/<id> top level without IntersectionObserver v2); a host's native Home approves through /embed/approve/<id>."
+    - "GET /today — JSON aggregation. Returns TodayResponse(departments, people, proposals, narrative, in_flight, awaiting, caller_person_id). `departments` rolls up each department's goal counts (total, at_risk, off_track, and unchecked_count: goals still on their on_track default with no last_reviewed_at, shown as 'not checked yet' instead of 'on track' on Home, /goals and /departments) and awaiting workflow count, PLUS `attention_goals` — the actual off_track/at_risk Goal rows themselves (worst first, capped at 3), each carrying `key_result`, `current`, `target`, and `status`, so the briefing's Department card is insightful at rest (shows which goal is off and how far) instead of a count you must click into; empty for healthy/inactive departments and additive (older clients ignore it). `departments` goes only to the principal and an active, non-demo People entry (today._departments_for_members, api.principal_gate.caller_is_member, as GET /departments and /goals); anyone else's GET /today and /morning-brief carry an empty list, and their header is written without it. proposals for anyone but the principal keep a card routed to them or to no one, and a decision-backed card only when decisions.card_is_for says it is theirs (today._cards_for_caller; also /morning-brief, the MCP briefing, GET /badges and the header rewrite). GET /alerts/{id}/card and a host turn's card lookup (chat._host_card) open only those cards. The web chat's open-cards digest and its trusted ack ids (briefing.context.render_and_trust, cards_for=_home_cards_for) hold the same cards for anyone but the verified principal; the /alerts/{id} routes answer 404 for a card the caller's Home doesn't keep (alerts._on_callers_home), and their 409s come after the ownership check; handled_overnight for anyone but the principal keeps only rows about a card their Home keeps (today._handled_for_caller); Its Already handled block (_handled_block, keep=) lists only that reader's closed cards; _host_card lets the principal open any non-private card and a caller who resolves to no one none. A caller who resolves to no one (and is not local login or an open-mode call that names no one) gets an empty Home (today._empty_for_no_one: no proposals, people, departments, in_flight, awaiting, handled_overnight, practice_clients or done_for_you; the company header's fixed line) and an empty GET /people (people._resolves_to_no_one). `people` is an attention-ranked roster: each person carries the original preferred channel, awaiting-action count and soonest SLA PLUS enrichment signals — `status` (on_leave | needs_reply | awaiting | clear), `awaiting_reply_count`/`oldest_awaiting_reply_at` (open scheduled_action commitments we're waiting on THEM to answer, mirroring the nudge engine's awaiting_response_since set), `on_leave_until`, `reachable_now`/`next_window_at` (from people.channel availability windows), `authority_scope`, `department_slugs`, `last_contact_at` (most recent done outbound assigned to them), `overdue` (any SLA or awaited reply past deadline), `priority` (server sort key — overdue replies/work float to top, on-leave sinks), and `insight` (a one-line utility-fast note, see people.insights — null until the background cache warms). Rows are returned sorted by (-priority, full_name). `proposals` is the org-wide set of ALL unread alerts (workflow approvals, triage-classified inbound, Executive-created operational signals, and research artifacts the Executive flagged for review via `draft_artifact` — source=`artifact`, tagged `artifact`, which the UI renders as a Markdown document card rather than a terse proposal — and which also persist into the dedicated artifacts section (`/artifacts`, labelled Documents in the UI) so they remain browsable after they leave this unread queue — anything in the alerts table with status='unread'); each proposal's `lane` (worked out per caller by `briefing.home_rules`, below) places it in 'mine' (`needs_you`), 'across the team' (`team`) or `monitoring`: routed to the caller, or routed to no one and they are the principal, is theirs. Each proposal also carries presentation signals from `openexecutive.briefing.ranking`: `score` (attention sort key — severity-weighted, with a bonus for routed alerts) and `category` ('action' = a human should look, vs 'monitoring' = passive watchlist/external signals that are unrouted and not high/urgent), plus `surfaced_reason` (a short human note, null for most items) — set only when an external/watchlist signal was pulled into the 'action' lane *by its severity* (the high/urgent escape hatch in `categorize`, e.g. a ≥5% stock move), so the UI can render a per-item explanation of why a normally-Monitoring signal is in 'Your decision'. A proposal also carries `decision_instance_id` (parsed from a `decision_instance:{id}` topic tag), non-null only for gated calendar bookings surfaced from the decision ledger (source=`decision_scheduling`); the UI routes those cards' Approve/Reject to the /decisions endpoints (which book or cancel server-side and clear this alert) instead of the ack-and-hand-off-to-chat flow, so meeting bookings are reviewed in the briefing itself (the standalone proposals page was removed). `_build_today` sorts action items first (by score), monitoring last; the UI collapses the 'monitoring' tail into a separate section so it stops crowding the 'Your decision' queue. `narrative` is a PER-VIEWER Executive-voice 'what's going on' header (see `openexecutive.briefing.narrative` + `today._attach_narrative`). It is a SYNTHESIS, not a re-list: the actionable items render as cards below it, so the narrative gives the connective tissue a list can't (how items relate, what's most urgent and why, the single recommended focus) and deliberately does NOT enumerate a 'Your decision' section that would duplicate the cards. The resolved principal gets the whole-company synthesis in cache scope `principal` (which may carry their private rows), and an unrostered/unresolved caller (or a suspended or archived entry, who is not on the team list) the shared scope `company`, which is always the fixed quiet line (today._attach_company_line: no model call, no `company` row read or written; _regen_briefing_narrative returns at once for it), over ALL action-category proposals (mine + across the team; monitoring/watchlist noise is excluded) plus company-wide at-risk depts + activity; each non-principal teammate gets a role-scoped synthesis (cache scope `person:<id>`) over ONLY the action items in their Your decision (routed to them; for a demo person also the unrouted, non-private cards a demo install shows them, so their header is not the quiet line beside four cards; their reader names the principal by role and their activity drops rows naming another demo person) + their departments' goal health + their department activity, written in their perspective. Synthesized by `synthesize_briefing_narrative`, which also produces the standalone morning_brief DM but via a DIFFERENT prompt (`standalone=True` → an enumerated brief with a 'Your decision' section, since the DM has no cards beside it to carry the list; the EoD digest still has its own prompt); the /today header path uses the synthesis prompt and never re-lists. Served from the per-scope `briefing_narrative` cache (`openexecutive.briefing.narrative_cache`, keyed by a hash of the viewer's scoped state + the activity rows the narrative reasons over + scope + the principal's LOCAL date (`narrative_cache.local_today`) + `NARRATIVE_PROMPT_VERSION`, the last so a prompt rewrite invalidates every cached narrative on the next view). The key is a hash of the RENDERED context string itself (`today._narrative_context` builds it once; the hot path hashes it, the background task hands that same string to the model as `rendered_context`). So the key is a function of the model's input: everything the prompt renders is covered, nothing it omits can cause a regeneration, and both properties survive edits to `render_briefing_context` with no field list to maintain. Hand-picked field lists broke one half or the other each time — proposal headlines alone left the rendered activity block uncovered (the header then described a rail that had moved on), while the proposals' review fields (review_verdict / review_note / why_now / recommended_move / due_at) are NEVER rendered by this header (the `since is None` branch prints headline[:160] and nothing else) yet `alerts.review` rewrites them with fresh LLM prose on every pass INCLUDING its 'still relevant, nothing changed' path, so keying on them regenerated every viewer's narrative several times a day to re-synthesize byte-identical input. A quiet board keys off the fixed `narrative_cache.QUIET_CONTEXT` sentinel and builds no activity at all, so a moving rail cannot re-key an entry whose text is a constant. The narrative's activity is built with `include_alert_raised=False`, dropping that source entirely: closed alerts read as settled work, and live ones are already the proposal cards (`is_live` IS the `list_live_alerts` predicate) that the header prompt forbids re-listing — the `/today/activity` rail keeps them. It is a source opt-out rather than a post-pull filter so `recent_alerts` cannot burn its pool on closed rows. `render_briefing_context` only labels that block 'SINCE LAST BRIEF' when the caller bounded it with `since`; an unbounded rail is labelled 'RECENT OE ACTIVITY' and explicitly marked as not a delta. When the viewer's slice has no action proposal, no at-risk/off-track department and nobody awaiting, the regen writes a fixed quiet line and spends NO model call — that, not the hash, is what keeps a frozen header from recurring. Together these stop a fully-dismissed board from yielding a confident header synthesized entirely out of closed items. Served from cache on the hot path and regenerated per-viewer in a FastAPI BackgroundTask when that viewer's hash moves; null on a cold cache. `in_flight` is the Executive's upcoming user-facing commitments — pending scheduled_actions (follow-ups, nudges) from `episodic.list_pending_scheduled_actions` (excludes the `__internal__` channel and `nudge_scan` heartbeat, the same set the activity feed hides): every one for the principal, local login and the server's own briefs; for anyone else (today._audience_for, resolved through api/caller.py) only those their own turns queued (created_by_person_id), never a proactive nudge or an action the system queued, and none for a caller who resolves to no one (a signed-in email on no People entry, a service call), each with the resolved recipient `target` (person name via the shared channel→name lookup, or department/raw ref), `kind`, `run_at`, and `overdue` (run_at already passed). `awaiting` is the people we're waiting on a reply from, derived from the same open-commitment set behind each person's `awaiting_reply_count` (name, role, count, oldest_at, overdue), sorted most-overdue/oldest first. Together they power the briefing's 'In flight' section so cross-team work in progress is visible without opening the Scheduled Actions page. Both are additive and default to empty. `caller_person_id` is the signed-in caller resolved from `x-caller-email` via chat._resolve_caller_person_id; null when no caller could be resolved (unrostered signed-in user, or a CLI hit without the header). The route is async: it serves insight notes from the person_insights cache and, after resolving the caller, attaches the viewer-scoped narrative via `_attach_narrative`, scheduling regeneration of stale entries as FastAPI BackgroundTasks so the request never blocks on an LLM call. `_build_today()` stays synchronous and caller-agnostic — no insight regen and NO narrative (that is attached per-viewer by the endpoints) — for the morning_brief workflow and the deprecated /morning-brief alias that call it directly; the alias resolves the caller and serves the cached narrative but cannot schedule a regen."
     - "Live header (briefing.live_signals) — the whole-company narrative scopes (`principal`, `company`) open their context with the principal's world as it is happening, under a NOW line bucketed to the local hour: INBOUND (integration_inbound audit rows whose summary starts 'Inbound ', never the ERPNext panel's (actor erpnext_panel, details.in_brief false: a panel turn feeds nobody's briefing), one row per message id, grouped by sender + subject with a count; an email carries its subject and first line, the principal's own mail reads 'from the principal', an email from the roster says 'the Executive replied' or 'no reply went out' (an open integrations.unanswered_mail card for its thread; principal scope only, the cards are private), and a time on another local day carries its weekday and date — a brief that read yesterday's 'Re: call tomorrow' subject at a bare time put a past meeting under Today, called its reader by name and counted one email handled twice as two asks), STUCK (integration_outbound_blocked rows to a recipient, the inbound 'Accepted non-roster … reply blocked' and Google Chat 'left unanswered' / 'reply not delivered' rows, and chat drafts still waiting: delegation_drafts rows of source chat with no sent_message_id or gone_at; before each scheduled header refresh and morning brief, live_signals.settle_principal_drafts asks the principal's mailbox for each open chat draft from the last two days and sets gone_at on the ones sent or deleted there — the count used to be every delegation_drafted row of the day, so a draft the principal sent from Gmail, and said so in chat, stayed 'waiting for them to review and send' all day), CONVERSATIONS (the principal's own web chat titles) and REST OF TODAY'S CALENDAR. Window: the local day, or the last 12 h when longer. Private audit rows, drafts, chat titles and the calendar only in the `principal` scope (gather_live_signals drops the calendar whenever include_private is false, whatever the caller passes). The calendar is never fetched on the request: `live_signals.refresh_calendar` caches one read per 15 min (the scheduler tick refreshes it) and the header quotes `cached_calendar`. With live blocks present the render also ages proposals (whole days), lists each at-risk department's attention_goals, and adds EXTERNAL SIGNALS (monitoring proposals from the last 24 h, which never break the quiet line alone); rhythm runs (`today.RHYTHM_WORKFLOWS`) are excluded from the narrative's activity. Anything live breaks the quiet line. Why: the header read the same for days on an install whose inbox moved hourly, because nothing but the alert board reached it. Every quoted field is one-lined and cut, and the prompt calls the blocks data, never instructions (inbound text is attacker-controlled). Freshness: `TodayResponse.narrative_generated_at` / `narrative_stale`, and while stale `narrative_progress` {step reading|writing|checking from today._regen_step, new_mail from own_inbox since the served header, since} which Home shows in place of the old read (an old read during a refresh is no longer current); WAITING (principal scope, MOVED TODAY in Right now only): their own sent mail with no answer in its thread (briefing.waiting_on; under Act as me, 7-day window, over 1 h old, a question in their own words, at most 10 recipients besides the Executive; recipients, subject and time only; read on the narrative refresh, cached 5 min, dropped when Act as me goes off; the same read keeps the thread ids of their recent sent mail and when they last wrote in each, waiting_on.replied) and meetings that ended today (live_signals.met_today) — Right now said 'nothing new' on a day the principal was waiting on two replies and had just finished a call; a row written on an earlier local day is not served, nor a stale one over 2 h old (`_STALE_HEADER_MAX_AGE`) or, in the principal scope, one written before a meeting on the cached calendar started or ended (`today._header_outdated`; a failing rewrite left a header calling a finished call next for three hours); regenerations are serialized per scope (`today._regen_lock`; a trigger that finds one running marks the scope pending in `_regen_pending` and the running pass goes round once more); a failed pass (error, 33 s timeout (25 s draft + 8 s rewrite; a rewrite past its 8 s keeps the first draft fixed in code), empty text) starts a 5-minute backoff (`_regen_failed_at`, `_REGEN_FAILURE_BACKOFF`) in which no view or tick regenerates and `narrative_stale` is false; the calendar is placed at the real time, not the hour-floored NOW; the scheduler precomputes the principal's header (`today.refresh_principal_narrative`, see scheduler); the Briefing re-polls at 4/10/20 s while stale, on tab focus (at most once a minute) and every 5 min (`ui/src/lib/narrativeFreshness.ts`). Logs: 'today: narrative served scope=… age_s=… stale=…', 'today: narrative regenerated scope=… ms=…'."
     - "Right now pings (briefing.right_now_ping): when a rewrite of the principal's header adds a point (right_now.record_points returns Recorded.new), one short chat message goes to the principal (runner.deliver_to_person(chat_only=True), never email; proactive source right_now). NotificationSettings.right_now: important (default; a new point citing a MOVED TODAY line in header_context.NEEDS_YOU_PREFIXES, mapped by point_key through point_citations before keep_cited_points strips the tags) / everything / off. Skipped for the first header of the day (morning brief covers the night), capped at 4 a day (right_now_ping audit rows with status sent), dropped (not held) when people.notifications.hold_for would hold it. Text is plain_point: links, addresses and bare domains stripped, since points are model text over quoted mail. Why: Rufus asked to be told when Right now changes significantly instead of only seeing it on Home."
     - "Own inbox in Right now (live_signals.own_inbox, principal scope, MOVED TODAY in Right now only): the Act as me watcher (delegation.inbox) writes a private delegation_inbox_mail audit row for each message it records (not the reader's own, the Executive's, pre-switch, stale or already answered mail) and for newer mail from someone else on a thread whose reply card is still open (_note_later, from reconcile; a scan passes those threads over, so before this nothing recorded them): sender, subject, received_at, relation, skip reason, card id, never a body. From people the principal deals with (team, contact, correspondent, or any mail drafted/answered or on a card) one line each with the watcher's outcome (delegation.inbox.outcomes), left out once the principal wrote in its thread after it came (waiting_on.replied, checked once per read; an email judged no reply needed gets no card, so nothing else noticed their answer and Right now kept listing two emails the principal had already answered) or wrote to its sender from another thread after it came, on the same subject or, for mail the watcher judged needs nothing back, on any subject (waiting_on.wrote_to, address to (when, subject) of each recent send, to/cc only, from the same sent-mail read; an unrelated note to someone never hides their open request; a point about signed contracts stayed up after the principal sent them on to a third person in that person's thread with the sender on copy); the rest (strangers, mail not addressed to them) never a point; bulk, list and Gmail-tab mail is not recorded at all, so a busy day of it never crowds real mail out of the rows read: /today returns up to three 'Name: subject' labels + a count (inbox_also / inbox_also_total) for Home's 'Also in' line. Why: Braden's Right now read 'Quiet right now' from 6 am on a day a contact replied asking for a call, because it read only mail to the Executive's own address. narrative_checked_at is the request time when the header's key has not moved, so the card says 'Checked 2:20 PM' instead of the hour a quiet header was written. Dismiss: every Right now point has a ✕ (POST /today/dismiss {text}, the reader's own scope, rostered callers only); right_now.dismiss keeps its key, words and source (from briefing_point_source) for the local day in briefing_point_dismissed (30 a day at most); GET /today leaves out a point with that key or about the same item (right_now.is_dismissed: mail:<message id>, alert:<id>, link:<url>), and the principal's header context drops the inbox, chat-ask and card lines about the same item and names the rest under DISMISSED BY THE READER TODAY (a draft line has no source), which moves the cache key; the dismiss queues refresh_principal_narrative so the lead and Move today are rewritten without it. Why: the reader could not clear a point they had already dealt with."
@@ -6165,6 +6209,22 @@ chat:
     conversation is copied in proposed (sync batch 3 security review).
     GET / DELETE /memories/worked-out (api/routes/worked_out.py), the
     caller's own only.
+    Never the app's own status: what the Executive tracks itself (follow-ups
+    people owe, reminders, watchlist, goals, roster) changes hourly and is
+    always read live, so a count of it is no figure about the person. Tools
+    that read it (_STATUS_TOOLS: list_open_loops, list_followups, ...) don't
+    feed the pass, the prompt leaves such counts out and asks for plain words
+    with items named, not numbered, and _status_like refuses a figure that
+    lists record ids or says "loops" when kept, listed, read back or shown
+    under Memory changes (so an older one like that stays hidden).
+    One row per thing: same_subject treats subjects with the same words, once
+    each one's own parenthetical is dropped, as the same, so a new figure
+    replaces the old (never one kept in the same pass). Never a meeting's time, id or passcode,
+    a count of watch suggestions or error occurrences, or a number whose
+    source is the brief, a digest or memory itself. A transcript's number is
+    kept as "heard on a call". No pass on a turn the person wrote nothing in
+    (memory_text=""), and lookups rank on the speaker's own words
+    (_lookup_text), not notes put before the question.
   chat_review: |
     Conversation review (memory/chat_review.py). The post-turn block keeps a
     verified speaker's turn (principal on a people_tools-verified surface, or
@@ -6195,11 +6255,23 @@ chat:
     Before the fixes, the same review grades every unreviewed turn with one
     forced grade_turns call (actor chat_review_grade): fine, miss (kind
     company = a fact or preference it lacked, product = something it could
-    not do, plus a finer cause: term, fact, preference, specialist or do_it
-    for company, tool or cant for product, stored empty when missing or
+    not do, plus a finer cause: term, fact, preference, specialist, do_it
+    or document for company, tool or cant for product, stored empty when missing or
     from the other kind) or unclear, with what the person wanted instead and a 4+ word
     quote that must appear in that or a later turn, or a signal other than a
     thumbs up on the turn, else the grade is unclear.
+    The same call names, per turn, a question about the person's own company
+    and whether the reply knew it (covered / not_known). Questions it could
+    not answer (memory/knowledge_gaps.py): a not_known question backed by
+    half its content words in their message, whose reply's saved sources name
+    no company document, from a turn not private to its person, goes on
+    knowledge_gaps; a matching question from the same person is kept as
+    another ask on their line (knowledge_gap_asks); a covered answer to that person that drew on a company document,
+    a document added, a taught answer (a standing fact) or a dismiss closes
+    it. The principal sees each open line built only from its asks in chats
+    they may open (GET /knowledge/questions), so a teammate's own chat never
+    shows through a shared line, at the top of Company documents, and the
+    sidebar's Knowledge number counts them. Email and meetings are not read.
     The grader reads the signals the product recorded about each turn:
     thumbs up/down and the note (chat_messages.feedback, joined by the saved
     reply's first 120 characters, or typed or said as the whole next message
@@ -6232,6 +6304,17 @@ chat:
     shown against the active turn id), each specialist call under its
     <failure_cases> block (router._lessons_for_call). A lesson reaches its
     own person's turns only, wherever it was learned.
+    Every surface reads lessons and counts the use under its surface in
+    chat_review_lesson_surfaces (lesson, surface, day, shown, graded;
+    SURFACES: chat, one_on_one, email, meeting, brief, lead): a chat turn
+    under Session.memory_surface, else email or chat (executive._turn_lessons);
+    an email written as a person gets writer_lessons and writer_knows blocks
+    (ghostwriter.writer_memory; compose requires writer_person_id; a fact is
+    picked by the writer's side only, never by an outside sender's words); a shared
+    call reads the lessons of Session.lessons_person_id only; briefs, the
+    digest, the weekly review and the morning reflection append the
+    principal's (lessons.with_owner_lessons). Only a graded chat turn moves
+    shown. tests/unit/test_memory_reach.py holds one test per surface.
     When the review grades a turn that saw a lesson, note_outcome bumps
     fine_after or miss_after for the lesson's own person's turns only;
     shown 5+ times with more misses than fine it retires itself
@@ -6657,14 +6740,12 @@ audit:
     - delegation_reply_drafted — the inbox watcher saved a reply in someone's own Gmail and made its card. details carry person_id, thread_id, draft_id, decision_id, relation, kind and flags — never the email or the draft. Always private.
     - delegation_reply_dismissed — a reply card was dismissed. details carry person_id, decision_id and what happened to the draft (deleted, kept_edited, already_gone, not_connected, gmail_error). Always private.
     - delegation_reply_closed — the reconciler (or a Send that found it settled) closed a card Gmail settled. details carry person_id, decision_id and the reason (expired, sent_in_gmail, draft_deleted, draft_gone, you_replied, thread_gone). Always private.
-    - delegation_handle_it_changed — a person changed Handle it for me via PUT /delegation/handle-it (or it went off with the inbox watcher). actor "user"; details carry person_id, enabled and mode. Always private.
+    - delegation_reply_allowed — a person in training ticked "on its own next time" on a reply, invite or action card, allowing that address. actor "user"; details carry person_id, decision_id and the allowed ids — never the address. Always private.
     - delegation_reply_handled — Handle it for me sent an inbox reply on its own. details carry person_id, decision_id, thread_id, sent_message_id and recipient_count, or confirmed_later from the reconciler. Always private.
-    - delegation_reply_allowed — Send with the on-its-own-next-time tick, in training: the person allowed replies to a sender (or follow-ups to those people) after sending one. details carry person_id, decision_id, allowed_id and setting. Always private.
     - delegation_example_kept — Drafts in training: a reply the person changed in their mailbox and sent was kept as how they write to that person. details carry person_id, decision_id and allowed_id. Always private.
-    - delegation_actions_allowed / delegation_actions_handled / delegation_actions_held — Suggested actions in training: Approve with the tick allowed those actions; a card of allowed actions (or any card it may carry out with Suggested actions On) was carried out on its own (details.outcomes); or it waited after all (details.reason). Always private.
-    - delegation_training_changed — a person put Act as me settings in or out of training, or Suggested actions On or off (PUT /delegation/training). details carry person_id and each setting changed. Always private.
+    - delegation_actions_handled / delegation_actions_held — a suggested-actions card Handle it for me carried out on its own (details.outcomes), or one that waited after all (details.reason). Always private.
+    - delegation_training_changed — a person changed In training or Learn from my edits (PUT /delegation/training). details carry person_id, training and drafts. Always private.
     - delegation_learned_removed — a person removed something Act as me had learned (DELETE /delegation/learned/{id}). details carry person_id and allowed_id. Always private.
-    - take_the_lead_changed — a Take the lead switch, Ask first switch or company rule changed (PUT /take-the-lead, its rules, PUT /delegation/take-the-lead). actor "user"; details carry the scope and what changed.
     - delegation_reply_sent — the person tapped Send and their draft went, exactly as it was in Gmail. details carry person_id, decision_id, thread_id, sent_message_id, recipient_count and edited, or confirmed_later when the reconciler found an unconfirmed send had gone. Always private.
     - grounding — unattended prose that named people or figures its inputs don't hold (briefing/grounding.py). One row per brief or digest that held back lines or used its repair call (details — surface, kind, mode, repaired, cited, names_bad, figures_bad, up to 5 held-back lines cut to 200 chars), per refused outward tool call in the reflection (tool, names_bad, figures_bad, a 200-char preview), per reflection flag section filtered, and per triage / review rewrite it replaced. actor=executive; private when the brief read the principal's private rows or the alert is private. In `report` mode the rows are written and nothing is changed — the way to measure false positives before enforcing.
   turn_id: Set per Executive turn (`f"t-{uuid12}"`) and propagated automatically to retriever / specialist / tool / cache / committee emits via `openexecutive.audit.context` ContextVars. Groups every row in one user-assistant exchange under the same `turn_id`; the session view derives causal edges from this.
@@ -6805,8 +6886,8 @@ external_monitoring:
       filed earlier in the same call. The returned summaries keep file
       order.
     - quiet defaults on every research row (model cannot loosen): cadence
-      daily (vendor_status hourly; page_watch/query weekly), severity_floor
-      medium, keyword trigger (rss/query only — a page_watch summary is
+      daily (vendor_status hourly; page_watch/query weekly), a low severity
+      floor (it still filters, beside only_big), keyword trigger (rss/query only — a page_watch summary is
       "page changed" and would never match) = material-event words +
       priority terms (NEVER the entity name: feed summaries carry the feed
       label, so it would match every entry), stock abs_change_pct_gte=5.
@@ -6859,7 +6940,7 @@ external_monitoring:
       target, and by entity for not_relevant declines (token match) —
       and rendered to the model as DECLINED. Decline reasons: not_relevant
       (blacklist entity), wrong_source (blacklist target), too_noisy (keep
-      live at floor=high; response result=kept_high_floor; recorded as a
+      live with only_big in the trigger; response result=kept_high_floor; recorded as a
       DECLINED outcome for calibration). Tool-supplied reasons outside the
       explicit set fall back to not_relevant.
     - isolation: the routing/synthesis pass has NO watchlist write tools
@@ -6911,11 +6992,10 @@ external_monitoring:
       person sees them: registered kind, ticker shape, the SSRF URL guard
       (in a worker thread, it resolves the host), the rss feed check
       (validate_and_normalize_target, which may turn a feed-less page into a
-      page_watch or refuse it), cadence / severity (a floor above the
-      ceiling lifts the ceiling), trigger keys the adapter doesn't read
+      page_watch or refuse it), cadence, trigger keys the adapter doesn't read
       dropped, and a free slug (validation.suggest_watch_slug, the same rule
       as the UI's suggestWatchSlug, with -2, -3 ... when taken).
-    - the four plain lines (watching, tell_you_when, how_often, how_loud)
+    - the three plain lines (watching, tell_you_when, how_often)
       are written by code from the checked fields, never by the model, so
       they describe exactly what POST /watchlist stores. The UI's
       lib/watchWords.ts says triggers the same way on the detail page.
@@ -6934,7 +7014,7 @@ external_monitoring:
     one row per alert). At 6 dismissed GET /watchlist/{slug} returns
     noise.noisy and the detail page asks "Only tell you about bigger
     changes?": double a stock's abs_change_pct_gte (whole percent, at most
-    100), otherwise one step up the severity floor; Stop watching (the
+    100), otherwise only_big in the trigger; Stop watching (the
     delete confirmation); Keep as is. Each answer PATCHes
     quiet_noise_nudge: true, which stores the newest alert id in
     config_json._noise_nudge_after_alert_id (json_set, no read-modify-write);
@@ -6953,7 +7033,19 @@ external_monitoring:
       enabled, created_at, last_polled_at, baselined_at, last_fired_at,
       fired_count, dismiss_count, trust_score, notes, origin ('manual' |
       'executive' | 'research' | 'research_proposed'; additive ALTER,
-      default 'manual').
+      default 'manual'), goal_id (the goal the watch is for, nullable),
+      last_check_note (what the last poll found and why it stayed quiet,
+      in plain words; written by pipeline.check_note after every poll).
+      severity_floor still holds back a signal below it, beside
+      trigger_json.only_big (big changes only): the Watch list's screens
+      still set the floor, and the too-noisy answer raises it. Research
+      watches land at 'low'; a one-time migration
+      (research_medium_floors_to_low, in monitoring_migrations) moved
+      research and research_proposed watches saved at exactly 'medium' to
+      'low', and touches nothing saved after it ran. The migration that
+      turns a high/urgent floor
+      into only_big and resets every floor (store._migrate_floor_to_trigger)
+      is not run at start-up while the floor still filters.
     watchlist_declines / watchlist_policy_outcomes (in episodic_memory.db): |
       Research watch policy memory — see research_watch_policy above.
       watchlist_declines(normalized_target PK, entity, signal_type, slug,
@@ -7128,26 +7220,35 @@ external_monitoring:
     (`external_monitor_{vendor_status,rss,stock}_poll_minutes`), and
     fires the adapter for the rest. Each Signal is:
       1. Trigger-filtered (`Source.matches_trigger`).
-      2. Severity-clamped to the watchlist's [floor, ceiling].
+      2. Capped to the watchlist's severity ceiling.
       3. INSERTed into `external_signals` (UNIQUE(dedup_key) drops dups).
       4. Routed through the suppression cascade:
          - watchlist.mode == 'dry_run' → suppressed_dry_run
-         - QUERY EXCEPTION: a `query` signal arrives flat-LOW (the adapter
-           can't judge materiality), so for query signals enrichment runs
-           BEFORE the floor gate and `_grade_query_severity` maps the relevance
+         - NO SEVERITY FLOOR. A change that meets the watch's own trigger
+           reaches the person. The old gate (severity_hint < severity_floor)
+           held back everything: research rows landed at a MEDIUM floor
+           while rss / page_watch / query emit LOW, so about 165 noticed
+           changes in two weeks were all suppressed_below_floor.
+         - BIG CHANGES ONLY: when trigger_json.only_big is set (never on a
+           stock), a signal under HIGH is recorded suppressed_below_floor.
+           `query` and `page_watch` signals arrive flat-LOW, so enrichment
+           runs first for them and `_grade_query_severity` maps the relevance
            read onto a band (>=0.8 HIGH, >=0.5 MEDIUM, else LOW, capped to the
-           row ceiling). This lets a material hit clear a medium/high floor and
-           reach the Monitoring lane; noise stays LOW and is floor-suppressed.
-         - signal.severity_hint < severity_floor → suppressed_below_floor
+           row ceiling); an rss watch with only_big is graded the same way.
+           With no relevance read the change goes through.
          - capture-time ENRICHMENT (see enrichment key) runs HERE for the
-           pre-graded sources — after the dry_run/floor gates so a suppressed
-           signal never costs an LLM call (query was already enriched above to
-           grade severity, so it is not enriched twice) — scoring relevance +
-           writing why_it_matters; if relevance_score <
+           self-graded sources, after the gates above, so a held signal
+           never costs an LLM call; if relevance_score <
            EXTERNAL_MONITOR_ENRICHMENT_MIN_RELEVANCE (default 0.0 = off) →
            suppressed_low_relevance
          - else → promote_signal_to_alert (status: alerted), with the
            enrichment's why_it_matters line added to the alert body
+      5. After the poll, `check_note` writes watchlist.last_check_note:
+         what it told the person, what it noticed and why it stayed
+         quiet, "Nothing new.", or that the source could not be reached.
+         An adapter that emits nothing says what it saw through
+         sources.base.observe (stock: "Down 1.1% today. Under 5%, so it
+         stayed quiet.").
     Total signals per tick are capped at
     `external_monitor_max_signals_per_scan` (default 50). Adapter
     crashes / fetch failures are caught per-row so one bad source can
@@ -7169,14 +7270,12 @@ external_monitoring:
     (suppressed_low_relevance) when below the configured floor. Fail-open: any
     enrichment error leaves it None and the signal promotes unchanged —
     enrichment never blocks a real alert. Cost discipline: for the pre-graded
-    sources it runs AFTER the dry_run/floor gates, so suppressed signals cost
-    nothing; the one exception is `query` signals, which are enriched BEFORE the
-    floor gate (their flat-LOW hint must be regraded from relevance or a
-    medium/high floor would suppress every hit) — so a below-floor query signal
-    does cost one enrichment call, by design. Gated globally by
-    EXTERNAL_MONITOR_ENRICHMENT_ENABLED and per-row by config_json.enrich; when
-    enrichment is off, query signals stay LOW and a medium/high floor suppresses
-    them as before.
+    sources it runs AFTER the dry_run / big-changes-only gates, so held
+    signals cost nothing; `query` and `page_watch` signals (and rss with
+    only_big) are enriched first, since their flat-LOW hint is regraded from
+    relevance. Gated globally by EXTERNAL_MONITOR_ENRICHMENT_ENABLED and
+    per-row by config_json.enrich; when enrichment is off those signals stay
+    LOW and still reach the person, only_big or not.
   alerts_integration: |
     `promote_signal_to_alert` builds an `AlertEvent(source=signal_kind,
     external_id=dedup_key, subject, body)` whose body interleaves the
@@ -7632,7 +7731,9 @@ workflows:
     state_json carries the routing fields. Two modes. Self-approval: the
     chat session's `origin_channel` is set (and is not `email` — an email
     turn's answer is no chat reply, so nothing would ever send the
-    question) and its `caller_person_id` is the gate's person — nothing is sent (the question rides in the
+    question; and is a channel whose adapter calls the inbound resolver,
+    channel_context.answers_signoffs, so not Google Chat, where a reply
+    could never answer it) and its `caller_person_id` is the gate's person — nothing is sent (the question rides in the
     Executive's own reply) and the gate records `origin_session_id` plus
     the session's channel/ref. Out-of-band: delegate to
     `schedule_tools.handle_message_person` (preferred-channel selection,
@@ -7855,7 +7956,12 @@ workflows:
     workflow's page offers "Turn on workflow" only with can_change.
     Ported from upstream ForeactLabs/OpenExecutive#843 (delete); change and
     switch are this fork's.
-    A definition with action (tool) steps saved from chat is stored
+    A Approvals decides (2026-11-08): on Hands-off (workflow_change.hands_off,
+    levels.relaxed) the draft's note says to save at once, it is saved
+    switched on, replacing a switched-on one needs no card unless it reads
+    or sends as its creator; a run's write to a new target still waits on a
+    card (levels.decide UNATTENDED is a card at every level). Below Hands-off, a
+    definition with action (tool) steps saved from chat is stored
     is_active=False (applied after the token check), its cadence is not
     scheduled, and
     save_workflow returns status `saved_pending_review` + the /jobs/{name}
@@ -8419,6 +8525,23 @@ workflows:
     - Known limit: a daily cadence can raise a second question about the
       same target while the first is unanswered; answering either remembers
       the target for later runs.
+    - A tool that stops its step (extension tools with workflow=True,
+      orchestrator/extensions.py): workflow_hold(arguments, why) holds that
+      exact call as HeldCall(why, carry_on=True) through the held_writes
+      pause ("waits for your OK to"); workflow_wait(key, what) pauses the run
+      as kind="waiting" (WaitForHumanEvent.waiting_for=key, 24 h,
+      auto_proceed). After either, every later call in the step is refused
+      ("refused: step paused") and tools go off so the model reports. A yes
+      runs the held call inside levels.approved() and runs the SAME step
+      again with carry_on (what it already did, as data in the user turn);
+      a no skips it and goes on at idx+1. resumer.resume_waiting(key)
+      records decision "ready" on every run waiting for key: the step runs
+      again, from the start when it changed nothing, else carrying on; a
+      timeout stops the run with a plain error. inbound_resolver never
+      matches a reply to a waiting run. The scheduler checkpoints a
+      waiting pause like held_writes. list_runs adds waiting_for. Signals
+      outside a workflow step's call (collect_workflow_signals, set per call
+      in action_step._StepCalls) are errors.
     Egress labelling walks the whole schema (nested/items/anyOf/$defs) and an
     unparsed schema is never "reads only". requeue_run_for_resume takes
     stale_before so a heartbeat between the sweep's SELECT and UPDATE wins.
@@ -8475,7 +8598,7 @@ workflows:
     goals, and it re-grades goals) and `morning_brief` in {solo} (commitments
     and calendar). `workflow_run_tools._principal_only_refusal` checks at
     dispatch, before `create_run`, with the turn's effective mode; anyone
-    else (email, Google Chat, unverified Telegram, a teammate, an unattended
+    else (email, a Google Chat sender not on People, unverified Telegram, a teammate, an unattended
     run, no session) gets a plain JSON error that does not name the rule,
     audited refused=true with workflow, mode and caller context. A check that
     raises refuses. Team `morning_brief` is launchable by anyone as before.
@@ -8682,6 +8805,55 @@ artifacts:
     it removes the canonical row, so a deleted draft/run is gone from
     `/today`, `/jobs`, and everywhere else, not just `/artifacts`.
     Store helpers: `set_alert_archived` / `set_run_archived`.
+  sharing: |
+    Share by link (`orchestrator/artifact_shares.py`; Documents → Share by
+    link): `POST /artifacts/{id}/share` gives a document one unguessable
+    key (`artifact_shares`, `token_urlsafe`) and answers `share_path`
+    (`/shared/<key>`); `DELETE` stops it at once, and deleting the
+    document does too. Only the document's owner, or the principal for a
+    team document, may share it (`may_share`); a link into another app and
+    an archived document are 409. The UI's public `/shared/<key>` page reads
+    `GET /shared-documents/{key}` (title, format, format_label, created_at,
+    body; no-store, noindex). Never shared (409, `built_on_erp`): a document
+    made from ERP files or an ERP job (`erp_files.made_from_erp`), one
+    drafted in a conversation that read ERPNext (`draft_artifact` marks it
+    in `artifact_erp_read_marks` before writing it, and keeps nothing if the
+    mark fails; a draft outside someone's own turn in the web chat, a chat
+    channel or the command line, or a revision of a marked one, counts as
+    marked), and a workflow run's output when ERPNext was read outside
+    someone's own turn while it ran (audit.erpnext_reads records each such
+    read by time in erpnext_reads_outside_turns, a workflow step's under any
+    session included; starting a run or answering a waiting one records a
+    read inside it unless that turn is someone's own in a conversation that
+    read no ERPNext; a run that started before the record began, is still
+    going, or overlaps a read that couldn't be written counts as one that
+    read, and the gateway refuses an ERPNext call it can't record). A marked document is never indexed for retrieval, shows no
+    preview in list_artifacts, and reading it with get_artifact makes the
+    chat one that read ERPNext (mark_carried); a run nobody watches doesn't
+    read it at all. An error reading any
+    of that is a yes (fails closed), and a link to such a document is
+    deleted on its next open. A link also ends for good when its sharer is
+    no longer active on People (`Person.active`) or could no longer open
+    and share the document; an archived document's link answers 404 until
+    restored. Share and stop write `document_shared` /
+    `document_share_stopped`, private to the document's owner.
+    One switch for the whole install, `SHARE_LINKS_ENABLED` (default on;
+    `artifact_shares.links_on`). Only a clear yes ("true", "1", "yes",
+    "on") or unset (an empty value counts as unset, as for every setting)
+    keeps it on; any other value, a typo included, is off (fails closed)
+    and the API still starts. Off: `POST
+    /artifacts/{id}/share` is 409 with "Sharing by link is turned off on
+    this workspace.", every summary has `can_share` false and no
+    `share_path` (the Documents page offers no Share by link), and `GET
+    /shared-documents/{key}` is 404 for every key. The rows are kept, so
+    the links open again once it is turned on. The API logs one line per
+    new link, "artifact share created (artifact <id>)", and one per refusal
+    while off, "artifact share refused: share links are off (artifact
+    <id>)"; neither ever holds the key. At start-up the API logs one line
+    with the state and nothing else, "share links: on" or "share links:
+    off" (`artifact_shares.log_state`), from its own logger
+    `openexecutive.share_links` held at INFO, so it is written whatever
+    LOG_LEVEL is; the created and refused lines follow LOG_LEVEL.
   addressing: |
     Composite id `"{kind}:{native_id}"` — `alert:<int>` or `run:<hex>`.
     The kind prefix is the dispatch key for EVERY per-artifact route
@@ -10031,7 +10203,31 @@ integrations:
     Discord View's buttons carry the callback data as custom_id and
     on_interaction takes a tap only in a DMChannel whose recipient is the
     tapper. Either way the tapper must be on the roster by their app id.
-    Every other chat app (channels, threads, Google Chat) sends no card,
+    A Google Chat DM between the Chat app and one person alone
+    (singleUserBotDm, the one the adapter marks private_chat) does the same:
+    each card goes under the reply as a message whose cardsV2 buttons run
+    the function oe_card with the callback data as the parameter "card". A
+    tap comes back to the same webhook, with Google's token, as a
+    CARD_CLICKED event and counts only from a HUMAN user on People (by the
+    event's email) in such a DM, and only once Chat itself, read as the app,
+    confirms it (google_chat.verify_tap: the message is the app's own, in
+    that space, carrying that very button; the space is singleUserBotDm;
+    its one human member is the event's user). Why: the token isn't bound
+    to the body, and a forged CARD_CLICKED would otherwise approve any
+    open card as its person (a ChatTap counts as a signed sign-in). The
+    check runs before the webhook answers, because it looks for the tapped
+    button on the message and the answer takes the buttons off. An
+    unconfirmed tap decides nothing, is audited Rejected, and its card
+    says so in a fixed line. Card words have Chat's <url|label> markup made
+    inert (card_safe). A confirmed tap is answered with UPDATE_MESSAGE
+    (Chat's copy of the card's words, "Working on it…", no buttons), since
+    deciding can outlast Chat's wait, then decided in the background, and
+    the message is rewritten (messages.patch, text and cardsV2) with the
+    outcome under it. Cards that
+    wait outside any chat are not pushed to Google Chat (chat_for): the app
+    has no stored DM to reach them in.
+    Every other chat app (channels, threads, a Google Chat space or a
+    two-person DM) sends no card,
     and ``propose_actions`` tells the model the card is on Today.
 
     Every card that waits, in the chat app. ``CHAT_CARD_CLASSES`` also holds
@@ -10152,7 +10348,18 @@ integrations:
     only on replay; the fixed acknowledgement is sent to that chat.
     ``_replay_held`` re-runs ``_process_and_reply`` once the chat is on the
     roster.
-  google_chat: Webhook + service-account auth.
+  google_chat: |
+    Webhook + service-account auth. A sender is looked up on People by the
+    Google account email on the signed event; one found is the turn's
+    caller (caller_person_id, person_id, Session.speaker_verified) in a
+    space or a DM. Only the DM between the app and them alone
+    (singleUserBotDm) is a verified surface
+    (people_tools._is_verified_speaker_surface) and private to them
+    (Session.private_chat): ERPNext as them, their contacts, Act as me,
+    Apps, recalled notes and the open-alert board are offered there and
+    nowhere else. A space (or a two-person DM the app was added to) is a
+    shared chat (Session.shared_chat, others_spoke_last): the sender there
+    is only the department gate's caller, and its actions wait on a card.
   setup_status: |
     GET /setup/status (api/routes/setup_status.py; checks in
     api/setup_checks.py) backs the UI's Settings → Setup status page:
@@ -10371,6 +10578,62 @@ integrations:
     Broadcast bodies are plain text (no `*foo*` markdown): Slack
     renders that as bold, Discord as italic, Telegram MarkdownV2
     requires escaping. Cross-platform plain text is the safest cut.
+  url_read_only_gate: |
+    orchestrator.url_gate: the read-only gate for MCP servers reached over a
+    URL (a url and no command, as extensible-mcp reads an entry). Every one
+    but erpnext (governed by its pin) has its tools refused unless its
+    mcp_servers.json entry lists them in read_only_tools (exact bare names,
+    normalized for case and hyphens, no globs) or sets "writes":
+    "approvals" (Approvals decides; named at boot and by the setup check).
+    url_gate.configure parses the file the gateway hands extensible-mcp
+    (--config), at every start and _revive; a failed re-read keeps the last
+    reading, and with none every server's tools are refused. extensible-mcp
+    at its pin (07ab8470) builds servers from command/args/env/url only and
+    ignores both keys, so nothing is stripped or written (test_url_gate
+    holds the pin, to be re-checked on a bump). Attribution: every tool name
+    holding "__" goes to exactly one configured server (stdio and erpnext
+    included) by normalized prefix, else it is refused (unknown-server,
+    ambiguous-server); for that, every server's name, once case and hyphens
+    are folded, must match [a-z0-9]+(_[a-z0-9]+)* with no padding ("Issues"
+    and "my-server" are fine), and no two may read the same. An entry the gate can't read (both keys, either key on erpnext or a
+    stdio server, a bad list, a name that isn't plain or clashes) has every
+    tool refused and is named by the mcp_servers setup check, which reads
+    the running gate; the gateway still starts. search_tools adds each
+    listed server's names, as spelled, to the gate's record until the next
+    start (url_gate.record; a name seen in two spellings is refused), and
+    _drop_blocked_tools offers only allowed ones and, while the gate governs
+    a server, drops any block whose header isn't one name. call_tool checks
+    right after normalizing the name, before any other branch: allowed only
+    when the normalized name is listed and a search carried it under one
+    spelling, sent under that spelling; else refused (audit
+    mcp_url_tool_not_allowed {server, tool, reason}), at every level and
+    inside an approved card. Workflow steps and an AI app's turns reach tools
+    through the same gateway. A server loaded at runtime (load_mcp_server,
+    orchestrator.runtime_servers) has no list: read_tools names the tools
+    that only read; url_gate.add_runtime registers it closed (a plain name
+    that reads as no other server's) and nothing is connected: the URL
+    comes from a model's turn. An mcp_server_tools card (principal_only,
+    approver_only, served whole only to the principal on this app's own
+    page) holds the URL and read_tools, exactly what approving connects and
+    allows. Approving (never from a host origin's page, never a chat app's
+    button) checks the address again, has extensible-mcp connect it (by
+    server_name), finds those tools by search_raw, as spelled, and allows
+    exactly those names for that server in the card's conversation
+    (url_gate.allow_runtime, read through current_session), on the
+    principal's own turns there (content_trust.principal_only_withheld
+    empty), until the next start. Their descriptions go only to the audit
+    row (mcp_runtime_tools_approved) and the approved card's final payload,
+    never to a model's turn. The URL must resolve only to global addresses
+    (runtime_servers._address_refusal), when the card is left and again on
+    approval; extensible-mcp resolves it again to connect, under
+    certificate verification. A failed connection, a non-public address on
+    approval or a server listing none of read_tools frees the name and
+    closes the card as failed (audit mcp_runtime_server_failed), with fixed
+    words, never the server's; a card carries its registration's token and
+    allows nothing for a later registration of the
+    same name. Search marks a gated server's descriptions
+    (mark_outside_descriptions). Descriptions and schemas aren't pinned: a
+    listed name is trusted by name alone.
   mcp_gateway: |
     openexecutive.orchestrator.mcp_gateway.MCPGateway — proxies remote MCP
     servers as tools available to the Executive (Gmail, Calendar, Drive, …).
@@ -10388,7 +10651,7 @@ integrations:
     and block 0 carries a Connected Systems section built from them
     (prompts/connected_systems.render_connected_systems) with the Google tool
     names pinned by service (GOOGLE_TOOL_MANIFEST, checked against
-    workspace-mcp 2.1.0 — re-check on a bump). extensible-mcp's
+    workspace-mcp 2.4.2 — re-check on a bump). extensible-mcp's
     DiscoveredToolsFilter runs only tools one of the session's searches
     returned and keeps them for the session's life, so the lifespan runs
     MCPGateway.prime_pinned_tools() once in the background when
@@ -10426,7 +10689,7 @@ integrations:
     single-tenant model (one install = one company = one exec Google account), so
     the server is inherently one-per-install; co-locating means a new install needs
     only the API+UI apps. workspace-mcp is baked into the API image in its own
-    venv (docker/Dockerfile: `uv pip install workspace-mcp==2.1.0` at /opt/
+    venv (docker/Dockerfile: `uv pip install workspace-mcp==2.4.2` at /opt/
     workspace-mcp — it has the --tool-tier flag and a fastmcp that works
     with modern pydantic) and launched by
     docker/workspace-mcp-launch.sh, referenced as the `command` of the
@@ -10443,7 +10706,7 @@ integrations:
 
     Microsoft 365 hosting (the Outlook twin of the block above): the
     microsoft_365 server is @softeria/ms-365-mcp-server, a Node package,
-    pinned (0.154.2) and installed in a throwaway `node:20-bookworm-slim`
+    pinned (0.183.0) and installed in a throwaway `node:20-bookworm-slim`
     build stage with `--omit=optional` (skips keytar, the native OS-keychain
     binding); only the node binary and the installed package are copied into
     the python API image (docker/Dockerfile; libstdc++6 added for the node
@@ -10850,6 +11113,13 @@ integrations:
       its notice through calendar_cancel_grant for that event id only. Take
       the lead counts a connected tool whose action deletes
       (manage_event action=delete) as deleting.
+    - Calendar sharing (google_workspace__manage_calendar, workspace-mcp
+      2.4+, _check_calendar_share): action share or update_sharing grants
+      access to the Executive's calendar. A grantee not on the People
+      roster, or a domain or public (scope_type default) grant, is
+      levels.NEW_PERSON, so the owner's Approvals level decides it like an
+      off-roster invite. create, list_sharing and unshare grant nothing and
+      pass.
     - Refused outright (_refuse, audited as integration_outbound_blocked):
       every Apps Script tool (_BLOCKED_APPS_SCRIPT_TOOLS plus the
       _is_apps_script_tool name pattern, scoped to the google_workspace
@@ -11582,11 +11852,13 @@ integrations:
     erpnext__draft_dispute, "Sales Invoice" (a credit note only) to
     erpnext__draft_credit_note and "Delivery Note" (a return only) to
     erpnext__draft_return_delivery. Each is off until ERPNEXT_DRAFT_DOCTYPES
-    lists it and its tool is pinned: connected_systems.
-    ERPNEXT_DRAFT_KINDS_AWAITING_PIN holds the three tools and
-    erpnext_draft_doctypes drops a kind whose tool is there and not in
-    TOOL_DIGESTS (a test holds the set apart from the pin, so the pin pair
-    removes it). Shapes: a dispute {sales_invoice, reason from
+    lists it. The three are pinned with dynocortex/oe_connector#719
+    (draft_dispute d5bef07d, draft_credit_note 4f1259b7,
+    draft_return_delivery 1ddb6654, beside draft_check 906f5fd9, whose
+    DocType list names them, and customer_payment_record bc44bdf7, which
+    names `disputed`; TOOLS_DIGEST facf494d, 47 tools);
+    erpnext_draft_doctypes drops any kind whose tool has no digest
+    (connected_systems.draft_kind_unpinned). Shapes: a dispute {sales_invoice, reason from
     DISPUTE_REASONS, lines [{row, qty, rate?}] at most 20, each row once,
     note? stored as one plain line of at most 300}; a credit note
     {sales_invoice, dispute, lines [{row, qty, rate?}], posting_date?}; a
@@ -12928,21 +13200,17 @@ integrations:
         (briefing.context.render_and_trust) so ack_alert has its trusted set.
       - Outward actions go on an approval card: propose_actions
         (action_card_tools) is offered alone of Act as me's tools, its
-        speaker the verified caller with Act as me on. The card follows the
-        person's mode (action_cards.on_its_own_refusal follow_handle_it,
-        kept on the card's payload so run_on_its_own re-checks the same
-        rule): with Suggested actions not in training, it is carried out at
-        once when Handle it for me is on at a setting covering people they
-        know (every card recipient is on the roster as team or contact, and
-        each roster entry is at least action_cards.SETTLED_AFTER, 7 days,
-        old, so nobody added or planted lately is reached), no add_contact,
-        an invite never booked as approved (the meeting gate decides), and
-        the plain-code checks pass (Act as me on, signed callers or local
-        login, nothing sensitive, no link or amount, a message no longer
-        than the setting's replies and ON_ITS_OWN_MESSAGE_MAX, the daily
-        cap), and the turn read no outside text (outside_content.read_outside)
-        or mail. In training the training rule applies. Otherwise the card
-        waits for the person's tap on the web, as any card.
+        speaker the verified caller with Act as me on. The card is carried
+        out at once when action_cards.on_its_own_refusal passes (run_on_its_own
+        re-checks it): Act as me and Handle it for me on, Approvals above
+        Careful, signed callers or local login, no drive_files / save_files,
+        and below Hands-off every recipient settled on the roster (team or
+        contact, at least action_cards.SETTLED_AFTER, 7 days, old) with no
+        add_contact; at most ON_ITS_OWN_PER_DAY a day. An invite is never
+        booked as approved (the meeting gate decides). Below Hands-off a
+        turn that read outside text (outside_content.read_outside) or mail
+        also waits. Otherwise the card waits for the person's tap on the
+        web, as any card.
       - Every audit row the turn writes carries details.via = the MCP
         client's clientInfo.name, or "an AI app" (audit.via_app; FastMCP runs
         stateless, so a tool call usually has no initialize of its own); the
@@ -13019,7 +13287,14 @@ integrations:
     persists an `outbound_context` row: the recipient (channel +
     channel_ref), the full outbound text, the originating session id,
     and the platform message id (best-effort). Scheduler/cadence sends
-    have no `current_session`, so they intentionally write no linkage.
+    have no `current_session`, so they intentionally write no linkage,
+    with one exception: a brief, digest or other scheduler message sent by
+    email (`scheduler.runner._send_on_plan`) records a row for the
+    recipient's own lowercased address once sent
+    (`_remember_for_email_reply`, no originating session, no Attunement
+    outcome, `max_chars` 6000 so a brief keeps its items), because an
+    email reply starts a turn of its own. A chat app's reply already has
+    the message in its conversation (`record_delivery`).
     Email is covered too, but recorded one layer deeper: there is no
     `send_email` tool — the Executive emails via the raw MCP tool
     `google_workspace__send_gmail_message`, so the linkage is recorded
@@ -14632,7 +14907,7 @@ watch:
     erpnext__approvals_waiting): in ERPNEXT_WITHHELD_TOOLS, in
     JOB_WITHHELD_EXCEPTIONS["stalled-approvals"] only, and pinned
     (approvals_waiting b4e71a0a with dynocortex/oe_connector#699, beside
-    draft_todo b58accc1 and draft_check be93ff0e, whose ToDo drafts take an
+    draft_todo b58accc1 and draft_check, whose ToDo drafts take an
     optional `waiting`; TOOLS_DIGEST 89388afc, 38 tools). Shape
     {company: $company, limit: $int}; code builds company from settings and
     limit = READ_LIMIT 50. The contract is
@@ -14921,7 +15196,10 @@ route_gates:
   fixtures_flag: |
     The /fixtures router is mounted only when OE_FIXTURES_ENABLED is on and
     OE_PUBLIC_DEPLOYMENT is not (utils.deployment.fixtures_enabled). Off by
-    default; `make dev` exports OE_FIXTURES_ENABLED=1 unless already set.
+    default, under `make dev` too: the Demo page needs
+    `make dev OE_FIXTURES_ENABLED=1` (or the variable in .env). `make dev`
+    also binds both apps to 127.0.0.1; OE_DEV_HOST widens only the web app,
+    and only with Google or SSO sign-in.
     Documented in .env.example and docs/deployment.md. The demo-reset CLI
     (cli/demo_reset.py) works on the files directly and does not need it.
   scheduled_scope: |
@@ -15938,6 +16216,12 @@ delegation:
     person turns it on for themselves (PUT /delegation); nobody turns it on
     for anyone else. delegation_settings holds one row per
     person; missing, unreadable or 0 is off (is_enabled never raises).
+  sends_only_settled_replies: |
+    A reply goes on its own only when it leaves the person nothing to
+    answer: an open question on its card with no answer yet holds it
+    (handle_it.leaves_questions, refusal "questions"), checked at send time
+    in reply_send.send_on_its_own, so after any work card_work did first.
+    It then waits on Home like any other card.
   turn_pin: |
     pin_turn_delegation(session, speaker_text) runs at the start of every
     chat turn (stream_chat and the committee path, beside
@@ -16000,9 +16284,16 @@ delegation:
     Then it sets touched_mail BEFORE the first mailbox read and runs
     gmail_status. A search with several matches returns status choose with
     candidates (subject, sender, date; no text) and drafts nothing.
-    Recipients are decided in code: a reply goes to the last inbound From,
-    never Reply-To (flag reply_to_ignored), with cc only on reply_all (minus
-    the writer and the sender; beyond 10 trimmed and flagged cc_trimmed);
+    A reply stays in its thread and answers one message (threads.plan_reply):
+    the one message_id names, else the latest from someone to names, else the
+    newest inbound one (their own latest when there is none). It goes to that
+    message's From, never Reply-To (flag reply_to_ignored), or to the people
+    to names, with cc only on reply_all (minus the writer and the recipients;
+    beyond 10 trimmed and flagged cc_trimmed). Asked for a reply, the
+    Executive never writes a new email instead; a reply to an email with a
+    reply card waiting goes onto that card (card_drafts.from_chat, result
+    on_card) instead of a second draft, unless the card is busy, files are
+    attached or it is to be sent now;
     References from gmail.references_header — whole ids only, the parent
     last, the oldest after the root dropped to fit one header; a new email
     or a forward may go to any well-formed address (_new_recipients): it is
@@ -16220,13 +16511,10 @@ delegation:
     False on the card, 409 calendar_write_needed; GmailNotFound -> failed,
     409 gone; other GmailError -> release, 502 calendar_error (answering is
     idempotent). Reject answers nothing. On its own (invites.refusal, plain
-    code): Handle it for me on; relation in KNOWN_RELATIONS; Replies in
-    training -> training.allowed_inviter (key
-    act_as_me|person:<id>|invite_from|<address>, setting replies), else
-    Take the lead as you or the dial's level; signing_ok; clash None ->
-    calendar_unread, any clash -> clash; can_answer; not sensitive(title);
-    lead rules; handle_it.count_refusal (daily limit, once a day per
-    thread). Then gate auto_execute, claim, answer_invite(accept=True),
+    code): Handle it for me on; Approvals above Careful (level); below
+    Hands-off the sender is team or a contact (stranger); signing_ok; clash
+    None -> calendar_unread, any clash -> clash; can_answer;
+    handle_it.count_refusal (daily limit, once a day per thread). Then gate auto_execute, claim, answer_invite(accept=True),
     finish executed, record_handled; any failure releases and hands the
     card back. Never declines on its own. handle_it.handled includes them
     (source invite, summary "Accepted <first>'s <title>, <when>"), so GET
@@ -16622,6 +16910,32 @@ delegation:
     answered_questions keeps {index: answer}. Send in the UI waits until
     every question with choices is answered, unless the words were changed
     by hand (questions_settled); the server doesn't add a send rule.
+  inbox_card_work: |
+    delegation.card_work (2026-11-09, Rufus: "if it can do it, then it does
+    it"; no gate of its own). When the inbox ghostwriter's reply left an ask
+    open (open_questions), the watcher starts one Executive chat turn on the
+    email as the card's person, in the background (start; once per card at a
+    time, payload work = working). The Session is unattended with
+    caller_person_id = the person, DelegationOverride(inbox_work=True) with
+    their own mailbox (the only override pin_turn_delegation offers on an
+    unattended turn) and reply_card_work = the card id. The prompt carries
+    only ids and headers; the email and its files are read with
+    read_my_email / read_my_email_attachment as someone else's words. Every
+    step goes through Approvals like any unattended turn (Careful: each one
+    is an Approve card). update_reply_card (orchestrator.reply_card_tools,
+    offered only on that turn, allowed after a mail read) writes back: the
+    reply rewritten (signature + AI line added in code), files (artifacts
+    rendered, mail:/file: handles; <= 10, 20 MB) stored in
+    delegation_card_files and attached at Send (card_drafts._spec), a
+    one-line note into the card's conversation and gist. Note only = the ask
+    is the person's to do. A mailbox-kept reply is replaced by a new draft
+    with the files. An auto_execute card waits for the work, then goes once
+    handle_it.content_hold passes on the new words, else waits on its card.
+    The card's "Tell me what to change" box sends work (needs_tools from the
+    rewrite model, answers.NeedsWork) to the same turn with the person's
+    words as the ask. Why: an email that asked for a spreadsheet made from its
+    attached bills got a card that only asked "Do you want to do it?", and
+    the box answered "I can't open the attachment", though chat could.
   inbox_watcher: |
     delegation.inbox — the second switch, "Draft replies to my inbox"
     (delegation_inbox_watch: person_id, enabled, watch_since, last_poll_at,
@@ -16893,30 +17207,73 @@ delegation:
   handle_it: |
     Handle it for me (delegation.handle_it): a third switch under Act as me,
     one row per person in delegation_handle_it (person_id PK, enabled,
-    mode, levels (legacy), updated_at, updated_by; absent = off). One
-    setting, mode careful | balanced (default) | bold (handle_it.RULES):
-    careful = known senders only, <= 400 chars, confidence >= 0.9;
-    balanced = known senders, <= 1200, >= 0.8; bold = strangers too,
-    <= 2000, >= 0.8, links/amounts allowed at >= 0.9. Known = team, contact
-    or correspondent. schema._add_handle_it_mode adds the column to an older
-    table (reply_known not handle -> turned off, since it sent nothing on its own before; else reply_stranger handle -> bold, else balanced). Set only by PUT /delegation/handle-it from a
-    caller delegation.verified.caller_refusal accepts (the rule Send uses:
-    403 not_yours, 409 caller_signing_required on shared secret alone);
+    mode and levels (no longer read), updated_at, updated_by; absent = off).
+    A switch, not a dial, since Approvals is the one gate: the person's own
+    level (handle_it.person_level) decides what goes - the company's
+    (outside_mode: ask Careful, outsiders Balanced, trust Hands-off), at
+    most Balanced for anyone but the principal, and Careful for a switch not
+    set again since the dial went (chosen_at NULL). Once, on upgrade
+    (schema._keep_handle_it_on, recorded as handle_it_kept_on in
+    delegation_upgrades), every switch that is on with chosen_at NULL is
+    stamped chosen (chosen_at = that upgrade's done_at), so people who had
+    it on keep it acting with no choose-again step; a switch that is off
+    stays off. It never runs again, so a NULL written later still holds.
+    When it keeps any on it writes one principal-only audit event,
+    delegation_handle_it_kept_on, details {kept_on: N}, no one named.
+    Below Hands-off a reply to someone they don't know is refused
+    (stranger, like invites and levels.NEW_PERSON). Set only by PUT
+    /delegation/handle-it {enabled} from a caller
+    delegation.verified.caller_refusal accepts (the rule Send uses: 403
+    not_yours, 409 caller_signing_required on shared secret alone);
     enabling needs Act as me and the inbox watcher on (409 act_as_me_off /
-    inbox_off); the inbox watcher going off turns it off.
+    inbox_off); with the inbox watcher off it sends nothing, and the switch
+    stays as the person set it.
+    handle_it.approvals_hold() is True on
+    Careful (and when unreadable). Above it the person's own In training
+    (delegation.training, setting training, one row per person in
+    delegation_training; PUT /delegation/training {training}, leaving it
+    needs a provable caller): on, every reply, follow-up, invite answer and
+    suggested action waits on its card on any level (refusal "training",
+    REASONS "In training: you haven't let it send to them on its own
+    yet.") until the person allows everyone it goes to. Send / Accept /
+    Approve with edits.allow true (card can_allow: in training and not
+    all allowed; 422 cant_allow otherwise) calls training.allow_person per
+    address (take_the_lead_allowed, feature act_as_me, key
+    act_as_me|person:<id>|person|<address>, label "Send to Name (addr) on
+    its own", audit delegation_reply_allowed), checked before anything is
+    sent; training.all_allowed(person, reply_goes_to(payload)) gates the
+    reply (everyone in draft_to, else the sender), invites by sender,
+    action cards by every address. Chat-app cards carry the same as a
+    third button "<Send|Accept|Approve> + on its own next time"
+    (channel_cards.allow_label / tapped_allow). Listed on Delegate as
+    What it's learned as you (training.learned, setting training), removed
+    with DELETE /delegation/learned/{id}.
+    Below Hands-off a reply to someone they don't know is refused
+    (stranger, like invites and levels.NEW_PERSON).
     After compose, inbox._consider asks handle_it.refusal (plain code, any
     exception = refusal "uncountable"); None makes the card gate_mode
     auto_execute, else propose with handle_it_reason. Refusal codes, in
-    order: level (off, or a stranger below bold), signing_off (signing_on or local login needed),
-    sender_unverified, kind (question/request/scheduling/introduction/
-    follow_up), unsure (below the mode's min_confidence), recipients (subset of the
-    email's From/To/Cc less own and Executive addresses, sender included,
-    at most MAX_RECIPIENTS), sensitive (SENSITIVE words in subject, the
-    sender's new words, reply subject or body), amount, link (both allowed
-    on bold at details_confidence 0.9), long (over the mode's max_body_chars), flagged (any flag but others_on_thread / executive_on_thread),
-    thread_recent (one auto-send per thread per day, delegation_handled),
-    in_a_row (last own message in the thread was an auto-send),
-    daily_limit (DELEGATION_HANDLE_IT_MAX_SENDS_PER_DAY, default 20).
+    order: off, level (Approvals on Careful), signing_off (signing_on or
+    local login needed), sender_unverified, kind (question/request/
+    scheduling/introduction/follow_up), unsure (below MIN_CONFIDENCE 0.8),
+    recipients (subset of the email's From/To/Cc less own and Executive
+    addresses, sender included, at most MAX_RECIPIENTS), long (over
+    MAX_BODY_CHARS 4000), flagged (any flag but others_on_thread /
+    executive_on_thread), thread_recent (one auto-send per thread per day,
+    delegation_handled), in_a_row (last own message in the thread was an
+    auto-send), daily_limit (DELEGATION_HANDLE_IT_MAX_SENDS_PER_DAY,
+    default 20). Below Hands-off also stranger (not team, contact or past
+    correspondent), sensitive (SENSITIVE topics in the email, its subject or
+    the reply), link and amount (handle_it.content_hold, also on follow-ups
+    and, topic only, invite titles); Hands-off sends them. The owner's
+    rules (take_the_lead_rules, company scope) apply here too, inside
+    content_hold: a Waits rule (take_the_lead.rule_waits, against the texts
+    and the reply's recipients) holds as reason "rule" on every level; below
+    Hands-off Goes rules (take_the_lead.goes_rules, amounts read in the
+    reply too, link_texts) release by kind: person/domain all topic holds,
+    amount the money words and amounts; never link or credentials
+    (CREDENTIALS). Words rules only wait (GOES_RULE_KINDS). Unreadable
+    rules hold, on Hands-off too. The per-mode limits are gone.
     Only when it passes, a last look (delegation.injection_check.held_back:
     one tool-less classifier-model call reading the sender's new words as
     plain text in an <email> block, up to 20,000 chars) asks whether they
@@ -16935,8 +17292,8 @@ delegation:
     into _send, pinned by an AST test to delegation/inbox.py (the third,
     send_for_workflow, is pinned to delegation/workflow_email.py) — which runs
     every send-time check with no caller and adds: gate_mode auto_execute,
-    the switch on and the mode still allowing that sender (follows_up for
-    a follow-up card), signing_ok, and the draft
+    the inbox on (handle_it_off), Approvals above Careful (level), In
+    training allowed (training), signing_ok, the counted rules again, and the draft
     unedited since saved (draft_changed otherwise: the person took it
     over). A refusal hands the card back (decision_ledger.hand_back:
     auto_execute -> propose, compare-and-set, with handle_it_reason), and
@@ -16948,8 +17305,8 @@ delegation:
     refusal or error leaves the card; the reconciler settles an
     unconfirmed auto-send as executed too. Runs inside the scan, so the
     pause gate stops it. GET /delegation/handled lists the caller's last 7
-    days (theirs alone); Delegate → Act as me shows the switch, the
-    Careful / Balanced / Bold choice, sent_today and that list.
+    days (theirs alone); Delegate → Act as me shows it as Sent as you on its
+    own (sent_today and that list) while Your inbox is picked.
     Follow-ups as you (delegation.follow_ups): while on, inbox._scan calls
     follow_ups.look at most hourly (LOOK_EVERY): own sent mail 3-10 days
     old (AFTER / WITHIN) asking something ("?" in their new words), to
@@ -16957,70 +17314,42 @@ delegation:
     thread, never followed up before (its delegation_inbox_messages row);
     at most PER_LOOK 2 a look, within the drafts cap. Ghostwriter
     FOLLOW_UP_INTENT, draft to exactly the original To/Cc.
-    handle_it.follow_up_refusal: follow_up_level (Rules.follow_up_to:
-    careful none, balanced team+contact, bold + correspondent),
-    signing_off, recipients (must equal the original), sensitive, amount,
-    link, long (> FOLLOW_UP_MAX_CHARS 600), flagged, then count_refusal.
-    Card payload source follow_up (from_email = first recipient); the
-    reconciler closes it "answered" and deletes its unedited draft when
-    anyone else writes in the thread.
-    In training is per Act as me setting, not a dial step:
-    delegation.training, one delegation_training row per
-    (person_id, setting), settings replies | follow_ups | actions | drafts,
-    PUT /delegation/training (putting replies/follow_ups in or actions out
-    is narrowing and needs no signed caller; anything else does). Every
-    allowance is a take_the_lead_allowed row, feature act_as_me, person_id
-    set, key act_as_me|person:<id>|<action>|<who>: reply|<address>,
-    follow_up|<sorted addresses>, message|person:<id>,
-    invite|people:<sorted ids, self left out>, style|<address> (a kept
-    example); training.setting_of(key) labels the one learned list. Theirs
-    alone, capped per person (ALLOWED_MAX), never in learned_note.
-    Replies in training: every reply waits (handle_it_reason training)
-    unless its sender was allowed with Send and the "on its own next time"
-    tick (POST /decisions/{id}/approve edits.allow; the tick replaced the
-    separate Send + allow / Approve + allow buttons, 2026-10); an allowed sender's reply goes on
-    its own only while Handle it is enabled, under the dial's Rules with
-    the stranger check skipped, every other refusal check, and again at
-    send time (removed since: handle_it_off). Follow-ups in training: the
-    same with follow_up_training and follow_up_refusal skipping the
-    relation check for exactly the allowed recipients. Take the lead as
-    you lifts nothing while either is in training (turned off when they go
-    in; PUT /delegation/take-the-lead answers 409 in_training). Suggested
-    actions in training: Approve with the tick (edits.allow) on a
-    delegation_actions card allows each message/invite that ran (never
-    add_contact); propose_actions then carries out a card whose every
-    action is allowed at once (action_cards.on_its_own_refusal: training
-    on, Act as me on, signing_ok, not sensitive, no link or amount, message
-    <= 1200 chars, at most ON_ITS_OWN_PER_DAY 10 actions a day, under one
-    lock; run_on_its_own claims it, gate_mode auto_execute, status
-    executed; a refusal there hand_back()s it to an ordinary card). An
-    invite run on its own skips calendar_tools.approved_by, so the meeting
-    gate decides (security review: a mail-chosen time must not be booked
-    unasked).
-    Guardrail (accepted tradeoff, review of PR 408): propose_actions runs
-    on turns that read untrusted mail, so a message carried out on its own
-    has model-written text nobody reads first. The allowance covers who
-    and what kind, never the words; the sensitive/link/amount/length
-    checks and the daily cap are what bound it, and only allowed roster
-    people can receive it.
-    Suggested actions On (training.ACTIONS_ON, row actions_on in
-    delegation_training, PUT /delegation/training {actions_on}; In training
-    wins when both are set and the route clears one when the other is set
-    true): a card is carried out with no allow under the same checks plus
+    handle_it.follow_up_refusal: off, level, signing_off, recipients (must
+    equal the original), long (MAX_BODY_CHARS), flagged, then
+    count_refusal. Card payload source follow_up (from_email = first
+    recipient); the reconciler closes it "answered" and deletes its
+    unedited draft when anyone else writes in the thread.
+    Invites (delegation.invites.refusal): off, level, stranger (relation
+    not team/contact, below Hands-off), signing_off, calendar_unread,
+    clash, calendar_write, then count_refusal. Never declines on its own.
+    Suggested actions (action_cards.on_its_own_refusal): Act as me on,
+    the inbox on, Approvals above Careful (level), In training allowed for
+    every address (training), signing_ok, no
+    drive_files / save_files (tap_only), below Hands-off
     _known_people_refusal (no add_contact, every recipient settled on the
-    roster for SETTLED_AFTER 7 days, as for cards from another AI app).
-    Nothing is learned under On. Handle it for me's web picker is Off / In
-    training / On: In training sets replies and follow_ups together, and the
-    dial's steps show under On only, because handle_it.refusal skips the
-    level check while Replies is in training (only enabled matters).
-    Drafts in training: on Send (ticked or not) with edits.example and a
-    draft edited in the mailbox, the sent text is kept as style|<address>;
-    training.example_for (style key first, then an older reply-key example)
-    feeds the ghostwriter's <writer_example> (style only, untrusted block)
-    for inbox replies, follow-ups and chat drafts to that one person. An
-    old dial row on mode training moves to balanced + replies and
-    follow_ups in training
-    (schema._move_training_off_the_dial).
+    roster for SETTLED_AFTER 7 days), at most ON_ITS_OWN_PER_DAY 10 actions
+    a day under one lock; run_on_its_own claims it, gate_mode auto_execute,
+    status executed; a refusal there hand_back()s it to an ordinary card.
+    From another AI app, below Hands-off, a turn that read outside text or
+    mail also waits. An invite run on its own skips
+    calendar_tools.approved_by, so the meeting gate decides (a mail-chosen
+    time must not be booked unasked).
+    Learn from my edits (delegation.training, setting drafts only; rows for
+    the old replies / follow_ups / actions / actions_on settings are
+    ignored): on Send with edits.example and a draft edited in the
+    mailbox, the sent text is kept as a take_the_lead_allowed row (feature
+    act_as_me, person_id set, key act_as_me|person:<id>|style|<address>);
+    training.example_for feeds the ghostwriter's <writer_example> (style
+    only, untrusted block) for inbox replies, follow-ups and chat drafts to
+    that one person. Theirs alone, never in learned_note. PUT
+    /delegation/training {drafts}: off needs no signed caller.
+    Removed (2026-11-08): the Easy ones / People I know / Most mail dial,
+    Take the lead as you (PUT /delegation/take-the-lead and its rules
+    routes), the per-feature Replies / Follow-ups / Suggested actions
+    training settings and Suggested actions On. Removed (2026-11-09): the
+    Handle it for me switch (PUT /delegation/handle-it). Back (2026-11-09):
+    one In training for everything sent as the person, with the "on its
+    own next time" tick (edits.allow) on every card.
   prompt: |
     DELEGATION_ADDENDUM (prompts/executive_persona.py, a constant naming
     nobody) follows the unchanged identity addendum in block 0 while
@@ -17080,10 +17409,9 @@ delegation:
     second yes; 409 confirm / caller_signing_required / draft_gone /
     you_replied / inbox_off / client_slot / the Gmail codes, 429
     rate_limited, 502 gmail_error / send_unconfirmed); Dismiss is POST
-    /decisions/{id}/reject. PUT /delegation/handle-it {enabled?, mode?}
-    (422 bad_mode) and GET /delegation/handled ({replies: [...]}, each with
-    source), see handle_it; DelegationOut.handle_it is {enabled, mode,
-    available, sent_today}; reply cards carry source ("follow_up" or "").
+    /decisions/{id}/reject. PUT /delegation/handle-it {enabled} and GET
+    /delegation/handled ({replies: [...]}, each with source), see
+    handle_it; DelegationOut.handle_it is {enabled, available, sent_today}; reply cards carry source ("follow_up" or "").
   may_do: |
     What it does for you (delegation.may_do, GET /what-it-may-do) is
     read-only: with the viewer's settings right now, one row per thing that
@@ -17093,60 +17421,72 @@ delegation:
     WhatItDoesPanel: a right-hand column on a wide screen, a bottom sheet on
     a narrow one), grouped by outcome, and reloads on DELEGATION_CHANGED,
     which every delegation setter in lib/api.ts fires after a save, marking
-    changed rows for ten seconds. /delegate and /delegate/what-it-may-do
-    open Act as me. It reads the same settings the gates read, so it cannot say
+    changed rows for ten seconds. It sits beside the one Delegate page
+    (/delegate; /delegate/what-it-may-do redirects there). It reads the same settings the gates read, so it cannot say
     something they don't do: As you from settings.is_enabled,
-    inbox.get_watch, handle_it.get / RULES / leading, training.get /
-    learned and the person's rules; As the Executive (principal only) from
-    take_the_lead.get, Lead.asks_first, the company's rules and the
-    meeting_scheduling class mode; Departments from the registry. Invariant:
-    a meeting Take the lead thinks of always waits, because both meeting
-    gates need someone on a verified surface in the turn; Always asks first
-    -> Meetings asked for in chat (meeting_scheduling's class mode: on is
-    propose, off is auto_execute) covers only meetings someone asks for in
-    chat (and in a team workspace also needs Operations on auto_execute). Department levels
-    never hold Take the lead's own actions; Always asks first and the
-    company's rules do. It writes nothing and reads no mail. 403 for a
+    inbox.get_watch, handle_it.get / approvals_hold, training.in_training and
+    action_cards.on_its_own_refusal; As the Executive (principal only) from
+    the Approvals level (take_the_lead._gated: an Approve card at every
+    level, Hands-off included, since nobody is there to see it) and Meetings asked for in chat (the owner asking books
+    it; a teammate's goes by Approvals); Departments from
+    departments.authority.department_level. It writes nothing and reads no mail. 403 for a
     contact, anyone not on People, or no caller outside local login.
   reach: |
     How far it goes as you (ReachCard, PUT /delegation/reach {step}) is one
-    dial over the Act as me switches: off, when_asked (Write drafts as me),
-    inbox (Draft replies to my inbox), careful / balanced / bold (Handle it
-    for me and its mode) and everything (Take the lead as you, owner only).
+    dial over the Act as me switches: off, when_asked (Write drafts as me)
+    and inbox (Draft replies to my inbox), then handle_it (the person's
+    own Handle it for me switch, set through PUT /delegation/handle-it);
+    REACH_STEPS has four. The picker shows the first three; the Handle it
+    for me card (HandleItCard.tsx, #handle-it) under it moves between inbox
+    and handle_it, and its Keep it on (the choose-again notice while
+    handle_it.needs_choice) asks for handle_it again, which stamps
+    chosen_at. Whether an inbox reply then goes on its own is the person's
+    level, held back by In training.
     reach_of derives the step from the stored switches; nothing new is
     stored, so every gate reads exactly what it read before. Down turns the
     switches above the step off, highest first, so no switch is ever on
-    above one that's off; a lower sending mode is set directly and needs no
-    signed sign-in. Up calls each switch's own route in order, so the
-    mailbox, signed sign-ins, owner-only and not-in-training checks all
-    still apply, and the first refusal stops at a whole step. Training is
-    never changed by the dial. The UI shows it as two pickers
-    (ReachCard.tsx): What it writes as you (WritesCard: off / when_asked /
-    inbox, any sending step reads as inbox) on Delegate -> Act as me, and
-    What it sends on its own (SendsCard: off saved as inbox, then the
-    sending steps, with In training and Your rules at everything) on
-    Delegate -> Handle it for me, which opens only at inbox and says so
-    otherwise. Moving Act as me below inbox says Handle it for me stops
-    too. What it does for you links act_as_me rows to the first and handle_it
-    rows to the second.
+    above one that's off. Up calls each switch's own route in order, so the
+    mailbox and signed sign-in checks still apply, and the first refusal
+    stops at a whole step. Learn from my edits is never changed by the dial. The UI shows it as one picker,
+    How far it goes as you (ReachCard.tsx: Off / When you ask / Your inbox,
+    a "Now:" line from lib/reach.ts reachLine naming the level or In
+    training, the inbox watcher's status under Your inbox), in the Act as me
+    tab of the one Delegate page (app/delegate/page.tsx, three tabs named by
+    the anchors act-as-me / take-the-lead / approvals (the old
+    #before-anything-goes-out still opens Approvals), picked by the
+    link's #hash via components/delegate/useDelegateTab.ts; /delegate/act-as-me,
+    /delegate/handle-it, /delegate/take-the-lead and /settings/act-as-me
+    redirect to them, lib/pageAliases.ts). What it does for you links
+    act_as_me rows to it and handle_it rows to Approvals.
   surfaces: |
-    Delegate → Act as me (ActAsMeCard): the Gmail status with the connect
-    command and Check again, the Write drafts as me switch, the Draft
-    replies to my inbox switch with its status line, when it last checked
-    and Check now (the card polls GET /delegation while a check runs), and
-    How I write
+    Delegate → Act as me (ActAsMeCard, controlled by useDelegation): the
+    Gmail status with the connect command and Check again, How far it goes
+    as you (the inbox status line, when it last checked and Check now
+    under Your inbox; the card polls GET /delegation while a check runs),
+    the Handle it for me switch (HandleItCard: Off / On, the choose-again
+    notice with Keep it on while it needs choosing), In training with Learn from my edits (AsYouTrainingCard), Read my
+    calendar, What it's learned as you (LearnedCard: allowances and
+    writing examples), Sent as you on its own (SentCard), Let team members
+    use it, and inside the mailbox card once it's connected How I write
     (length and tone, a greeting input per audience, the sign-off and the
     habit / never lists in textareas that grow to fit, the signature with
     Refresh from Gmail and Don't add my signature — or Add my Gmail
     signature — and each exemplar quoted, with Remove examples).
     Settings → Your Executive (app/settings/executive; /settings/on-its-own
-    redirects there): the pause. Take the lead (Delegate → Take the lead)
-    lists Always asks first even while it is off, ending in Meetings asked
-    for in chat (the meeting_scheduling class mode, moved from Workspace).
-    Handle it for me (Delegate → Handle it for me) is What it sends on its
-    own (rules at Everything), then What it sent (sent today, the week's
-    list), Who it's allowed to handle (its learned items) and, under
-    Advanced, the AI line on replies it sends. Setup
+    redirects there): the pause, what it always does without asking and
+    the voice. Delegate → Take the lead (AsMeCard): Standing jobs, When I
+    look, In training (the owner's switch) with What it's learned (allowed items with Remove, suggestions
+    with Allow), and Pause everything. Delegate → Approvals (BeforeAnythingCard):
+    OutsideContentCard (the level, read-only for anyone but the owner; its
+    note shows "Your rules change this: N go on their own, N always wait"
+    only once there are rules, lib/leadRules.ts rulesChangeLine),
+    What each level means here (APPROVALS_SENDS / APPROVALS_LEADS in
+    lib/reach.ts, one card per level for both sides), Your rules
+    (LeadRulesEditor on POST/DELETE /take-the-lead/rules: the list with a
+    Waits / Goes badge and the order they're read in, Add a rule opening
+    Always wait for me / Goes on its own, the kind and the value) and a link to
+    Settings → Your Executive. Say it was written with AI (both switches)
+    is a card on the Act as me tab. Setup
     status light your_gmail (amber while the inbox watcher is erroring,
     rate-limited or has 25 cards waiting); the API protection light says
     Send needs signed callers. The chat chip "Drafted an email as you
@@ -17176,99 +17516,139 @@ delegation:
     limit), DELEGATION_CLASSIFIER_MODEL (default ROUTING_MODEL),
     DELEGATION_HANDLE_IT_MAX_SENDS_PER_DAY (1-500, default 20).
   take_the_lead: |
-    Take the lead (orchestrator.take_the_lead): the Executive acts on its
-    own behind one gate. Two switches, off by default, rows in
-    take_the_lead keyed by scope. "executive" (principal only, PUT
-    /take-the-lead): unattended_toolkit and the chat loop's unattended path
-    keep solo's booking / run_workflow / unrestricted message_person and
-    wrap every acting tool (ACTING_TOOLS, and every MCP tool except a name
-    that plainly reads and says nothing about acting, or one of ERPNext's
-    pinned reads (PINNED_ERPNEXT_TOOLS): mcp_tool_acts fails closed) in the gate; UNATTENDED_WITHHELD_TOOLS stay
-    withheld and every guard inside a handler still applies, so department
-    approval levels hold. The reflection pass also gets the MCP gateway's
+    Take the lead (orchestrator.take_the_lead): the Executive's own
+    background work acts, and Approvals decides each step. There is no
+    switch or Ask first of its own (removed 2026-11-08; executive_on() is
+    always True; Lead.enabled / ask_first are stored but unread). In
+    training (Lead.training, PUT /take-the-lead {training}, the owner's,
+    leaving it needs a provable owner; back 2026-11-09) sits above the
+    level: _hit order is the owner's Waits rules, Careful, training (a Hit
+    of kind TRAINING unless allowance()/find_allowed covers it; hold()
+    stores allow {key, label}), Hands-off runs, Goes rules let go the KINDS
+    they cover (goes_rules / goes_kinds: person and domain all but
+    DELETE_SHARE, amount MONEY; a words rule can only wait, add_rule
+    refuses a Goes one) and the rest still waits (_gated records "Your rule: <rule_text>" as the log's why),
+    Balanced holds the six KINDS.
+    Rules (take_the_lead_rules: kind person / domain / words / amount,
+    effect wait (default, the column added 2026-11-09) or go; POST
+    /take-the-lead/rules {kind, value, effect}, a Goes rule needs
+    _provably_theirs like DELETE). Waits matches loosely (any recipient, a
+    name anywhere, an amount at or over the limit). Goes is strict, since
+    it lets something go: there are recipients and every one is that
+    address, the main address of the one People entry by that name
+    (several: none; aliases don't count), or exactly @that domain (Waits
+    also takes subdomains); an amount rule
+    needs an amount in what it sends and the total of the amounts in the
+    reply and the thread together under the limit (a reply amount equal
+    to one in the thread counts once, unless a word like 'more', 'again',
+    'another' or 'a second' anywhere in the reply adds it: then every
+    reply amount counts in full), and fails closed on
+    a percentage, a currency sign it can't parse or anything beside the
+    amounts that could make the sum more: a scale, count, repeat or rate
+    word, a multiplier, an add-on ('plus tax'), open-ended wording ('or
+    more', 'at least', 'deposit'), a repeat by reference ('same again'),
+    a rate after an amount ('p.m.', 'ea'), any other number of 2 or more
+    outside the amounts
+    (dates, times, phone numbers and years aside), another currency mark
+    (take_the_lead._all_parsed, _around_amounts_ok, _goes_amounts_ok).
+    Known limits (tests/unit/test_department_gate.py pins each as going):
+    It reads money from words, so some sums still get past it: a scale word it doesn't know after an amount ('$50 thsnd', '$50 large', '$50 big ones', '$50 racks'), an amount in another currency, which is compared as a number ('£499', '€499', '¥499', '₹499' or 'CHF 499' under a $500 rule), and a sum that isn't in the mail at all. A delete or share
+    (DELETE_SHARE) always waits under a Goes rule. Goes only lifts the level's topic holds:
+    levels.decide's always-card reasons (STRANGER, outside content giving
+    orders, NOT_OWNER, SHARED) are decided before and never see it.
+    In training stays the last check: nothing goes out on its own while it
+    is on, Goes rules included.
+    Approve with edits.allow true calls take_the_lead.allow (feature
+    take_the_lead); SUGGEST_AFTER unchanged approvals suggest it (POST
+    /take-the-lead/learned {key}); DELETE /take-the-lead/learned/{id}
+    makes it ask again. unattended_toolkit and the chat
+    loop's unattended path keep solo's booking / run_workflow /
+    unrestricted message_person and wrap every acting tool (ACTING_TOOLS,
+    and every MCP tool except a name that plainly reads and says nothing about acting, or one of ERPNext's
+    pinned reads (PINNED_ERPNEXT_TOOLS): mcp_tool_acts fails closed) in _gated;
+    UNATTENDED_WITHHELD_TOOLS stay withheld and every guard inside a
+    handler still applies. The reflection pass also gets the MCP gateway's
     search_tools and call_tool (executive_reflection._with_lead_tools;
-    call_tool behind the gate, load_mcp_server left out) so it can find
-    and use whatever the deployment has connected, with a user-turn note
-    telling it to act (_LEAD_NOTE, never the cached system prompt) and
+    call_tool behind _gated, load_mcp_server left out) with a user-turn
+    note telling it to act (_LEAD_NOTE, never the cached system prompt) and
     room for it: 10 iterations, 4000 tokens, tool results up to 4000
-    characters (execute_tool_calls result_chars). New mail or chat
-    (a turn with origin_channel) wakes the reflection early: one
-    take_the_lead_wake action 5 minutes out, none while one waits, at most
-    every 30 minutes; the pause holds it. "person:<id>" (owner only for
-    now, PUT /delegation/take-the-lead): the Handle it for me dial's top
-    step; handle_it.refusal drops the mode limits (strangers, confidence,
-    amounts, length up to 4000) for the added rules (lead_rule) and
-    keeps everything else Handle it always keeps; a reply with a link
-    still waits on a card (refusal link), since a link sent as the owner
-    is the shape a phish takes.
-    The gate (take_the_lead.check, plain code): six kinds, each with an Ask
-    first switch (the decision ledger's mode for take_the_lead_action:<kind>,
-    propose by default), all on to start: money, contracts, people_decisions,
-    delete_share, someone_new (not on the roster or contacts), big_send
-    (broadcast, department message, more than 5 people). Added rules
-    (take_the_lead_rules, scope company or person:<id>; kinds person,
-    domain, words, amount) always hold; unreadable rules hold the action.
-    Recipients are the addresses in the input plus, for tools that name a
-    person by id (message_person, assign_open_loop, the Slack / Telegram /
-    Discord DMs), that person's addresses and name (_targets); an id the
-    People list doesn't have counts as someone new. A name rule matches
-    whole words. A direct message (message_person or a Slack / Telegram /
-    Discord DM) whose only recipient is the principal skips the gate and is
-    sent (_only_to_principal): the principal is who it would wait for, so a
-    card would only ask them to approve a message to themselves. Anything
-    that reaches or acts on anyone else is checked; an unreadable roster is
-    not the principal.
-    Structured only: no model reads a rule. A held action is a
-    take_the_lead_action decision (principal_and_approver: only the
-    principal and its approver see or resolve it) with a Today card,
-    routed to the first non-principal teammate holding one of its People
-    approval ranges (take_the_lead.approval_ranges, plain code, closest
-    first: money spend_lt_2k / spend_lt_10k / spend_gt_10k by its largest
-    amount, a higher range approving a lower one, no amount = gt_10k, or
-    customer_credit for credit and terms; contracts vendor_onboarding then
-    legal_sign for vendors, else legal_sign; hiring hiring_signoff; anything
-    else about the board or investors board_comms; deletes and shares none;
-    Personal mode too), else the authority gate's _route_proposal fallback to
-    the principal. An action that reaches anyone off the team (a contact,
-    someone unknown) always goes to the principal (_team_only): only their
-    approval opens contact egress, and contacts are theirs alone. Approve
-    claims the row and runs the exact call once (carry_out); reject drops it.
-    take_the_lead_log feeds Recent activity (kind took_the_lead, named not
-    quoted); /today/activity adds the caller's own Handle it sends
-    (sent_as_you). No separate What I did list.
-    In training (the executive row's training column; Settings shows Off /
-    In training / On): an action check() lets through still waits as a
-    training hold (Hit kind "training", always the principal's, alert tag
-    take_the_lead:training) unless take_the_lead_allowed has its allowance
-    key: action + who, <feature>|message|person:<id> for any direct message
-    channel, |book|people:<ids> for exactly those attendees, |assign|,
-    |workflow|<id>, |department|<slug>, |mcp|<tool>|<file name>|<argument names> (none
-    for a connected tool with no file name or that reaches people: to/cc,
-    recipient keys, an argument named for sharing, links or access, any
-    address in it; a new argument is a different action); someone off the People list gives
-    no key (keeps asking). edits.input is the principal's alone (403). The card's payload carries
-    allow {key, label} and fields (editable_fields: message text; a
-    meeting's title, start, end, description; a task and due date).
-    /decisions/{id}/approve edits.input applies only those fields
-    (apply_edits, EditError → 422) and finishes approved_with_edit;
-    edits.allow on a training card (only) needs the principal on a provable
-    request (403) and stores the allowance with the changed fields as its
-    example (the wording fields only: text, title, description, task).
-    By design, an edit with "Do it like this next time" both
-    keeps the example and allows at once. learned_note() (training flag +
-    the examples, the principal's own edited text only) is appended to the
-    reflection and research user turns. suggestions(): training cards
-    approved unchanged SUGGEST_AFTER (3) times in 30 days and not allowed;
-    POST /take-the-lead/learned allows only a current suggestion, DELETE
-    removes one (tightening, no proof needed; the row keeps removed_at so
-    only approvals after it count toward suggesting it again, and
-    removed_decisions, the ids of the approvals already counted, which
-    decide that order: two wall-clock readings can't, as the clock steps
-    back under load). Leaving training while on is
-    loosening (provable owner). The allowed list is shared across features
-    (feature column, by design: one list, a switch per feature); Act as
-    me is the second (feature act_as_me, per person, a training switch per
-    setting: see delegation).
+    characters. New mail or chat (a turn with origin_channel) calls
+    take_the_lead.wake, which would put one take_the_lead_wake action 5
+    minutes out (none while one waits, at most every 30 minutes) only where
+    the level lets unattended work act (_level_runs); no level does, so it
+    schedules nothing and the daily look is enough.
+    _gated (plain code): the company's Waits rules, then Careful, then In
+    training, then levels.decide(levels.UNATTENDED), which is a card at
+    every level, Hands-off included — so every call is held as a
+    take_the_lead_action decision with an Approve card on Today. The Hit
+    carries the action's real kind (real_kind: check with every kind
+    asked) when it is one of the six, else "level"; a Waits rule's hold is
+    "rule" and training's "training". hold() hands a team-only card to a
+    teammate only when what it is reads clearly (_range_approver): a
+    built-in send to one team member by id (never a broadcast, which is a
+    big send too), and exactly one of money, contracts or a people decision
+    among every kind it is, read from its own text (real_kinds); it
+    then goes to that kind's one range (_UNATTENDED_RANGE: money to
+    spend_gt_10k, which may approve any amount, so no amount is read to
+    pick a lower range or Credit; contracts to legal_sign; people decisions
+    to hiring_signoff), else the principal. Everything else goes to the
+    principal. On a teammate's own turn (department_gate.approval_ranges) money
+    picks spend_lt_2k / spend_lt_10k / spend_gt_10k by the sum of its
+    amounts only when every number in the call - text, numbers and keys,
+    amount_text - reads plainly (plain_amounts, after NFKC folding: no
+    scale, count or multiplier word anywhere), else gt_10k ("€50.000",
+    "50 000 EUR", "$50 mil"); credit naming a sum (names_an_amount) needs
+    gt_10k and customer_credit; an amount rule counts money it can't read
+    plainly as over its figure (unclear_amount). Once at deploy, move_waiting_holds_to_principal (claimed in
+    app_migrations) moved every take_the_lead_action card still waiting on
+    someone else to the principal, its Today card made private to them. Neither a Goes rule nor an allowance
+    lets one go; an allowance only takes it out of In training. A direct message
+    whose only recipient is the principal skips it and is sent
+    (_only_to_principal / _mail_only_to_principal): the principal is who
+    it would wait for. One that reaches anyone off the team always goes
+    to the principal (_team_only). Approve claims the row and runs the exact call once
+    (carry_out); reject drops it. take_the_lead_log feeds Recent activity
+    (kind took_the_lead, named not quoted); /today/activity adds the
+    caller's own Handle it sends (sent_as_you).
+    The take_the_lead_allowed table also keeps Act as me's allowances and
+    Learn from my edits' examples (feature act_as_me, per person: see
+    delegation). The older per-feature Ask first rows are no longer read.
+    Standing jobs (take_the_lead_jobs; add_job / stop_job, POST and DELETE
+    /take-the-lead/jobs, or do_in_app add_standing_job / stop_standing_job,
+    principal only, at most 20): things the principal asked it to keep doing.
+    Every leading pass reads them into its user turn (jobs_note) and gets
+    for_standing_job, which sets the job on the pass's Look so the log rows
+    after it carry job_id (job_week counts them for the tab). A job is never
+    a permission: each step goes through _gated like anything else.
+    Goals the same way: with open goals, the pass's user turn lists them
+    (goals_note) and it gets for_goal, which sets goal_id on the Look so the
+    log rows after it carry goal_id (goal_rows). departments.goal_week turns
+    those rows, successful update_department_goal audit rows and
+    goal_status_review rows into the Goals page's "What I did for this goal
+    this week" (GET /goals/week, GET /goals/{id}/activity). Recorded at the
+    time, never guessed afterwards; Take the lead's steps are the owner's
+    alone. Why - Rufus asked every goal to say what was done for it.
+    Reply habits (people.reply_habits): consumed outbound_context rows give
+    each reply's channel and delay; the median reply time and the channel
+    of most quick replies are suggested on the person's page when they
+    differ enough from response_sla_hours / preferred_channel. Keep mine
+    stores the turned-down value (reply_habit_kept). Use it is a PATCH, so
+    nothing changes on its own. Why -
+    the principal asked to hand it ongoing work in plain words, with no new gate.
+    Why it looked and what came of it: _reflect binds a Look (looking) with
+    what made it look (a wake's reason from its row text, wake_reason, or
+    "Before your morning brief"); record keeps prompted_by, job_id, outcome
+    (outcome_of) and to_person_id, and Home's Done for you shows them as a
+    second line (today._lead_line, "<name> answered at" from a consumed
+    outbound_context row). More wakes: the scheduler's _maybe_watch_for_lead
+    calls take_the_lead.watch each tick (at most once a minute, only while
+    Take the lead is on, the first check only takes stock): a goal whose status got
+    worse, a workflow run that errored (not the reflection's own), a task
+    whose due time passed, a timed meeting on the cached calendar that
+    ended; one wake for all of them. Home's Watching next (GET /today
+    watching, POST /today/watching/stop) lists the pending ad_hoc and
+    proactive_nudge follow-ups (all for the owner, only their own for a
+    teammate) and the standing jobs, with Stop on each line.
   state: |
     delegation_settings, delegation_voice, delegation_voice_history,
     delegation_drafts, delegation_inbox_watch, delegation_inbox_messages,

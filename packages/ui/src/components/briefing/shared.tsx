@@ -75,7 +75,7 @@ export function buildNarrativeSeed(text: string): string {
 // ProposalCard monitoring branch and the Monitoring panel so the two entry
 // points stay in sync (don't approve, just interpret the signal).
 export function buildMonitoringSeed(proposal: ProposalItem): string {
-  const body = quotedCardText(proposal.body || proposal.headline);
+  const body = quotedCardText(proposal.model_body || proposal.body || proposal.headline);
   return (
     `Help me understand this signal we're monitoring:\n\n${body}\n\n` +
     `[Discuss mode — alert_id=${proposal.alert_id}] This is a passive ` +

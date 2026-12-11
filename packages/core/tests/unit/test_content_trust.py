@@ -172,8 +172,8 @@ def test_only_the_principals_interactive_turn_may_load_a_server() -> None:
         "openexecutive.people.store.get_person", return_value=_person(is_principal=True)
     ):
         assert principal_only_withheld(Session(from_web_chat=True, caller_person_id=1)) == frozenset()
-        # Authenticated mail from the principal still may not configure the
-        # install: that is done from the app or chat.
+        # Never by mail, even authenticated (orchestrator.hard_rules,
+        # principal_only_tools): the install is configured from the app or chat.
         assert principal_only_withheld(
             Session(origin_channel="email", caller_person_id=1, email_authenticated=True)
         ) == PRINCIPAL_ONLY_TOOLS
@@ -394,3 +394,19 @@ def test_a_signal_cannot_close_the_triage_event_block() -> None:
     block = _format_event_block(event)
     assert re.search(r"<\s*/\s*event", block, re.IGNORECASE) is None
     assert "<\\/event" in block
+
+
+def test_mail_is_never_a_verified_speaker_surface() -> None:
+    """A domain's signature proves the domain, not who wrote the mail: mail is
+    never a verified speaker surface, the principal's own authenticated mail
+    included, so contacts, the roster and the install's powers stay out of
+    reach of a mail turn."""
+    from openexecutive.orchestrator.people_tools import _is_verified_speaker_surface
+
+    assert not _is_verified_speaker_surface(
+        Session(origin_channel="email", caller_person_id=1, email_authenticated=True)
+    )
+    assert not _is_verified_speaker_surface(Session(origin_channel="email", caller_person_id=1))
+    assert not _is_verified_speaker_surface(
+        Session(origin_channel="email", caller_person_id=2, email_sender_authenticated=True)
+    )
