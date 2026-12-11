@@ -22,6 +22,18 @@ from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.workflows import persistence as wf_persistence
 
+
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'a@co.com,alice@example.com,bob@example.com,c@co.com,contact@x.com,dan@example.com,dan@x.com,dana@co.com,dana@p.example,eve@x.com,founder@example.com,ghost@example.com,jordan@example.com,lee@co.com,lee@example.com,n@co.com,o@co.com,olivia@co.example,p@co.com,pat@example.com,priya@example.com,r@co.com,riley@example.com,rufus@x.com,sam@co.com,sam@example.com,sam@x.com,stranger@example.com,stranger@x.com,t@co.com,team@x.com,tom@x.com,z@co.com')
+
 pytestmark = pytest.mark.usefixtures("stored_department_levels")
 
 

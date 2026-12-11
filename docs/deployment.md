@@ -167,9 +167,10 @@ until you run the onboarding wizard against the deployed URL — the wizard fail
 with "no company profile" on a fresh volume is expected, not a fault.
 
 > **Set the owner before anyone else can sign in.** Until the install has a
-> principal, the first person signed in can claim it. Before you add anyone
-> beyond the owner to `ALLOWED_EMAILS`, or turn on directory sync, set the
-> owner: either the owner completes setup (the onboarding wizard) first, or run
+> principal, anyone signed in with an address in the API's `ALLOWED_EMAILS`
+> can claim it. Before you add anyone beyond the owner to `ALLOWED_EMAILS`, or
+> turn on directory sync, set the owner: either the owner completes setup (the
+> onboarding wizard) first, or run
 > `openexecutive principal --email <their sign-in address> --name "<full name>"`
 > in the API container (below).
 
@@ -180,7 +181,7 @@ principal from the API's container:
 It adds them, or makes the team member with that address the principal, with
 the authority onboarding gives, and changes nothing while someone else is the
 principal. Run it before anyone else can sign in: until there is a principal,
-anyone signed in may edit People. For the same reason it refuses a row that
+anyone signed in with an address in the API's `ALLOWED_EMAILS` may edit People. For the same reason it refuses a row that
 also carries chat ids, other addresses or approval scopes, or another name than
 `--name`: remove what isn't theirs on the People page, then run it again.
 Run it before the first `demo-reset` too: claiming the install strips every
@@ -212,7 +213,7 @@ scan runs about once a week on a demo instead of after every reset.
 | `OE_BRAND_ICON_PATH` (UI) | Optional. The absolute path of an SVG, mounted read-only into the UI container, used as the tab icon (`/icon.svg`) and as the mark beside the name in the header and on `/signin`. Plain drawing only: a short list of SVG shapes and their attributes, references only to ids in the same file; no script, event handler, style, link, image, external or data URL, DOCTYPE or entity; at most 64 KB (`packages/ui/src/lib/brandIcon.ts`). It's read and checked once when the UI starts, and a file that can't be read or fails the check stops the UI, with the reason in its log. `/icon.svg` is served to signed-out visitors too, with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`. Unset: Open Executive's own mark, shown in the header only under its own name. |
 | `OE_HOST_ORIGINS` (UI) | Optional. Origins of other apps that may frame the UI and call its short host list from their pages, e.g. `https://erp.example.com`. Unset, only the UI frames itself. See [below](#showing-open-executive-inside-another-app-oe_host_origins). |
 | `OE_DESK_BASE` (UI) | Optional, needs `OE_HOST_ORIGINS`. The host's desk route that frames the UI's pages, e.g. `https://erp.example.com/desk/<page>`: a direct visit to a page then opens the same screen there. Unset, nothing is redirected. See [below](#sending-direct-visits-to-the-desk-oe_desk_base). |
-| `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET`, `AUTH_URL`, `ALLOWED_EMAILS` | UI sign-in (Google and/or SSO). See [auth.md](auth.md). With SSO, register at the provider the back-channel logout URL `<UI origin>/api/auth/backchannel-logout` (session required on) and the post-logout redirect `<UI origin>/signin`, and let the provider reach the UI origin: signing out at the provider then signs out here too (auth.md, "Signing out (SSO)"). |
+| `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET`, `AUTH_URL`, `ALLOWED_EMAILS` | UI sign-in (Google and/or SSO). Give the API the same `ALLOWED_EMAILS`, exact addresses (the compose file's `api` service reads the same `.env`): until the install has an owner, only someone signed in with one of those addresses may set it up, and with none on the API nobody signed in may (run `openexecutive principal` instead, below). The API says which at startup while nobody owns it. See [auth.md](auth.md). With SSO, register at the provider the back-channel logout URL `<UI origin>/api/auth/backchannel-logout` (session required on) and the post-logout redirect `<UI origin>/signin`, and let the provider reach the UI origin: signing out at the provider then signs out here too (auth.md, "Signing out (SSO)"). |
 
 Integrations (Slack, Discord, email, Google Workspace, Microsoft 365) are all
 optional and off unless their variables are set. [.env.example](../.env.example) is the full list.

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -1084,21 +1085,92 @@ def _resolve_caller_person_id(request: Request) -> int | None:
     return api_caller.person_id_for(api_caller.caller(request))
 
 
+# What a 403 says while nobody owns the install and the caller may not claim it.
+CLAIM_HINT = (
+    "Nobody owns this install yet, and only its owner can set it up. Sign in with an "
+    "address in ALLOWED_EMAILS (set on the API too), or run `openexecutive principal "
+    '--email <their sign-in address> --name "<full name>"` in the API container.'
+)
+
+
+def _claim_emails() -> frozenset[str]:
+    """``ALLOWED_EMAILS`` as the API process has it, parsed as the UI's
+    ``parseAllowedEmails`` does: comma split, trimmed, lowercased, exact
+    addresses only. Empty when unset: then no one signed in may claim."""
+    raw = os.environ.get("ALLOWED_EMAILS", "")
+    return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
+
+
+def _may_claim(request: Request) -> bool:
+    """Whether the caller may act as the owner of an install nobody owns
+    yet. Only two kinds of caller may:
+
+    - one that names no one and is trusted to: the signed operator, a
+      request that passed the shared secret (``shared_secret_ok``), or local
+      login (``make dev``, whose middleware keeps it to this computer). With
+      no secret and no local login, anyone who can reach the API sends no
+      header, so that is never enough.
+    - someone signed in (the verified sign-in when signed callers are on)
+      whose address is in ``ALLOWED_EMAILS`` on the API, exactly. Never a
+      person who is only on the roster or only in the directory.
+
+    Never a service and never a host origin's page: neither can set up an
+    install it doesn't own."""
+    from openexecutive.utils.deployment import is_local_login
+
+    who = api_caller.caller(request)
+    if who.kind == "service" or who.surface == api_caller.HOST_SURFACE:
+        return False
+    if not who.email:
+        if who.kind == "operator":
+            return True
+        return bool(getattr(request.state, "shared_secret_ok", False)) or is_local_login()
+    return who.email in _claim_emails()
+
+
+def unclaimed_refusal(default: str) -> str:
+    """The 403's words: ``CLAIM_HINT`` while nobody owns the install (or the
+    roster can't be read), ``default`` once someone does."""
+    from openexecutive.people import store as people_store
+
+    try:
+        return CLAIM_HINT if people_store.find_principal_person() is None else default
+    except Exception:
+        return default
+
+
+def log_claim_rule() -> None:
+    """At startup, while nobody owns the install: who may claim it."""
+    from openexecutive.people import store as people_store
+
+    try:
+        if people_store.find_principal_person() is not None:
+            return
+    except Exception:
+        return
+    emails = _claim_emails()
+    logger.warning(
+        "No owner yet: the install can be claimed only by %s, the CLI "
+        "(`openexecutive principal`) or a request that passed the shared secret",
+        f"{len(emails)} address(es) in ALLOWED_EMAILS" if emails else "nobody signed in (ALLOWED_EMAILS is unset on the API)",
+    )
+
+
 def _caller_is_principal_or_unclaimed(request: Request) -> bool:
     """Whether the caller may make an install-wide change that is the
     principal's call (resuming the Executive, changing the workspace
-    settings): the caller resolves to the principal — a request with no
-    ``x-caller-email`` does, see ``_resolve_caller_person_id`` — or no
-    principal is on the roster yet, so a first-run install is never locked
-    out. That never covers a service (signed callers on, no assertion): it
-    names no one, so it can't set up an install it doesn't own. Fails closed:
-    if the roster cannot be read, the answer is no.
+    settings, saving onboarding): the caller resolves to the principal — a
+    request with no ``x-caller-email`` does, see
+    ``_resolve_caller_person_id`` — or no principal is on the roster yet and
+    the caller may claim the install (``_may_claim``). Every route's
+    "or unclaimed" goes through here. Fails closed: if the roster cannot be
+    read, the answer is no.
     """
     from openexecutive.people import store as people_store
 
     try:
         if people_store.find_principal_person() is None:
-            return api_caller.caller(request).kind != "service"
+            return _may_claim(request)
         return people_store.is_principal_or_self(_resolve_caller_person_id(request), None)
     except Exception:
         logger.exception("principal check failed — refusing the principal-only change")

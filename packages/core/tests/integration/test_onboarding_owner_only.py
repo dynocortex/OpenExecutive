@@ -118,13 +118,22 @@ def test_the_owner_still_starts_and_saves(
     assert setup["profile"].exists()
 
 
-def test_an_unclaimed_workspace_lets_a_signed_in_person_set_it_up(
+def test_an_unclaimed_workspace_is_set_up_only_from_allowed_emails(
     setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No owner on the roster yet (a first run): anyone signed in may."""
+    """No owner on the roster yet (a first run): someone signed in may set
+    it up only with an address in the API's ALLOWED_EMAILS; anyone else is
+    told how the owner claims it."""
+    from openexecutive.api.routes.chat import CLAIM_HINT
+
     people_store.archive_person(setup["ids"]["principal"])
     people_registry.invalidate()
     client = app_client(monkeypatch, signed=False)
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    r = client.post("/onboard/interview/start", data={"description": ""},
+                    headers={"x-caller-email": EMAILS["stranger"]})
+    assert r.status_code == 403 and r.json()["detail"] == CLAIM_HINT
+    monkeypatch.setenv("ALLOWED_EMAILS", f" Other@co.example , {EMAILS['stranger'].upper()} ")
     r = client.post("/onboard/interview/start", data={"description": ""},
                     headers={"x-caller-email": EMAILS["stranger"]})
     assert r.status_code == 200, r.text

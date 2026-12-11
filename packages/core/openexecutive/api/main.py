@@ -460,6 +460,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # departments code references person IDs (FK ordering).
     from openexecutive.people.store import initialize_db as initialize_people_db
     initialize_people_db()
+    # While nobody owns the install, say who may claim it (chat._may_claim).
+    from openexecutive.api.routes.chat import log_claim_rule
+
+    log_claim_rule()
     # Telegram chats the bot has seen, for the People and department pickers.
     from openexecutive.integrations.telegram_chats import (
         initialize_db as initialize_telegram_chats_db,
