@@ -1,15 +1,15 @@
 # OpenExecutive: Dynocortex's fork
 
-This repository is **Dynocortex Limited's fork of [OpenExecutive](https://github.com/SenteLabsAI/OpenExecutive)**, the open-source executive agent built by [SenteLabs](https://sentelabs.ai). It is licensed under the Apache License 2.0, like upstream (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). SenteLabs doesn't endorse this fork, and isn't responsible for it.
+This repository is **Dynocortex Limited's fork of [OpenExecutive](https://github.com/ForeactLabs/OpenExecutive)**, the open-source executive agent developed by [ForeAct Labs](https://foreactlabs.com) (first published as SenteLabsAI/OpenExecutive). It is licensed under the Apache License 2.0, like upstream (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 Everything upstream does still works here. The fork adds an integration with [ERPNext](https://erpnext.com), an open-source ERP. The ERP side is a separate app that runs inside the ERP and serves MCP over HTTP; it isn't part of this repository, and the ERP-side app isn't published.
 
 ## What this fork adds
 
-- **Reading the ERP.** The ERP joins as a URL MCP server behind the gateway, with six read tools: run a report, list records, get one record, describe a DocType, describe a report, search the catalog. Every result names its company, currency and period, and reaches the model as untrusted content.
+- **Reading the ERP.** The ERP joins as a URL MCP server behind the gateway. Its read tools include run a report, list records, get one record, describe a DocType, describe a report and search the catalog. Every result names its company, currency and period, and reaches the model as untrusted content.
 - **Each call as the person asking.** The gateway adds a signed caller assertion to each ERP call: Ed25519, bound to the tool and its exact arguments, valid for 60 seconds, used once. The ERP runs the call as that person's own user, or refuses it.
 - **Pinned tool definitions.** Each ERP tool's name, description and schema is hashed, and a tool whose definition no longer matches its pin is dropped at discovery.
-- **Drafts a person approves.** The agent can propose four kinds of documents as drafts: restock requests, purchase orders, quotations and tasks. A person approves each card. The card carries a fingerprint of the draft, and the approval is refused if the draft changed since the card was proposed. Drafts are never submitted, paid, cancelled or deleted.
+- **Drafts a person approves.** The agent can propose ERP documents as drafts: tasks, restock requests, quotations, purchase orders, payment reminders and stock transfers between the company's own warehouses. It can also propose a change to an unsubmitted document or a comment on one. Drafts are off until an operator sets `ERPNEXT_DRAFTS_ENABLED` (with `ERPNEXT_CALLER_PRIVATE_KEY`), and then chooses which kinds the install offers: `ERPNEXT_DRAFT_DOCTYPES` (tasks and restock requests by default), and `ERPNEXT_DRAFT_UPDATE_DOCTYPES` and `ERPNEXT_DRAFT_COMMENT_DOCTYPES` for changes and comments (none by default). A person approves each card. The card carries a fingerprint of the draft, and the approval is refused if the draft changed since the card was proposed. Drafts are never submitted, paid, cancelled or deleted.
 - **An oversight record per draft.** `GET /erpnext/drafts/oversight` exports, as JSON or CSV, who asked, what the card showed, who approved it and what became of it, with the seal of the ERP's hash-chained draft log.
 - **Chat from inside the ERP.** Endpoints for the ERP's docked panel, alerts from the ERP into triage, and a supplier-only, read-only agent-to-agent endpoint, each with its own signed requests.
 - **OpenExecutive's pages inside the ERP's desk.** A frame contract (`oe-embed/v1`), a host-origin allowlist, and the pinned API the desk's native screens call. Approvals stay in OpenExecutive's own frame.
@@ -17,11 +17,11 @@ Everything upstream does still works here. The fork adds an integration with [ER
 
 This side's configuration is in [docs/deployment.md](docs/deployment.md), section "ERPNext (oe_connector)", and [docs/auth.md](docs/auth.md). It needs the ERP-side app to connect to. Files changed from upstream are listed in [CHANGES-DYNOCORTEX.md](CHANGES-DYNOCORTEX.md).
 
-**Upstream's README follows.** Statements about SenteLabs' own plans and offerings, such as a managed cloud service, are SenteLabs' and not Dynocortex's.
+**Upstream's README follows.** Statements about ForeAct Labs' own plans and offerings, such as a managed cloud service, are ForeAct Labs' and not Dynocortex's.
 
-**Security:** report issues in this fork's changes to security@dynocortex.com ([SECURITY.md](SECURITY.md)), and issues in upstream's code to SenteLabs.
+**Security:** report issues in this fork's changes to security@dynocortex.com ([SECURITY.md](SECURITY.md)), and issues in upstream's code to its maintainers, ForeAct Labs, at [ForeactLabs/OpenExecutive](https://github.com/ForeactLabs/OpenExecutive).
 
-*Dynocortex and the Dynocortex logo are trademarks of Dynocortex Limited. ERPNext is a trademark of its owner, and OpenExecutive is SenteLabs' project. Neither endorses this fork. The Apache License grants no trademark rights.*
+*Dynocortex and the Dynocortex logo are trademarks of Dynocortex Limited. ERPNext is a trademark of its owner, who doesn't endorse this fork, and OpenExecutive is ForeAct Labs' project. The Apache License grants no trademark rights.*
 
 See it working: a free 14-day demo at https://www.dynocortex.com/try/
 
@@ -29,7 +29,7 @@ See it working: a free 14-day demo at https://www.dynocortex.com/try/
 
 # Open Executive
 
-[![CI](https://github.com/SenteLabsAI/OpenExecutive/actions/workflows/ci.yml/badge.svg)](https://github.com/SenteLabsAI/OpenExecutive/actions/workflows/ci.yml)
+[![CI](https://github.com/dynocortex/OpenExecutive/actions/workflows/ci.yml/badge.svg)](https://github.com/dynocortex/OpenExecutive/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-black.svg)](https://nextjs.org/)
@@ -49,7 +49,7 @@ A walkthrough of Open Executive in action — [watch on YouTube](https://youtu.b
 
 ## What It Does
 
-Developed by [sentelabs.ai](https://sentelabs.ai) Open Executive provides a single coherent executive voice backed by nine specialist AI agents:
+Developed by [Foreact Labs](https://foreactlabs.com) Open Executive provides a single coherent executive voice backed by nine specialist AI agents:
 
 - **Chief Strategy Officer** — competitive analysis, M&A, market positioning, OKRs
 - **Chief Financial Officer** — financial modeling, fundraising, unit economics, cash flow
@@ -137,7 +137,7 @@ openexecutive/
 
 ```bash
 # Clone the repo
-git clone https://github.com/SenteLabsAI/OpenExecutive.git
+git clone https://github.com/dynocortex/OpenExecutive.git
 cd OpenExecutive
 
 # Install the backend and web app dependencies
@@ -158,6 +158,12 @@ the owner. To invite your team, or to run it on a server or with `make docker`,
 set up Google or SSO sign-in by filling in the `AUTH_*` block (see
 [docs/auth.md](docs/auth.md) for the Google Cloud Console and SSO steps).
 
+`make dev` serves both apps on `127.0.0.1` only, with sign-in set up too, so
+other machines on your network can't reach them. To open the web app to your
+network with Google or SSO sign-in, run `make dev OE_DEV_HOST=0.0.0.0`. The
+Demo page's sample companies are off unless you run
+`make dev OE_FIXTURES_ENABLED=1`: its reset wipes the whole install.
+
 All configuration lives in that repo-root `.env` — `make dev` and `make docker`
 both load it for the API *and* the UI (Auth.js needs `AUTH_SECRET` /
 `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` at runtime). A
@@ -170,7 +176,7 @@ To check everything is working, open **Settings → Setup status**. It tests
 the AI key and each chat app's token, then shows a green, amber or red light
 for each part of your setup, with what to do about anything that isn't green.
 
-> **First run:** requires Python 3.11+ and Node 22.6+. The initial `uv sync` pulls heavy
+> **First run:** requires Python 3.11+ and Node 22.6+ (CI runs 22; 24 also works). The initial `uv sync` pulls heavy
 > ML dependencies (ChromaDB + sentence-transformers/PyTorch), and the first boot
 > downloads a small embedding model (~90 MB) to build the local vector index — so the
 > first `make dev` takes a few minutes before the app is ready. Subsequent starts are fast.
@@ -613,7 +619,7 @@ pytest packages/core/tests/unit/ -v
 
 ## Evaluation System
 
-`evals/` contains 29 scenarios covering all 8 domains, scored by `claude-opus-5-5` as an LLM-as-judge. Each scenario defines a query, simulated company context, expected topics, required specialist routing, and a domain-specific rubric. Five scoring dimensions (persona coherence, domain accuracy, company context utilization, routing quality, actionability) are each rated 1–5. The CI gate requires ≥ 3.5/5 average; any dimension dropping > 10% vs `main` fails the PR.
+`make eval` runs the built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`), scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge. Each scenario defines a query, simulated company context, expected topics, required specialist routing, and a domain-specific rubric. The judge rates five dimensions (persona coherence, domain accuracy, actionability, topic coverage, specificity) 1–5, and a scenario passes when its overall score is at least 3.5 and every deterministic check on the reply holds.
 
 ## Privacy
 

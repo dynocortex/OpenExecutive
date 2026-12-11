@@ -12,15 +12,16 @@ when the surface proved it:
 - the web chat, signed in as the principal — or, on an install with no
   principal on the People page yet, a request that carried no sign-in at all;
 - the CLI, run on the host itself;
-- Slack, Discord, or a private Telegram chat with a valid webhook secret, from
-  the principal's own account (``people_tools.is_principal_on_verified_surface``);
+- Slack, Discord, Google Chat (a sender on People, by the Google account on
+  the signed event), or a private Telegram chat with a valid webhook secret,
+  from the principal's own account
+  (``people_tools.is_principal_on_verified_surface``);
 - email from the principal's primary address that Gmail's own
   Authentication-Results header marks ``dmarc=pass``
   (``Session.email_authenticated``, ``fact_confirmation.authenticated_by_gmail``).
 
 Nothing else counts: a teammate, an unrostered sender, the principal's address
-on mail Gmail did not authenticate, Google Chat (which names no verified
-sender), the MCP server (its caller names themselves), ERPNext's "Ask the
+on mail Gmail did not authenticate, the MCP server (its caller names themselves), ERPNext's "Ask the
 Executive" panel (its email is ERPNext's word, which an ERPNext administrator
 can change; ``integrations.erpnext_panel``), and every run nobody is watching
 (the scheduler, alert review, workflows).
@@ -133,6 +134,35 @@ def _scrub(text: str) -> str:
     return _TAG_NAME_RE.sub("untrusted-content", kept)
 
 
+# ``wrap_untrusted``'s own blocks, as stored or after ``no_tags`` turned their
+# brackets into ‹ ›, and the author they name (``unwrapped``). Only the
+# underscore name is ours: ``_scrub`` renames any form of it a quoted text
+# carries, so these never match a tag someone else wrote.
+_WRAP_BLOCK_RE = re.compile(
+    r"[<‹]" + UNTRUSTED_TAG + r"\b([^>›\n]*)[>›](.*?)(?:[<‹]/" + UNTRUSTED_TAG + r"[>›]|\Z)",
+    re.DOTALL,
+)
+_WRAP_AUTHOR_RE = re.compile(r'author="([^"\n]+)"')
+_QUOTE_MARKS_RE = re.compile(r"[«»]")
+
+
+def unwrapped(text: str) -> str:
+    """``text`` (a stored chat message) with each ``wrap_untrusted`` block's
+    tags and notice replaced by a plain label naming who wrote it: our own
+    words, which read out of context (an excerpt that cuts the block, a check
+    of an old chat) as text trying to give orders. The quote is set off by
+    « », which the quoted text loses, so it can't end its own quote early."""
+
+    def label(match: re.Match[str]) -> str:
+        author = _WRAP_AUTHOR_RE.search(match.group(1))
+        body = match.group(2).replace(f"{UNTRUSTED_NOTICE}\n---\n", "").replace(UNTRUSTED_NOTICE, "")
+        body = _QUOTE_MARKS_RE.sub('"', body).strip("\n")
+        who = f"quoted from {_QUOTE_MARKS_RE.sub(chr(34), author.group(1))}" if author else "quoted"
+        return f"«{who}, not written by the principal: {body}»"
+
+    return _WRAP_BLOCK_RE.sub(label, str(text or ""))
+
+
 def wrap_untrusted(
     text: str,
     *,
@@ -164,6 +194,61 @@ def strip_untrusted(text: str) -> str:
     typed around them. The tag's name never survives inside a block
     (``wrap_untrusted``), so each match ends at its real end."""
     return _BLOCK_RE.sub("", text).strip()
+
+
+# A block exactly as ``wrap_untrusted`` writes it: the tag and its
+# attributes on one line, the notice word for word, "---", the content.
+# Anything else shaped like a block (text a model wrote) is left as stored,
+# so nothing in it is hidden from the person while the model still reads it.
+_BLOCK_PARTS_RE = re.compile(
+    # Exactly the block a watch notice writes (watch.runner.notice_body):
+    # ERPNext's rows, its job's id as the author (watch.registry.JOB_ID).
+    r"<" + UNTRUSTED_TAG + r' source="erpnext" author="watch:[a-z0-9-]{1,40}" author_verified="no">\n'
+    + re.escape(UNTRUSTED_NOTICE) + r"\n---\n(.*?)\n</" + UNTRUSTED_TAG + r">",
+    re.DOTALL,
+)
+# Longer text is shown as stored: unwrapping stays cheap.
+FOR_PEOPLE_MAX = 20_000
+# Markdown's own escapable characters: escaped, a record's "_x_" or "*y*"
+# shows as written and "1." stays text, not a list.
+_MD_SPECIAL_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!])")
+
+
+def _as_written(line: str) -> str:
+    """One line of a record as Markdown that shows it as written: its
+    special characters escaped, its indent kept as no-break spaces. ">" is
+    never backslash-escaped: a renderer that escapes HTML first (the desk's)
+    would show "\\>" as "&gt;". Mid-line it is no Markdown; first on a line
+    it would start a quote, so a no-break space goes before it, which no
+    renderer reads as indentation."""
+    stripped = line.lstrip(" ")
+    indent = " " * (len(line) - len(stripped))
+    escaped = _MD_SPECIAL_RE.sub(r"\\\1", stripped)
+    if not indent and escaped.startswith(">"):
+        indent = " "
+    return indent + escaped
+
+
+def for_people(text: str, *, markdown: bool = True) -> str:
+    """``text`` as a person reads it: each ``<untrusted_content>`` block
+    without its tag or the model's notice, only what it holds, one line per
+    line. With ``markdown`` (a card a page renders as Markdown) the
+    content is shown as written (escaped, each line its own) and set apart
+    from the text around it; without it, plain text. The stored text, and
+    what the model reads, keep the whole block. Only a block exactly as
+    ``wrap_untrusted`` wrote it is unwrapped (``_BLOCK_PARTS_RE``), and only
+    in text up to ``FOR_PEOPLE_MAX``; anything else is shown as stored."""
+    if len(text) > FOR_PEOPLE_MAX:
+        return text
+
+    def unwrap(match: re.Match[str]) -> str:
+        lines = match.group(1).strip("\n").split("\n")
+        if not markdown:
+            return "\n".join(lines)
+        return "\n\n" + "  \n".join(_as_written(line) for line in lines) + "\n\n"
+
+    shown = _BLOCK_PARTS_RE.sub(unwrap, text)
+    return re.sub(r"\n{3,}", "\n\n", shown).strip()
 
 
 def _is_principal(person_id: int | None) -> bool:

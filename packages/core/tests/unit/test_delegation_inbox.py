@@ -239,6 +239,8 @@ def owner() -> Any:
     people_registry.invalidate()
     set_enabled(pid, True, updated_by="test")
     inbox.set_watch(pid, True, updated_by="test", now=NOW - timedelta(days=1))
+    from openexecutive.delegation import handle_it as _chosen
+    _chosen.set_(pid, enabled=True, updated_by="test")  # the person turns it on
     # These tests follow replies saved in the mailbox's Drafts too; replies
     # kept on their card alone (the default) are test_delegation_card_drafts.py's.
     inbox.set_mailbox_drafts(pid, True, updated_by="test")
@@ -254,6 +256,8 @@ def models(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         # The rewrite that brings a card up to date with newer mail
         # (answers.catch_up): none by default, so the card only warns.
         "rewrites": [], "rewritten": {},
+        # What the composed reply leaves the person to answer.
+        "questions": ["Can the call move to Friday at 10?"],
     }
 
     async def classifier(model: str, turn: str) -> dict[str, Any]:
@@ -268,7 +272,7 @@ def models(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return {
             "subject": "Re: Thursday call",
             "body": "Hi Dana,\n\nThanks for the note. I'll get back to you shortly.\n\nOlivia",
-            "open_questions": ["Can the call move to Friday at 10?"],
+            "open_questions": list(seen["questions"]),
         }
 
     async def checker(model: str, turn: str) -> dict[str, Any]:
@@ -300,17 +304,65 @@ def _ledger(db: Path) -> dict[str, tuple[str, str | None]]:
     return {r[0]: (r[1], r[2]) for r in rows}
 
 
+# ── promises from mail ───────────────────────────────────────────────────────
+
+
+def test_each_message_it_records_is_offered_to_the_promise_pass(
+    owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.integrations import erpnext_promise_mail
+
+    seen: list[str] = []
+
+    async def promise_pass(person: Any, message: Any, *, now: Any = None) -> bool:
+        seen.append(message.id)
+        return True
+
+    monkeypatch.setattr(erpnext_promise_mail, "watcher_pass", promise_pass)
+    mailbox = FakeInbox()
+    mailbox.add(_msg("m1", "t1"))
+    result = _scan(owner, mailbox)
+    # A card from the pass, and the reply drafted as before.
+    assert (result.promises, result.drafted, seen) == (1, 1, ["m1"])
+
+
+def test_the_promise_pass_failing_never_stops_the_reply(
+    owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.integrations import erpnext_promise_mail
+
+    async def broken(person: Any, message: Any, *, now: Any = None) -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(erpnext_promise_mail, "watcher_pass", broken)
+    mailbox = FakeInbox()
+    mailbox.add(_msg("m1", "t1"))
+    result = _scan(owner, mailbox)
+    assert (result.promises, result.drafted) == (0, 1)
+
+
+def test_the_promise_pass_is_off_by_default(owner: Any, models: dict[str, Any]) -> None:
+    mailbox = FakeInbox()
+    mailbox.add(_msg("m1", "t1", text="Hi Olivia, we will pay invoice 107 in full by Friday, December 4."))
+    result = _scan(owner, mailbox)
+    assert result.promises == 0
+
+
 # ── the switch ────────────────────────────────────────────────────────────────
 
 
 def test_off_by_default_and_on_starts_from_now() -> None:
     assert inbox.get_watch(7) == inbox.InboxWatch(person_id=7)
     on = inbox.set_watch(7, True, updated_by="t", now=NOW)
+    from openexecutive.delegation import handle_it as _chosen
+    _chosen.set_(7, enabled=True, updated_by="test")  # the person turns it on
     assert on.enabled and on.watch_since == NOW.isoformat() and on.status == "waiting"
     off = inbox.set_watch(7, False, updated_by="t", now=NOW + timedelta(hours=1))
     assert not off.enabled and off.status == "off"
     # Back on: from then, never catching up on what came in meanwhile.
     again = inbox.set_watch(7, True, updated_by="t", now=NOW + timedelta(hours=2))
+    from openexecutive.delegation import handle_it as _chosen
+    _chosen.set_(7, enabled=True, updated_by="test")  # the person turns it on
     assert again.watch_since == (NOW + timedelta(hours=2)).isoformat()
 
 
@@ -1318,10 +1370,11 @@ def _ask(person: Any, mailbox: FakeInbox, thread_id: str, message_id: str) -> in
 def test_reply_from_home_drafts_what_the_watcher_passed_over(
     db: Path, owner: Any, models: dict[str, Any]
 ) -> None:
-    from openexecutive.delegation import handle_it
 
     # Handle it for me is on, yet a reply they asked for waits for them.
-    handle_it.set_(owner.id, enabled=True, mode="bold", updated_by="test")
+    inbox.set_watch(owner.id, True, updated_by="test")
+    from openexecutive.delegation import handle_it as _chosen
+    _chosen.set_(owner.id, enabled=True, updated_by="test")  # the person turns it on
     models["verdicts"]["LOIs"] = {"needs_reply": False, "kind": "fyi", "asked_of_them": True, "confidence": 0.9}
     mailbox = FakeInbox()
     mailbox.add(_msg("m1", "t1", text="Attached are the two LOIs. Let me know if you have any questions."))

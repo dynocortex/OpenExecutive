@@ -191,7 +191,7 @@ def matches_kind_mute(topic_tags: list[str], mute_patterns: list[str]) -> bool:
     kind's own tag, its first: a pattern equal to it, ignoring case. A
     generic mute such as "finance" or "credit" never hides it, since a
     substring match over every tag would silence a card no model decided
-    about with a word aimed at something else (the owner's choice, Dec 1)."""
+    about with a word aimed at something else."""
     if not topic_tags or not mute_patterns:
         return False
     kind = topic_tags[0].strip().lower()

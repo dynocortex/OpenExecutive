@@ -20,6 +20,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     db_path = tmp_path / "episodic.db"
     dynamic_store.initialize_dynamic_workflows_db(db_path)
     monkeypatch.setattr(dynamic_store, "DB_PATH", db_path)
+    # A change replaces the row with save_if_unchanged, which keeps the
+    # approved targets in the same database.
+    from openexecutive.workflows import approved_targets
+
+    monkeypatch.setattr(approved_targets, "DB_PATH", db_path)
+    approved_targets.initialize_approved_targets_db(db_path)
     # Match CI: no shared-secret gate so requests aren't 401'd.
     monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
     app = create_app()

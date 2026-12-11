@@ -29,11 +29,23 @@ carry ``suggest``, the draft ERPNext's own fields make for it. It never
 reaches triage: ``erpnext_alert_drafts.remember`` keeps a well-formed one by
 the alert's ref, for the principal's "Prepare" button.
 
-**What moved** (finance extras): an event may carry ``evidence`` (never one
-of the ``NAMED_KINDS``, whose readers were checked for the alert only), the
-records behind it in a fixed shape. It never reaches triage either:
+**What moved** (finance extras): any event but a credit card's
+(``CREDIT_KINDS``, code's and ERPNext's words alone) may carry ``evidence``,
+the records behind it in a fixed shape. It never reaches triage either:
 ``erpnext_evidence.remember`` keeps a well-formed one by the alert's ref, for
 the alert's card, and drops the rest; the event is kept either way.
+
+**Readers** (oe_connector's alert readers): a kind both apps list
+(``ERPNEXT_NAMED_KINDS`` here, ``oe_connector_alert_readers`` there) may name
+the ERPNext users it is for (``for_users``). oe_connector sends the
+principal's event with everything, and one more event per group of readers
+who may read the same rows, marked ``readers_only``, with the principal's key,
+that group's rows as evidence and, where a reader's reach is narrowed, its
+totals withheld. A group's event becomes a copy of its own for the team
+members its users are (``alerts.models.READERS_ONLY_TAG``), never routed to
+the principal; with no team member among them, or a kind this install doesn't
+list, it is dropped whole, never given to the principal instead. Its
+``suggest`` is ignored: Prepare reads the principal's event's, by ref.
 """
 from __future__ import annotations
 
@@ -41,7 +53,9 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from collections import deque
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -85,26 +99,39 @@ KINDS: dict[str, str] = {
     # Yesterday's valuation rate of an item in a warehouse moving well up or
     # down; keyed by a hash of company, item and warehouse, once a month.
     "valuation_jump": "an item's valuation rate in a warehouse moving sharply in one day",
-    # P-01: the company's books checked daily, one event per company and
+    # The company's books checked daily, one event per company and
     # check that finds something, keyed "{company}:{check}", its records as
     # evidence (erpnext_evidence); private to the principal like every kind.
     "books_health": (
         "the company's books checked daily: stock on hand valued at zero, stock below zero, a temporary "
         "opening account still holding a balance, or stock value and stock accounts that don't agree"
     ),
-    # P-02: a customer close to its credit limit, daily or as a draft order
+    # A customer close to its credit limit, daily or as a draft order
     # is saved, before credit_hold holds an order; the same readers.
     "credit_near_limit": (
         "a customer close to its credit limit: what ERPNext counts as owed, open orders and deliveries not yet "
         "billed, at or near the share of the limit the site watches for"
     ),
+    # A manual journal matching one of oe_connector's fixed review
+    # rules, one card a journal (keyed by its name), past ten a company a run
+    # one "more" card (keyed by the day and a hash of the company). Written
+    # by code, never triaged (``_journal_card``); the principal's alone.
+    "unusual_journal": (
+        "a manual journal that matched one of the fixed review rules: an income, bank or cash account, a round "
+        "amount, a day off, a hardly used account, dated back, or a quick reversal"
+    ),
+    # Weekly, per company with a floor set: the lowest week of oe_connector's
+    # Cash Outlook report under it; keyed {company}:{ISO week}. It is about a
+    # report, not one document, so Home opens nothing (RECORD_DOCTYPES).
+    "cash_low_point": "the cash outlook from today's records falling under the floor the company set",
 }
 # The kinds whose event may name who it is for (``for_users``): the ERPNext
 # users oe_connector checked can read everything the text says. Each is
 # matched to an active team member on People by email or alias; the alert
 # stays private and reaches only them and the principal
-# (alerts.models.named_people). Any other kind's list is ignored.
-NAMED_KINDS = frozenset({"credit_hold", "credit_near_limit"})
+# (alerts.models.named_people), or, for a reader group's event, only them.
+# Any other kind's list is ignored, and its readers_only event dropped. This
+# install's own list is ``ERPNEXT_NAMED_KINDS`` (``named_kinds``).
 # A credit card's action line, written by code for its every reader: the
 # figures are ERPNext's and who decides is named; nothing recommends a limit
 # (explain, don't advise). Triage's own suggestion never reaches these cards.
@@ -113,8 +140,14 @@ CREDIT_ACTION = (
     "nothing here recommends a limit."
 )
 CREDIT_KINDS = frozenset({"credit_hold", "credit_near_limit"})
+# An unusual journal's action line, written by code: who decides, and that a
+# rule matching is a reason to look, never a finding.
+JOURNAL_ACTION = (
+    "Who decides: you, or whoever you ask to review the books. A rule matching is a reason to look at a "
+    "journal, not a finding."
+)
 # Kinds whose title is checked against an exact shape, whole, never cut.
-EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit"})
+EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit", "unusual_journal"})
 MAX_NAMED = 5
 _MAX_USER = 254
 # The alerts pipeline triages 60 events a minute from every source together
@@ -149,7 +182,7 @@ BOOKS_HEALTH_CHECKS: dict[str, str] = {
     "stock_account_drift": "Stock value and stock accounts that don't agree",
 }
 _BOOKS_HEALTH_KEY_RE = re.compile(r"(.+):(" + "|".join(BOOKS_HEALTH_CHECKS) + r")")
-# credit_near_limit (P-02), as agreed with oe_connector: keyed by a hash of
+# credit_near_limit, as agreed with oe_connector: keyed by a hash of
 # company and customer (so no name is in its key), with the draft order's
 # name on a save; titled in one of two fixed sentences, the customer's own
 # name in it, a whole percent.
@@ -158,10 +191,43 @@ _CREDIT_NEAR_DAILY_RE = re.compile(r"(?P<who>.+) is at (?P<pct>[1-9][0-9]{0,2})%
 _CREDIT_NEAR_SAVE_RE = re.compile(
     r"With (?P<order>[A-Za-z0-9-]{1,40}), (?P<who>.+) would be at (?P<pct>[1-9][0-9]{0,2})% of its credit limit"
 )
+# unusual_journal, as agreed with oe_connector: a journal card keyed
+# by the journal's name (no colon), titled with that name and how many of
+# the six rules it matched; a "more" card keyed by the day and a hash of the
+# company, titled with how many more and the company's own name.
+_JOURNAL_TITLE_RE = re.compile(r"Journal (?P<name>.+) matches (?:1 review rule|[2-6] review rules)")
+_JOURNAL_MORE_KEY_RE = re.compile(r"more:(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2}):[0-9a-f]{24}")
+_JOURNAL_MORE_TITLE_RE = re.compile(
+    r"(?:1 more manual journal|(?:[2-9]|[1-9][0-9]{1,4}) more manual journals) matched review rules in (?P<company>.+)"
+)
 _OVERNIGHT_TITLE_RE = re.compile(r"Overnight: (?:\d{1,4} failed(?:, \d{1,4} to check)?|\d{1,4} to check)")
+
+# The readers the pipeline ends a named alert's key with, or a reader
+# group's copy's (alerts.pipeline).
+_READERS_RE = re.compile(r":(?:named|readers):[0-9,]+\Z")
 
 _ledger = JtiLedger()
 _recent: deque[float] = deque()
+
+
+# Kinds that are the principal's alone whatever ERPNEXT_NAMED_KINDS lists: an
+# unusual journal is for the principal to look at, never a reader group's.
+PRINCIPAL_ONLY_KINDS = frozenset({"unusual_journal"})
+
+
+def named_kinds() -> frozenset[str]:
+    """The kinds whose events may name readers on this install:
+    ``ERPNEXT_NAMED_KINDS``, of the kinds there are, never one of the
+    ``PRINCIPAL_ONLY_KINDS``. A kind names readers only when oe_connector
+    lists it too. Settings that can't be read name none."""
+    from openexecutive.config import get_settings
+
+    try:
+        listed = get_settings().erpnext_named_kinds
+    except Exception:
+        logger.exception("erpnext events: couldn't read ERPNEXT_NAMED_KINDS; no kind names readers")
+        return frozenset()
+    return (frozenset(listed) & frozenset(KINDS)) - PRINCIPAL_ONLY_KINDS
 
 
 def _room(count: int, now: float) -> bool:
@@ -184,6 +250,9 @@ def _record_name(kind: str, key: str) -> str:
         return key.split("@", 1)[0]
     if kind == "stalled_repost":
         return key.rsplit(":", 1)[-1]
+    if kind == "unusual_journal" and ":" in key:
+        # A "more" card lists journals; it opens none.
+        return ""
     return key
 
 
@@ -193,6 +262,7 @@ RECORD_DOCTYPES: dict[str, str] = {
     "purchase_price_rise": "Purchase Invoice",
     "stock_below_reorder": "Item",
     "stalled_repost": "Repost Item Valuation",
+    "unusual_journal": "Journal Entry",
 }
 
 
@@ -210,7 +280,8 @@ def record_for(alert: Any) -> dict[str, str] | None:
         return None
     ref = getattr(alert, "dedup_key", "") or ""
     if ref.startswith("private:"):
-        ref = ref[len("private:"):]
+        # Its readers, if any, aren't part of the document's name.
+        ref = _READERS_RE.sub("", ref[len("private:"):], count=1)
     prefix, kind, key = (ref.split(":", 2) + ["", ""])[:3]
     if prefix != "erpnext" or kind not in RECORD_DOCTYPES or not _KEY_RE.fullmatch(key):
         return None
@@ -232,13 +303,19 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         raise ValueError("expected {\"events\": [...]}")
     if len(data["events"]) > MAX_EVENTS:
         raise ValueError(f"at most {MAX_EVENTS} events per request")
+    naming = named_kinds()
     events: list[dict[str, Any]] = []
     for raw in data["events"]:
         if not isinstance(raw, dict):
             continue
         kind, key = raw.get("kind"), raw.get("key")
         title, text = _text(raw.get("title"), _MAX_TITLE), _text(raw.get("text"), _MAX_TEXT)
-        if kind not in KINDS or not isinstance(key, str) or not _KEY_RE.fullmatch(key) or not title:
+        # A key ending as a named alert's or a group's readers would read as
+        # theirs (``_READERS_RE``), so it is never taken.
+        if (
+            kind not in KINDS or not isinstance(key, str) or not _KEY_RE.fullmatch(key) or not title
+            or _READERS_RE.search(key)
+        ):
             # Logged by kind only: a key built from names (an item, a warehouse)
             # that isn't in the shape would otherwise vanish without a trace.
             logger.warning("erpnext events: dropped an event not in the shape kind=%s", repr(kind)[:40])
@@ -262,16 +339,37 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         if kind == "credit_near_limit" and not _credit_near_shape(key, title):
             logger.warning("erpnext events: a credit_near_limit event not in its shape was dropped")
             continue
+        if kind == "unusual_journal":
+            # Hidden characters (control, format, direction) are taken out,
+            # never a reason to drop: an account's own name could carry one.
+            # Taken out before the text's cap, so padding can't push its
+            # rules out of what is kept.
+            title = _unhidden(title)
+            raw_text = raw.get("text")
+            text = _text(_unhidden(raw_text), _MAX_TEXT) if isinstance(raw_text, str) else ""
+        if kind == "unusual_journal" and not (_journal_shape(key, title) and _journal_plain(key, title)):
+            logger.warning("erpnext events: an unusual_journal event not in its shape was dropped")
+            continue
+        readers_only = raw.get("readers_only") is True
+        for_users = _for_users(raw.get("for_users")) if kind in naming else []
+        if readers_only and not for_users:
+            # A reader group's event this install may not name anyone for:
+            # dropped whole, its evidence with it, never the principal's.
+            logger.warning("erpnext events: dropped a readers_only event that names no one here kind=%s", kind)
+            continue
         # The draft it suggests, if any: kept as sent, checked by
-        # erpnext_alert_drafts.remember before it is stored.
+        # erpnext_alert_drafts.remember before it is stored. Never a reader
+        # group's: Prepare reads the principal's event's, by ref.
         events.append({
-            "kind": kind, "key": key, "title": title, "text": text, "suggest": raw.get("suggest"),
+            # A code-written card suggests nothing (oe_connector sends none).
+            "kind": kind, "key": key, "title": title, "text": text,
+            "suggest": None if readers_only or kind == "unusual_journal" else raw.get("suggest"),
             # The records behind it, if any: checked by erpnext_evidence.remember
             # and never part of the text triage reads.
-            # A kind that names readers carries none: each was checked to
-            # read the alert, not its rows (oe_connector drops it too).
-            "evidence": None if kind in NAMED_KINDS else raw.get("evidence"),
-            "for_users": _for_users(raw.get("for_users")) if kind in NAMED_KINDS else [],
+            # A credit card is code's and ERPNext's words alone: no rows.
+            "evidence": None if kind in CREDIT_KINDS else raw.get("evidence"),
+            "for_users": for_users,
+            "readers_only": readers_only,
         })
     return events
 
@@ -306,6 +404,40 @@ def _credit_near_shape(key: str, title: str) -> bool:
         return False
     who = said.group("who")
     return bool(who.strip()) and who == who.strip()
+
+
+def _unhidden(text: str) -> str:
+    """``text`` without control, format or direction characters, which
+    could mirror or hide an unusual journal's figures on its card."""
+    kept = "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf", "Cs"))
+    return " ".join(kept.split())
+
+
+def _journal_plain(key: str, title: str) -> bool:
+    """A journal card's title is shown as sent (``_inert`` leaves it
+    unchanged), so the name on the card and in Ask why is the journal Open
+    opens; and unchanged by NFKC, as Ask why's seed shows it ("ＪＶ-1"
+    would read as another journal, "JV-1")."""
+    return ":" in key or (_inert(title) == title and unicodedata.normalize("NFKC", title) == title)
+
+
+def _journal_shape(key: str, title: str) -> bool:
+    """An unusual_journal event is a journal card, keyed by the journal its
+    title names, or a "more" card, keyed by a real day and the company's
+    hash and titled with the company, no spaces at its edges."""
+    if ":" not in key:
+        said = _JOURNAL_TITLE_RE.fullmatch(title)
+        return said is not None and said.group("name") == key
+    keyed = _JOURNAL_MORE_KEY_RE.fullmatch(key)
+    said = _JOURNAL_MORE_TITLE_RE.fullmatch(title)
+    if keyed is None or said is None:
+        return False
+    try:
+        date.fromisoformat(keyed.group("day"))
+    except ValueError:
+        return False
+    company = said.group("company")
+    return bool(company.strip()) and company == company.strip()
 
 
 # What makes a customer's own words inert in a card and a chat message:
@@ -350,6 +482,35 @@ def _credit_card(event: dict[str, Any]) -> Any:
         # (preferences.matches_kind_mute).
         topic_tags=[kind, "credit", "finance"],
     )
+
+
+def _journal_card(event: dict[str, Any]) -> Any:
+    """An unusual journal's card, written wholly by code: its title and
+    ERPNext's text as sent, made inert (an account's name is the company's
+    own words), and who decides. Never a model's word: a rule matching is
+    named, never called suspicious, and nothing guesses why it was posted."""
+    from openexecutive.alerts.models import AlertSeverity, CodeCard
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    headline = _inert(event["title"]) or "A manual journal matched review rules"
+    return CodeCard(
+        headline=headline,
+        body=in_product_reply(_inert(event["text"]) or headline),
+        action=in_product_reply(JOURNAL_ACTION),
+        # Nothing is held or due.
+        severity=AlertSeverity.MEDIUM,
+        # Most specific first: "Mute this topic" mutes the first tag.
+        topic_tags=["unusual_journal", "journals", "finance"],
+    )
+
+
+def _code_card(event: dict[str, Any]) -> Any:
+    """The card code writes for ``event``'s kind, or None for triage's."""
+    if event["kind"] in CREDIT_KINDS:
+        return _credit_card(event)
+    if event["kind"] == "unusual_journal":
+        return _journal_card(event)
+    return None
 
 
 def _credit_near_save_prefix(event: dict[str, Any]) -> str:
@@ -412,17 +573,22 @@ def named_person_ids(users: list[str]) -> list[int]:
 
 
 def _schedule(event: dict[str, Any]) -> None:
-    from openexecutive.alerts.models import AlertEvent
+    from openexecutive.alerts.models import NEEDS_FYI, AlertEvent
     from openexecutive.alerts.pipeline import schedule_evaluation
     from openexecutive.audit.context import get_active_session_id, set_turn
     from openexecutive.orchestrator.content_trust import wrap_untrusted
     from openexecutive.prompts.connected_systems import in_product_reply
 
     ref = f"erpnext:{event['kind']}:{event['key']}"
+    named = event["named_ids"] if "named_ids" in event else named_person_ids(event.get("for_users") or [])
+    readers_only = bool(event.get("readers_only"))
     # One a month per rule and document (oe_connector resends at most
     # monthly), so a document can raise again after its alert is dismissed;
-    # dedup_hint still keeps one open alert per document.
+    # dedup_hint still keeps one open alert per document. A reader group's
+    # copy is its own event, so the group ends its id (as the pipeline's key).
     external_id = f"{ref}:{event.get('month') or time.strftime('%Y-%m')}"
+    if readers_only:
+        external_id += ":readers:" + ",".join(str(i) for i in sorted(set(named)))
     # The text names customers and suppliers in their own words (a web-form
     # sign-up names itself), so it reaches triage as untrusted content.
     details = wrap_untrusted(event["text"] or event["title"], source="erpnext", author="erpnext_alert")
@@ -447,14 +613,20 @@ def _schedule(event: dict[str, Any]) -> None:
                 user="ERPNext",
                 dedup_hint=ref,
                 # Computed as the service user: the principal's alone, and,
-                # for a kind that names its readers, theirs too.
+                # for a kind that names its readers, theirs too; a reader
+                # group's copy, its readers' alone.
                 private=True,
-                named_person_ids=(
-                    event["named_ids"] if "named_ids" in event else named_person_ids(event.get("for_users") or [])
-                ),
-                # A credit card's words are code's and ERPNext's, never
-                # triage's: its title (shape-checked) and ERPNext's text.
-                card=_credit_card(event) if event["kind"] in CREDIT_KINDS else None,
+                named_person_ids=named,
+                readers_only=readers_only,
+                # A reader's copy is theirs to know and ask about (the
+                # principal's own card is the one acted on), and an unusual
+                # journal is for looking at, never approving: Approve or Edit &
+                # approve would start a model's turn on it.
+                needs=NEEDS_FYI if readers_only or event["kind"] == "unusual_journal" else "",
+                # A credit card's or an unusual journal's words are code's
+                # and ERPNext's, never triage's: its title (shape-checked)
+                # and ERPNext's text.
+                card=_code_card(event),
                 # A draft order's save is a card each, but a message to each
                 # reader at most once a day per customer.
                 push_once_a_day=_credit_near_save_prefix(event),
@@ -510,11 +682,16 @@ async def erpnext_events(request: Request) -> JSONResponse:
     from openexecutive.audit import log_event as audit_log
 
     for event in events:
+        details: dict[str, Any] = {"channel": "erpnext", "kind": event["kind"], "key": event["key"]}
+        if event["readers_only"]:
+            # A reader group's copy of an event the principal's own row
+            # already tells: kept out of the principal's brief.
+            details.update(readers_only=True, in_brief=False)
         audit_log(
             "integration_inbound",
             f"Inbound erpnext event {event['kind']}: {event['title'][:160]}",
             actor="erpnext_events",
-            details={"channel": "erpnext", "kind": event["kind"], "key": event["key"]},
+            details=details,
             private=True,
         )
         if event["suggest"] is not None:
@@ -525,11 +702,17 @@ async def erpnext_events(request: Request) -> JSONResponse:
         # and the same readers.
         event["month"] = time.strftime("%Y-%m")
         event["named_ids"] = named_person_ids(event.get("for_users") or [])
+        if event["readers_only"] and not event["named_ids"]:
+            # No team member among the group's users: nobody's copy, and
+            # never the principal's instead.
+            logger.info("erpnext events: a readers_only event named no team member kind=%s", event["kind"])
+            continue
         from openexecutive.integrations import erpnext_evidence
 
         try:
             erpnext_evidence.remember(
-                event["kind"], event["key"], event["evidence"], readers=event["named_ids"]
+                event["kind"], event["key"], event["evidence"], readers=event["named_ids"],
+                readers_only=event["readers_only"],
             )
         except Exception:
             # Evidence is extra: the event is raised whatever happens to it.

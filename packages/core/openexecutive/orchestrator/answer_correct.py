@@ -45,7 +45,7 @@ from openexecutive.orchestrator.figure_check import (
 )
 from openexecutive.orchestrator.name_check import Name
 
-# Decided Nov 4, 2026 (question 9). It never mentions checking.
+# It never mentions checking.
 WHOLE_REPLY = "I couldn't get those figures from ERPNext reliably. Open the report to see them."
 
 # Words that make a sentence depend on its figures' values: substituting a

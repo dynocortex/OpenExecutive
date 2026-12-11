@@ -305,7 +305,7 @@ def test_every_valuation_key_the_vector_rejects_is_dropped(site: SimpleNamespace
     assert _post(site, {"events": [event]}).json() == {"accepted": 0}
 
 
-# books_health (P-01): one event per company and check, keyed "{company}:{check}".
+# books_health: one event per company and check, keyed "{company}:{check}".
 BOOKS_HEALTH = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "alert_evidence_vector.json")
     .read_text(encoding="utf-8")

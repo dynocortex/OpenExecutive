@@ -56,6 +56,17 @@ def test_the_shared_vector_is_taken_as_sent() -> None:
     assert evidence.parse_evidence(TABLES) == TABLES
 
 
+# The cash outlook's contract (oe_connector's cash_outlook_vector.json): its
+# alert's three tables, the weeks under the floor, the largest movements and
+# the assumptions, taken as sent.
+CASH_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "cash_outlook_vector.json"
+
+
+def test_the_cash_outlook_alerts_evidence_is_taken_as_sent() -> None:
+    tables = json.loads(CASH_PATH.read_text(encoding="utf-8"))["alert"]["evidence"]
+    assert evidence.parse_evidence(tables) == tables
+
+
 def _with(change: Any) -> list[dict[str, Any]]:
     tables = copy.deepcopy(TABLES)
     change(tables)
@@ -377,7 +388,7 @@ def test_a_price_rise_opens_its_invoice_and_a_valuation_jump_opens_nothing(alert
     assert record_for(_alert(VALUATION_JUMP["kind"], VALUATION_JUMP["key"])) is None
 
 
-# books_health (P-01), the shared vector's case: a table of items below zero.
+# books_health, the shared vector's case: a table of items below zero.
 BOOKS_HEALTH = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))["books_health"]
 
 
@@ -392,6 +403,28 @@ def test_the_books_health_vector_is_taken_as_sent_and_shown_as_what_moved(
     assert "DEMO-BRK-16" not in scheduled.body and "Stores - ACD" not in scheduled.body
     shown = evidence.evidence_for(_alert(BOOKS_HEALTH["kind"], BOOKS_HEALTH["key"]))
     assert shown == BOOKS_HEALTH["evidence"]
+
+
+# unusual_journal, the shared vector's case (dynocortex/oe_connector#671):
+# a journal card with its rules and lines, and a "more" card with its list.
+UNUSUAL_JOURNAL = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))["unusual_journal"]
+
+
+@pytest.mark.parametrize("case", ["journal", "more"])
+def test_the_unusual_journal_vector_is_taken_as_sent_and_shown_as_what_moved(
+    alerts_db: Path, site: SimpleNamespace, case: str,
+) -> None:
+    event = UNUSUAL_JOURNAL[case]
+    assert evidence.parse_evidence(event["evidence"]) == event["evidence"]
+    assert _post(site, {"events": [event]}).json() == {"accepted": 1}
+    (scheduled,) = site.scheduled
+    assert scheduled.private is True and scheduled.named_person_ids == []
+    # Written by code: ERPNext's title and text, never triage's.
+    assert scheduled.card is not None
+    assert (scheduled.card.headline, scheduled.card.body) == (event["title"], event["text"])
+    assert scheduled.needs == "fyi"
+    shown = evidence.evidence_for(_alert(event["kind"], event["key"]))
+    assert shown == event["evidence"]
 
 
 def test_the_shared_vectors_first_event_is_unchanged_by_the_books_health_case() -> None:
