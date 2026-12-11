@@ -4846,7 +4846,15 @@ def _closed_before_handshake(exc: BaseException) -> bool:
 
 
 async def _close_parts(session: Any, stdio_cm: Any) -> None:
-    """Tear down a dead session and its stdio pipes. Never raises."""
+    """Tear down a dead session and its stdio pipes. Never raises.
+
+    Before Python 3.12 its ``wait_for`` runs each exit in a new task, and the
+    stdio client's cancel scope then cancels the task the session was entered
+    in. That is harmless only because every ``start()`` runs under
+    ``asyncio.wait_for`` (``gateway_boot``, ``_revive`` and ``evals/run_evals.py``),
+    whose inner task has ended by then: a ``start()`` awaited directly from a
+    long-lived task would have that task cancelled by a later revival. Tests
+    may await it directly; their task ends with the test."""
     for part in (session, stdio_cm):
         if part is None:
             continue
