@@ -213,9 +213,10 @@ def _key_fits(kind: str, key: object) -> bool:
 
     if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
         return False
-    if ":named:" in key:
-        # A key ending as a named copy's dedup_key does would read as another
-        # ref's copy (pipeline: ``<ref>:named:<ids>``).
+    if ":named:" in key or ":readers:" in key:
+        # A key ending as a named copy's or a reader group's copy's dedup_key
+        # does would read as another ref's copy (pipeline: ``<ref>:named:<ids>``,
+        # ``<ref>:readers:<ids>``), and as the principal's own row there.
         return False
     if kind == "credit_hold":
         company, _, order = key.rpartition(":")

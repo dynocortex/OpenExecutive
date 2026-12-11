@@ -12841,7 +12841,8 @@ integrations:
     figures} (tests/fixtures/erpnext/keep_up_vector.json, a byte copy of
     oe_connector's): kind listed by both, key in erpnext_events._KEY_RE and
     the kind's shape (company:order, item@warehouse; never holding
-    ":named:", which would read as another ref's named copy), state cleared (reason
+    ":named:" or ":readers:", which would read as another ref's named or
+    reader group copy, and as the principal's row there), state cleared (reason
     from the kind's list, figures null) or current (reason null, the kind's
     figures all present, finite, outstanding/over/reorder_level > 0, limit
     >= 0, projected any sign, currency [A-Z]{3}), on an ISO day, seq 1 to
