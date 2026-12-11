@@ -231,8 +231,9 @@ def channel_of(session: Any) -> str | None:
 def _someone_else(session: Any) -> bool:
     """Whether the turn's words may be someone other than the owner's: mail
     from someone not in People, a shared chat someone else wrote in since the
-    owner did, another AI app or a host page, a teammate, an unattended run, or a chat app
-    or email turn whose surface didn't prove the owner wrote it. Hands-off is the
+    owner did, a host page, another AI app that isn't the owner's own
+    (``owners_ai_app``), a teammate, an unattended run, or a chat app or
+    email turn whose surface didn't prove the owner wrote it. Hands-off is the
     owner's trust in their own Executive, so it never covers these."""
     if getattr(session, "sender_off_team", False) is True:
         return True
@@ -240,7 +241,7 @@ def _someone_else(session: Any) -> bool:
         getattr(session, "shared_chat", False) is True or getattr(session, "had_other_writers", False) is True
     ) and getattr(session, "others_spoke_last", False) is True:
         return True
-    if getattr(session, "from_mcp_client", False) is True or getattr(session, "from_host", False) is True:
+    if getattr(session, "from_host", False) is True:
         return True
     # Nobody is there to see an unattended run (a schedule, a workflow, a
     # watch): what it sends or writes waits on a card at every level.
@@ -251,20 +252,17 @@ def _someone_else(session: Any) -> bool:
     # A chat app or email turn is the owner's only when its surface proved
     # it (``content_trust.principal_speaking``): email that Gmail's DMARC
     # check tied to the owner's own address, a chat that verifies its
-    # sender. Google Chat's sender (``gate_sender_person_id``) and any other
-    # channel turn without that proof run at Balanced.
+    # sender (Google Chat only in the DM with the app alone). Any other
+    # channel turn without that proof runs at Balanced.
     if getattr(session, "origin_channel", ""):
         from openexecutive.orchestrator.content_trust import principal_speaking
 
         if not principal_speaking(session):
             return True
-    sender = getattr(session, "gate_sender_person_id", None)
-    if isinstance(sender, int) and not isinstance(sender, bool):
-        from openexecutive.people.store import get_person
-
-        person = get_person(sender)
-        if person is None or not person.is_principal:
-            return True
+    if getattr(session, "from_mcp_client", False) is True:
+        # The owner's own AI app, signed in as them and allowed to act, is
+        # them: their level applies as in the web app. Any other is not.
+        return not owners_ai_app(session)
     caller = getattr(session, "caller_person_id", None)
     if isinstance(caller, int) and not isinstance(caller, bool):
         from openexecutive.people.store import get_person
@@ -278,6 +276,30 @@ def _someone_else(session: Any) -> bool:
 
         return not principal_speaking(session)
     return False
+
+
+def owners_ai_app(session: Any) -> bool:
+    """Whether ``session`` is another AI app's turn that the owner is signed
+    in to and allowed to act (``Session.mcp_client_may_act``), with the owner
+    as its verified caller. Signed callers must be on
+    (``api.caller.signing_on``): in open mode a request naming no one is
+    taken for the principal, which proves nothing about who sent it. Never
+    raises: an error is no."""
+    try:
+        if getattr(session, "from_mcp_client", False) is not True:
+            return False
+        if getattr(session, "mcp_client_may_act", False) is not True:
+            return False
+        from openexecutive.api.caller import signing_on
+
+        if not signing_on():
+            return False
+        from openexecutive.orchestrator.people_tools import is_principal_on_verified_surface
+
+        return is_principal_on_verified_surface(session)
+    except Exception:
+        logger.warning("outside_mode: couldn't tell whose AI app this is — treating it as someone else's", exc_info=True)
+        return False
 
 
 def for_turn(session: Any) -> str:
