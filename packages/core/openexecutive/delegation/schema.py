@@ -7,8 +7,11 @@ without an import cycle.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime
+
+logger = logging.getLogger(__name__)
 
 SETTINGS_TABLE = "delegation_settings"
 VOICE_TABLE = "delegation_voice"
@@ -344,9 +347,10 @@ def _move_training_off_the_dial(conn: sqlite3.Connection) -> None:
 
 def _add_handle_it_chosen_at(conn: sqlite3.Connection) -> None:
     """Give a Handle it for me table made before ``chosen_at`` existed the
-    column, NULL for every row: a switch set under the old dial and
-    training holds everything (handle_it.person_level) until its person
-    sets it again, so nothing goes that the old dial kept back."""
+    column, NULL for every row: such a switch holds everything
+    (handle_it.person_level) until its person sets it again, except that
+    one that is on is then stamped chosen once (``_keep_handle_it_on``),
+    so it keeps acting at the person's level."""
     columns = {row[1] for row in conn.execute(f"PRAGMA table_info({HANDLE_IT_TABLE})")}
     if "chosen_at" not in columns:
         conn.execute(f"ALTER TABLE {HANDLE_IT_TABLE} ADD COLUMN chosen_at TEXT")
@@ -387,6 +391,57 @@ def _keep_the_old_opt_in(conn: sqlite3.Connection) -> None:
         (name, datetime.now(UTC).isoformat()),
     )
     conn.commit()
+
+
+# The name the one-time upgrade below is recorded under in UPGRADES_TABLE;
+# its done_at is also the chosen_at it stamps, so the rows it kept on can be
+# counted afterwards.
+KEEP_HANDLE_IT_ON = "handle_it_kept_on"
+# The audit event it writes when it keeps any switch on (the count only).
+KEEP_HANDLE_IT_ON_EVENT = "delegation_handle_it_kept_on"
+
+
+def _keep_handle_it_on(conn: sqlite3.Connection) -> None:
+    """Once, on upgrade: a Handle it for me switch that is on and was never
+    set since it became a choice of its own (``chosen_at`` NULL) is stamped
+    as chosen, so it keeps acting at the person's level without the
+    choose-again step. Only switches that are on; one that is off stays off.
+    ``chosen_at`` is the upgrade's own ``done_at``. Recorded in
+    UPGRADES_TABLE, so it never runs again: a NULL ``chosen_at`` written
+    later still holds everything (``handle_it.person_level``)."""
+    if conn.execute(f"SELECT 1 FROM {UPGRADES_TABLE} WHERE name = ?", (KEEP_HANDLE_IT_ON,)).fetchone():  # noqa: S608
+        return
+    now = datetime.now(UTC).isoformat()
+    kept = conn.execute(
+        f"UPDATE {HANDLE_IT_TABLE} SET chosen_at = ? WHERE enabled = 1 AND chosen_at IS NULL",  # noqa: S608
+        (now,),
+    ).rowcount
+    conn.execute(
+        f"INSERT INTO {UPGRADES_TABLE} (name, done_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING",  # noqa: S608
+        (KEEP_HANDLE_IT_ON, now),
+    )
+    conn.commit()
+    if kept:
+        logger.info("delegation upgrade %s: kept %d Handle it for me switches on", KEEP_HANDLE_IT_ON, kept)
+        _audit_kept_on(kept)
+
+
+def _audit_kept_on(kept: int) -> None:
+    """One audit event for the owner's trail: the upgrade, not the people,
+    kept ``kept`` switches on. The count only, no one named. Imported here,
+    after the upgrade is recorded, so a schema read never needs the audit
+    log; never raises."""
+    try:
+        from openexecutive.audit import log_event
+
+        log_event(
+            KEEP_HANDLE_IT_ON_EVENT,
+            f"Upgrade kept Handle it for me on for {kept} {'person' if kept == 1 else 'people'} "
+            "who had it on, without asking them again",
+            actor="system", details={"kept_on": kept}, principal_only=True,
+        )
+    except Exception:
+        logger.warning("delegation upgrade %s: couldn't write its audit event", KEEP_HANDLE_IT_ON, exc_info=True)
 
 
 def _add_mailbox_drafts(conn: sqlite3.Connection) -> None:
@@ -434,3 +489,4 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     _add_draft_replaced_by(conn)
     _move_training_off_the_dial(conn)
     _keep_the_old_opt_in(conn)
+    _keep_handle_it_on(conn)
