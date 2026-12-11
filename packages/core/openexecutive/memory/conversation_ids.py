@@ -27,6 +27,34 @@ ROLLING_PREFIXES: tuple[str, ...] = (
 )
 
 
+# Chat-app conversations held in a shared space (a channel, a group, a thread
+# in one), which others in it read anyway (``shared_space``).
+SHARED_SPACE_PREFIXES: tuple[str, ...] = (
+    "slack:channel:", "slack:thread:",
+    "discord:channel:", "discord:thread:", "discord:msg:",
+    "telegram:-",
+)
+
+
+def channel_namespaced(session_id: str) -> bool:
+    """Whether ``session_id`` belongs to a chat app's adapter rather than the
+    web chat: every adapter's id has a ``prefix:`` namespace (``slack:dm:…``,
+    ``telegram:…``, ``google_chat:spaces/…``), and a web chat's is a bare uuid.
+    A chat app reads such a conversation back, whoever continued it."""
+    return ":" in session_id
+
+
+def shared_space(session_id: str) -> bool:
+    """Whether ``session_id`` is a chat-app channel or group conversation
+    rather than someone's own chat. A Slack DM's channel id starts with "D",
+    so a thread in a DM is still that person's own."""
+    if not session_id.startswith(SHARED_SPACE_PREFIXES):
+        return False
+    if session_id.startswith(("slack:channel:", "slack:thread:")):
+        return not session_id.split(":", 3)[2].startswith("D")
+    return True
+
+
 # Further streams an installed adapter adds (`register_rolling`).
 _extra_streams: list[Callable[[str], bool]] = []
 

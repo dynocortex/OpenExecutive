@@ -53,18 +53,20 @@ SOURCE_RESEARCH = "research"
 SOURCE_ALERT_REVIEW = "alert_review"
 SOURCE_TASK_ASSIGNED = "task_assigned"
 SOURCE_RIGHT_NOW = "right_now"
+SOURCE_WATCH_NOTICE = "watch_notice"
 
 SOURCE_LABELS: dict[str, str] = {
     SOURCE_NUDGE_STALLED: "approval nudges",
     SOURCE_NUDGE_COMMITMENT: "commitment chases",
     SOURCE_NUDGE_INITIATIVE: "initiative check-ins",
-    SOURCE_OPEN_LOOP: "open-loop chases",
+    SOURCE_OPEN_LOOP: "task chases",
     SOURCE_FOLLOWUP: "scheduled follow-ups",
     SOURCE_REFLECTION: "standup DMs",
     SOURCE_RESEARCH: "research DMs",
     SOURCE_ALERT_REVIEW: "alert-review DMs",
     SOURCE_TASK_ASSIGNED: "task notices",
     SOURCE_RIGHT_NOW: "Right now pings",
+    SOURCE_WATCH_NOTICE: "watch notice pings",
 }
 
 OUTCOME_REPLIED = "replied"

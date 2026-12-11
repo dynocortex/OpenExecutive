@@ -36,6 +36,13 @@ class _FakeStore:
 
     def delete_attachment_docs(self) -> None: ...
 
+    # Each company's documents tagged to an ERP record are its own: a load
+    # and an unload drop that collection, as they drop the company's.
+    record_docs_cleared = 0
+
+    def delete_record_docs(self) -> None:
+        type(self).record_docs_cleared += 1
+
 
 @pytest.fixture()
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -95,6 +102,18 @@ def test_first_cycle_restores_the_users_settings(settings: Any) -> None:
     assert ws.get_workspace() == ws.WorkspaceSettings()  # the fixture has no workspace.yaml
     _unload(settings)
     assert ws.get_workspace() == USER
+
+
+def test_load_and_unload_each_clear_the_tagged_documents(settings: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tagged documents' collection belongs to one company, like the
+    company documents: a load and an unload each drop it, to be rebuilt
+    from that company's tags."""
+    monkeypatch.setattr(_FakeStore, "record_docs_cleared", 0)
+    _load(settings)
+    after_load = _FakeStore.record_docs_cleared
+    _unload(settings)
+    assert after_load >= 1
+    assert _FakeStore.record_docs_cleared > after_load
 
 
 def test_stale_backup_without_workspace_file_is_refreshed_on_load(settings: Any) -> None:

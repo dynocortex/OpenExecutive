@@ -445,3 +445,46 @@ def test_a_teammate_named_only_in_an_outside_body_keeps_nothing_private(roster: 
     with _reader(roster.ben), patch("openexecutive.memory.session_store.mark_mail_private") as mark:
         _run(FakeMailbox({READ: text}), READ, message_id="m1")
     mark.assert_not_called()
+
+
+def test_a_query_with_a_bracket_inside_quotes_is_refused() -> None:
+    # A search reads a quoted bracket as text; counted as a bracket it would
+    # let the query reopen the group the exclusions are appended into.
+    for query in ['"(" ) OR x', 'x OR ( ")"', '-( ( ")" ")"', '{ ( ")" "}"', "({)}", "a)(b"]:
+        assert not tm._balanced(query), query
+    for query in ['subject:"q3 plan" OR {from:a to:b}', "(invoice OR bill) -label:paid", ""]:
+        assert tm._balanced(query), query
+
+
+def test_a_query_with_a_look_alike_quote_bracket_or_backslash_is_refused() -> None:
+    # A search might read these as the ASCII quote, bracket or an escape.
+    for query in [
+        "from:bob OR {x \u201c}\u201d",
+        "x OR \uff08 y",
+        "x \uff5b y",
+        "\uff02(\uff02 ) OR x",
+        'x \\" ( y',
+        "x \ufe59 y",
+    ]:
+        assert not tm._balanced(query), query
+    for query in ["caf\u00e9 OR na\u00efve", "\u5951\u7d04 OR invoice"]:
+        assert tm._balanced(query), query
+
+
+def test_a_search_with_a_quoted_bracket_never_reaches_the_mailbox(roster: SimpleNamespace) -> None:
+    mailbox = FakeMailbox({SEARCH: _listing(VENDOR)})
+    with _reader(roster.owner):
+        reply = _run(mailbox, SEARCH, query='"(" ) OR x', user_google_email=EXEC)
+    assert mailbox.calls == []
+    assert "keep brackets out of quoted text" in reply
+
+
+def test_a_search_with_a_look_alike_or_backslash_says_so_and_never_reaches_the_mailbox(
+    roster: SimpleNamespace,
+) -> None:
+    for query in ["x OR \uff08 y", 'x \\" ( y']:
+        mailbox = FakeMailbox({SEARCH: _listing(VENDOR)})
+        with _reader(roster.owner):
+            reply = _run(mailbox, SEARCH, query=query, user_google_email=EXEC)
+        assert mailbox.calls == [], query
+        assert "no look-alikes" in reply and "no backslash" in reply, query

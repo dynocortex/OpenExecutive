@@ -28,14 +28,19 @@ const FEATURES: Record<Feature, { name: string; tone: string; glyph: ReactNode }
       />
     ),
   },
+  // What it sent as you on its own: the same Act as me tag as a draft.
   handle_it: {
-    name: "Handle it for me",
-    tone: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+    name: "Act as me",
+    tone: "bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
     glyph: (
-      <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="8" cy="8" r="6" />
-        <path d="M5.3 8.2l1.9 1.9 3.6-3.8" />
-      </g>
+      <path
+        d="M2.5 11.5c1.5-4 3-6 4-5s-1.5 4.5 0 4.5 2-3 3.5-3 1 2.5 3.5 1.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     ),
   },
   history: {

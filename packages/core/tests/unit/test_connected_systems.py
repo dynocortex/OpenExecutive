@@ -197,7 +197,7 @@ def test_a_notion_server_is_not_also_reported_missing(channel_env: Any) -> None:
 
 def test_act_as_me_is_named_by_a_constant_line(channel_env: Any) -> None:
     text = build_system_blocks()[0]["text"]
-    assert "**Act as me:** on only if a *Writing as Someone* section follows" in text
+    assert "**Act as me (writing email as the person):** on only if a *Writing as Someone* section follows" in text
 
 
 # ── block 0 ─────────────────────────────────────────────────────────────────
@@ -594,9 +594,22 @@ def test_a_truncated_grouped_read_is_split_never_used_in_part(channel_env: Any) 
         "never work from part of it." in text
     )
     # It sits in the outlook passage, before the slim-columns sentences.
-    outlook = text.index("A cash outlook, or anything bucketed by due week")
+    outlook = text.index("a cash outlook, or anything else bucketed by due week")
     split = text.index("When a grouped read itself comes back `truncated`")
     assert outlook < split < text.index("with `columns` for the slim set")
+
+
+def test_an_outlook_runs_the_cash_outlook_report_first(channel_env: Any) -> None:
+    # oe_connector's Cash Outlook report when the catalog lists it, what-ifs
+    # as its filters and its assumptions quoted; the grouped reads otherwise.
+    # Always "outlook", never "forecast" (docs/legal/explain-dont-advise.md).
+    text = _render(("erpnext", "fetch"))
+    report = text.index("A cash outlook runs ERPNext's Cash Outlook report when the catalog lists it")
+    assert report < text.index("a cash outlook, or anything else bucketed by due week")
+    assert "a what-if is one of the report's own filters" in text
+    assert "quotes the assumptions the report states" in text
+    assert "an outlook keeps the figures it gave" in text and "A what-if on an outlook" in text
+    assert "forecast" not in text.lower()
 
 
 def test_the_erpnext_guide_is_constant() -> None:

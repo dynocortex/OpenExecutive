@@ -86,8 +86,8 @@ RUN pip install uv==0.13.7
 # A pre-warm that completed leaves /opt/gateway-prewarmed, and
 # docker/check-gateway-env.py (near the end) then requires a gateway env it
 # can check: one it can't find means uv's cache layout changed under it.
-RUN (uvx --exclude-newer 2026-11-10T00:00:00Z \
-        --from git+https://github.com/dynocortex/extensible-mcp@9ddd6d9cf667688e6fa9ae9832dd5b838761bd25 extensible-mcp --help \
+RUN (uvx --exclude-newer 2026-11-23T00:00:00Z \
+        --from git+https://github.com/dynocortex/extensible-mcp@07ab84709268c6c5237dd543fe24e95680f668b3 extensible-mcp --help \
         && touch /opt/gateway-prewarmed) \
     || true
 
@@ -154,7 +154,7 @@ RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTr
 ENV FASTEMBED_CACHE_PATH=/opt/fastembed-cache
 RUN uv venv --no-cache --python /usr/local/bin/python /tmp/fastembed-bake \
     && uv pip install --no-cache --python /tmp/fastembed-bake/bin/python \
-        --exclude-newer 2026-11-10T00:00:00Z "fastembed==0.9.1" \
+        --exclude-newer 2026-11-23T00:00:00Z "fastembed==0.9.1" \
     && /tmp/fastembed-bake/bin/python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/all-MiniLM-L6-v2')" \
     && rm -rf /tmp/fastembed-bake
 
@@ -188,7 +188,7 @@ RUN python -c "from pathlib import Path; from chromadb.utils.embedding_functions
 # is fresher than the gateway's own env.
 RUN uv venv /opt/workspace-mcp \
     && uv pip install --python /opt/workspace-mcp/bin/python \
-        --exclude-newer 2026-11-10T00:00:00Z "workspace-mcp==2.1.0" \
+        --exclude-newer 2026-11-23T00:00:00Z "workspace-mcp==2.1.0" \
     && /opt/workspace-mcp/bin/workspace-mcp --tool-tier complete --help >/dev/null 2>&1
 COPY docker/workspace-mcp-launch.sh /usr/local/bin/workspace-mcp-launch.sh
 RUN chmod +x /usr/local/bin/workspace-mcp-launch.sh

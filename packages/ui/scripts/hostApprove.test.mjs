@@ -27,6 +27,10 @@ test("it says what happened", () => {
   assert.equal(approvedLine("decision"), "Approved.");
   assert.match(approvedLine("alert", "running"), /new chat/);
   assert.equal(approvedLine("alert", "failed", "It couldn't be queued."), "It couldn't be done: It couldn't be queued.");
+  // A card that proposed no action: approved at once, no chat.
+  assert.equal(approvedLine("alert", "done", "Noted."), "Noted.");
+  // Only that case: any other done outcome keeps the Approve wording.
+  assert.match(approvedLine("alert", "done", "Something else."), /new chat/);
 });
 
 test("Approve is offered only on the host's ask for this very card", () => {
@@ -104,4 +108,19 @@ test("only the inline Approve lets a request past the frame's gate, and only aft
   // passOnce is called only after judge said yes.
   const judged = INLINE.indexOf("if (!counts) return;");
   assert.ok(judged > 0 && INLINE.indexOf("passOnce(") > judged);
+});
+
+test("a card with no action reads Got it in the approve frame and on the card page", async () => {
+  const { readFileSync } = await import("node:fs");
+  const frame = readFileSync(new URL("../src/app/embed/approve/[id]/page.tsx", import.meta.url), "utf8");
+  assert.match(frame, /const gotIt = proposal != null && proposal\.decision_instance_id == null && !proposal\.suggested_action;/);
+  assert.match(frame, /gotIt \? \(busy \? "Closing…" : "Got it"\)/);
+  const page = readFileSync(new URL("../src/app/cards/alert/[id]/page.tsx", import.meta.url), "utf8");
+  // The card page says "Noted" (heading and line) and shows no "Done: …" row for it.
+  assert.match(page, /return noted\(approval\) \? \{ line: "Noted\.", heading: "Noted" \} : "Approved\.";/);
+  assert.match(page, /\{approval && !noted\(approval\) && \(/);
+  // Home settles it under the heading "Noted".
+  const home = readFileSync(new URL("../src/components/Briefing.tsx", import.meta.url), "utf8");
+  assert.match(home, /if \(approval\.status === "done" && approval\.outcome === "Noted\."\) heading = "Noted";/);
+  assert.match(home, /heading=\{settled\[p\.alert_id\]\.heading\}/);
 });

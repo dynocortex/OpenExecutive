@@ -307,6 +307,22 @@ def _people_gate(person: Any) -> bool:
 Accept = Callable[[Any], Awaitable[dict[str, Any] | None]]
 
 
+def _check_row(summary: str, details: dict[str, Any]) -> None:
+    """The row for a raise checked as the approver chosen for it, private to
+    the principal in any scope: it says how a colleague's check went, which
+    isn't the tapper's to read (as erpnext_sod_all's routed checks are), and
+    carries ids and codes only, no one's mail."""
+    from openexecutive.audit import log_event
+
+    try:
+        log_event(
+            "erpnext_credit_approver_checked", summary, actor="executive", details=details,
+            private=True, principal_only_always=True,
+        )
+    except Exception:
+        logger.warning("erpnext_credit: couldn't write the approver check's row", exc_info=True)
+
+
 async def erp_approver(
     tapper: Any, principal: Any, company: str, currency: str, accept: Accept,
 ) -> tuple[Any, dict[str, Any]] | str:
@@ -437,6 +453,12 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
         raise refused(404, "gone", "That alert isn't there.")
     if not tapper.is_principal and not named_for(alert, tapper.id):
         raise refused(404, "gone", "That alert isn't there.")
+    from openexecutive.alerts.models import is_readers_only
+    from openexecutive.alerts.readers import is_reader
+
+    if is_readers_only(alert) and not is_reader(alert, tapper.id):
+        # A reader group's copy: its readers' only, never the principal's.
+        raise refused(404, "gone", "That alert isn't there.")
     if not tapper.is_principal and not drafts.teammates_on():
         raise refused(403, "principal_only", "For now only the account owner can prepare ERPNext drafts.")
     if not tapper.is_principal and not signing_on():
@@ -523,16 +545,9 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
                 raw_as = None
             theirs = drafts._result(raw_as) if raw_as is not None else {}
             ok = theirs.get("ok") is True and summary_refusal(name, fields, theirs) is None
-            from openexecutive.audit import log_event
-
-            # ERPNext's verdict on a colleague: the principal's alone, never
-            # the tapper's, in any scope (ids and codes only, no one's mail).
-            log_event(
-                "erpnext_credit_approver_checked",
+            _check_row(
                 f"Checked a raise as the approver chosen for it: {'accepted' if ok else 'refused'}",
-                actor="executive",
-                details={"tapper_id": tapper.id, "approver_person_id": person.id, "accepted": ok},
-                private=True, principal_only_always=True,
+                {"person_id": tapper.id, "approver_person_id": person.id, "accepted": ok},
             )
             if not ok:
                 # Not asked again for a while: a tap repeated can't make

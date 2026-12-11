@@ -42,8 +42,8 @@ openexecutive/
 | Layer | Choice | Reason |
 |---|---|---|
 | LLM backbone | Anthropic Claude API | Native tool use, prompt caching, streaming |
-| Default model | `claude-sonnet-4-6` | Best speed/quality ratio for most queries |
-| Deep reasoning | `claude-opus-4-7` | Strategy, finance, legal, board — high-stakes decisions |
+| Default model | `claude-sonnet-5-5` | Best speed/quality ratio for most queries |
+| Deep reasoning | `claude-sonnet-5-5` (`DEEP_REASONING_MODEL`; `claude-opus-5-5` for the largest model) | Strategy, finance, legal, board — high-stakes decisions |
 | Routing / extraction | `claude-haiku-5-5` | Intent routing and background memory extraction |
 | Backend | Python + FastAPI | Async-native, Pydantic models, auto OpenAPI docs |
 | Package manager | `uv` | Fast, reproducible |
@@ -70,17 +70,17 @@ The internal routing is implemented as a `consult_specialist` tool — the model
 
 | Agent | Key | Model | Activates on |
 |---|---|---|---|
-| Chief Strategy Officer | `cso` | `claude-opus-4-7` | Competitive analysis, M&A, OKRs, scenario planning |
-| Chief Financial Officer | `cfo` | `claude-opus-4-7` | Financial modeling, fundraising, unit economics |
-| Chief HR/People Officer | `chro` | `claude-sonnet-4-6` | Hiring, comp, performance, culture, org design |
-| General Counsel | `gc` | `claude-opus-4-7` | Contracts, IP, employment law, compliance |
-| Chief Operating Officer | `coo` | `claude-sonnet-4-6` | Process, vendor management, operational scaling |
-| Chief Marketing Officer | `cmo` | `claude-sonnet-4-6` | GTM, brand, messaging, PR, crisis comms |
-| Chief Product Officer | `cpo` | `claude-sonnet-4-6` | Roadmap, prioritization, product strategy |
+| Chief Strategy Officer | `cso` | `DEEP_REASONING_MODEL` | Competitive analysis, M&A, OKRs, scenario planning |
+| Chief Financial Officer | `cfo` | `DEEP_REASONING_MODEL` | Financial modeling, fundraising, unit economics |
+| Chief HR/People Officer | `chro` | `DEFAULT_MODEL` | Hiring, comp, performance, culture, org design |
+| General Counsel | `gc` | `DEEP_REASONING_MODEL` | Contracts, IP, employment law, compliance |
+| Chief Operating Officer | `coo` | `DEFAULT_MODEL` | Process, vendor management, operational scaling |
+| Chief Marketing Officer | `cmo` | `DEFAULT_MODEL` | GTM, brand, messaging, PR, crisis comms |
+| Chief Product Officer | `cpo` | `DEFAULT_MODEL` | Roadmap, prioritization, product strategy |
 | Head of Sales | `sales` | `DEFAULT_MODEL` | Pipeline, qualification, founder-led sales, pricing conversations, proposals, forecasting |
-| Board Comms Director | `board_comms` | `claude-opus-4-7` | Board decks, investor relations, governance |
+| Board Comms Director | `board_comms` | `DEEP_REASONING_MODEL` | Board decks, investor relations, governance |
 
-CSO, CFO, GC, and Board Comms use `extended-thinking` (`budget_tokens: 8000`) for deeper reasoning on high-stakes decisions.
+CSO, CFO, GC, and Board Comms use adaptive thinking, at the effort `SPECIALIST_EFFORT` sets (default `low`), for deeper reasoning on high-stakes decisions.
 
 ### Request Flow
 
@@ -565,7 +565,7 @@ All settings via environment variables (`.env` file in `packages/core/`).
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | Yes | — | Anthropic API key |
-| `DEFAULT_MODEL` | No | `claude-sonnet-4-6` | Model for Executive + most specialists |
+| `DEFAULT_MODEL` | No | `claude-sonnet-5-5` | Model for Executive + most specialists |
 | `DEEP_REASONING_MODEL` | No | `claude-sonnet-5-5` | Model for CSO, CFO, GC, Board |
 | `ROUTING_MODEL` | No | `claude-haiku-5-5` | Model for intent routing and memory extraction |
 | `PUSHBACK_MODEL` | No | — (off) | The Executive's model for one answer after pushback on the last one |
@@ -590,7 +590,7 @@ All settings via environment variables (`.env` file in `packages/core/`).
 | `GOOGLE_CHAT_SERVICE_ACCOUNT_EMAIL` | No | — | SA email for ADC impersonation (Google Chat needs this or `_FILE`) |
 | `GOOGLE_OAUTH_CLIENT_ID` | No | — | Google OAuth client ID (Gmail MCP) |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | No | — | Google OAuth client secret (Gmail MCP) |
-| `MCP_ENABLED` | No | `false` | Enable MCP tool gateway |
+| `MCP_ENABLED` | No | on when `company/mcp_servers.json` exists, else off | Enable MCP tool gateway; a value set here wins |
 | `UI_BASE_URL` | No | `http://localhost:3000` | Base URL for UI links in notifications |
 | `USER_TIMEZONE` | No | `UTC` | Fallback IANA zone when the user has not set one through `PUT /workspace`: brief and reflection times, "tomorrow at 9" in chat, open-loop due dates, default alert quiet hours |
 | `PRINCIPAL_BRIEF_MORNING_TIME` / `PRINCIPAL_BRIEF_EOD_TIME` / `PRINCIPAL_REFLECTION_TIME` | No | `08:00` / `18:00` / `07:30` local | Unset (or not a valid `HH:MM`): that time in the user's zone. Set to a valid `HH:MM`: read as **UTC**, as before zones existed |
@@ -604,7 +604,7 @@ See [../.env.example](../.env.example) for the full list.
 
 `evals/`
 
-29 scenarios covering all 8 domains, scored by `claude-opus-4-7` as an LLM-as-judge.
+The built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`) are scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge.
 
 Each scenario YAML defines:
 - `query` — the question posed to the Executive
@@ -613,14 +613,14 @@ Each scenario YAML defines:
 - `required_routing` — which specialists must be consulted
 - `quality_criteria` — domain-specific rubric; the judge checks each true criterion, and a miss caps overall at 2
 
-Five scoring dimensions (1–5 scale each):
-1. **Persona coherence** — sounds like a seasoned exec, not a generic AI
-2. **Domain accuracy** — frameworks, numbers, and legal basics are correct
-3. **Company context utilization** — references the specific company situation
-4. **Routing quality** — correct specialists consulted; multi-specialist for cross-domain
-5. **Actionability** — concrete next steps with timelines
+Five scoring dimensions for a chat reply (1–5 scale each):
+1. **Persona coherence** — sounds like a senior executive, not a generic AI
+2. **Domain accuracy** — the advice is factually correct and professionally sound
+3. **Actionability** — concrete next steps with clear recommendations
+4. **Topic coverage** — addresses the expected topics
+5. **Specificity** — specific to the situation, not generic advice
 
-CI gate: all evals must score ≥ 3.5/5 average. Any dimension dropping >10% vs `main` fails the PR.
+A scenario passes when the judge's overall score is at least 3.5 and every deterministic check on the reply holds (a forbidden word, a repeated sentence, a name the reply must give, the routing). `make eval` runs them; CI checks that a new agent or a domain-prompt change adds scenarios.
 
 ---
 
@@ -634,7 +634,7 @@ from openexecutive.agents.base import BaseAgent
 class YourAgent(BaseAgent):
     name = "your_agent"
     domain = "your_domain"
-    model = "claude-sonnet-4-6"
+    model = "claude-sonnet-5-5"
 
     def get_system_prompt(self) -> str:
         from openexecutive.prompts.domain_prompts import YOUR_AGENT_PROMPT

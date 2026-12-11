@@ -21,12 +21,19 @@ Routes:
                         ``integrations.erpnext_credit``). ``decision_id`` is
                         null when no card was left and ``message`` says why.
   GET /erpnext/proposed-rules — the proposed rules waiting for a System
-                        Manager in ERPNext (the bank-rules job's,
+                        Manager in ERPNext (the bank-rules job's, and the
+                        approval limits people's cards proposed,
                         ``integrations.erpnext_rule_proposals``), for the
                         principal alone, read as their own ERPNext user (so
                         only a System Manager gets any); [] for anyone else.
                         Each links to its proposal in ERPNext's desk, where
                         it is enabled or dismissed.
+  GET /erpnext/rule-cards — the caller's own approval-limit cards still
+                        waiting (``integrations.erpnext_rules``), from the
+                        database, each with the fixed words it shows; never
+                        an ERPNext call. A teammate's only under signed
+                        sign-ins. Approve and Dismiss are
+                        ``POST /decisions/{id}/approve`` and ``/reject``.
   GET /erpnext/drafts/oversight — one oversight record per ERPNext draft card
                         (``integrations.erpnext_oversight``), for the principal
                         alone: ``since`` / ``until`` (ISO dates or times),
@@ -83,6 +90,20 @@ def _waiting_rules(person: Any) -> int:
 register_waiting_cards("erpnext_rules", _waiting_rules)
 
 
+def _waiting_rule_cards(person: Any) -> int:
+    """Approval-limit cards waiting for ``person``, for Home's Needs you
+    count: what GET /erpnext/rule-cards lists them."""
+    from openexecutive.api.caller import signing_on
+    from openexecutive.integrations.erpnext_rules import open_cards
+
+    if person.id is None or not person.active or (not person.is_principal and not signing_on()):
+        return 0
+    return len(open_cards(person.id))
+
+
+register_waiting_cards("erpnext_rule_cards", _waiting_rule_cards)
+
+
 class DraftFieldOut(BaseModel):
     label: str
     value: str
@@ -117,6 +138,35 @@ class DraftLineOut(BaseModel):
     created_by: str = ""
 
 
+class DraftEvidenceColumn(BaseModel):
+    key: str
+    label: str
+    type: Literal["text", "money", "number", "percent", "date", "doc"]
+
+
+class DraftEvidenceTable(BaseModel):
+    """One table of the records behind a dispute card, as ERPNext's check
+    read them (``erpnext_evidence.parse_evidence``): shown as text, never
+    read by a model. A ``doc`` cell is ``{"doctype", "name"}``."""
+
+    heading: str
+    currency: str | None = None
+    columns: list[DraftEvidenceColumn]
+    rows: list[dict[str, Any]]
+
+
+class CardPromiseOut(BaseModel):
+    """The viewer's own open or missed promise on the document a card is
+    about (integrations.erpnext_promise_cards.promise_line). Display only."""
+
+    id: int
+    kind: Literal["pay", "deliver"]
+    amount: float | None
+    currency: str | None
+    lines: int | None
+    by: str
+
+
 class DraftCardOut(BaseModel):
     decision_id: int
     created_at: str
@@ -138,6 +188,15 @@ class DraftCardOut(BaseModel):
     # words, shown as "Why now").
     job_title: str = ""
     why_now: str = ""
+    # On the viewer's own collections Dunning and late-deliveries ToDo cards:
+    # their open or missed promise on that invoice or order, else null.
+    promise: CardPromiseOut | None = None
+    # A dispute card's records (Delivered and invoiced, Prices, Inspections),
+    # for the person's eyes; [] on every other card.
+    evidence: list[DraftEvidenceTable] = []
+    # ERPNext's own lines beside them (the check's notes): the ERP's text,
+    # shown labelled as the ERP's, never among the card's notes.
+    erp_notes: list[str] = []
 
 
 class DraftCardsOut(BaseModel):
@@ -182,14 +241,39 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
     from openexecutive.integrations.erpnext_card_authority import annotate as who_submits
 
     # Who may submit each draft in ERPNext, worked out once a card, as its
-    # approver looks; off until who decides is read from ERPNext's rules.
+    # approver looks; only while who decides is read from ERPNext's rules.
     # Never for another site's page (a no-cors fetch could spend the
     # person's reads): only this site's own pages, or no fetch metadata.
 
     site = request.headers.get("sec-fetch-site")
     if site is None or site.strip().lower() in _OWN_PAGE_FETCH_SITES:
         await who_submits(person, found, api_caller.caller(request))
-    return DraftCardsOut(cards=_listed(found))
+    listed = _listed(found)
+    _add_promises(person, listed, api_caller.caller(request))
+    return DraftCardsOut(cards=listed)
+
+
+def _add_promises(person: Any, listed: list[DraftCardOut], caller: Any) -> None:
+    """Each card's promise line, from the viewer's own promises: only
+    for a request verified as them by the promise routes' rule
+    (``erpnext_promise_cards.caller_is_owner``) while ``ERPNEXT_PROMISES``
+    covers them; null otherwise. A host origin's page is accepted
+    (``allow_host``): the ERP's own Dunning and late-deliveries cards show
+    the signed-in person this read-only line."""
+    from openexecutive.integrations.erpnext_promise_cards import caller_is_owner, promise_line
+    from openexecutive.integrations.erpnext_promises import covers
+    from openexecutive.memory.decision_ledger import get_decision_instances
+
+    try:
+        if not caller_is_owner(caller, person, allow_host=True) or not covers(person):
+            return
+        stored = get_decision_instances([c.decision_id for c in listed])
+        for card in listed:
+            instance = stored.get(card.decision_id)
+            line = promise_line(person, instance) if instance is not None else None
+            card.promise = CardPromiseOut(**line) if line is not None else None
+    except Exception:
+        logger.warning("erpnext_drafts: the cards' promise lines couldn't be read", exc_info=True)
 
 
 def _listed(found: list[Any]) -> list[DraftCardOut]:
@@ -210,15 +294,89 @@ class ProposedRuleOut(BaseModel):
     name: str
     kind: str
     company: str
-    account: str
-    transaction_type: str
+    # A bank rule's ("Bank Transaction Rule"); "" for an approval limit.
+    account: str = ""
+    transaction_type: str = ""
     # The word the rule would match in a bank line's description: bank-line
     # text, shown as text only.
-    word: str
-    lines: int
-    misses: int
+    word: str = ""
+    lines: int = 0
+    misses: int = 0
     url: str
     proposed: str = ""
+    # An approval limit's ("Authorization Rule"): the document, from what
+    # amount, in which currency, which role approves, and whether the
+    # principal asked for it themselves (another System Manager decides).
+    transaction: str = ""
+    at_or_above: float | None = None
+    currency: str = ""
+    approving_role: str = ""
+    asked_by_you: bool = False
+
+
+class RuleCardViewOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    rule: str
+    company: str
+    transaction: str
+    amount: str
+    role: str
+    why: str = ""
+    bands: dict[str, Any]
+    preview: str
+    exceptions: list[str]
+    notes: list[str]
+
+
+class RuleCardOut(BaseModel):
+    decision_id: int
+    created_at: str
+    expires_at: str
+    view: RuleCardViewOut
+    # Approvals tried that the ERP didn't answer; approving again is safe.
+    attempts: int = 0
+
+
+class RuleCardsOut(BaseModel):
+    cards: list[RuleCardOut]
+
+
+@router.get("/erpnext/rule-cards", response_model=RuleCardsOut)
+async def get_erpnext_rule_cards(request: Request) -> RuleCardsOut:
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.caller import signing_on
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.integrations.erpnext_rules import cards, viewer_verified
+    from openexecutive.people.store import get_person
+
+    person_id = _resolve_caller_person_id(request)
+    person = get_person(person_id) if person_id is not None else None
+    if person is None or person.id is None or not person.active:
+        return RuleCardsOut(cards=[])
+    # A teammate's cards hold the ERP's figures read as them: only under
+    # signed sign-ins, as their drafts.
+    if not person.is_principal and not signing_on():
+        return RuleCardsOut(cards=[])
+    # Only to the request verified as them on this app's own page, as the
+    # decision routes serve the card (never a host origin's page).
+    if not viewer_verified(person, api_caller.caller(request)):
+        return RuleCardsOut(cards=[])
+    try:
+        found = cards(person)
+    except Exception as exc:
+        logger.warning("erpnext_drafts: reading the approval-limit cards failed")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "unavailable", "message": "Couldn't read the approval limits waiting for you."},
+        ) from exc
+    listed: list[RuleCardOut] = []
+    for card in found:
+        try:
+            listed.append(RuleCardOut(**card))
+        except ValidationError:
+            logger.warning("erpnext_drafts: an approval-limit card couldn't be listed")
+    return RuleCardsOut(cards=listed)
 
 
 class ProposedRulesOut(BaseModel):
@@ -303,7 +461,8 @@ def get_erpnext_alert_drafts(request: Request) -> AlertDraftsOut:
 @router.post("/erpnext/alert-drafts/{alert_id}", response_model=PreparedOut)
 async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> PreparedOut:
     from openexecutive.alerts import store
-    from openexecutive.alerts.models import named_for
+    from openexecutive.alerts.models import is_readers_only, named_for
+    from openexecutive.alerts.readers import is_reader
     from openexecutive.api import caller as api_caller
     from openexecutive.api.routes.people import caller_is_principal
     from openexecutive.integrations import erpnext_credit
@@ -324,8 +483,13 @@ async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> Prepar
     suggestion = suggestion_for(alert)
     raise_card = suggestion is not None and suggestion["doctype"] == erpnext_credit.DOCTYPE
     # The principal's alone, but for a credit hold's raise, which the people
-    # it names may prepare too: anyone else is told it isn't there.
-    if not principal and not (raise_card and tapper is not None and named_for(alert, tapper.id)):
+    # it names may prepare too: anyone else is told it isn't there. A reader
+    # group's copy is its readers' only (the principal prepares from their
+    # own card), and only while they still read it (alerts.readers).
+    if is_readers_only(alert):
+        if not (raise_card and tapper is not None and is_reader(alert, tapper.id)):
+            raise gone
+    elif not principal and not (raise_card and tapper is not None and named_for(alert, tapper.id)):
         raise gone
     if alert.status not in ("unread", "read"):
         raise HTTPException(status_code=409, detail={"code": "closed", "message": "That alert is already closed."})

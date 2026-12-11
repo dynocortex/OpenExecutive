@@ -63,14 +63,17 @@ def _ask(session: Any, tool_input: dict[str, Any] | None = None, turn: str = "tu
     return json.loads(asyncio.run(go()))
 
 
-def test_not_live_until_the_switch_and_the_pin(
+def test_live_only_with_the_switch_and_the_pin(
     erp: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = _owner_turn(roster)
+    assert "may_decide" in erpnext_tool_pin.TOOL_DIGESTS
+    # Pinned, but the switch is off: not offered.
     assert not wd.live() and not wd.offered(session)
     monkeypatch.setenv("ERPNEXT_ROLE_READS", "true")
-    # On here, but may_decide isn't pinned yet: still not offered.
-    assert "may_decide" not in erpnext_tool_pin.TOOL_DIGESTS
+    # On here, but a pin without may_decide: still not offered.
+    unpinned = {k: v for k, v in erpnext_tool_pin.TOOL_DIGESTS.items() if k != "may_decide"}
+    monkeypatch.setattr(erpnext_tool_pin, "TOOL_DIGESTS", unpinned)
     assert not wd.live() and not wd.offered(session)
     monkeypatch.setenv("ADVICE_POLICY", "explain")
     assert advice_policy.WHO_DECIDES_ADDENDUM not in advice_policy.executive_addendum()

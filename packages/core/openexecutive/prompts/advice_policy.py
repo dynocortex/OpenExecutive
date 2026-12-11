@@ -4,8 +4,8 @@ On money, tax, law and credit the Executive and its specialists show the
 figures, the arithmetic behind them and who decides, and never make or
 recommend a tax, legal, credit or investment decision. A figure they work
 out about the future is an outlook from today's records, never a forecast.
-Decided by the Dynocortex owner on Oct 30, 2026 (oe_connector's
-``docs/legal/explain-dont-advise.md``); off unless an install turns it on, so
+Set out in oe_connector's
+``docs/legal/explain-dont-advise.md``; off unless an install turns it on, so
 other installs keep the persona's usual advice boundary.
 
 Both texts are constants, appended to cached blocks only when the setting is

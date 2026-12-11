@@ -109,6 +109,9 @@ EVENT_TYPES: tuple[str, ...] = (
     "delegation_actions_allowed",   # Approve + allow (in training): those actions may happen on their own from now on
     "delegation_actions_handled",   # a card of actions they allowed was carried out on its own (in training)
     "delegation_actions_held",      # a card of allowed actions waited for them after all; details.reason says why
+    "party_list_read",  # a person's own list of their ERPNext parties' web domains was read as them (outcome and a count only; people.party_links)
+    "party_link_answered",  # a person answered which ERPNext party a web domain is (counts only; people.party_cards)
+    "party_links_forgotten",  # a person deleted their own party links (people.party_links)
     "delegation_training_changed",  # a person put Act as me settings in or out of training (PUT /delegation/training)
     "delegation_disclosure_changed",  # a person changed the AI line on replies sent as them (PUT /delegation/disclosure)
     "delegation_calendar_changed",  # a person turned Read my calendar on or off (PUT /delegation/calendar, or off with Act as me)
@@ -151,6 +154,22 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), or "unknown" when unanswered
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
+    "watch_job_run_notice",  # a change notice from ERPNext woke a job, or why not: the job and a code only
+    # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
+    # their owner; never a party's name, a quote or an amount.
+    "promise_proposed",   # a card to record a promise was left: its id, maker, DocType and source
+    "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
+    "promise_refused",    # a record attempt was refused: its reason code only
+    "promise_checked",    # a check read its document: the state and a reason code
+    "promise_closed",     # it closed: state, reason, day and the type of the document that moved it
+    "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
+    "promise_forgotten",  # its owner forgot their promises: counts
+    # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
+    "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
+    # A meeting's brief (briefing/meeting_press.py) — private to the person;
+    # it also marks the brief's conversation as having read ERPNext, and is
+    # deleted again when the brief doesn't land.
+    "meeting_brief_prepared",  # a press made a brief: the tool and the party type only; never a name or the meeting
 )
 
 
@@ -353,11 +372,16 @@ def _zero_python_jobs() -> dict[str, float | int]:
 # The ERPNext work `erpnext_usage()` counts, in the order a turn is claimed:
 # a turn that left a draft card is a draft, a turn of ERPNext's panel
 # (session `erpnext:<person>:<conversation>`) a panel question, any other
-# turn that called an `erpnext__*` tool a question. The morning brief and
+# turn that called `erpnext__party_activity` a customer's or supplier's story
+# (orchestrator.party_story), any other turn that called an `erpnext__*`
+# tool a question. The morning brief and
 # the triage of ERPNext's alerts run unattended, each under a turn id of its
-# own (`brief-…`, `erpnext-alert:…`).
+# own (`brief-…`, `erpnext-alert:…`). A meeting's brief is a person's own
+# press (`meeting-brief:…`, its `meeting_brief_prepared` row), counted even
+# when it made no model call.
 ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
-    "draft", "panel_question", "question", "morning_brief", "alert_triage",
+    "watch_run_woken", "draft", "panel_question", "party_story", "question", "morning_brief", "alert_triage",
+    "meeting_brief",
 )
 
 # `{scope}` is the window and, for a caller who may not read rows private to
@@ -365,22 +389,40 @@ ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
 # row always is) must not say what a turn was.
 _ERPNEXT_TURNS = """
     SELECT turn_id, 0 AS rank FROM audit_log
-     WHERE event_type = 'erpnext_draft_proposed' AND turn_id IS NOT NULL {scope}
+     WHERE event_type = 'watch_run' AND turn_id LIKE 'watch:%:notice@%' {scope}
     UNION ALL
     SELECT turn_id, 1 FROM audit_log
-     WHERE event_type = 'cache_event' AND session_id LIKE 'erpnext:%' AND turn_id IS NOT NULL {scope}
+     WHERE event_type = 'erpnext_draft_proposed' AND turn_id IS NOT NULL {scope}
     UNION ALL
     SELECT turn_id, 2 FROM audit_log
+     WHERE event_type = 'cache_event' AND session_id LIKE 'erpnext:%' AND turn_id IS NOT NULL {scope}
+    UNION ALL
+    SELECT turn_id, 3 FROM audit_log
+     WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
+       AND json_extract(details_json,'$.kind') = 'mcp'
+       AND json_extract(details_json,'$.tool') = 'erpnext__party_activity' {scope}
+    UNION ALL
+    SELECT turn_id, 4 FROM audit_log
      WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
        AND json_extract(details_json,'$.kind') = 'mcp'
        AND json_extract(details_json,'$.tool') LIKE 'erpnext\\_\\_%' ESCAPE '\\' {scope}
     UNION ALL
-    SELECT turn_id, 3 FROM audit_log
+    SELECT turn_id, 5 FROM audit_log
      WHERE event_type = 'cache_event' AND turn_id LIKE 'brief-%' {scope}
     UNION ALL
-    SELECT turn_id, 4 FROM audit_log
+    SELECT turn_id, 6 FROM audit_log
      WHERE event_type = 'cache_event' AND turn_id LIKE 'erpnext-alert:%' {scope}
+    UNION ALL
+    SELECT turn_id, 7 FROM audit_log
+     WHERE event_type = 'meeting_brief_prepared' AND turn_id LIKE 'meeting-brief:%' {scope}
 """
+# A watch job's run that a change notice woke (watch.runner.start_on_notice):
+# counted apart from scheduled runs, each run once, its model calls or none.
+_WOKEN = ERPNEXT_USAGE_KINDS.index("watch_run_woken")
+# Likewise each brief a person prepared (briefing.meeting_press).
+_BRIEF = ERPNEXT_USAGE_KINDS.index("meeting_brief")
+# How many times _ERPNEXT_TURNS repeats its window's parameters.
+_ERPNEXT_TURN_PARTS = len(ERPNEXT_USAGE_KINDS)
 
 _TOKEN_FIELDS = (
     "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
@@ -463,6 +505,11 @@ _USAGE_SUM_COLS = """
     SUM(COALESCE(CAST(json_extract(details_json,'$.web_search_requests') AS INTEGER),0)) AS web_search_requests,
     SUM(COALESCE(CAST(json_extract(details_json,'$.cost_usd') AS REAL),0)) AS cost_usd
 """
+
+
+# The only rows ``AuditLogger.withdraw`` may remove: a meeting brief's row,
+# written before the brief lands and withdrawn when it doesn't.
+WITHDRAWABLE = frozenset({"meeting_brief_prepared"})
 
 
 class AuditLogger:
@@ -568,7 +615,7 @@ class AuditLogger:
                 details = {**(details or {}), "via": via}
             # ``principal_only``: the principal's alone, whoever's turn wrote
             # it, never a team member's own row (the answer check's record of
-            # what it changed: the owner, Nov 8, 2026).
+            # what it changed).
             # Never over someone's own mailbox work, which is theirs alone,
             # the principal included: the usual rule then (fails closed).
             # ``principal_only_always``: a row that carries no one's mail, only
@@ -644,6 +691,25 @@ class AuditLogger:
         except Exception:
             logger.warning("audit.log_failed event_type=%s", event_type, exc_info=True)
             return None
+
+    def withdraw(self, event_id: int, event_type: str) -> bool:
+        """Delete the row ``event_id`` if it is of ``event_type``: a row its
+        writer put down first, as a mark, for work that then didn't land
+        (``briefing.meeting_press``). Only the types in ``WITHDRAWABLE`` can
+        go; any other is refused, so no other row is ever removed this way.
+        Whether a row went; never raises."""
+        if event_type not in WITHDRAWABLE:
+            logger.warning("audit.withdraw_refused event_type=%s", event_type)
+            return False
+        try:
+            with _get_conn(self._db_path) as conn:
+                cur = conn.execute(
+                    "DELETE FROM audit_log WHERE id = ? AND event_type = ?", (event_id, event_type),
+                )
+                return bool(cur.rowcount)
+        except Exception:
+            logger.warning("audit.withdraw_failed event_type=%s", event_type, exc_info=True)
+            return False
 
     def drop_full(self, event_type: str, older_than: datetime) -> int:
         """Clear the ``full`` payload of ``event_type`` rows written before
@@ -994,7 +1060,7 @@ class AuditLogger:
             bound_params.append(until)
         private = "" if include_private else " AND private_to_principal = 0"
         tagged = _ERPNEXT_TURNS.format(scope=bounds + private)
-        tag_params = bound_params * 5
+        tag_params = bound_params * _ERPNEXT_TURN_PARTS
 
         with _get_conn(self._db_path) as conn:
             tag_rows = conn.execute(tagged, tag_params).fetchall()
@@ -1044,6 +1110,12 @@ class AuditLogger:
         for turn_id, turn in turns.items():
             if turn_id in kind_of:
                 by_kind[ERPNEXT_USAGE_KINDS[kind_of[turn_id]]].append(turn)
+        for turn_id, rank in kind_of.items():
+            if rank in (_WOKEN, _BRIEF) and turn_id not in turns:
+                by_kind[ERPNEXT_USAGE_KINDS[rank]].append({
+                    "calls": 0, **dict.fromkeys(_TOKEN_FIELDS, 0), "web_search_requests": 0,
+                    "tokens": 0, "cost_usd": 0.0, "estimated_calls": 0, "unpriced_calls": 0,
+                })
         return {
             "prices_as_of": table.prices_as_of,
             "kinds": [_kind_summary(kind, by_kind[kind]) for kind in ERPNEXT_USAGE_KINDS],

@@ -267,6 +267,37 @@ def test_only_a_team_member_is_ever_asked_about(
     assert erp.calls == []
 
 
+def test_an_address_off_the_people_roster_is_never_signed(
+    on: list[tuple[str, dict[str, Any]]], erp: FakeErpnext, roster: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """may_decide is signed only about a team member read from People: the
+    lookup takes a People id, never an address, so whoever asks can't probe
+    an email for an ERP account or its roles (the verdict tells no_user apart
+    and names roles)."""
+    import inspect
+
+    from openexecutive.orchestrator import erpnext_caller
+
+    assert "email" not in inspect.signature(authority.may_decide).parameters
+    signed: list[dict[str, Any]] = []
+    real = erpnext_caller.authority_run
+
+    def spy(arguments: dict[str, Any]):  # type: ignore[no-untyped-def]
+        signed.append(arguments)
+        return real(arguments)
+
+    monkeypatch.setattr(erpnext_caller, "authority_run", spy)
+    for typed in ("someone@elsewhere.example", "NINA@CO.EXAMPLE", 987654, -1, True, 1.0, None):
+        verdict = asyncio.run(authority.may_decide(
+            typed,  # type: ignore[arg-type]
+            doctype="Purchase Order", company=COMPANY, amount=6000.0, asker_id=roster.principal,
+            use="who_decides", expected_currency="USD",
+        ))
+        assert verdict.fallback == "no_person", typed
+    assert signed == [] and erp.calls == []
+
+
 def test_a_reason_in_devanagari_passes_and_a_refreshed_hit_is_audited_again(
     on: list[tuple[str, dict[str, Any]]], erp: FakeErpnext, nina: Any, roster: SimpleNamespace,
 ) -> None:

@@ -581,6 +581,12 @@ async def reconcile_company_docs(
     ambiguous — "no documents" and "the volume is not mounted yet" look
     identical — and in the second case every recoverable document would be
     swept precisely because the file that would have spared it is invisible.
+
+    A document tagged to an ERP record (``knowledge.record_docs``) has no rows
+    here by design: it is never indexed into this collection, and
+    ``record_docs.reconcile`` keeps its own. When the tags can't be read,
+    nothing is indexed, so a tagged document is never put back where
+    everyone reaches it.
     """
     if not docs_dir.is_dir():
         logger.warning(
@@ -605,8 +611,16 @@ async def reconcile_company_docs(
 
     deleted = store.delete_by_ids(collection, orphans)
 
+    from openexecutive.knowledge import record_docs
+
+    try:
+        tagged = record_docs.tagged_names() if collection == ChromaDBStore.COMPANY_COLLECTION else frozenset()
+    except Exception:
+        logger.exception("reconcile_company_docs: the tags couldn't be read; indexing nothing")
+        return deleted, 0
+
     indexed = 0
-    for doc_name in sorted(live - indexed_names):
+    for doc_name in sorted(live - indexed_names - tagged):
         try:
             if await ingest_file(
                 docs_dir / doc_name,

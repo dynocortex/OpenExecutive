@@ -14,7 +14,7 @@ It is not a budget, and not a long-range plan. Thirteen weeks is short enough to
 
 ## Building It, Week by Week
 
-Use calendar weeks, starting with the current one. For each week:
+Use calendar weeks, starting with the current one. (ERPNext's Cash Outlook report counts its weeks from today instead: its week 1 is today and the six days after.) For each week:
 
 **Opening cash** is the previous week's closing cash. Week 1 opens with today's balance across the company's bank and cash accounts, in one currency, with the date it was read and the report it came from. That is the balance in the books: if the bank statement hasn't been reconciled to them, say so, because payments the books don't yet show change it.
 

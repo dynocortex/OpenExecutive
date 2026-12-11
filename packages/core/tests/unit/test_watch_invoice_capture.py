@@ -21,6 +21,8 @@ from openexecutive.memory.decision_ledger import (
     STATUS_APPROVED_UNCHANGED,
     STATUS_FAILED,
     STATUS_PROPOSED,
+    claim_for_execution,
+    create_decision_instance,
     get_decision_instance,
     list_instances,
 )
@@ -30,7 +32,7 @@ from openexecutive.orchestrator.erpnext_tool_pin import TOOL_DIGESTS
 from openexecutive.prompts.connected_systems import ERPNEXT_WITHHELD_TOOLS, JOB_WITHHELD_EXCEPTIONS
 from openexecutive.watch import registry, runner
 from openexecutive.watch import settings as watch_settings
-from openexecutive.watch.jobs import invoice_capture
+from openexecutive.watch.jobs import bank_matching, invoice_capture
 from openexecutive.watch.registry import WatchJob, WatchRead
 
 from .test_delegation_tools import OWNER, TEAM, db, fresh_turn_state  # noqa: F401
@@ -224,7 +226,7 @@ def _plain(sent: dict[str, Any]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# The owner's gate
+# The sender gate
 # --------------------------------------------------------------------------- #
 
 
@@ -489,7 +491,10 @@ def test_what_a_pdf_lacks_needs_a_person() -> None:
 def test_the_job_is_listed_with_its_reads_slots_and_bounds() -> None:
     assert registry.get("invoice-capture") is JOB
     assert [r.tool for r in JOB.reads] == [
-        "mail_invoices_to_fill", "read_attachment", "list_records", "list_records", "list_records"]
+        "mail_invoices_to_fill", "read_attachment", "list_records", "list_records", "list_records", "list_records"]
+    # The suppliers' last bills: a repeated read that may fail, made only
+    # while ERPNEXT_INVOICE_FILL_HISTORY is on (test_invoice_fill_history).
+    assert JOB.reads[5].repeat == invoice_capture.MAX_HISTORIES and JOB.reads[5].may_fail
     assert JOB.reads[1].repeat == invoice_capture.MAX_PDFS and JOB.reads[1].may_fail
     assert JOB.slots == invoice_capture.SLOTS and JOB.weekdays == frozenset(range(5))
     listing = invoice_capture.listing()
@@ -811,6 +816,18 @@ CONNECTOR_REFUSALS = (
     "a fill comes only from the invoice-capture job's card, which names who set it up.",
     "Purchase Invoice ACC-PINV-2026-00001 isn't empty: only an empty mailed draft is filled.",
     "Purchase Invoice ACC-PINV-2026-00001 isn't a draft.",
+    # A history fill's, as fill_history.py words them at dynocortex/oe_connector#674's head (badd0dfb).
+    "Fills from a supplier's last bills are off on this site (oe_connector_fill_history).",
+    "draft_fill_purchase_invoice fills from a Purchase Order or a Purchase Receipt only: "
+    "{source, lower, bill_no, bill_date}.",
+    "the cost center the supplier's last bills used, Main - A, is no longer an enabled cost center of Acme: a "
+    "person fills this invoice.",
+    "ERPNext's own rules would set a tax on this bill when saved (taxes), and the tax is a person's to set: a "
+    "person fills this invoice.",
+    "ERPNext set a tax on the saved draft (taxes); the tax is a person's to set. Nothing was filled.",
+    "Purchase Invoice ACC-PINV-1 already carries a tax: a person fills it.",
+    "the bill's total, 130.38, is above this site's cap for a draft Purchase Invoice (100.00): a person fills it.",
+    "the bill's own invoice number isn't R-2611. Nothing is filled.",
 )
 
 
@@ -822,3 +839,99 @@ def test_every_fill_marker_still_matches_the_connectors_words() -> None:
     # What the person is told is ours, in the product's words.
     for _marker, _code, shown in erpnext_fill.FINAL:
         assert "ERPNext" not in shown
+
+
+# Room with a shared reviewer
+# --------------------------------------------------------------------------- #
+
+
+def _waiting(reviewer: int, count: int, job: str | None = bank_matching.JOB_ID) -> None:
+    """``count`` cards waiting for ``reviewer``: a watch job's, or (job None)
+    the reviewer's own asks."""
+    for _ in range(count):
+        n = len(list_instances(drafts.DECISION_CLASS, limit=1000))
+        payload: dict[str, Any] = {"operation": "create", "doctype": "ToDo"}
+        if job is not None:
+            payload |= {"source": drafts.JOB_SOURCE, "job": job, "dedup_key": f"{job}:seed-{n}"}
+        create_decision_instance(
+            decision_class=drafts.DECISION_CLASS, department="executive", originating_session_id=None,
+            proposed_payload=payload, idempotency_key=f"seed-{n}", gate_mode="propose",
+            approver_person_id=reviewer, confidence=None,
+        )
+
+
+def test_another_jobs_waiting_cards_leave_this_job_room_for_its_card(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Bank matching's morning run left the reviewer its five cards: that fills
+    # the room jobs have, yet invoice capture still leaves one card of its
+    # own, and its second waits as over its share.
+    _waiting(team.cara, drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)
+    assert drafts.job_room(bank_matching.JOB_ID, team.cara) == "share_full"
+    assert drafts.job_room(JOB.id, team.cara) is None
+    logged: list[str] = []
+    for level in ("info", "warning"):
+        real = getattr(runner.logger, level)
+
+        def log(msg: str, *args: Any, _real: Any = real, **kwargs: Any) -> None:
+            logged.append(msg % args if args else msg)
+            _real(msg, *args, **kwargs)
+
+        monkeypatch.setattr(runner.logger, level, log)
+    _reads(erp)
+    erp.replies.extend([_pi1(), _pi2()])
+    with caplog.at_level("DEBUG"):
+        outcome = _run(job_on)
+    assert (outcome.status, outcome.draft_cards, outcome.draft_capped) == ("done", 1, 1)
+    assert [drafts._payload(c)["name"] for c in _job_cards()] == ["PI-1"]
+    assert len(drafts.open_cards(team.cara)) == drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM + 1
+    assert drafts.job_room(JOB.id, team.cara) == "share_full"
+    # The logs carry counts and codes, never a document, supplier or file.
+    for kept in (caplog.text, "\n".join(logged)):
+        assert not any(name in kept for name in ("PI-1", "PI-2", "Orion", "INV-2026-77", "F-1")), kept
+
+
+def test_the_reviewers_own_asks_and_the_ceiling_still_hold_every_job_back(team: SimpleNamespace) -> None:
+    room = drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM
+    # Their own asks fill the room: no job leaves a card, even its first.
+    _waiting(team.cara, room, job=None)
+    assert drafts.job_room(JOB.id, team.cara) == "reviewer_full"
+    # Fewer of their own, the rest other jobs': a job with none waiting gets one.
+    _waiting(team.dan, room - 1, job=None)
+    _waiting(team.dan, 1)
+    assert drafts.job_room(JOB.id, team.dan) is None
+    # Jobs stop JOB_RESERVE short of OPEN_CARDS_MAX in all, whoever's the
+    # cards are, and the reviewer's own next ask still fits.
+    for job in ("collections", "late-deliveries", "month-end", "orders-at-risk"):
+        if drafts.job_room(job, team.dan) is None:
+            _waiting(team.dan, 1, job=job)
+    assert len(drafts.open_cards(team.dan)) == drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE
+    assert drafts.job_room(JOB.id, team.dan) == "reviewer_full"
+    assert drafts._cards_full(team.dan, "ToDo", {"description": "Call the bank"}) is None
+
+
+def test_jobs_together_leave_the_reviewer_room_for_their_own_asks(team: SimpleNamespace) -> None:
+    # One job's five, then one each from others: jobs stop at
+    # OPEN_CARDS_MAX - JOB_RESERVE waiting, under the ceiling.
+    _waiting(team.cara, drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)
+    others = ["collections", "late-deliveries", "month-end", "orders-at-risk", "payment-checks"]
+    for job in others[: drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE - (drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)]:
+        assert drafts.job_room(job, team.cara) is None
+        _waiting(team.cara, 1, job=job)
+    assert len(drafts.open_cards(team.cara)) == drafts.OPEN_CARDS_MAX - drafts.JOB_RESERVE
+    assert drafts.job_room(JOB.id, team.cara) == "reviewer_full"
+
+
+def test_a_card_being_approved_still_counts_as_waiting(
+    team: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Invoice capture's one card is mid-approval: the job still has it there,
+    # so a full room keeps its second back (a failed approval puts it back).
+    _waiting(team.cara, drafts.OPEN_CARDS_MAX - drafts.JOB_HEADROOM)
+    _waiting(team.cara, 1, job=JOB.id)
+    mine = next(c for c in drafts.open_cards(team.cara) if drafts._payload(c).get("job") == JOB.id)
+    assert claim_for_execution(mine.id, resolver_person_id=team.cara)
+    monkeypatch.setattr(drafts, "_APPROVING", {mine.id})
+    assert all(drafts._payload(c).get("job") != JOB.id for c in drafts.open_cards(team.cara))
+    assert drafts.job_room(JOB.id, team.cara) == "share_full"

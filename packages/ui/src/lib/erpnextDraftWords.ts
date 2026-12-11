@@ -17,6 +17,12 @@
 // (ERPNEXT_DRAFT_DOCTYPES, integrations/erpnext_drafts.py).
 const NOT_SUBMITTED = new Set(["ToDo"]);
 
+// A customer's dispute and what may follow it: an OE Dispute is a record, made
+// at once and never submitted; a Sales Invoice here is only ever a credit note
+// and a Delivery Note only a return (integrations/erpnext_drafts.py).
+const DISPUTE = "OE Dispute";
+const RETURN_NOUNS: Record<string, string> = { "Sales Invoice": "credit note", "Delivery Note": "return delivery" };
+
 /** What the person is told ERPNext is called. */
 export function erpName(_named: boolean): string {
   return "the ERP";
@@ -26,6 +32,18 @@ export function erpName(_named: boolean): string {
 export function draftMadeLine(doctype: string, name: string | null, alreadyCreated: boolean, _named = false): string {
   const now = alreadyCreated ? "was already" : "is now";
   const erp = erpName(true);
+  if (doctype === DISPUTE) {
+    const recorded = alreadyCreated ? "was already recorded" : "is now recorded";
+    return name
+      ? `Dispute ${name} ${recorded} in ${erp}. Reminders for its invoice stop while it's open.`
+      : `The dispute is recorded in ${erp}. Reminders for its invoice stop while it's open.`;
+  }
+  if (doctype in RETURN_NOUNS) {
+    const noun = RETURN_NOUNS[doctype];
+    return name
+      ? `Draft ${noun} ${name} ${now} in ${erp}, unsubmitted. Review and submit it there.`
+      : `The ${noun} is in ${erp}, unsubmitted. Review and submit it there.`;
+  }
   if (NOT_SUBMITTED.has(doctype)) {
     return name
       ? `${doctype} ${name} ${now} in ${erp}, open. It's closed there once it's done.`
@@ -39,10 +57,11 @@ export function draftMadeLine(doctype: string, name: string | null, alreadyCreat
 /** The line an approved change, comment, hold, bank match or invoice fill shows. */
 export function changeMadeLine(operation: string, doctype: string, name: string, already: boolean): string {
   if (operation === "fill") {
-    // ERPNext's own mapper filled the mailed draft: still a draft, nothing submitted.
+    // Filled from its order or receipt, or as the supplier's last bills with
+    // the tax left for a person: still a draft, nothing submitted.
     return already
       ? `Invoice ${name} was already filled in the ERP.`
-      : `Invoice ${name} is filled in the ERP from its order or receipt, still a draft. Review and submit it there.`;
+      : `Invoice ${name} is filled in the ERP, still a draft. Check its tax, then review and submit it there.`;
   }
   if (operation === "match") {
     // ERPNext's own bank reconciliation: the line matched, its vouchers cleared.
@@ -102,7 +121,21 @@ export function whyNowLine(whyNow: string): string {
 
 /** The card's kind, over its headline. */
 export function draftKind(doctype: string, _named: boolean): string {
+  if (doctype === DISPUTE) return "Record a dispute";
+  if (doctype in RETURN_NOUNS) return `${RETURN_NOUNS[doctype][0].toUpperCase()}${RETURN_NOUNS[doctype].slice(1)} draft`;
   return `${doctype} draft`;
+}
+
+// The card's own note saying the same (PANEL_NOTE and DESK_NOTE in
+// integrations/erpnext_drafts.py, which other surfaces show), by how it
+// starts: on a card that shows askedInNote it would say it twice.
+export const ASKED_IN_NOTE_STARTS = ["Asked for in the ERP's panel.", "Asked for from the ERP's desk."] as const;
+
+/** The card's notes to show under it: all of them, less the one the
+ * asked-in warning above its headline already says. */
+export function shownNotes(notes: readonly string[], askedIn: string | null | undefined): string[] {
+  if (askedIn !== "erpnext_panel" && askedIn !== "erpnext_desk") return [...notes];
+  return notes.filter((note) => !ASKED_IN_NOTE_STARTS.some((start) => note.startsWith(start)));
 }
 
 /** The warning on a card asked for outside this app's own chat. */
@@ -115,6 +148,8 @@ export function askedInNote(askedIn: "erpnext_panel" | "erpnext_desk", _named: b
 
 /** The link to the draft once made. */
 export function openDraftLabel(doctype: string, _named: boolean): string {
+  if (doctype === DISPUTE) return "Open the dispute";
+  if (doctype in RETURN_NOUNS) return `Open the ${RETURN_NOUNS[doctype]}`;
   return `Open the ${doctype}`;
 }
 

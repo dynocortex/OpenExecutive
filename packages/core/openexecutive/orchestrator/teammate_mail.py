@@ -122,7 +122,8 @@ RULE_NOTE = (
     "is private to them."
 )
 QUERY_NOTE = (
-    "{tool} was not run: close every quote and bracket in the query and try again."
+    "{tool} was not run: close every quote and bracket in the query, keep brackets out of quoted text, "
+    "use only plain quotes and brackets (no look-alikes) and no backslash, and try again."
 )
 OUTLOOK_THEIRS_NOTE = (
     "{tool} was not run: that email involves another teammate and is their "
@@ -340,20 +341,41 @@ def _refusal(note: str) -> str:
 # ── before the call ──────────────────────────────────────────────────────
 
 
+# Characters a mail search might read as a quote, a bracket or an escape
+# though they aren't the ASCII ones _balanced tracks: curly and other quotes,
+# full-width and small-form brackets (NFKC folds those to ASCII), and the
+# backslash. A query holding one is refused rather than guessed at.
+_LOOKALIKES = frozenset("\\\u201c\u201d\u201e\u201f\u2033\u301d\u301e\u301f")
+
+
+def _lookalike(ch: str) -> bool:
+    import unicodedata
+
+    if ch in _LOOKALIKES:
+        return True
+    return ch not in '"(){}' and any(c in '"(){}' for c in unicodedata.normalize("NFKC", ch))
+
+
 def _balanced(query: str) -> bool:
     """Whether the model's query leaves the exclusions appended to it alone:
-    quotes paired, brackets closed."""
-    if query.count('"') % 2:
+    quotes paired, no bracket inside quotes (a search may read it either
+    way), every bracket closed in order by its own kind, and no look-alike
+    quote, bracket or backslash (``_LOOKALIKES``)."""
+    if any(_lookalike(ch) for ch in query):
         return False
-    for open_, close in ("()", "{}"):
-        depth = 0
-        for ch in query:
-            depth += (ch == open_) - (ch == close)
-            if depth < 0:
+    stack: list[str] = []
+    quoted = False
+    for ch in query:
+        if ch == '"':
+            quoted = not quoted
+        elif ch in "(){}":
+            if quoted:
                 return False
-        if depth:
-            return False
-    return True
+            if ch in "({":
+                stack.append(")" if ch == "(" else "}")
+            elif not stack or stack.pop() != ch:
+                return False
+    return not quoted and not stack
 
 
 def _gmail_query(query: str, sides: _Sides) -> str:

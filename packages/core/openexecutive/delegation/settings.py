@@ -70,14 +70,20 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class DelegationOverride:
-    """Evals and tests only: run a turn as if ``person`` had Act as me set to
-    ``enabled``, against ``gmail`` — a fake mailbox, never a real one. With an
-    override the surface checks are skipped (an eval has no web sign-in), so
-    the tool is offered only when a fake mailbox is supplied."""
+    """Run a turn as if ``person`` had Act as me set to ``enabled``, against
+    ``gmail``: an eval's or test's fake mailbox, or ``person``'s own for the
+    inbox's work turn on one of their reply cards (``delegation.card_work``),
+    which the inbox watcher starts in code from their own Draft replies to
+    my inbox, with no message anyone typed. With an override the surface
+    checks are skipped (neither has a web sign-in), so the tools are offered
+    only when a mailbox is supplied."""
 
     enabled: bool
     gmail: Any = None
     person: Person | None = None
+    # The inbox's work turn (``delegation.card_work``): the one override
+    # offered on an unattended turn, which its steps' Approvals then decide.
+    inbox_work: bool = False
 
 
 @dataclass
@@ -130,12 +136,19 @@ class TurnDelegation:
     # Files copied from their mail to the Executive's Drive or OneDrive
     # (``save_my_email_attachment``).
     files_saved: int = 0
+    # Customers' and suppliers' stories read from their own mail this turn
+    # (``my_dealings_with``, against ``party_story.CALLS_PER_TURN``).
+    dealings: int = 0
     # Reminders set this turn (orchestrator.reminder_tools).
     reminders: int = 0
     # Approval cards left this turn (orchestrator.action_card_tools).
     action_cards: int = 0
     # ERPNext draft cards left this turn (integrations.erpnext_drafts).
     erpnext_drafts: int = 0
+    # Promise cards left this turn (integrations.erpnext_promise_cards).
+    promise_cards: int = 0
+    # Approval-limit cards asked for this turn (integrations.erpnext_rules).
+    rule_cards: int = 0
     # The speaker's own words this turn (``executive._speaker_text``): a new
     # contact may take an address they typed, and a draft's address they
     # didn't type is named back to them. Pinned here because the turn's
@@ -309,6 +322,11 @@ def set_enabled(
     from openexecutive.briefing import waiting_on
 
     waiting_on.reset_cache()
+    if not enabled:
+        # Home's meetings to prepare go with it.
+        from openexecutive.briefing import meeting_brief
+
+        meeting_brief.forget(person_id)
 
 
 def _principal() -> Person | None:
@@ -420,7 +438,13 @@ def speaker_surface_ok(session: Any, person: Person | None) -> bool:
 def _offered(session: Any, person: Person | None, enabled: bool) -> bool:
     if not enabled:
         return False
-    if getattr(session, "unattended", False) is True:
+    override = getattr(session, "delegation_override", None)
+    # The inbox's work turn is unattended and carries the person's own
+    # mailbox: Approvals decides each of its steps like any unattended run's.
+    # No other override widens an unattended turn.
+    if getattr(session, "unattended", False) is True and not (
+        isinstance(override, DelegationOverride) and override.inbox_work
+    ):
         return False
     if getattr(session, "private_to_principal", False) is True:
         return False
@@ -430,7 +454,6 @@ def _offered(session: Any, person: Person | None, enabled: bool) -> bool:
     # A host origin's turn (Session.from_host) only reads and advises.
     if getattr(session, "from_host", False) is True:
         return False
-    override = getattr(session, "delegation_override", None)
     if isinstance(override, DelegationOverride):
         return override.gmail is not None
     return speaker_surface_ok(session, person)
