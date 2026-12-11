@@ -142,6 +142,25 @@ def test_bulk_ack_teaches_the_watch_like_a_single_dismiss(client: TestClient, db
     assert item is not None and item.dismiss_count == 2 and item.trust_score == pytest.approx(0.64)
 
 
+def test_reopening_an_erpnext_alert_by_hand_is_kept_for_keep_up(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person's Reopen holds: ERPNext's later "cleared" only adds a note
+    (integrations.erpnext_keep_up)."""
+    from openexecutive.integrations import erpnext_keep_up
+    from openexecutive.orchestrator.artifact_records import Viewer
+
+    monkeypatch.setattr(alerts_route, "_caller_viewer", lambda request: Viewer(person_id=7))
+    marked: list[int] = []
+    monkeypatch.setattr(erpnext_keep_up, "reopened_by_hand", lambda alert_id, db_path=None: marked.append(alert_id))
+    erp = _insert(db, "overdue", source="erpnext", dedup_key="private:erpnext:overdue_receivable:SINV-1")
+    other = _insert(db, "other")
+    for aid in (erp, other):
+        alert_store.set_status(aid, "resolved", db_path=db)
+        assert client.post(f"/alerts/{aid}/reopen").status_code == 200
+    assert marked == [erp]
+
+
 def test_a_bulk_dismiss_leaves_a_suggestions_cards_suggestions_pending(client: TestClient, db: Path) -> None:
     # Housekeeping, not a no: only a single-card dismiss declines them.
     from openexecutive.monitoring.research import watch_policy as wp

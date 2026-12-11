@@ -311,10 +311,12 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         kind, key = raw.get("kind"), raw.get("key")
         title, text = _text(raw.get("title"), _MAX_TITLE), _text(raw.get("text"), _MAX_TEXT)
         # A key ending as a named alert's or a group's readers would read as
-        # theirs (``_READERS_RE``), so it is never taken.
+        # theirs (``_READERS_RE``), and one holding ":named:" as another
+        # alert's named copy (integrations.erpnext_keep_up), so neither is
+        # taken.
         if (
             kind not in KINDS or not isinstance(key, str) or not _KEY_RE.fullmatch(key) or not title
-            or _READERS_RE.search(key)
+            or _READERS_RE.search(key) or ":named:" in key
         ):
             # Logged by kind only: a key built from names (an item, a warehouse)
             # that isn't in the shape would otherwise vanish without a trace.
@@ -370,6 +372,11 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             "evidence": None if kind in CREDIT_KINDS else raw.get("evidence"),
             "for_users": for_users,
             "readers_only": readers_only,
+            # The kinds ERPNext keeps up (integrations.erpnext_keep_up): the
+            # seq from the counter its updates carry, and the figures an
+            # update says it was; checked by erpnext_keep_up.raised.
+            "seq": raw.get("seq"),
+            "figures": raw.get("figures"),
         })
     return events
 
@@ -694,6 +701,11 @@ async def erpnext_events(request: Request) -> JSONResponse:
             details=details,
             private=True,
         )
+        from openexecutive.integrations import erpnext_keep_up
+
+        if event["kind"] in erpnext_keep_up.KINDS:
+            # Never raises: the event is raised whatever happens to its seq.
+            erpnext_keep_up.raised(event["kind"], event["key"], event["seq"], event["figures"])
         if event["suggest"] is not None:
             from openexecutive.integrations.erpnext_alert_drafts import remember
 
