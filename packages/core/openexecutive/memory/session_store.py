@@ -509,6 +509,8 @@ def search_past_messages(
     progress, whose history the turn already has). Each row: ``session_id``,
     ``title``, ``said_at`` (the message's time), ``role``, ``excerpt``
     around the first match, and ``mail_private`` (``mark_mail_private``)."""
+    from openexecutive.orchestrator.content_trust import unwrapped
+
     words = [w for w in " ".join(query.split()).lower().split(" ") if len(w) > 1][:_PAST_CHAT_WORDS]
     if not words or not db_path.exists():
         return []
@@ -538,7 +540,9 @@ def search_past_messages(
             "title": row["title"],
             "said_at": row["created_at"],
             "role": row["role"],
-            "excerpt": _excerpt(row["content"], words, _PAST_CHAT_EXCERPT_CHARS),
+            # Our own block labels left out: cut by the excerpt, they read
+            # as text trying to give orders (content_trust.unwrapped).
+            "excerpt": _excerpt(unwrapped(row["content"]), words, _PAST_CHAT_EXCERPT_CHARS),
             "mail_private": bool(row["mail_private"]),
         })
         if len(out) >= _PAST_CHAT_LIMIT:
@@ -561,6 +565,9 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
     from openexecutive.memory.chat_review import forget_session
 
     forget_session(session_id, db_path=db_path)
+    from openexecutive.workflows.repeat_asks import forget_session as forget_asks
+
+    forget_asks(session_id, db_path=db_path)
     return deleted
 
 
@@ -894,7 +901,10 @@ def list_shared_with_person(person_id: int, db_path: Path = DB_PATH) -> list[dic
     """The chats shared with ``person_id``, newest activity first, each with
     its owner (``owner_person_id``) and when it was shared (``shared_at``).
     An Act as me conversation is left out even if it was shared before it
-    read mail."""
+    read mail, and so is a chat a demo person owns: they share nothing
+    (people.demo). Fails closed: an owner the roster can't read is left out."""
+    from openexecutive.people.demo import demo_state
+
     if not db_path.exists():
         return []
     with _get_conn(db_path) as conn:
@@ -911,7 +921,10 @@ def list_shared_with_person(person_id: int, db_path: Path = DB_PATH) -> list[dic
             """,
             (person_id,),
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [
+        dict(r) for r in rows
+        if demo_state(None if r["owner_person_id"] is None else int(r["owner_person_id"])) is False
+    ]
 
 
 def export_rows(session_id: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:

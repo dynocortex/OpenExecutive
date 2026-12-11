@@ -216,6 +216,34 @@ async def test_new_target_is_held_not_run(
 
 
 @pytest.mark.asyncio
+async def test_even_under_hands_off_a_new_target_waits(
+    monkeypatch: pytest.MonkeyPatch, gateway: _FakeGateway, audit: list[dict[str, Any]]
+) -> None:
+    """Nobody watches a workflow run: its write to a new target waits on a
+    card at every level, Hands-off too (levels.decide, UNATTENDED)."""
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    provider = _ScriptedProvider(
+        [
+            _resp(_use(APPEND, {"spreadsheet_id": OTHER, "rows": [["x"]]}, "tu_1")),
+            _resp(_text("Filed it.")),
+        ]
+    )
+    _install(monkeypatch, provider)
+    out = []
+    async for item in act.run_action_step(
+        _step(max_tool_calls=1),
+        workflow_name="file_bills_wf", workflow_title="File bills", goal="File them.",
+        values={}, company_block="", prior_outputs={},
+        policy=_policy(approved={SHEET}),
+    ):
+        out.append(item)
+    assert [p.arguments["spreadsheet_id"] for k, p in out if k == "held"] == [OTHER]
+    assert gateway.calls == []
+
+
+@pytest.mark.asyncio
 async def test_read_only_calls_and_no_policy_never_hold(
     monkeypatch: pytest.MonkeyPatch, gateway: _FakeGateway, audit: list[dict[str, Any]]
 ) -> None:
@@ -544,7 +572,8 @@ def test_decision_endpoint_authorisation_and_states(
     _caller(monkeypatch, other)
     assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 403
     _caller(monkeypatch, None)
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 403
+    # A caller nobody resolved doesn't read the team's runs: not found.
+    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 404
     _caller(monkeypatch, asker)
     assert client.post("/workflows/runs/run-a/decision", json={"decision": "maybe"}).status_code == 422
     r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})

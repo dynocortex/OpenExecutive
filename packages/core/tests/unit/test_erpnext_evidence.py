@@ -56,6 +56,17 @@ def test_the_shared_vector_is_taken_as_sent() -> None:
     assert evidence.parse_evidence(TABLES) == TABLES
 
 
+# The cash outlook's contract (oe_connector's cash_outlook_vector.json): its
+# alert's three tables, the weeks under the floor, the largest movements and
+# the assumptions, taken as sent.
+CASH_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "cash_outlook_vector.json"
+
+
+def test_the_cash_outlook_alerts_evidence_is_taken_as_sent() -> None:
+    tables = json.loads(CASH_PATH.read_text(encoding="utf-8"))["alert"]["evidence"]
+    assert evidence.parse_evidence(tables) == tables
+
+
 def _with(change: Any) -> list[dict[str, Any]]:
     tables = copy.deepcopy(TABLES)
     change(tables)

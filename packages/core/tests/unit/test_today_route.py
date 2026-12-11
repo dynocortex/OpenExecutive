@@ -22,6 +22,8 @@ from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.workflows import persistence as wf_persistence
 
+pytestmark = pytest.mark.usefixtures("stored_department_levels")
+
 
 def _setup_isolated_db(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Monkeypatch all store DB_PATHs to `db` and initialise schemas."""
@@ -66,24 +68,47 @@ def _seed_live_action_alert(db: Path, headline: str = "Approve the Q3 budget") -
 
 
 def _current_narrative_hash() -> str:
-    """The unresolved caller's key exactly as `_attach_narrative` computes it
-    (no principal is seeded here, so a header-less request resolves to no
-    one and reads the shared ``company`` scope).
+    """The principal's key exactly as `_attach_narrative` computes it for a
+    header-less request (which runs as the principal; the shared ``company``
+    scope is a fixed line with no key, `_attach_company_line`).
 
     Derived through `_narrative_context` rather than rebuilt by hand: the key
     is a hash of the rendered model input, so a test that assembled it another
     way would drift from production the moment the renderer changed.
     """
-    snapshot = today_route._build_today()
-    scope, data, desc, viewer = today_route._narrative_inputs(snapshot, None)
+    from openexecutive.orchestrator.artifact_records import viewer_for_person
+
+    pid = _principal()
+    snapshot = today_route._build_today(include_private=True, viewer=viewer_for_person(pid))
+    scope, data, desc, viewer = today_route._narrative_inputs(snapshot, pid)
     context, _ = today_route._narrative_context(data, viewer, desc, scope=scope)
     return narrative_cache.build_narrative_input_hash(context, scope=scope)
+
+
+def _principal() -> int:
+    """Put the principal on the roster (once), so a header-less request runs
+    as them and reads their own header scope."""
+    found = people_store.find_principal_person()
+    if found is not None and found.id is not None:
+        return found.id
+    pid = people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email="olivia@co.example")
+    people_registry.invalidate()
+    return pid
 
 
 def _make_client() -> TestClient:
     app = FastAPI()
     app.include_router(today_route.router)
     return TestClient(app)
+
+
+def _owner_client() -> TestClient:
+    """``_make_client`` with a principal on the roster, so a header-less
+    request reads the whole activity feed as theirs (an unresolved caller
+    reads only their own rows: none)."""
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email="olivia@co.example")
+    people_registry.invalidate()
+    return _make_client()
 
 
 @pytest.fixture()
@@ -149,6 +174,7 @@ def test_morning_brief_alias_returns_same_body(
     # only ever compare the fixed quiet line and alias parity on a real
     # synthesized narrative would go unexercised.
     _seed_live_action_alert(episodic.DB_PATH)
+    _principal()
 
     async def _synth(**_kw: object) -> str:
         return "- **Bottom line:** the budget needs you. [M1]"
@@ -165,6 +191,10 @@ def test_morning_brief_alias_returns_same_body(
     assert today["narrative"] == "- **Bottom line:** the budget needs you."
     # When each call found the header current: the moment of that call.
     assert today.pop("narrative_checked_at") and legacy.pop("narrative_checked_at")
+    # What GET /today adds for the principal alone; the alias never did.
+    for key in ("held_back", "first_week_card", "first_week", "morning_brief", "calendar_next", "right_now"):
+        today.pop(key, None)
+        legacy.pop(key, None)
     assert today == legacy
 
 
@@ -212,12 +242,33 @@ def test_goal_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Test", target="T", current="C", status="on_track", db_path=db)
     dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Burn", target="<$550K", current="$612K", status="at_risk", db_path=db)
+    # A finished goal is not counted.
+    dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Close the books", target="T", current="", status="done", db_path=db)
 
     resp = _make_client().get("/today")
     assert resp.status_code == 200
     fin = next(d for d in resp.json()["departments"] if d["slug"] == "finance")
     assert fin["goal_count"] == 2
     assert fin["at_risk_count"] == 1
+
+
+def test_unchecked_count_only_goals_no_review_has_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A goal still on its on_track default with no review counts as not
+    checked yet; a reviewed one, or one someone set at risk, does not."""
+    db = tmp_path / "unchecked.db"
+    _setup_isolated_db(db, monkeypatch)
+
+    dept_store.insert_goal("finance", period_value="Q2 2026", key_result="New", target="T", current="", status="on_track", db_path=db)
+    checked = dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Checked", target="T", current="", status="on_track", db_path=db)
+    dept_store.insert_goal("finance", period_value="Q2 2026", key_result="Burn", target="T", current="", status="at_risk", db_path=db)
+    dept_store.record_goal_review(checked, status="on_track", last_reviewed_at="2026-11-02T09:00:00+00:00", db_path=db)
+
+    resp = _make_client().get("/today")
+    fin = next(d for d in resp.json()["departments"] if d["slug"] == "finance")
+    assert fin["goal_count"] == 3
+    assert fin["unchecked_count"] == 1
 
 
 def test_attention_goals_surface_problem_goals_inline(
@@ -817,7 +868,7 @@ def test_activity_includes_fired_scheduled_actions(
     for aid in (aid_dm, aid_nudge, aid_cad):
         assert episodic.mark_action_done(aid, db_path=db)
 
-    resp = _make_client().get("/today/activity")
+    resp = _owner_client().get("/today/activity")
     assert resp.status_code == 200
     items = resp.json()["items"]
     kinds = {item["kind"] for item in items}
@@ -855,7 +906,7 @@ def test_activity_excludes_internal_and_nudge_scan(
     for aid in (aid_scan, aid_internal, aid_real):
         assert episodic.mark_action_done(aid, db_path=db)
 
-    items = _make_client().get("/today/activity").json()["items"]
+    items = _owner_client().get("/today/activity").json()["items"]
     summaries = [i["summary"] for i in items]
     assert "Real DM" in summaries
     assert "internal nudge scan tick" not in summaries
@@ -883,7 +934,7 @@ def test_activity_reclassifies_propose_only_to_proposal_routed(
     )
     assert episodic.mark_action_done(aid, db_path=db)
 
-    items = _make_client().get("/today/activity").json()["items"]
+    items = _owner_client().get("/today/activity").json()["items"]
     rows = [i for i in items if i["summary"].startswith("Proposal: hire")]
     assert len(rows) == 1
     assert rows[0]["kind"] == "proposal_routed"
@@ -906,7 +957,7 @@ def test_activity_includes_decisions_and_advice(
         db_path=db,
     )
 
-    items = _make_client().get("/today/activity").json()["items"]
+    items = _owner_client().get("/today/activity").json()["items"]
     kinds = {i["kind"] for i in items}
     assert "decision_logged" in kinds
     assert "advice_given" in kinds
@@ -956,7 +1007,7 @@ def test_a_card_left_from_chat_reads_as_what_it_did(
         final_payload={"did": "Deleted the chat “Private plans”"}, db_path=db,
     )
 
-    items = _make_client().get("/today/activity?limit=100").json()["items"]
+    items = _owner_client().get("/today/activity?limit=100").json()["items"]
     summaries = sorted(i["summary"] for i in items if i["kind"] == "decision_resolved")
     assert summaries == [
         "Deleted the department “Finance” (asked for in chat, approved on its card)",
@@ -1013,7 +1064,7 @@ def test_activity_includes_workflow_initiative_decision_alert(
         topic_tags=["decision_instance:1"], db_path=db,
     )
 
-    items = _make_client().get("/today/activity?limit=100").json()["items"]
+    items = _owner_client().get("/today/activity?limit=100").json()["items"]
     by_kind: dict[str, list[dict]] = {}
     for it in items:
         by_kind.setdefault(it["kind"], []).append(it)
@@ -1046,7 +1097,7 @@ def test_activity_orders_by_timestamp_desc(
     time.sleep(0.01)
     episodic.store_decision(domain="finance", summary="NEW decision", db_path=db)
 
-    items = _make_client().get("/today/activity").json()["items"]
+    items = _owner_client().get("/today/activity").json()["items"]
     # Find the two decisions in the order returned.
     decision_items = [i for i in items if i["kind"] == "decision_logged"]
     assert decision_items[0]["summary"] == "NEW decision"
@@ -1065,7 +1116,7 @@ def test_activity_respects_limit(
             domain="finance", summary=f"Decision {i}", db_path=db,
         )
 
-    items = _make_client().get("/today/activity?limit=3").json()["items"]
+    items = _owner_client().get("/today/activity?limit=3").json()["items"]
     assert len(items) == 3
 
 
@@ -1153,7 +1204,7 @@ def test_narrative_served_from_cache(
     nhash = _current_narrative_hash()
     narrative_cache.put(
         narrative_cache.BriefingNarrative(
-            scope=narrative_cache.COMPANY_SCOPE,
+            scope=narrative_cache.DEFAULT_SCOPE,
             input_hash=nhash,
             narrative_text="**Top call:** ship the C2 decision.",
             generated_at=narrative_cache.utc_now_iso(),
@@ -1168,6 +1219,7 @@ def test_narrative_served_from_cache(
 def test_narrative_null_on_cold_cache(client: TestClient) -> None:
     """With no cached narrative, the field is null (the regen runs in the
     background; the synthesizer is stubbed to return '')."""
+    _principal()
     data = client.get("/today").json()
     assert data["narrative"] is None
 
@@ -1179,6 +1231,7 @@ def test_narrative_regenerated_in_background(
     populated and the next request serves it."""
     db = tmp_path / "regen.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     # A live action proposal, so the board is NOT quiet and the synthesizer
     # actually runs (an empty board short-circuits to the fixed quiet line
     # without a model call — see test_empty_board_skips_the_model_call).
@@ -1193,7 +1246,7 @@ def test_narrative_regenerated_in_background(
     first = c.get("/today").json()
     assert first["narrative"] is None  # cold at response-build time
     # Background task ran during the TestClient call → cache now populated.
-    cached = narrative_cache.get(narrative_cache.COMPANY_SCOPE, db_path=db)
+    cached = narrative_cache.get(narrative_cache.DEFAULT_SCOPE, db_path=db)
     assert cached is not None and cached.narrative_text == "- **What changed:** nothing dramatic."
     # Second request serves it.
     assert c.get("/today").json()["narrative"] == "- **What changed:** nothing dramatic."
@@ -1210,7 +1263,7 @@ def test_fresh_cache_does_not_trigger_regen(
     nhash = _current_narrative_hash()
     narrative_cache.put(
         narrative_cache.BriefingNarrative(
-            scope=narrative_cache.COMPANY_SCOPE, input_hash=nhash,
+            scope=narrative_cache.DEFAULT_SCOPE, input_hash=nhash,
             narrative_text="cached text", generated_at=narrative_cache.utc_now_iso(),
         ),
         db_path=db,
@@ -1298,6 +1351,10 @@ def test_in_flight_lists_user_facing_pending_actions(
         intent_text="heartbeat", kind="nudge_scan", db_path=db,
     )
 
+    # The principal sees every pending action; a caller who resolves to no
+    # one sees none (test_today_in_flight_scope).
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email="olivia@co.example")
+    people_registry.invalidate()
     data = _make_client().get("/today").json()
     in_flight = data["in_flight"]
     assert len(in_flight) == 1
@@ -1318,6 +1375,10 @@ def test_in_flight_overdue_when_run_at_past(
         run_at=past, channel="slack_dm", channel_ref="U123",
         intent_text="overdue follow-up", kind="ad_hoc", db_path=db,
     )
+    # The principal sees every pending action; a caller who resolves to no
+    # one sees none (test_today_in_flight_scope).
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email="olivia@co.example")
+    people_registry.invalidate()
     in_flight = _make_client().get("/today").json()["in_flight"]
     assert len(in_flight) == 1
     assert in_flight[0]["overdue"] is True
@@ -1368,6 +1429,10 @@ def test_in_flight_target_falls_back_when_assigned_person_missing(
         assigned_to_person_id=99999,  # no such person
         db_path=db,
     )
+    # The principal sees every pending action; a caller who resolves to no
+    # one sees none (test_today_in_flight_scope).
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email="olivia@co.example")
+    people_registry.invalidate()
     in_flight = _make_client().get("/today").json()["in_flight"]
     assert len(in_flight) == 1
     # pid_to_name miss → channel lookup miss → raw channel ref.
@@ -1453,9 +1518,9 @@ def test_narrative_personalized_per_viewer(
 def test_unrostered_viewer_gets_whole_company_narrative(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A caller whose email isn't on a Person row falls back to the shared
-    whole-company narrative — the ``company`` scope, never the principal's
-    own (which may carry what is private to them)."""
+    """A caller whose email isn't on a Person row gets the shared ``company``
+    scope: the fixed quiet line, no model call, no cached row, never the
+    principal's own (which may carry what is private to them)."""
     db = tmp_path / "unrostered.db"
     _setup_isolated_db(db, monkeypatch)
     _seed_live_action_alert(db)  # non-quiet board, so the synthesizer runs
@@ -1468,10 +1533,10 @@ def test_unrostered_viewer_gets_whole_company_narrative(
     c = _make_client()
     c.get("/today", headers={"x-caller-email": "stranger@x.com"})
     n = c.get("/today", headers={"x-caller-email": "stranger@x.com"}).json()["narrative"]
-    assert n == "- principal-brief"
-    # Structurally: the fallback writes the COMPANY_SCOPE key — never the
-    # principal's own row and never "person:None".
-    assert narrative_cache.get("company", db_path=db) is not None
+    assert n == briefing_narrative.QUIET_PRINCIPAL
+    # Structurally: nothing is written for it, nor the principal's own row,
+    # nor "person:None".
+    assert narrative_cache.get("company", db_path=db) is None
     assert narrative_cache.get("principal", db_path=db) is None
     assert narrative_cache.get("person:None", db_path=db) is None
 
@@ -1789,7 +1854,9 @@ def test_handled_overnight_shows_private_rows_only_to_the_principal(
         return {r["headline"] for r in res.json()["handled_overnight"]}
 
     assert headlines("p@co.com") == {"Shared thing", "Note from a contact"}
-    assert headlines("t@co.com") == {"Shared thing"}
+    # Neither row is about a card on the teammate's Home (they name no card
+    # at all): only the principal reads them (today._handled_for_caller).
+    assert headlines("t@co.com") == set()
 
 
 def test_handled_overnight_rows_are_structured_and_track_current_status(
@@ -2083,6 +2150,7 @@ def test_live_board_still_synthesizes(
     """The quiet short-circuit must not swallow a real board."""
     db = tmp_path / "live-board.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _seed_live_action_alert(db)
 
     calls = {"n": 0}
@@ -2187,6 +2255,10 @@ def test_the_morning_brief_alias_attaches_the_header_before_the_home_rules(
     monkeypatch.setattr(
         "openexecutive.orchestrator.artifact_records.viewer_for_person", lambda _c: None
     )
+    # The request here is a bare stand-in: who reads what is tested elsewhere.
+    monkeypatch.setattr(today_route, "_departments_for_members", lambda *_a, **_k: None)
+    monkeypatch.setattr(today_route, "_empty_for_no_one", lambda *_a, **_k: False)
+    monkeypatch.setattr(today_route, "_runs_as_principal", lambda _r: False)
     from starlette.responses import Response
 
     today_route.get_morning_brief(SimpleNamespace(), Response())  # type: ignore[arg-type]
@@ -2230,7 +2302,8 @@ def test_alert_raises_never_reach_the_synthesizer(
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
 
-    c = _make_client()
+    # The principal's header: only their scope reads the whole feed.
+    c = _owner_client()
     c.get("/today")
 
     assert "St. Albans reconciliation gap" not in seen["summaries"]
@@ -2314,6 +2387,7 @@ def test_inbound_today_makes_a_quiet_board_speak(
     'Quiet right now' over a busy inbox; it now reads the inbound."""
     db = tmp_path / "live.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _log_inbound(db, "sam@x.com", "vendor renewal terms")
     contexts = _capture_contexts(monkeypatch)
 
@@ -2341,11 +2415,11 @@ def test_private_inbound_only_in_the_principals_own_scope(
     c.get("/today", headers={"x-caller-email": "p@co.com"})
     c.get("/today", headers={"x-caller-email": "stranger@x.com"})
 
-    own, shared = contexts
+    # The stranger's shared scope is the fixed line: no model call at all.
+    [own] = contexts
     assert "a private matter" in own and "shared news" in own
-    assert "a private matter" not in shared and "shared news" in shared
     assert narrative_cache.get(narrative_cache.DEFAULT_SCOPE, db_path=db) is not None
-    assert narrative_cache.get(narrative_cache.COMPANY_SCOPE, db_path=db) is not None
+    assert narrative_cache.get(narrative_cache.COMPANY_SCOPE, db_path=db) is None
 
 
 def test_response_says_how_old_the_header_is_and_whether_it_is_refreshing(
@@ -2353,6 +2427,7 @@ def test_response_says_how_old_the_header_is_and_whether_it_is_refreshing(
 ) -> None:
     db = tmp_path / "fresh2.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _seed_live_action_alert(db)
     _capture_contexts(monkeypatch)
 
@@ -2365,15 +2440,28 @@ def test_response_says_how_old_the_header_is_and_whether_it_is_refreshing(
     assert second["narrative_generated_at"]
 
 
+def _minutes_ago_today(minutes: int) -> datetime:
+    """``minutes`` ago, but never before the start of today in the workspace's
+    zone. The route only serves a header written on today's local date, and
+    a few minutes ago is yesterday just after midnight."""
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    now = datetime.now(get_user_timezone())
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(now - timedelta(minutes=minutes), day_start).astimezone(UTC)
+
+
 def test_a_header_being_rewritten_says_what_it_is_doing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = tmp_path / "progress.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _seed_live_action_alert(db)
-    written = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    # Clamped to today: written yesterday, the route reports no progress.
+    written = _minutes_ago_today(5).isoformat()
     narrative_cache.put(narrative_cache.BriefingNarrative(
-        scope=narrative_cache.COMPANY_SCOPE, input_hash="old",
+        scope=narrative_cache.DEFAULT_SCOPE, input_hash="old",
         narrative_text="- an older read", generated_at=written,
     ), db_path=db)
     monkeypatch.setattr(today_route, "_regen_briefing_narrative", _noop_regen)
@@ -2382,7 +2470,7 @@ def test_a_header_being_rewritten_says_what_it_is_doing(
     assert first["narrative_stale"] is True
     assert first["narrative_progress"] == {"step": "reading", "new_mail": 0, "since": written}
 
-    monkeypatch.setitem(today_route._regen_step, narrative_cache.COMPANY_SCOPE, "writing")
+    monkeypatch.setitem(today_route._regen_step, narrative_cache.DEFAULT_SCOPE, "writing")
     second = _make_client().get("/today").json()
     assert second["narrative_progress"]["step"] == "writing"
 
@@ -2435,9 +2523,10 @@ def test_yesterdays_header_is_not_served_as_today(
 ) -> None:
     db = tmp_path / "yday.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _seed_live_action_alert(db)
     narrative_cache.put(narrative_cache.BriefingNarrative(
-        scope=narrative_cache.COMPANY_SCOPE, input_hash="old",
+        scope=narrative_cache.DEFAULT_SCOPE, input_hash="old",
         narrative_text="yesterday's read",
         generated_at=(datetime.now(UTC) - timedelta(days=1, hours=1)).isoformat(),
     ), db_path=db)
@@ -2459,6 +2548,7 @@ async def test_regen_is_serialized_per_scope(
 
     db = tmp_path / "lock.db"
     _setup_isolated_db(db, monkeypatch)
+    pid = _principal()
     _seed_live_action_alert(db)
     release = asyncio.Event()
     calls = {"n": 0}
@@ -2469,13 +2559,13 @@ async def test_regen_is_serialized_per_scope(
         return "- once [M1]"
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _slow)
-    first = asyncio.create_task(today_route._regen_briefing_narrative(None, "company"))
+    first = asyncio.create_task(today_route._regen_briefing_narrative(pid, narrative_cache.DEFAULT_SCOPE))
     await asyncio.sleep(0.05)
-    await today_route._regen_briefing_narrative(None, "company")  # skipped: one is running
+    await today_route._regen_briefing_narrative(pid, narrative_cache.DEFAULT_SCOPE)  # skipped: one is running
     release.set()
     await first
     assert calls["n"] == 1
-    cached = narrative_cache.get(narrative_cache.COMPANY_SCOPE, db_path=db)
+    cached = narrative_cache.get(narrative_cache.DEFAULT_SCOPE, db_path=db)
     assert cached is not None and cached.narrative_text == "- once"
 
 
@@ -2559,10 +2649,9 @@ def test_the_shared_header_never_quotes_the_principals_calendar(
     c.get("/today", headers={"x-caller-email": "p@co.com"})
     c.get("/today", headers={"x-caller-email": "stranger@x.com"})
 
-    own, shared = contexts
+    # The stranger's shared scope is the fixed line: no context is written.
+    [own] = contexts
     assert "Acquisition talks" in own
-    assert "Acquisition talks" not in shared
-    assert "REST OF TODAY'S CALENDAR" not in shared
 
 
 async def test_a_trigger_during_a_regen_gets_one_more_pass(
@@ -2574,6 +2663,7 @@ async def test_a_trigger_during_a_regen_gets_one_more_pass(
 
     db = tmp_path / "pending.db"
     _setup_isolated_db(db, monkeypatch)
+    pid = _principal()
     _seed_live_action_alert(db)
     release = asyncio.Event()
     in_model = asyncio.Event()
@@ -2587,17 +2677,17 @@ async def test_a_trigger_during_a_regen_gets_one_more_pass(
         return f"- pass {len(contexts)} [M1]"
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
-    first = asyncio.create_task(today_route._regen_briefing_narrative(None, "company"))
+    first = asyncio.create_task(today_route._regen_briefing_narrative(pid, narrative_cache.DEFAULT_SCOPE))
     # The first pass has read the board (in a thread) and is in the model call.
     await asyncio.wait_for(in_model.wait(), timeout=30)
     _log_inbound(db, "sam@x.com", "arrived mid-run")
-    await today_route._regen_briefing_narrative(None, "company")  # queued, not run
+    await today_route._regen_briefing_narrative(pid, narrative_cache.DEFAULT_SCOPE)  # queued, not run
     release.set()
     await first
 
     assert len(contexts) == 2
     assert "arrived mid-run" not in contexts[0] and "arrived mid-run" in contexts[1]
-    cached = narrative_cache.get(narrative_cache.COMPANY_SCOPE, db_path=db)
+    cached = narrative_cache.get(narrative_cache.DEFAULT_SCOPE, db_path=db)
     assert cached is not None and cached.narrative_text == "- pass 2"
 
 
@@ -2606,6 +2696,7 @@ def test_a_failed_regen_backs_off_instead_of_retrying_every_view(
 ) -> None:
     db = tmp_path / "backoff.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _seed_live_action_alert(db)
     calls = {"n": 0}
 
@@ -2624,7 +2715,7 @@ def test_a_failed_regen_backs_off_instead_of_retrying_every_view(
     assert calls["n"] == 1
 
     # Once the backoff has passed, a view tries again.
-    today_route._regen_failed_at["company"] = datetime.now(UTC) - timedelta(minutes=6)
+    today_route._regen_failed_at[narrative_cache.DEFAULT_SCOPE] = datetime.now(UTC) - timedelta(minutes=6)
     c.get("/today")
     assert calls["n"] == 2
 
@@ -2732,6 +2823,7 @@ async def test_a_slow_narrative_pass_leaves_the_event_loop_free(
 
     db = tmp_path / "free.db"
     _setup_isolated_db(db, monkeypatch)
+    pid = _principal()
     _seed_live_action_alert(db)
 
     async def _synth(**_kw: object) -> str:
@@ -2740,13 +2832,13 @@ async def test_a_slow_narrative_pass_leaves_the_event_loop_free(
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
     _slow_build_today(monkeypatch)
 
-    task = asyncio.create_task(today_route._regen_briefing_narrative(None, "company"))
+    task = asyncio.create_task(today_route._regen_briefing_narrative(pid, narrative_cache.DEFAULT_SCOPE))
     gap = await _largest_gap(task)
     await task
     assert gap < _SLOW_S / 2, f"the loop was held for {gap:.2f}s"
     # Written and cached: the model's header, or Right now's fixed line when
     # nothing on the seeded board moved today (briefing.header_context).
-    cached = narrative_cache.get(narrative_cache.COMPANY_SCOPE, db_path=db)
+    cached = narrative_cache.get(narrative_cache.DEFAULT_SCOPE, db_path=db)
     assert cached is not None and cached.narrative_text in ("Fresh header.", briefing_narrative.NOTHING_NEW)
 
 
@@ -2801,6 +2893,7 @@ def test_today_splits_the_header_for_right_now(
 ) -> None:
     db = tmp_path / "rn.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _seed_live_action_alert(db)
 
     async def _fake(**_kw: object) -> str:
@@ -2820,9 +2913,6 @@ def test_today_splits_the_header_for_right_now(
     assert data["narrative_seen_at"] is None
     # Nothing moved since it was written: it was found current just now.
     assert data["narrative_checked_at"] >= data["narrative_generated_at"]
-    # Not the principal: no morning brief, calendar or own inbox.
-    assert data["morning_brief"] is None and data["calendar_next"] == []
-    assert data["inbox_also"] == [] and data["inbox_also_total"] == 0
 
 
 def test_right_now_also_in_is_the_principals_own_inbox(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3054,7 +3144,7 @@ def test_brief_has_no_extra_row_when_every_goal_has_a_department(client: TestCli
 def _put_stale_header(db: Path, written: datetime) -> None:
     narrative_cache.put(
         narrative_cache.BriefingNarrative(
-            scope=narrative_cache.COMPANY_SCOPE, input_hash="an-older-state",
+            scope=narrative_cache.DEFAULT_SCOPE, input_hash="an-older-state",
             narrative_text="**Your 14:30 call is next.**",
             generated_at=written.isoformat(),
         ),
@@ -3070,6 +3160,7 @@ def test_a_stale_header_hours_old_is_not_served(
     still call a finished meeting next."""
     db = tmp_path / "old.db"
     _setup_isolated_db(db, monkeypatch)
+    _principal()
     _put_stale_header(db, datetime.now(UTC) - timedelta(hours=3))
 
     assert _make_client().get("/today").json()["narrative"] is None
@@ -3080,7 +3171,9 @@ def test_a_recent_stale_header_is_served_while_it_is_rewritten(
 ) -> None:
     db = tmp_path / "recent.db"
     _setup_isolated_db(db, monkeypatch)
-    _put_stale_header(db, datetime.now(UTC) - timedelta(minutes=5))
+    _principal()
+    # Clamped to today: a header from yesterday is never served.
+    _put_stale_header(db, _minutes_ago_today(5))
 
     data = _make_client().get("/today").json()
     assert data["narrative"] == "**Your 14:30 call is next.**"
@@ -3133,7 +3226,7 @@ def test_a_quiet_header_earlier_today_counts_for_right_now_pings() -> None:
 def test_an_approved_card_leaves_needs_you_and_is_one_row_in_done_for_you(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Home keeps every item in one place: a card the owner approved leaves
+    """Home keeps every item in one place: a card approved by the owner leaves
     the proposals and shows once in Done for you, its status changing in
     place, and a retry replaces the failed try instead of adding a row."""
     from openexecutive.alerts import approvals
@@ -3335,3 +3428,215 @@ def test_held_back_page_lines_are_the_principals_alone(
     assert client.get("/today/held-back", headers={"x-caller-email": "jordan@example.com"}).json()[0][
         "lines"] == ["Call Robin about the 4% raise"]
     assert client.get("/today/held-back", headers={"x-caller-email": "sam@example.com"}).json() == []
+
+
+# ── Take the lead on Home: the result line, Watching next ─────────────────────────────
+
+
+def test_done_for_you_says_how_why_and_what_came_of_what_it_did_as_me(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row Take the lead did reads "By email, as me · When <what woke it> ·
+    Sent"; a step for a standing job names the job instead; a message to
+    someone who has answered says when."""
+    from openexecutive.orchestrator import take_the_lead
+
+    db = tmp_path / "done_line.db"
+    _setup_isolated_db(db, monkeypatch)
+    people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    riley = people_store.upsert_person(full_name="Riley Park", email="riley@example.com", db_path=db)
+    people_registry.invalidate()
+    send = "google_workspace__send_gmail_message"
+    mail = {"to": "riley@example.com", "subject": "Cell warranty terms", "body": "Hi"}
+    with take_the_lead.looking(take_the_lead.prompted_line("the goal “Ramp gate” slipped")):
+        take_the_lead.record(
+            scope=take_the_lead.SCOPE_EXECUTIVE, source="reflection", tool=send,
+            summary=take_the_lead.summarize(send, mail, mcp=True, quote=False), status="done",
+            mail=take_the_lead.mail_sent(send, mail), outcome=take_the_lead.outcome_of(send, mail, "{}", mcp=True),
+        )
+    job = take_the_lead.add_job("Keep the dealer onboarding moving", created_by="t")
+    with take_the_lead.looking(take_the_lead.DAILY_LOOK):
+        take_the_lead.focus_job(job.id)
+        take_the_lead.record(
+            scope=take_the_lead.SCOPE_EXECUTIVE, source="reflection", tool="message_person",
+            summary="Messaged Riley Park", status="done", outcome="Sent", to_person_id=riley,
+        )
+    # Riley answered the message.
+    context_id = episodic.insert_outbound_context(
+        channel="slack_dm", channel_ref="U1", outbound_text="Hi", recipient_person_id=riley,
+    )
+    episodic.mark_outbound_context_consumed(context_id)
+
+    client = _make_client()
+    rows = {
+        r["title"]: r["detail"]
+        for r in client.get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["done_for_you"]
+        if r["kind"] == "took_the_lead"
+    }
+    assert rows["Emailed Riley Park: Cell warranty terms"] == (
+        "By email, as me · When the goal “Ramp gate” slipped · Sent"
+    )
+    line = rows["Messaged Riley Park"]
+    assert "For your standing job: Keep the dealer onboarding moving" in line
+    assert "Riley answered at" in line
+    # The team's feed never carries the line.
+    feed = client.get("/today/activity", headers={"x-caller-email": "jordan@example.com"}).json()["items"]
+    assert all("lead_line" not in i for i in feed)
+    # An answer to a later message isn't credited to an earlier one.
+    from datetime import UTC as _UTC
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+
+    from openexecutive.api.routes import today as today_route
+
+    earlier = (_dt.now(_UTC) - _td(hours=1)).isoformat()
+    assert today_route._answers([(riley, earlier)]) == {}
+    # Many messages in one read: only the one answered gets a line.
+    sam = people_store.upsert_person(full_name="Sam Lee", email="sam@example.com", db_path=db)
+    episodic.insert_outbound_context(
+        channel="slack_dm", channel_ref="U2", outbound_text="Hi", recipient_person_id=sam,
+    )
+    just_now = _dt.now(_UTC).isoformat()
+    got = today_route._answers([(riley, just_now), (riley, earlier), (sam, just_now)])
+    assert list(got) == [(riley, just_now)]
+    assert got[(riley, just_now)].startswith("Riley answered at")
+    # Two sends to Riley a minute apart, one answered: one line, on the nearer send.
+    a_minute_ago = (_dt.now(_UTC) - _td(minutes=1, seconds=30)).isoformat()
+    got = today_route._answers([(riley, a_minute_ago), (riley, just_now)])
+    assert list(got) == [(riley, just_now)]
+
+
+def test_watching_next_lists_follow_ups_and_standing_jobs_and_stop_ends_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner sees every follow-up it will send and the standing jobs; a
+    teammate sees only what they asked for and can stop only that; Stop
+    cancels that one thing."""
+    from openexecutive.orchestrator import take_the_lead
+
+    db = tmp_path / "watching.db"
+    _setup_isolated_db(db, monkeypatch)
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    priya = people_store.upsert_person(full_name="Priya Nair", email="priya@example.com", db_path=db)
+    sam = people_store.upsert_person(full_name="Sam Lee", email="sam@example.com", db_path=db)
+    people_registry.invalidate()
+    soon = (datetime.now(UTC) + timedelta(hours=18)).isoformat()
+    owners = episodic.insert_scheduled_action(
+        run_at=soon, channel="slack_dm", channel_ref="U1", intent_text="Ask Priya about the partners' pre-read",
+        assigned_to_person_id=priya,
+    )
+    sams = episodic.insert_scheduled_action(
+        run_at=soon, channel="slack_dm", channel_ref="U2", intent_text="Remind Priya about the venue",
+        assigned_to_person_id=priya, created_by_person_id=sam,
+    )
+    episodic.insert_scheduled_action(  # plumbing never shows
+        run_at=soon, channel="__internal__", channel_ref="principal", intent_text="x", kind="dept_cadence",
+    )
+    job = take_the_lead.add_job("Chase overdue tasks every morning", created_by="t")
+    # Plenty of other work due sooner doesn't push the follow-ups out.
+    sooner = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    for n in range(110):
+        episodic.insert_scheduled_action(
+            run_at=sooner, channel="slack_dm", channel_ref="U9", intent_text=f"other {n}", kind="dept_cadence",
+        )
+
+    client = _make_client()
+    owner = {"x-caller-email": "jordan@example.com"}
+    lines = client.get("/today", headers=owner).json()["watching"]
+    assert [(w["key"], w["kind"]) for w in lines] == [
+        (f"action:{owners}", "follow_up"), (f"action:{sams}", "follow_up"), (f"job:{job.id}", "standing_job"),
+    ]
+    assert lines[0]["detail"] == "I follow up with Priya Nair" and lines[0]["at"] == soon
+    assert lines[2]["title"] == "Chase overdue tasks every morning"
+
+    teammate = {"x-caller-email": "sam@example.com"}
+    assert [w["key"] for w in client.get("/today", headers=teammate).json()["watching"]] == [f"action:{sams}"]
+    # Not theirs to stop.
+    assert client.post("/today/watching/stop", json={"key": f"action:{owners}"}, headers=teammate).status_code == 404
+    assert client.post("/today/watching/stop", json={"key": f"job:{job.id}"}, headers=teammate).status_code == 404
+    assert client.post("/today/watching/stop", json={"key": f"action:{sams}"}, headers=teammate).json() == {
+        "stopped": True,
+    }
+    assert episodic.get_scheduled_action(sams).status == "cancelled"  # type: ignore[union-attr]
+    # A second stop (another tab) still says stopped, never "went out".
+    assert client.post("/today/watching/stop", json={"key": f"action:{sams}"}, headers=teammate).json() == {
+        "stopped": True,
+    }
+    # Plumbing Watching next never lists can't be stopped from it.
+    plumbing = episodic.insert_scheduled_action(
+        run_at=soon, channel="__internal__", channel_ref="principal", intent_text="x", kind="ad_hoc",
+    )
+    assert client.post("/today/watching/stop", json={"key": f"action:{plumbing}"}, headers=owner).status_code == 404
+
+    assert client.post("/today/watching/stop", json={"key": f"job:{job.id}"}, headers=owner).json() == {
+        "stopped": True,
+    }
+    assert [w["key"] for w in client.get("/today", headers=owner).json()["watching"]] == [f"action:{owners}"]
+
+
+def test_today_says_why_a_booking_waits_and_who_waits_on_a_held_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gated booking's card says why it waited (as recorded when held); a
+    teammate's held ask names them, and the reader's own held ask names
+    nobody."""
+    db = tmp_path / "waiting.db"
+    _setup_isolated_db(db, monkeypatch)
+
+    def card(headline: str, decision_class: str, payload: dict[str, object]) -> None:
+        decision_id = decision_ledger.create_decision_instance(
+            decision_class=decision_class, department="ops", originating_session_id=None,
+            proposed_payload=payload, idempotency_key=None, gate_mode="propose",
+            approver_person_id=5, confidence=None, db_path=db,
+        )
+        alert_store.insert_alert(
+            source="decision",
+            external_id=f"decision:{decision_id}",
+            severity="medium",
+            headline=headline,
+            body="...",
+            topic_tags=[f"decision_instance:{decision_id}", f"decision_class:{decision_class}"],
+            routed_to_person_id=5,
+            db_path=db,
+        )
+
+    card("Approve meeting: Pricing review", "meeting_scheduling",
+         {"title": "Pricing review", "waiting_because": "Someone on your team asked for it."})
+    card("Approve meeting: Older booking", "meeting_scheduling", {"title": "Older booking"})
+    card("Sam Okafor asked the Executive to: email Northgate", "department_action",
+         {"tool": "send_email", "requested_by_person_id": 9, "requested_by": "Sam Okafor"})
+    card("Waiting for your OK: save a file", "department_action",
+         {"tool": "drive_save", "requested_by_person_id": 5, "requested_by": "Jordan Avery"})
+
+    by_headline = {p["headline"]: p for p in _make_client().get("/today").json()["proposals"]}
+    booking = by_headline["Approve meeting: Pricing review"]
+    assert booking["waiting_because"] == "Someone on your team asked for it."
+    # A booking held before the reason was recorded says nothing.
+    assert by_headline["Approve meeting: Older booking"]["waiting_because"] == ""
+    assert booking["waiting_on"] == ""
+    assert by_headline["Sam Okafor asked the Executive to: email Northgate"]["waiting_on"] == "Sam Okafor"
+    own = by_headline["Waiting for your OK: save a file"]
+    assert own["waiting_on"] == ""
+    assert own["waiting_because"] == ""
+
+
+def test_a_card_that_only_names_a_held_decision_does_not_read_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A card whose tags name someone else's held decision (not routed to
+    that decision's approver) never shows who asked for it."""
+    db = tmp_path / "forged.db"
+    _setup_isolated_db(db, monkeypatch)
+    decision_id = decision_ledger.create_decision_instance(
+        decision_class="department_action", department="ops", originating_session_id=None,
+        proposed_payload={"tool": "send_email", "requested_by_person_id": 9, "requested_by": "Sam Okafor"},
+        idempotency_key=None, gate_mode="propose", approver_person_id=5, confidence=None, db_path=db,
+    )
+    alert_store.insert_alert(
+        source="email", external_id="forged-1", severity="medium", headline="Something else",
+        body="...", topic_tags=[f"decision_instance:{decision_id}", "decision_class:department_action"],
+        routed_to_person_id=9, db_path=db,
+    )
+    proposals = _make_client().get("/today").json()["proposals"]
+    assert [p["waiting_on"] for p in proposals] == [""]

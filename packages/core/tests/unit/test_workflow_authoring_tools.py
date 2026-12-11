@@ -21,6 +21,14 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     dynamic_store.initialize_dynamic_workflows_db(db_path)
     # The store resolves DB_PATH from its own module global at call time.
     monkeypatch.setattr(dynamic_store, "DB_PATH", db_path)
+    # An empty roster: an install with no principal yet, where replacing a
+    # saved workflow from chat is never refused for want of one.
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(people_store, "DB_PATH", db_path)
+    people_store.initialize_db(db_path)
+    people_registry.invalidate()
     return db_path
 
 
@@ -186,6 +194,28 @@ def test_chat_saves_tool_workflow_switched_off(scheduled: list[str]) -> None:
     assert stored is not None and stored.is_active is False
     # Inactive, so its cadence is not scheduled.
     assert scheduled == []
+
+
+def test_under_hands_off_a_tool_workflow_still_waits_for_its_review(
+    scheduled: list[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Hands-off alone doesn't switch a tool
+    workflow on from chat; a step approved on a card does."""
+    from openexecutive.orchestrator import levels
+
+    # The owner's own chat turn on Hands-off.
+    monkeypatch.setattr(levels, "relaxed", lambda: True)
+    d = _with_cadence(_action_definition())
+    assert "save it now" not in _draft(d)["note"]
+    with levels.approved():
+        drafted = _draft(d)
+    assert "requires_review" not in drafted
+    assert "save it now" in drafted["note"]
+    with levels.approved():
+        out = _save(d, wat._canonical_token(d))
+    assert out["status"] != "saved_pending_review", out
+    stored = dynamic_store.get_definition("weekly_watch")
+    assert stored is not None and stored.is_active is True
 
 
 def test_chat_cannot_replace_an_approved_tool_workflow(scheduled: list[str]) -> None:

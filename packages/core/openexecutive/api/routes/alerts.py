@@ -11,7 +11,13 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from openexecutive.alerts import approvals, lifecycle, store
-from openexecutive.alerts.models import ARTIFACT_SOURCE, Alert, is_private_alert, visible_alert
+from openexecutive.alerts.models import (
+    ARTIFACT_SOURCE,
+    Alert,
+    is_private_alert,
+    is_readers_only,
+    visible_alert,
+)
 
 # The standalone alerts UI (panel, live toast stream, mute/severity settings,
 # feedback) was removed — those items now surface only through the briefing
@@ -19,23 +25,66 @@ from openexecutive.alerts.models import ARTIFACT_SOURCE, Alert, is_private_alert
 # ingestion → triage → storage pipeline is unchanged; this router exposes the
 # queue-grooming endpoints the briefing calls: single ack, bulk ack, snooze,
 # reopen (the Undo for every autonomous close / expiry) and an on-demand run
-# of the Executive's relevance review.
+# of the Executive's relevance review. A reader's own notice of a watch job
+# with readers also takes a dismiss and a reopen per row
+# (``/alerts/{id}/rows/{row}/dismiss`` and ``/reopen``, ``watch.dismissals``).
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
 def _visible_alert(alert_id: int, request: Request) -> Alert:
     """The alert, or 404 — also for one private to the principal when the
-    caller is someone else, and for a drafted artifact that isn't the
-    caller's, so its existence is not revealed either."""
+    caller is someone else, for a drafted artifact that isn't the caller's,
+    and, for anyone but the principal, for a card their own Home doesn't
+    keep (``today._card_for_caller``), so its existence is not revealed
+    either."""
     existing = store.get_alert(alert_id)
+    if existing is not None and is_readers_only(existing):
+        # A reader group's copy (alerts.readers): its readers' alone, each
+        # as their own copy, and never the principal's, who has their own
+        # card for the situation.
+        reader = _reader_of(existing, request)
+        if reader is None or not visible_alert(existing, _caller_viewer(request)):
+            raise HTTPException(status_code=404, detail="Alert not found")
+        from openexecutive.alerts.readers import own_copy
+
+        return own_copy(existing, reader, store.reader_states(reader, [alert_id]).get(alert_id, {}))
     if (
         existing is None
         or (is_private_alert(existing) and not _caller_is_principal(request))
         or not visible_alert(existing, _caller_viewer(request))
+        or not _on_callers_home(existing, request)
     ):
         raise HTTPException(status_code=404, detail="Alert not found")
     return existing
+
+
+def _on_callers_home(alert: Alert, request: Request) -> bool:
+    """Whether ``alert`` is a card the caller's own Home keeps: any for the
+    principal (or anyone on an install with no principal yet, or local
+    login); otherwise one routed to them or to no one, or a decision-backed
+    one that is theirs (``today._card_for_caller``). Fails closed."""
+    from openexecutive.api.principal_gate import caller_is_the_principal
+
+    if _caller_clears_anything(request) or caller_is_the_principal(request):
+        return True
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.api.routes.today import (
+        _card_for_caller,
+        _decision_instances,
+        _parse_decision_instance_id,
+    )
+
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.warning("alerts: caller lookup failed — the card stays hidden", exc_info=True)
+        return False
+    if caller is None:
+        return False
+    instance_id = _parse_decision_instance_id(alert.topic_tags or [])
+    instances = _decision_instances([instance_id] if instance_id is not None else [])
+    return _card_for_caller(alert.routed_to_person_id, instance_id, caller, instances)
 
 
 def _clearable_alert(alert_id: int, request: Request) -> tuple[Alert, int | None]:
@@ -46,19 +95,46 @@ def _clearable_alert(alert_id: int, request: Request) -> tuple[Alert, int | None
     own copy (``store.set_reader_state``), never the row the principal and
     the job's runner read. Decided once, here: a private alert that isn't
     the principal's and isn't one of theirs is a 404, never the shared row's
-    path, whatever a read in between does."""
+    path, whatever a read in between does. And, as ``_visible_alert``, for
+    anyone but the principal only a card their own Home keeps
+    (``_on_callers_home``): a reviewer's notice is routed to them, so it is."""
     existing = store.get_alert(alert_id)
     if existing is None or not visible_alert(existing, _caller_viewer(request)):
         raise HTTPException(status_code=404, detail="Alert not found")
-    if not is_private_alert(existing) or _caller_is_principal(request):
-        return existing, None
-    from openexecutive.api.routes.chat import _resolve_caller_person_id
-    from openexecutive.watch.cards import reviewer_notice_ids
+    if is_readers_only(existing):
+        # A reader group's copy: each of its readers clears their own copy
+        # only; nobody else, the principal included, reaches it.
+        group_reader = _reader_of(existing, request)
+        if group_reader is None:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        return existing, group_reader
+    reader: int | None = None
+    if is_private_alert(existing) and not _caller_is_principal(request):
+        from openexecutive.api.routes.chat import _resolve_caller_person_id
+        from openexecutive.watch.cards import reviewer_notice_ids
 
-    caller = _resolve_caller_person_id(request)
-    if isinstance(caller, int) and not isinstance(caller, bool) and existing.id in reviewer_notice_ids([existing], caller):
-        return existing, caller
-    raise HTTPException(status_code=404, detail="Alert not found")
+        caller = _resolve_caller_person_id(request)
+        if not (isinstance(caller, int) and not isinstance(caller, bool)
+                and existing.id in reviewer_notice_ids([existing], caller)):
+            raise HTTPException(status_code=404, detail="Alert not found")
+        reader = caller
+    if not _on_callers_home(existing, request):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return existing, reader
+
+
+def _reader_of(alert: Alert, request: Request) -> int | None:
+    """The caller, when they read ``alert`` as one of its reader group
+    (``alerts.readers.is_reader``); else None. Fails closed."""
+    from openexecutive.alerts.readers import is_reader
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.warning("alerts: caller lookup failed — the reader's copy stays hidden", exc_info=True)
+        return None
+    return caller if isinstance(caller, int) and is_reader(alert, caller) else None
 
 
 def _caller_viewer(request: Request) -> object:
@@ -134,6 +210,13 @@ def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
         _audit_own_copy("alert_dismissed_own_copy", f"Dismissed their copy of alert {alert_id}", alert_id, reader)
         own = store.reader_states(reader, [alert_id]).get(alert_id, {})
         return existing.model_copy(update={"status": "dismissed", "snoozed_until": own.get("snoozed_until")})
+    # A demo person first, so they hear why (people.demo).
+    _refuse_demo_caller(request, existing)
+    # "read" too: the live board shows unread cards only, so marking a card
+    # read takes it off everyone's Home, and reopen can't bring it back.
+    if not _caller_may_clear(existing, request):
+        raise HTTPException(status_code=403, detail=_NOT_YOURS)
+    # What kind of card it is, only once it is shown to be theirs.
     if existing.source == "roster_request":
         # Answered at /people/requests/{id}: acking the card alone would
         # leave the request (and its sender) waiting with nothing to show it.
@@ -141,12 +224,6 @@ def ack_alert(alert_id: int, body: AckBody, request: Request) -> Alert:
             status_code=409,
             detail="Answer this one from its card: add them, say who they are, or ignore them.",
         )
-    # A demo person first, so they hear why (people.demo).
-    _refuse_demo_caller(request, existing)
-    # "read" too: the live board shows unread cards only, so marking a card
-    # read takes it off everyone's Home, and reopen can't bring it back.
-    if not _caller_may_clear(existing, request):
-        raise HTTPException(status_code=403, detail=_NOT_YOURS)
     if not store.set_status(alert_id, body.status):
         raise HTTPException(status_code=404, detail="Alert not found")
     # Feedback loop: a dismiss on a watch-sourced alert lowers that watch's
@@ -383,6 +460,22 @@ async def approve_alert(
     from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE
 
     alert = _visible_alert(alert_id, request)
+    if is_readers_only(alert):
+        # A reader's copy is theirs to know and ask about; the principal's
+        # own card is the one acted on.
+        raise HTTPException(status_code=409, detail="Nothing to approve: it's for you to know.")
+    approver = _caller_person_id(request)
+    if not _caller_is_principal(request) and (
+        approver is None or approver != alert.routed_to_person_id
+    ):
+        # A card nobody was routed to is the principal's, as on Today.
+        raise HTTPException(status_code=403, detail="This one is for someone else to approve.")
+    from openexecutive.people.demo import is_demo_person
+
+    if not _caller_is_principal(request) and is_demo_person(approver):
+        # A demo person approves nothing, whoever routed the card to them (people.demo).
+        raise HTTPException(status_code=403, detail="This one is for someone else to approve.")
+    # What kind of card it is, only once it is shown to be theirs.
     if alert.source == DECISION_ALERT_SOURCE:
         raise HTTPException(status_code=409, detail="Approve this one from its decision card.")
     if alert.source == "roster_request":
@@ -399,18 +492,11 @@ async def approve_alert(
         raise HTTPException(status_code=409, detail="Answer this one on its card.")
     if alert.needs == NEEDS_FYI:
         raise HTTPException(status_code=409, detail="Nothing to approve: it's for you to know.")
-    approver = _caller_person_id(request)
-    if not _caller_is_principal(request) and (
-        approver is None or approver != alert.routed_to_person_id
-    ):
-        # A card nobody was routed to is the principal's, as on Today.
-        raise HTTPException(status_code=403, detail="This one is for someone else to approve.")
-    from openexecutive.people.demo import is_demo_person
 
-    if not _caller_is_principal(request) and is_demo_person(approver):
-        # A demo person approves nothing, whoever routed the card to them (people.demo).
-        raise HTTPException(status_code=403, detail="This one is for someone else to approve.")
-
+    if body.edited_body is not None and not alert.suggested_action:
+        # A card that proposes no action is closed with "Got it": there is
+        # nothing to edit and approve.
+        raise HTTPException(status_code=409, detail="This card proposes no action to edit and approve.")
     approval = approvals.claim(
         alert_id, approved_by_person_id=approver, edited_body=body.edited_body,
     )
@@ -431,6 +517,12 @@ async def approve_alert(
             return _finished(alert, approval, approvals.STATUS_FAILED, "It couldn't be queued.")
         if requeued is not None:
             return requeued
+
+    if body.edited_body is None and not alert.suggested_action:
+        # No action was proposed ("none" reads as empty): the approval is
+        # recorded, and no turn starts that would choose work from the
+        # card's text alone with the approver's tools.
+        return _finished(alert, approval, approvals.STATUS_DONE, "Noted.")
 
     def _turn_finished(answered: bool) -> None:
         if answered:
@@ -513,6 +605,20 @@ async def answer_alert(
     from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE
 
     alert = _visible_alert(alert_id, request)
+    if is_readers_only(alert):
+        raise HTTPException(status_code=409, detail="Nothing to answer: it's for you to know.")
+    answerer = _caller_person_id(request)
+    if not _caller_is_principal(request) and (
+        answerer is None or answerer != alert.routed_to_person_id
+    ):
+        raise HTTPException(status_code=403, detail="This one is for someone else to answer.")
+    from openexecutive.people.demo import is_demo_person
+
+    if not _caller_is_principal(request) and is_demo_person(answerer):
+        # A demo person reads and answers in chat only: answering a card closes
+        # it and starts work, as an approval does (people.demo).
+        raise HTTPException(status_code=403, detail="This one is for someone else to answer.")
+    # What kind of card it is, only once it is shown to be theirs.
     if alert.needs not in (NEEDS_ANSWER, NEEDS_CHOICE):
         raise HTTPException(status_code=409, detail="This card doesn't ask anything. Use its own buttons.")
     if (
@@ -526,17 +632,6 @@ async def answer_alert(
     answer = body.answer.strip()
     if not answer:
         raise HTTPException(status_code=422, detail="Write an answer first.")
-    answerer = _caller_person_id(request)
-    if not _caller_is_principal(request) and (
-        answerer is None or answerer != alert.routed_to_person_id
-    ):
-        raise HTTPException(status_code=403, detail="This one is for someone else to answer.")
-    from openexecutive.people.demo import is_demo_person
-
-    if not _caller_is_principal(request) and is_demo_person(answerer):
-        # A demo person reads and answers in chat only: answering a card closes
-        # it and starts work, as an approval does (people.demo).
-        raise HTTPException(status_code=403, detail="This one is for someone else to answer.")
     approval = approvals.claim(alert_id, approved_by_person_id=answerer, edited_body=answer)
     if approval is None:
         raise HTTPException(status_code=409, detail="This card was already answered or closed.")
@@ -650,7 +745,8 @@ def bulk_ack_alerts(body: BulkAckBody, request: Request) -> BulkAckResponse:
     for alert_id in updated_ids:
         alert = targets.get(alert_id) or store.get_alert(alert_id)
         if alert is not None:
-            lifecycle.record_ack_feedback(alert, body.status)
+            # A sweep is housekeeping, not a no to the suggestions a card lists.
+            lifecycle.record_ack_feedback(alert, body.status, decline_suggestions=False)
     if count:
         from openexecutive.audit import log_event as audit_log
 
@@ -703,6 +799,67 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
     if updated is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     return updated
+
+
+class RowOut(BaseModel):
+    # The row: the sha256 of its Workflow Action's name (watch.dismissals).
+    row: str
+    dismissed: bool
+
+
+def _readers_row(alert_id: int, row: str, request: Request, *, open_only: bool = True) -> tuple[int, str]:
+    """For a row's dismiss and reopen: the caller, when ``alert_id`` is
+    their own notice of a watch job with readers, which they read as its
+    reader (``_clearable_alert``, ``alerts.readers.is_reader``: listed, on
+    and not stale), and the job's id. Anyone else, the principal included,
+    a row that isn't one of that notice's own (``settings.notice_rows``,
+    kept by the run that wrote it) and, with ``open_only`` (dismiss), a
+    closed notice get a 404. Reopen works on a notice a run closed once its
+    last row was dismissed."""
+    from openexecutive.watch import registry as watch_registry
+    from openexecutive.watch.cards import notice_job
+    from openexecutive.watch.dismissals import ROW_RE
+    from openexecutive.watch.settings import notice_rows
+
+    existing, reader = _clearable_alert(alert_id, request)
+    job_id = notice_job(existing)
+    job = watch_registry.get(job_id) if job_id is not None else None
+    if (
+        reader is None or not is_readers_only(existing) or job is None or not job.readers
+        or (open_only and existing.status not in ("unread", "read")) or not existing.dedup_key.startswith("private:")
+    ):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if ROW_RE.fullmatch(row) is None or row not in notice_rows(existing.dedup_key[len("private:"):]):
+        raise HTTPException(status_code=404, detail="Row not found")
+    return reader, job.id
+
+
+@router.post("/alerts/{alert_id}/rows/{row}/dismiss", response_model=RowOut)
+def dismiss_row(alert_id: int, row: str, request: Request) -> RowOut:
+    """Leave one row out of the caller's own notice from the job's next run
+    on (``watch.dismissals``): theirs alone, kept across the notice's
+    rewrites, until they reopen it or its approval no longer waits."""
+    from openexecutive.watch.dismissals import dismiss
+
+    reader, job_id = _readers_row(alert_id, row, request)
+    if dismiss(reader, job_id, row):
+        _audit_own_copy("watch_row_dismissed", f"Dismissed a row of their notice {alert_id}", alert_id, reader,
+                        row=row)
+    return RowOut(row=row, dismissed=True)
+
+
+@router.post("/alerts/{alert_id}/rows/{row}/reopen", response_model=RowOut)
+def reopen_row(alert_id: int, row: str, request: Request) -> RowOut:
+    """Undo a row's dismiss: it is back in the caller's notice from the
+    job's next run, while its approval still waits. 409 when it wasn't
+    dismissed."""
+    from openexecutive.watch.dismissals import reopen
+
+    reader, job_id = _readers_row(alert_id, row, request, open_only=False)
+    if not reopen(reader, job_id, row):
+        raise HTTPException(status_code=409, detail="That row isn't dismissed.")
+    _audit_own_copy("watch_row_reopened", f"Reopened a row of their notice {alert_id}", alert_id, reader, row=row)
+    return RowOut(row=row, dismissed=False)
 
 
 class ReviewResponse(BaseModel):

@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { useAskOEFormContext } from "@/components/askoe/AskOEContext";
 import { ChatAppPickers } from "@/components/people/ChatAppPickers";
 import { ContactChangesCard, ContactKeeperSwitch } from "@/components/people/ContactChanges";
+import { PartyLinksCard } from "@/components/people/PartyLinks";
 import { TeamModeSwitch } from "@/components/people/TeamModeSwitch";
 import Button from "@/components/ui/Button";
 import { useChatDirectory, useSlackEmailMatch } from "@/components/ui/ChatPicker";
@@ -49,6 +50,7 @@ import {
   type PeopleFilter,
   type PeopleSort,
 } from "@/lib/peopleList";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -64,7 +66,7 @@ const ALL_SCOPES = [
   { value: "legal_sign", label: "Legal", hint: "Receives proposals with legal implications." },
   { value: "board_comms", label: "Board", hint: "Receives proposals before board communications." },
   { value: "meeting_scheduling", label: "Meetings", hint: "Receives the meetings it books for you." },
-  { value: "wildcard", label: "All (wildcard)", hint: "Receives anything no one else is scoped for — usually the principal." },
+  { value: "wildcard", label: "All (wildcard)", hint: "Receives anything no one else is scoped for, usually the owner." },
 ];
 
 const CHANNELS = ["any", "slack", "discord", "telegram", "email"];
@@ -132,7 +134,7 @@ function PersonRow({
             </span>
             {person.is_principal && (
               <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent">
-                Principal
+                Owner
               </span>
             )}
             <DirectoryBadge person={person} candidate={candidate} />
@@ -806,8 +808,11 @@ export default function PeoplePage() {
             </div>
           )}
 
+          {/* Your own ERPNext links (people/party_links.py): hidden unless on for you. */}
+          <PartyLinksCard />
+
           <div {...(tabs.length > 1 ? sectionPanelProps(tabsId, activeTab) : {})}>
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[15px] mb-4">
               {error}

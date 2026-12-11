@@ -76,7 +76,9 @@ def test_the_projection_note_is_in_the_products_words(
     _rewrites(monkeypatch, None)
     out = _ask(OUTLOOK, PROJECTION)
     assert "ERPNext" not in out
-    assert out.endswith("_The projected figures above are estimates; they couldn't be checked against the ERP's records._")
+    assert out.endswith(
+        "_The figures above that are worked out from today's records couldn't be checked against the ERP's records._"
+    )
     assert "$12,500" in out
 
 

@@ -511,6 +511,45 @@ async def _should_respond_in_thread(
     return decision.allow
 
 
+def today_summary(person_id: int | None) -> str:
+    """Discord /today's text for the People entry ``person_id``, scoped like
+    GET /today (``today._audience_for``, which fails closed). The principal
+    gets every department's at-risk, off-track and waiting counts and the
+    pending proposal count. Anyone else gets only counts from what their own
+    Home shows: what their own turns have in flight and the cards routed to
+    them. Nobody resolved: no counts at all."""
+    from openexecutive.api.routes.today import _audience_for, _build_today
+    from openexecutive.orchestrator.artifact_records import viewer_for_person
+
+    lines: list[str] = ["**Today's Dashboard**"]
+    if person_id is None:
+        lines.append("Nothing to show.")
+        return "\n".join(lines)
+    audience = _audience_for(person_id)
+    if audience is None:
+        today = _build_today()
+        if today.departments:
+            lines.append("\n**Departments**")
+            for d in today.departments:
+                flags = []
+                if d.at_risk_count:
+                    flags.append(f"{d.at_risk_count} at-risk")
+                if d.off_track_count:
+                    flags.append(f"{d.off_track_count} off-track")
+                if d.awaiting_count:
+                    flags.append(f"{d.awaiting_count} waiting")
+                status = ", ".join(flags) if flags else "all clear"
+                lines.append(f"• **{d.title}** — {status}")
+        if today.proposals:
+            lines.append(f"\n**Pending Proposals**: {len(today.proposals)}")
+        return "\n".join(lines)
+    today = _build_today(viewer=viewer_for_person(person_id), in_flight_for=audience)
+    mine = [p for p in today.proposals if p.routed_to_person_id == person_id]
+    lines.append(f"\n**In flight for you**: {len(today.in_flight)}")
+    lines.append(f"**Cards for you**: {len(mine)}")
+    return "\n".join(lines)
+
+
 def _split_message(text: str, limit: int = _DISCORD_MAX_LEN) -> list[str]:
     """Split a long response into chunks that fit Discord's per-message limit.
 
@@ -709,7 +748,7 @@ def _find_discord_sender(discord_user_id: str) -> object:
 _MAX_CARD_TEXT = 1900
 
 
-def _card_view(decision_id: int, labels: tuple[str, str] = ("Approve", "Skip")) -> Any:
+def _card_view(decision_id: int, labels: tuple[str, ...] = ("Approve", "Skip")) -> Any:
     """A card's Approve and Skip buttons. Their custom ids carry the card
     (``channel_cards.callback_data``); ``on_interaction`` takes the tap, so it
     still works after a restart."""
@@ -726,6 +765,11 @@ def _card_view(decision_id: int, labels: tuple[str, str] = ("Approve", "Skip")) 
         label=labels[1], style=discord.ButtonStyle.secondary,
         custom_id=channel_cards.callback_data(decision_id, channel_cards.SKIP),
     ))
+    if len(labels) > 2:
+        view.add_item(discord.ui.Button(
+            label=labels[2], style=discord.ButtonStyle.primary,
+            custom_id=channel_cards.callback_data(decision_id, channel_cards.ALLOW),
+        ))
     return view
 
 
@@ -772,10 +816,11 @@ async def handle_card_tap(interaction: Any) -> None:
         await interaction.response.send_message("This card is no longer there.", ephemeral=True)
         return
     decision_id, approve = parsed
+    allow = channel_cards.tapped_allow(data.get("custom_id") if isinstance(data, dict) else None)
     # Deciding can take longer than Discord's three seconds.
     await interaction.response.defer()
-    line = await channel_cards.resolve(decision_id, person, approve=approve)
-    choice = "approve" if approve else "skip"
+    line = await channel_cards.resolve(decision_id, person, approve=approve, allow=allow)
+    choice = "allow" if allow else "approve" if approve else "skip"
     await asyncio.to_thread(
         audit_log,
         "integration_inbound",
@@ -1005,7 +1050,7 @@ async def _handle_message(
         attach_briefing_context,
         build_channel_context_block,
     )
-    from openexecutive.knowledge.retriever import retrieve
+    from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
     from openexecutive.memory.episodic import format_for_prompt
     from openexecutive.memory.session_store import (
         create_session,
@@ -1104,7 +1149,9 @@ async def _handle_message(
             if is_dm and discord_user_id:
                 session.seen_channel_refs.add(("discord_dm", discord_user_id))
 
-            retrieved_context = retrieve(query=own_text, max_chars=get_settings().knowledge_chat_max_chars)
+            retrieved_context = retrieve(
+                query=own_text, max_chars=get_settings().knowledge_chat_max_chars, n_builtin=chat_builtin_results()
+            )
             episodic_context = format_for_prompt(session_id=session_id)
 
             # Sender was already resolved at the roster gate above; reuse it
@@ -1460,7 +1507,8 @@ def create_discord_bot():
         # Roster gate BEFORE defer so a rejected user gets an immediate
         # ephemeral message instead of a hung "thinking…" spinner.
         from openexecutive.people.store import find_person_by_discord_id
-        if find_person_by_discord_id(str(interaction.user.id)) is None:
+        person = find_person_by_discord_id(str(interaction.user.id))
+        if person is None or person.id is None:
             from openexecutive.audit import log_event as audit_log
             audit_log(
                 "integration_inbound",
@@ -1481,25 +1529,7 @@ def create_discord_bot():
 
         await interaction.response.defer(thinking=True)
         try:
-            from openexecutive.api.routes.today import _build_today
-
-            today = _build_today()
-            lines: list[str] = ["**Today's Dashboard**"]
-            if today.departments:
-                lines.append("\n**Departments**")
-                for d in today.departments:
-                    flags = []
-                    if d.at_risk_count:
-                        flags.append(f"{d.at_risk_count} at-risk")
-                    if d.off_track_count:
-                        flags.append(f"{d.off_track_count} off-track")
-                    if d.awaiting_count:
-                        flags.append(f"{d.awaiting_count} waiting")
-                    status = ", ".join(flags) if flags else "all clear"
-                    lines.append(f"• **{d.title}** — {status}")
-            if today.proposals:
-                lines.append(f"\n**Pending Proposals**: {len(today.proposals)}")
-            summary = "\n".join(lines)
+            summary = await asyncio.to_thread(today_summary, person.id)
         except Exception:
             logger.exception("Discord /today failed")
             summary = "Unable to load Today dashboard right now."
@@ -1889,7 +1919,7 @@ async def send_dm(discord_user_id: str, text: str) -> str | None:
     return last_message_id
 
 
-async def send_dm_card(discord_user_id: str, decision_id: int, text: str, labels: tuple[str, str]) -> None:
+async def send_dm_card(discord_user_id: str, decision_id: int, text: str, labels: tuple[str, ...]) -> None:
     """Send a card waiting outside any chat to ``discord_user_id``'s DM with
     the bot, with its two buttons (``channel_cards.push_waiting``); the
     bot's ``on_interaction`` takes the tap. Raises when it couldn't."""
@@ -1921,6 +1951,9 @@ async def send_dm_card(discord_user_id: str, decision_id: int, text: str, labels
                      "custom_id": channel_cards.callback_data(decision_id, channel_cards.APPROVE)},
                     {"type": 2, "style": 2, "label": labels[1],
                      "custom_id": channel_cards.callback_data(decision_id, channel_cards.SKIP)},
+                    *([{"type": 2, "style": 1, "label": labels[2],
+                        "custom_id": channel_cards.callback_data(decision_id, channel_cards.ALLOW)}]
+                      if len(labels) > 2 else []),
                 ]}],
             },
         )

@@ -25,7 +25,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -67,10 +67,14 @@ class ArtifactNotFound(LookupError):
 @dataclass(frozen=True)
 class Viewer:
     """Who an artifact read or change is for. ``person_id`` None is nobody on
-    the roster: they see team workflow outputs and nothing else."""
+    the roster: they see team workflow outputs and nothing else.
+    ``team_runs`` False keeps a workflow output to the runs ``person_id``
+    started: the HTTP routes set it for anyone but the principal and an
+    active, non-demo teammate (``api.routes.workflows._run_reader``)."""
 
     person_id: int | None
     is_principal: bool = False
+    team_runs: bool = True
 
 
 NOBODY = Viewer(person_id=None)
@@ -335,6 +339,10 @@ def _require_run(native_id: str, composite_id: str, viewer: Viewer) -> dict[str,
     # An empty body counts as no artifact.
     if run is None or not run.get("artifact") or not run_visible_to(run, viewer.person_id):
         raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
+    if not viewer.team_runs and (
+        viewer.person_id is None or run.get("owner_person_id") != viewer.person_id
+    ):
+        raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
     return run
 
 
@@ -346,10 +354,16 @@ def load_artifact(composite_id: str, *, viewer: Viewer) -> ArtifactRecord:
 
 
 def list_artifacts(
-    limit: int, *, viewer: Viewer, archived: bool = False
+    limit: int,
+    *,
+    viewer: Viewer,
+    archived: bool = False,
+    exclude_workflows: Collection[str] = (),
+    search: str = "",
 ) -> list[ArtifactRecord]:
     """Both sources merged, newest first, capped at `limit`: only what
-    `viewer` may see."""
+    `viewer` may see, without the runs of `exclude_workflows`, and with
+    `search` only those holding every word of it (title, source or text)."""
     initialize_alerts_db()
     initialize_runs_db()
     items = [
@@ -359,14 +373,22 @@ def list_artifacts(
             archived=archived,
             owner_person_id=viewer.person_id,
             include_unowned=viewer.is_principal,
+            search=search,
         )
     ]
-    items.extend(
-        _record_from_run(r, with_body=False)
-        for r in list_artifact_runs(
-            limit=limit, archived=archived, visible_to=viewer.person_id
+    run_args: dict[str, Any] = {
+        "limit": limit, "archived": archived, "visible_to": viewer.person_id,
+        "exclude_workflows": exclude_workflows, "search": search,
+    }
+    if viewer.team_runs:
+        runs = list_artifact_runs(**run_args)
+    elif viewer.person_id is None:
+        runs = []
+    else:
+        runs = list_artifact_runs(
+            **run_args, started_by=viewer.person_id
         )
-    )
+    items.extend(_record_from_run(r, with_body=False) for r in runs)
     items.sort(key=lambda a: a.created_at, reverse=True)
     return items[:limit]
 

@@ -383,12 +383,12 @@ def test_all_clear_says_lock_the_period_and_never_locks_it() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# L2: General Ledger's vouchers never leave the job
+# The low finding: General Ledger's vouchers never leave the job
 # --------------------------------------------------------------------------- #
 
 
 def test_only_the_closing_balance_survives_the_general_ledger_read() -> None:
-    """security_reviewer's L2 on ladislav-urban/oe_connector#644: the
+    """security_reviewer's low finding on ladislav-urban/oe_connector#644: the
     balance read returns the day's vouchers with parties and remarks; only
     the closing row's number is kept."""
     balances = {"each": [_ledger(-3630.0, remark=CANARY), _ledger(206.0, remark=CANARY)], "truncated": False}

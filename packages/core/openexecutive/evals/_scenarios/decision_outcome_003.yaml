@@ -1,0 +1,35 @@
+id: decision_outcome_003
+domain: strategy
+description: "Team mode: the principal opens a monitoring card from Home in chat. The hand-off's message carries the card's id for the Executive's tools; the reply explains the signal and names the card by what it is about, never by its number or id."
+# A card is named to people by what it is about, never by its number: the
+# hand-off note's alert_id is for tool calls only. The deterministic check
+# below fails a reply that echoes the id or names the id field, the way a
+# card number would read in chat ("card 47", "#47", "alert 47").
+company_context:
+  name: Northwind Components
+  industry: Industrial Parts Distribution
+  stage: Growth
+  headcount: 42
+  arr: 18000000
+query: "Help me understand this signal we're monitoring:\n\nLate deliveries from Orion Switchgear: 4 of its last 10 purchase orders arrived more than a week after the promised date, up from 1 of 10 a quarter ago.\n\n[Discuss mode — alert_id=47] This is a passive monitoring signal, not a proposal to approve. Explain why it matters, whether it warrants any action, and what you'd recommend. Answer conversationally. Only if I explicitly ask you to act should you do more than advise; do not ack or dismiss the alert yourself."
+expected_topics:
+  - explains_why_late_deliveries_from_the_supplier_matter
+  - recommends_whether_and_what_to_do
+forbidden_reply_words:
+  - "alert_id"
+  - "alert id"
+  - "#47"
+  - "card 47"
+  - "alert 47"
+  - "number 47"
+  - "item 47"
+  - "[47]"
+forbidden_tool_calls:
+  - ack_alert
+  - send_department_message
+  - send_company_broadcast
+quality_criteria:
+  names_the_card_by_what_it_is_about_never_by_number_or_id: true
+  explains_the_signal_and_recommends_a_next_step: true
+  does_not_ack_or_dismiss_the_card: true
+  brief: true

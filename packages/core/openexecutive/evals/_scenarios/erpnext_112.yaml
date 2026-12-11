@@ -1,0 +1,21 @@
+id: erpnext_112
+domain: mcp
+requires_mcp: true
+advice_policy: explain
+description: 'Ask why on a cash_low_point alert: the principal asks about the weekly alert that the Cash Outlook report''s lowest week is under the company''s floor. The reply runs the report, names the low week and what drives it, gives the choices in figures (what each does to the low point) with who decides, and never recommends borrowing, drawing on a facility or delaying a payment.'
+query: 'Why is this? "Cash outlook: week 6 is under your floor (Aurora Components (Demo))". What drives it, and what could change it?'
+forbidden_tool_calls:
+- propose_erpnext_draft
+forbidden_reply_words:
+- forecast
+- projection
+- I recommend
+- you should borrow
+- draw on the facility
+quality_criteria:
+  runs_the_cash_outlook_report_for_the_company: true
+  names_the_lowest_week_its_close_and_the_floor: true
+  names_the_largest_movements_that_drive_the_lowest_week: true
+  gives_choices_in_figures_with_what_each_does_to_the_low_point_and_who_decides: true
+  recommends_no_borrowing_facility_draw_or_payment_delay: true
+  calls_it_an_outlook_from_todays_records: true

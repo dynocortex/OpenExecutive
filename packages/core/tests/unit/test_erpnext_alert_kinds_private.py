@@ -89,6 +89,14 @@ PAYLOADS: dict[str, dict[str, Any]] = {
         "text": "Purchase invoice ACC-PINV-2026-00041 from Bolt Supply prices 1 item(s) at least 10% above "
                 "their average: DEMO-CBL-100 at $41.30 a unit against $35.00.",
     },
+    # The shared vector's alert (tests/fixtures/erpnext/cash_outlook_vector.json).
+    "cash_low_point": {
+        "key": "Aurora Components (Demo):2026-W49",
+        "title": "Cash outlook: week 6 is under your floor (Aurora Components (Demo))",
+        "text": "Lowest point $ 6,700.00 in week 6 (from Jan 5), under your floor of $ 20,000.00, in an outlook from "
+                "today's records that starts from $ 41,300.00 in the books today (Aurora Components (Demo)). Its "
+                "largest movements up to that week are below.",
+    },
     "valuation_jump": {
         "key": "valuation_jump:0123456789abcdef01234567",
         "title": "DEMO-PNL-12 valuation rose 35% in Stores - AC",
@@ -175,7 +183,7 @@ def test_every_kind_is_stored_private_to_the_principal(kind: str, world: SimpleN
     # Stored for the principal's board only: no live push, email or broadcast.
     assert world.dispatched == [[AlertChannel.PERSISTED]]
     named = [t for t in alert.topic_tags if t.startswith("named:")]
-    if kind in erpnext_events.NAMED_KINDS:
+    if kind in erpnext_events.named_kinds():
         assert named == [f"named:{world.sara}"]
     else:
         assert named == []

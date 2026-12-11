@@ -1342,7 +1342,8 @@ def test_today_shows_a_private_alert_to_the_principal_only(
     assert headlines(OWNER_EMAIL) == {"Board seat for Jordan", "Server down"}
     assert headlines(None) == {"Board seat for Jordan", "Server down"}
     assert headlines(TEAM_EMAIL) == {"Server down"}
-    assert headlines("nobody@elsewhere.example") == {"Server down"}
+    # A caller who resolves to no one gets an empty Home.
+    assert headlines("nobody@elsewhere.example") == set()
     # The unattended readers (brief, digest, reflection) never get it, and the
     # narrative — cached per scope — is never written from it.
     assert {p.headline for p in today_route._build_today().proposals} == {"Server down"}
@@ -1421,7 +1422,9 @@ def test_a_team_member_clears_only_alerts_assigned_to_them(
 
     for other in (unassigned, owners):
         refused = client.post(f"/alerts/{other}/ack", json={"status": "dismissed"}, headers=teammate)
-        assert refused.status_code == 403
+        # The shared card is on their Home but not theirs to clear (403); the
+        # principal's isn't on their Home at all (404, as a missing id).
+        assert refused.status_code == (403 if other == unassigned else 404)
         row = alert_store.get_alert(other)
         assert row is not None and row.status == "unread"
     # Nor marking one read: the live board shows unread cards only, so that
@@ -1521,7 +1524,10 @@ def test_a_meeting_with_a_contact_is_the_principals_to_approve_and_see(
     app.include_router(decisions.router)
     client = TestClient(app)
     teammate = _as(TEAM_EMAIL)
-    assert [i["id"] for i in client.get("/decisions", headers=teammate).json()] == [public_id]
+    # Neither card is the teammate's (they are not its approver, nor was it
+    # routed to them): the list holds only the cards they could open.
+    assert client.get("/decisions", headers=teammate).json() == []
+    assert client.get(f"/decisions/{public_id}", headers=teammate).status_code == 404
     for response in (
         client.get(f"/decisions/{private_id}", headers=teammate),
         client.post(f"/decisions/{private_id}/approve", json={}, headers=teammate),
@@ -1623,19 +1629,30 @@ def test_solo_block_adds_contacts_only_on_the_principals_turn(roster: SimpleName
 
 
 @pytest.mark.parametrize("mode", ["solo", "team"])
-def test_unattended_passes_never_reach_a_contact(roster: SimpleNamespace, mode: str) -> None:
+def test_unattended_passes_never_reach_a_contact(
+    roster: SimpleNamespace, mode: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import outside_mode
     from openexecutive.orchestrator.schedule_tools import SCHEDULE_TOOL_HANDLERS, unattended_toolkit
 
+    # Even under Hands-off: nobody watches the pass, so a message waits on the
+    # principal's card at every level (levels.decide, UNATTENDED).
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     tools = [{"name": "message_person"}, {"name": "lookup_person"}]
     _, handlers = unattended_toolkit(tools, dict(SCHEDULE_TOOL_HANDLERS), mode)
     # Reflection and research run on their own synthetic session: never the
-    # principal's verified turn, so contacts do not exist there.
+    # principal's verified turn, so contacts do not exist there. A contact's
+    # id reads exactly like an id no one has: the same card, never a name.
     with _turn(Session(seen_channel_refs=set())):
         out = json.loads(asyncio.run(handlers["message_person"](
             {"person_id": roster.contact, "text": "Checking in"}
         )))
+        nobody = json.loads(asyncio.run(handlers["message_person"](
+            {"person_id": 99_999, "text": "Checking in"}
+        )))
         found = json.loads(asyncio.run(handlers["lookup_person"]({"query": "Jordan"})))
-    assert "error" in out and "Jordan" not in out["error"]
+    assert out["status"] == nobody["status"] == "waiting_for_approval"
+    assert out["message"] == nobody["message"] and "Jordan" not in json.dumps(out)
     assert found["matches"] == []
 
 

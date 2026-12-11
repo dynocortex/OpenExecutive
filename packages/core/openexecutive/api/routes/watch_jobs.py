@@ -85,6 +85,8 @@ class WatchRunOut(BaseModel):
     draft_cards: int = 0
     # A run started with POST /watch/jobs/{id}/run, not at a slot.
     run_now: bool = False
+    # A run a change in ERPNext woke early (watch.runner.start_on_notice).
+    woken: bool = False
 
 
 class RunNowOut(BaseModel):
@@ -154,12 +156,13 @@ def _last_run(job_id: str) -> WatchRunOut | None:
         conn.close()
     if not row:
         return None
-    from openexecutive.watch.runner import RUN_NOW_PREFIX
+    from openexecutive.watch.runner import NOTICE_PREFIX, RUN_NOW_PREFIX
 
     run_now = str(row[1] or "").startswith(RUN_NOW_PREFIX)
+    woken = str(row[1] or "").startswith(NOTICE_PREFIX)
     return WatchRunOut(
-        day=row[0], slot="" if run_now else row[1] or "", status=row[2], cards=int(row[3] or 0),
-        error=row[4] or "", run_now=run_now, draft_cards=_draft_cards(row[5]),
+        day=row[0], slot="" if run_now or woken else row[1] or "", status=row[2], cards=int(row[3] or 0),
+        error=row[4] or "", run_now=run_now, woken=woken, draft_cards=_draft_cards(row[5]),
     )
 
 

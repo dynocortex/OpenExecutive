@@ -25,3 +25,12 @@ test("Home checks again only while something is working", () => {
   assert.equal(anyWorking([{ kind: "a", status: "failed" }]), false);
   assert.equal(anyWorking([]), false);
 });
+
+test("a promise's row opens its place on the Promises page", () => {
+  assert.deepEqual(doneLink({ key: "promise:42", kind: "promise", status: "done" }), {
+    href: "/promises?id=42", label: "See",
+  });
+  // Only a promise's own key.
+  assert.equal(doneLink({ key: "promise:42", kind: "approval", status: "done" }), null);
+  assert.equal(doneLink({ key: "promise:x/../1", kind: "promise", status: "done" }), null);
+});

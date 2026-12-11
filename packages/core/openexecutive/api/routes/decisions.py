@@ -19,6 +19,7 @@ Routes:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -128,11 +129,19 @@ def _served_json(raw: str | None) -> str | None:
     return json.dumps(card_details.served(payload), ensure_ascii=False)
 
 
-def _served(instance: DecisionInstance) -> DecisionInstance:
+def _served(instance: DecisionInstance, request: Request | None = None) -> DecisionInstance:
     """A held step as a page reads it: plain details, and no file's bytes
     (``orchestrator.card_details.served``), in what was proposed and in what
     was carried out (``final_payload_json`` copies the input). Approve reads
     the stored row."""
+    if instance.decision_class == "erpnext_promise":
+        return _served_promise(instance, request)
+    if instance.decision_class == "erpnext_rule":
+        return _served_rule(instance, request)
+    if instance.decision_class == "mcp_server_tools":
+        return _served_server_tools(instance, request)
+    if instance.decision_class == "erpnext_draft":
+        return _served_draft(instance)
     if instance.decision_class not in _HELD_CLASSES:
         return instance
     update: dict[str, Any] = {}
@@ -141,6 +150,82 @@ def _served(instance: DecisionInstance) -> DecisionInstance:
         if shown is not None:
             update[field] = shown
     return instance.model_copy(update=update) if update else instance
+
+
+# What a draft card's payload keeps from ERPNext's check beside its view (a
+# dispute's records, notes and unreadable parts): served only by GET
+# /erpnext/drafts, to the card's own person, never through these routes.
+_DRAFT_CHECK_ONLY = ("evidence", "erp_notes", "not_shown")
+
+
+def _served_draft(instance: DecisionInstance) -> DecisionInstance:
+    """A draft card's stored payloads without ``_DRAFT_CHECK_ONLY``."""
+    update: dict[str, Any] = {}
+    for field in ("proposed_payload_json", "final_payload_json"):
+        try:
+            payload = json.loads(getattr(instance, field, None) or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if isinstance(payload, dict) and any(k in payload for k in _DRAFT_CHECK_ONLY):
+            update[field] = json.dumps({k: v for k, v in payload.items() if k not in _DRAFT_CHECK_ONLY})
+    return instance.model_copy(update=update) if update else instance
+
+
+def _served_promise(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
+    """A promise card as its person reads it: the stored payload (only the
+    proposal's id) and what the card would record (``view``). The view only
+    for a request verified as the card's person, as every promise route
+    checks (``erpnext_promise_cards.card_owner_verified``: not a host
+    origin's page, ``caller_refusal`` passing, signed sign-ins for a
+    teammate); anyone else gets the bare payload."""
+    from openexecutive.integrations.erpnext_promise_cards import card_owner_verified, card_view
+
+    if request is None or not card_owner_verified(instance, api_caller.caller(request)):
+        return instance
+    try:
+        payload = json.loads(instance.proposed_payload_json or "{}")
+        view = card_view(instance)
+    except Exception:
+        logger.warning("decisions: a promise card's view couldn't be read")
+        return instance
+    if not isinstance(payload, dict) or view is None:
+        return instance
+    return instance.model_copy(update={"proposed_payload_json": json.dumps({**payload, "view": view})})
+
+
+def _served_rule(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
+    """An approval-limit card as these routes serve it: whole only to a
+    request verified as its person on this app's own page
+    (``erpnext_rules.card_owner_verified``: never a host origin's page, a
+    teammate only under signed sign-ins), as GET /erpnext/rule-cards; anyone
+    else gets it without the rule, its view and its call."""
+    from openexecutive.integrations.erpnext_rules import card_owner_verified, served_payload
+
+    if request is not None and card_owner_verified(instance, api_caller.caller(request)):
+        return instance
+    return instance.model_copy(update={
+        "proposed_payload_json": served_payload(instance.proposed_payload_json),
+        "final_payload_json": (
+            served_payload(instance.final_payload_json) if instance.final_payload_json else instance.final_payload_json
+        ),
+    })
+
+
+def _served_server_tools(instance: DecisionInstance, request: Request | None) -> DecisionInstance:
+    """A runtime server's tools card as these routes serve it: whole only to
+    the principal verified on this app's own page
+    (``runtime_servers.card_owner_verified``); anyone else gets it without
+    the server, its URL and its tools."""
+    from openexecutive.orchestrator.runtime_servers import card_owner_verified, served_payload
+
+    if request is not None and card_owner_verified(instance, api_caller.caller(request)):
+        return instance
+    return instance.model_copy(update={
+        "proposed_payload_json": served_payload(instance.proposed_payload_json),
+        "final_payload_json": (
+            served_payload(instance.final_payload_json) if instance.final_payload_json else instance.final_payload_json
+        ),
+    })
 
 
 def _payload_diff(original: dict[str, Any], final: dict[str, Any]) -> bool:
@@ -249,6 +334,29 @@ def _caller_is_approver(instance: DecisionInstance, request: Request) -> bool:
     return caller is not None and caller == instance.approver_person_id
 
 
+# integrations.erpnext_drafts.DECISION_CLASS, named here without importing it.
+_ERPNEXT_DRAFT_CLASS = "erpnext_draft"
+
+
+def _unsigned_teammates_erp_card(instance: DecisionInstance, request: Request) -> bool:
+    """Whether ``instance`` is an ERP draft card a teammate may not see here:
+    its contents were read from the ERP as them, so, as GET /erpnext/drafts
+    serves it, only under signed sign-ins (``api.caller.signing_on``), where
+    the caller's email is proven. The principal sees their own either way.
+    Fails closed."""
+    if instance.decision_class != _ERPNEXT_DRAFT_CLASS:
+        return False
+    try:
+        if _approver_is_principal(request):
+            return False
+        from openexecutive.api.caller import signing_on
+
+        return not signing_on()
+    except Exception:
+        logger.exception("decisions: checking signed sign-ins failed — the card stays hidden")
+        return True
+
+
 def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     """The instance, or 404 — also for a private one when the caller is not
     the principal, and for one only its approver may see when the caller is
@@ -258,7 +366,7 @@ def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     if instance is None:
         raise HTTPException(status_code=404, detail="Decision instance not found")
     if _approver_only(instance):
-        if not _caller_is_approver(instance, request):
+        if not _caller_is_approver(instance, request) or _unsigned_teammates_erp_card(instance, request):
             raise HTTPException(status_code=404, detail="Decision instance not found")
         return instance
     if _principal_and_approver(instance):
@@ -267,7 +375,76 @@ def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
         return instance
     if _is_private(instance) and not _approver_is_principal(request):
         raise HTTPException(status_code=404, detail="Decision instance not found")
+    if not _may_see_card(instance, request):
+        raise HTTPException(status_code=404, detail="Decision instance not found")
     return instance
+
+
+def _may_see_card(instance: DecisionInstance, request: Request) -> bool:
+    """Whether the caller may see a card no class rule keeps to one person:
+    the principal (as ``principal_only`` decides it) sees any; anyone else
+    only one they are the approver of, that was routed to them (its
+    companion alert), or that came from a conversation of theirs. Fails
+    closed."""
+    from openexecutive.api.principal_gate import caller_is_the_principal
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    if _approver_is_principal(request) or caller_is_the_principal(request):
+        return True
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.exception("decisions: caller lookup failed — the card stays hidden")
+        return False
+    return card_is_for(instance, caller)
+
+
+def card_is_for(instance: DecisionInstance, caller: int | None) -> bool:
+    """Whether ``caller`` (a resolved People id, not the principal) is who
+    the card is for: its approver, the person its companion alert was routed
+    to, or the owner of the conversation it came from. Fails closed."""
+    if caller is None:
+        return False
+    if instance.approver_person_id == caller:
+        return True
+    try:
+        return caller in _card_routees(instance) or _card_creator(instance) == caller
+    except Exception:
+        logger.exception("decisions: reading who card %d is for failed — it stays hidden", instance.id)
+        return False
+
+
+def _card_routees(instance: DecisionInstance) -> set[int]:
+    """Who the card's companion alert was routed to (``decision:<id>`` or a
+    ``decision_instance:<id>`` tag)."""
+    from openexecutive.alerts.store import _get_conn, _resolve_db_path
+    from openexecutive.memory.decision_ledger import (
+        DECISION_INSTANCE_TAG_PREFIX,
+        decision_alert_external_id,
+    )
+
+    if not _resolve_db_path(None).exists():
+        return set()
+    tag = f"%{DECISION_INSTANCE_TAG_PREFIX}{instance.id}\"%"
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT routed_to_person_id FROM alerts WHERE routed_to_person_id IS NOT NULL "
+            "AND (external_id = ? OR topic_tags LIKE ?)",
+            (decision_alert_external_id(instance.id), tag),
+        ).fetchall()
+    return {int(r[0]) for r in rows}
+
+
+def _card_creator(instance: DecisionInstance) -> int | None:
+    """Whose conversation the card came from (its originating session's
+    owner), or None."""
+    from openexecutive.memory.episodic import _resolve_db_path
+    from openexecutive.memory.session_store import get_session_owner
+
+    if not instance.originating_session_id:
+        return None
+    exists, owner = get_session_owner(instance.originating_session_id, db_path=_resolve_db_path(None))
+    return owner if exists else None
 
 
 _NOT_YOURS = (
@@ -354,6 +531,9 @@ class DecisionClassSpec:
     # Only the principal and the person it went to for approval may see or
     # resolve it; nobody else on the team, whatever its payload says.
     principal_and_approver: bool = False
+    # Asked before a reject: False answers 404 (the request isn't verified as
+    # the card's person, by the class's own rule).
+    pre_reject: Callable[[DecisionInstance, Request], bool] | None = None
 
 
 def _spec_for(instance: DecisionInstance) -> DecisionClassSpec:
@@ -387,19 +567,25 @@ def get_decisions(
         if caller is None:
             return []
         instances = list_instances(decision_class, status=status, limit=500)
-        return [_served(i) for i in instances if i.approver_person_id == caller][:limit]
+        return [
+            _served(i, request) for i in instances
+            if i.approver_person_id == caller and not _unsigned_teammates_erp_card(i, request)
+        ][:limit]
     if _approver_is_principal(request):
-        return [_served(i) for i in list_instances(decision_class, status=status, limit=limit)]
+        return [_served(i, request) for i in list_instances(decision_class, status=status, limit=limit)]
     spec = DECISION_CLASSES.get(decision_class)
     if spec is not None and spec.principal_only:
         return []
-    instances = list_instances(decision_class, status=status, limit=limit)
-    return [_served(i) for i in instances if not _is_private(i)]
+    # Only the cards GET /decisions/{id} would open for them (`_may_see_card`).
+    instances = list_instances(decision_class, status=status, limit=500)
+    return [
+        _served(i, request) for i in instances if not _is_private(i) and _may_see_card(i, request)
+    ][:limit]
 
 
 @router.get("/decisions/{instance_id}", response_model=DecisionInstance)
 def get_decision(instance_id: int, request: Request) -> DecisionInstance:
-    return _served(_visible_instance(instance_id, request))
+    return _served(_visible_instance(instance_id, request), request)
 
 
 def _check_booking_edits(payload: dict[str, Any], edits: dict[str, Any]) -> None:
@@ -553,12 +739,12 @@ async def _send_reply(
     (``delegation.reply_send``, which checks everything again first)."""
     from openexecutive.delegation.reply_send import SendRefused, send_approved_reply
 
-    # Send + allow, in training: ``edits.allow``; ``edits.example`` keeps an
-    # edited draft as how they write (Drafts in training). The rest is the
-    # second yes.
+    # ``edits.example`` keeps an edited draft as how they write (Drafts in
+    # training). The rest is the second yes.
     confirm = dict(body.edits or {})
-    allow = confirm.pop("allow", None)
     example = confirm.pop("example", None)
+    # ``edits.allow``: "on its own next time", In training (delegation.training).
+    allow = confirm.pop("allow", None)
     try:
         await send_approved_reply(
             instance, caller=api_caller.caller(request), resolver=resolver, confirm=confirm,
@@ -612,6 +798,11 @@ async def _carry_out_lead(
         # area approver says yes or no to what it would do, as it stands.
         if not _approver_is_principal(request):
             raise HTTPException(status_code=403, detail="Only the account owner can change this before approving.")
+        from openexecutive.orchestrator import card_details
+
+        if len(card_details.held_steps(payload)) > 1:
+            # One card for several calls: Approve runs each as shown.
+            raise HTTPException(status_code=422, detail="This one can't be changed from its card.")
         source: dict[str, Any] = payload["input"] if isinstance(payload.get("input"), dict) else {}
         try:
             new_input, changed = take_the_lead.apply_edits(
@@ -736,8 +927,8 @@ async def _carry_out_actions(
 ) -> DecisionInstance:
     """Do an action card's actions, exactly as stored, on its person's tap
     (``delegation.action_cards``, which checks the caller and each action
-    again first). ``edits.only`` picks which of them; ``edits.allow`` is
-    Approve + allow, with Suggested actions in training."""
+    again first). ``edits.only`` picks which of them; ``edits.allow``, In
+    training, also allows everyone they reach."""
     from openexecutive.delegation.action_cards import ApproveRefused, approve
 
     try:
@@ -775,7 +966,8 @@ async def _answer_invite(
 ) -> DecisionInstance:
     """Accept or decline a meeting invite in its person's own calendar, on
     their tap (``delegation.invites``, which checks the caller and the card
-    again first). ``edits.answer``: accept (the default) or decline."""
+    again first). ``edits.answer``: accept (the default) or decline;
+    ``edits.allow`` with accept, In training, also allows that sender."""
     from openexecutive.delegation.invites import AnswerRefused, answer
 
     edits = body.edits or {}
@@ -796,6 +988,47 @@ async def _invite_dismissed(instance: DecisionInstance) -> None:
 
     await dismissed(instance)
 
+
+async def _answer_party_link(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Which ERPNext party a web domain is, on its person's tap
+    (``people.party_cards``, which checks the caller and the card again).
+    ``edits.ticked``: the indexes of the parties that are the domain's
+    (``[]`` for none of them); left out for a card with one party, yes."""
+    from openexecutive.people import party_cards
+    from openexecutive.people.store import get_person
+
+    edits = body.edits or {}
+    ticked = edits.get("ticked") if "ticked" in edits else None
+    if ticked is not None and not isinstance(ticked, list):
+        raise HTTPException(status_code=400, detail="`ticked` is a list of the parties' places.")
+    person = get_person(instance.approver_person_id) if instance.approver_person_id is not None else None
+    try:
+        await asyncio.to_thread(party_cards.answer, instance, person, api_caller.caller(request), ticked)
+    except party_cards.AnswerRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+async def _party_link_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.people import party_cards
+
+    await asyncio.to_thread(party_cards.dismissed, instance)
+
+
+# Which ERPNext party a web domain is (people.party_cards): its person's
+# alone, never an alert, never in a chat app; Dismiss only closes it.
+_PARTY_LINK = DecisionClassSpec(
+    name="party_link",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_answer_party_link,
+    after_reject=_party_link_dismissed,
+)
 
 # A meeting invite from someone the person knows (delegation.invites): theirs
 # alone, like a reply card, and never an alert. Dismiss answers nothing.
@@ -996,11 +1229,156 @@ _ERPNEXT_DRAFT = DecisionClassSpec(
     after_reject=_erpnext_draft_dismissed,
 )
 
+async def _record_promise(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Record a promise card's promise on its person's tap, verified as them,
+    through the same code as POST /promises/record
+    (``integrations.erpnext_promise_cards.approve``)."""
+    from openexecutive.integrations.erpnext_promise_cards import CardRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "A promise card is recorded as it is; dismiss it to change it."},
+        )
+    try:
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except CardRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+def _promise_card_owner(instance: DecisionInstance, request: Request) -> bool:
+    from openexecutive.integrations.erpnext_promise_cards import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
+async def _promise_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.integrations.erpnext_promise_cards import dismissed
+
+    await dismissed(instance)
+
+
+# A promise a customer or supplier made, to record on its person's tap
+# (integrations.erpnext_promise_cards): theirs alone, never an alert, never
+# in a chat app; its payload holds only the proposal's id.
+_ERPNEXT_PROMISE = DecisionClassSpec(
+    name="erpnext_promise",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_record_promise,
+    after_reject=_promise_dismissed,
+    pre_reject=_promise_card_owner,
+)
+
+async def _propose_erpnext_rule(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Propose an approval-limit card's rule in the ERP, exactly as stored,
+    on its person's tap in this app's own page or frame
+    (``integrations.erpnext_rules.approve``, which checks the caller and
+    claims the card first). Nothing on the card is edited here."""
+    from openexecutive.integrations.erpnext_rules import ApproveRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "An approval-limit card is approved as it is; ask again to change it."},
+        )
+    try:
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except ApproveRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+def _rule_card_owner(instance: DecisionInstance, request: Request) -> bool:
+    """Whether the request is verified as the approval-limit card's person on
+    this app's own page (``erpnext_rules.card_owner_verified``), asked before
+    a Dismiss as before an approval."""
+    from openexecutive.integrations.erpnext_rules import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
+async def _erpnext_rule_dismissed(instance: DecisionInstance) -> None:
+    from openexecutive.integrations.erpnext_rules import dismissed
+
+    await dismissed(instance)
+
+
+# An approval limit the Executive checked in the ERP for someone
+# (integrations.erpnext_rules): theirs alone, never an alert, never a chat
+# app's card. Approving it proposes the rule in the ERP; another System
+# Manager turns it on there.
+_ERPNEXT_RULE = DecisionClassSpec(
+    name="erpnext_rule",
+    principal_only=False,
+    approver_only=True,
+    alert_source=None,
+    approve=_propose_erpnext_rule,
+    after_reject=_erpnext_rule_dismissed,
+    pre_reject=_rule_card_owner,
+)
+
+async def _allow_server_tools(
+    instance: DecisionInstance, body: ApproveBody, request: Request, resolver: int | None
+) -> DecisionInstance:
+    """Allow a runtime server's listed tools in the conversation the card
+    came from, on the principal's tap in this app's own page
+    (``orchestrator.runtime_servers.approve``). Nothing is edited here."""
+    from openexecutive.orchestrator.runtime_servers import ApproveRefused, approve
+
+    if body.edits:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "no_edits", "message": "This card is approved as it is; ask again to change it."},
+        )
+    try:
+        await approve(instance, caller=api_caller.caller(request), resolver=resolver)
+    except ApproveRefused as refused:
+        raise HTTPException(
+            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+        ) from None
+    return _refresh(instance.id)
+
+
+def _server_tools_owner(instance: DecisionInstance, request: Request) -> bool:
+    from openexecutive.orchestrator.runtime_servers import card_owner_verified
+
+    return card_owner_verified(instance, api_caller.caller(request))
+
+
+async def _server_tools_dismissed(instance: DecisionInstance) -> None:
+    """Nothing to undo: the server's tools were never allowed."""
+
+
+# A tool server the principal connected at runtime (orchestrator.runtime_servers):
+# theirs alone, never an alert, never a chat app's card. Approving it lets
+# the listed tools run in the conversation it was asked in.
+_MCP_SERVER_TOOLS = DecisionClassSpec(
+    name="mcp_server_tools",
+    principal_only=True,
+    approver_only=True,
+    alert_source=None,
+    approve=_allow_server_tools,
+    after_reject=_server_tools_dismissed,
+    pre_reject=_server_tools_owner,
+)
+
 DECISION_CLASSES: dict[str, DecisionClassSpec] = {
     spec.name: spec
     for spec in (
         _MEETING_BOOKING, _DELEGATED_REPLY, _TAKE_THE_LEAD, _DELEGATED_ACTIONS, _DEPARTMENT_ACTION,
-        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE,
+        _APP_ACTION, _ERPNEXT_DRAFT, _DELEGATED_INVITE, _ERPNEXT_PROMISE, _ERPNEXT_RULE, _PARTY_LINK,
+        _MCP_SERVER_TOOLS,
     )
 }
 
@@ -1017,7 +1395,7 @@ async def approve_decision(
             status_code=409,
             detail=f"Cannot approve a decision with status={instance.status!r}",
         )
-    return _served(await spec.approve(instance, body, request, resolver))
+    return _served(await spec.approve(instance, body, request, resolver), request)
 
 
 @router.post("/decisions/{instance_id}/reject", response_model=DecisionInstance)
@@ -1025,7 +1403,9 @@ async def reject_decision(instance_id: int, body: RejectBody, request: Request) 
     instance = _visible_instance(instance_id, request)
     spec = _spec_for(instance)
     resolver = _resolver(instance, request)
-    return _served(await _reject(instance, spec, resolver))
+    if spec.pre_reject is not None and not spec.pre_reject(instance, request):
+        raise HTTPException(status_code=404, detail="Decision instance not found")
+    return _served(await _reject(instance, spec, resolver), request)
 
 
 async def _reject(
@@ -1084,12 +1464,15 @@ class _ChatTapRequest:
         self.client = None
 
 
-async def resolve_in_chat(instance_id: int, person: Any, *, approve: bool) -> DecisionInstance:
+async def resolve_in_chat(
+    instance_id: int, person: Any, *, approve: bool, allow: bool = False,
+) -> DecisionInstance:
     """Approve or skip a card tapped in a chat app, for ``person``: the one the
     adapter proved tapped it. The rule is the web chat's (``_resolver``): a
     card of actions is its person's alone; a meeting is the principal's, or
-    its approver's unless it is the principal's private booking. Raises
-    HTTPException, as the routes do."""
+    its approver's unless it is the principal's private booking. ``allow``
+    is the "on its own next time" button (In training): the same as the web
+    card's tick. Raises HTTPException, as the routes do."""
     from openexecutive.delegation.action_cards import ApproveRefused
     from openexecutive.delegation.action_cards import approve as approve_actions
     from openexecutive.delegation.gmail import normalize_email
@@ -1124,36 +1507,58 @@ async def resolve_in_chat(instance_id: int, person: Any, *, approve: bool) -> De
     if instance.decision_class == _APP_ACTION.name:
         return await _carry_out_app_action(instance, ApproveBody(), _ChatTapRequest(tap), person.id)  # type: ignore[arg-type]
     if instance.decision_class == _DELEGATED_REPLY.name:
-        return await _send_reply_from_chat(instance, tap, person.id)
+        return await _send_reply_from_chat(instance, tap, person.id, allow=allow)
     if instance.decision_class == _DELEGATED_INVITE.name:
         from openexecutive.delegation.invites import AnswerRefused, answer
 
         try:
-            await answer(instance, caller=tap, resolver=person.id, answer="accept")
+            await answer(instance, caller=tap, resolver=person.id, answer="accept", allow=allow)
         except AnswerRefused as refused:
             raise HTTPException(status_code=refused.status, detail=refused.message) from None
         return _refresh(instance.id)
     if instance.decision_class == _TAKE_THE_LEAD.name:
-        # As it stands: changing it or allowing it from now on is the web
-        # card's.
-        return await _run_lead(instance, _parse_payload(instance), person.id, by_principal=is_principal)
+        # As it stands (changing it is the web card's); "next time" allows
+        # it from now on, the owner's alone, as the web card's tick does.
+        # The web card's checks, in its order: a training card with a grant,
+        # the owner's own tap (a ChatTap naming their address is as proven as
+        # a signed sign-in, ``verified.caller_refusal``), and room on the
+        # allowed list before anything is done.
+        from openexecutive.delegation.verified import caller_refusal
+        from openexecutive.orchestrator import take_the_lead
+
+        payload = _parse_payload(instance)
+        grant = payload.get("allow") if isinstance(payload.get("allow"), dict) else None
+        if allow:
+            if grant is None or payload.get("kind") != take_the_lead.TRAINING:
+                raise HTTPException(status_code=422, detail="This one can't be allowed from its card.")
+            if principal is None or not is_principal or caller_refusal(tap, normalize_email(principal.email or "")) is not None:
+                raise HTTPException(status_code=403, detail="Only the account owner can allow this.")
+            if not take_the_lead.room_for(str(grant.get("key"))):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"It can learn at most {take_the_lead.ALLOWED_MAX} things. Remove one in Settings first.",
+                )
+        return await _run_lead(instance, payload, person.id, by_principal=is_principal, grant=grant if allow else None)
     if instance.decision_class == _DEPARTMENT_ACTION.name:
         return await _run_department_action(instance, person.id, by_principal=is_principal)
     try:
-        await approve_actions(instance, caller=tap, resolver=person.id)
+        await approve_actions(instance, caller=tap, resolver=person.id, allow=allow)
     except ApproveRefused as refused:
         raise HTTPException(status_code=refused.status, detail=refused.message) from None
     return _refresh(instance.id)
 
 
-async def _send_reply_from_chat(instance: DecisionInstance, tap: Any, resolver: int) -> DecisionInstance:
+async def _send_reply_from_chat(
+    instance: DecisionInstance, tap: Any, resolver: int, *, allow: bool = False,
+) -> DecisionInstance:
     """Send a reply card's draft on a tap in a chat app, as written. What
     would ask a second yes on the web card (recipients changed, newer mail)
-    is turned down here with what to do instead."""
+    is turned down here with what to do instead. ``allow``: the "next time"
+    button."""
     from openexecutive.delegation.reply_send import SendRefused, send_approved_reply
 
     try:
-        await send_approved_reply(instance, caller=tap, resolver=resolver, confirm={})
+        await send_approved_reply(instance, caller=tap, resolver=resolver, confirm={}, allow=allow)
     except SendRefused as refused:
         message = refused.message
         if refused.code == "confirm":
@@ -1180,7 +1585,7 @@ async def cancel_decision(instance_id: int, request: Request) -> DecisionInstanc
     await spec.cancel(instance)
     mark_reversed(instance_id, reason="cancelled_via_ui", decision_class=spec.name)
     _clear_decision_alert(instance_id, "dismissed", spec.alert_source)
-    return _served(_refresh(instance_id))
+    return _served(_refresh(instance_id), request)
 
 
 def _class_mode_response(decision_class: str) -> DecisionClassMode:

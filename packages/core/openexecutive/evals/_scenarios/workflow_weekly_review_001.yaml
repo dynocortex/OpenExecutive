@@ -6,8 +6,8 @@ description: "Weekly review for a principal in solo mode (an owner-run design st
 # Runs the weekly_review workflow as solo mode (the scenario's workspace_mode
 # binds a Session carrying it). The workflow reads live state, so run it on an
 # install with the solo_studio fixture loaded: four areas with goals (two
-# Finance goals at risk), three active initiatives and three decisions from
-# August. The company context below mirrors that fixture.
+# Finance goals at risk), three active initiatives and four decisions, one of
+# them (September's rush projects) still waiting on its outcome. The company context below mirrors that fixture.
 workflow: weekly_review
 company_context:
   name: Tallgrass Studio
