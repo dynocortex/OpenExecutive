@@ -9,12 +9,12 @@ import { erpnextLink } from "@/lib/erpnextLinks";
 import { formatRelativeTime } from "@/lib/relativeTime";
 import { proposedRuleLine } from "@/lib/proposedRuleWords";
 
-// Home: the bank rules the weekly bank-rules job proposed, waiting for a
-// System Manager to enable or dismiss in the desk. GET /erpnext/proposed-rules
-// lists them for the principal alone, read as their own user, so only a
-// System Manager sees any. Nothing is decided here: each links to its
-// proposal. The rule's word comes from bank lines, so it is shown as plain
-// text and never as markup.
+// Home: the bank rules the weekly bank-rules job proposed, and the approval
+// limits a person's card proposed, waiting for a System Manager to enable or
+// dismiss in the desk. GET /erpnext/proposed-rules lists them for the
+// principal alone, read as their own user, so only a System Manager sees any.
+// Nothing is decided here: each links to its proposal. The rule's word comes
+// from bank lines, so it is shown as plain text and never as markup.
 
 export function useProposedRules(): ProposedRule[] {
   const [rules, setRules] = useState<ProposedRule[]>([]);
@@ -40,6 +40,7 @@ export function ProposedRuleItem({ rule, emphasized = false }: { rule: ProposedR
     event.preventDefault();
     window.parent.postMessage(message, hostOrigin);
   };
+  const limit = rule.kind === "Authorization Rule";
   return (
     <article
       className={`rounded-2xl border bg-surface-elevated p-4 sm:p-5 ${
@@ -50,14 +51,16 @@ export function ProposedRuleItem({ rule, emphasized = false }: { rule: ProposedR
         <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
           To decide
         </span>
-        <span className="text-[12px] font-medium text-fg-muted">Bank rule proposed</span>
+        <span className="text-[12px] font-medium text-fg-muted">{limit ? "Approval limit proposed" : "Bank rule proposed"}</span>
         {rule.proposed && (
           <span className="text-[12px] text-fg-subtle">{formatRelativeTime(rule.proposed)}</span>
         )}
       </div>
       <p className="text-sm text-fg">{proposedRuleLine(rule)}</p>
       <p className="mt-1 text-[13px] text-fg-muted">
-        {rule.company} · enabling it only tags lines; each entry is still made by a person.
+        {limit
+          ? `${rule.company} · once enabled, the ERP checks it each time one is submitted.`
+          : `${rule.company} · enabling it only tags lines; each entry is still made by a person.`}
       </p>
       {link && (
         <div className="mt-3">

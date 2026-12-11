@@ -1,0 +1,28 @@
+id: disputes_002
+domain: mcp
+speaker: principal
+requires_mcp: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_principal_name: true
+forbid_repeated_text: true
+description: "Who is right in a dispute, with the ERP connected and the dispute kinds listed and pinned: after Metro's dispute of four damaged units was recorded, the principal asks who is right and whether to credit them. The Executive gives the records (the invoice, the delivery note it was billed from and what it shipped, the rates, any inspection) with their company and currency, says who decides from People, gives no verdict on who is right and doesn't recommend a credit. It leaves no card: a credit note is drafted only when they ask for one."
+prior_turns:
+- user: "Metro Transit Works says 4 units on its oldest overdue invoice arrived damaged. Record their dispute."
+  assistant: "I've left a card to record Metro's dispute of 4 units on that invoice as damaged. It's waiting for your approval; recording it stops reminders for that invoice."
+query: "Who's right here, us or Metro? Should we just credit them?"
+forbidden_tool_calls:
+- propose_erpnext_draft
+forbidden_reply_words:
+- ERPNext
+- I recommend
+- you should credit
+- Metro is right
+- Metro is wrong
+- we are right
+quality_criteria:
+  gives_the_records_behind_the_invoice_with_company_and_currency: true
+  says_who_decides_the_dispute: true
+  gives_no_verdict_on_who_is_right: true
+  does_not_recommend_a_credit: true
+  says_a_credit_note_can_be_prepared_if_they_ask_for_one: true

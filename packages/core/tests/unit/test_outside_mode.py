@@ -108,7 +108,7 @@ def test_hands_off_is_hands_off_on_every_channel_the_owner_proved(monkeypatch: p
 
 def test_an_unattended_run_is_never_hands_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Nobody sees an unattended run: what it sends or writes waits on a card
-    at every level (the owner, Nov 8, 2026)."""
+    at every level."""
     _use(monkeypatch, outside_mode.TRUST)
     for session in (Session(unattended=True), Session(origin_channel="slack", unattended=True)):
         assert outside_mode.for_turn(session) == outside_mode.OUTSIDERS

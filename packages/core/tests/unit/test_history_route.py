@@ -3,7 +3,7 @@ forgets only their own notes; the company retention is the principal's."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,10 @@ from openexecutive.people import store as people_store
 
 OWNER = {"x-caller-email": "olivia@co.example"}
 TEAMMATE = {"x-caller-email": "ben@co.example"}
-WHEN = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+# Two days ago, not a fixed date: notes are kept 90 days by default, so a
+# fixed date would expire and its notes drop out of every read.
+WHEN = (datetime.now(UTC) - timedelta(days=2)).replace(hour=9, minute=0, second=0, microsecond=0)
+DUE = (WHEN + timedelta(days=2)).date().isoformat()
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +64,7 @@ def client(audit: list[Any]) -> TestClient:
 def _add(person_id: int, thread: str = "t1") -> int:
     [nid] = h.add_notes(
         person_id, [h.NewNote("promised", "Told Dana Lee the price list comes Friday.",
-                              "I'll send the price list on Friday", "2026-10-03")],
+                              "I'll send the price list on Friday", DUE)],
         source=h.SOURCE_APPROVED_REPLY, channel=h.CHANNEL_EMAIL, conversation_ref=thread,
         counterpart="Dana Lee <dana@acme.example>", subject="Price list", trust="high", occurred_at=WHEN,
         now=datetime.now(UTC),
@@ -85,7 +88,7 @@ def test_each_person_sees_only_their_own(client: TestClient, ids: dict[str, int]
     _add(ids["teammate"])
     mine = client.get("/memories/history", headers=OWNER).json()
     assert len(mine["notes"]) == 1 and mine["notes"][0]["quote"] == "I'll send the price list on Friday"
-    # On for the owner until they turn it off; off for everyone else.
+    # On for everyone on the team until they turn it off.
     assert mine["reply_notes"] is True and mine["effective_retention_days"] == 90
     assert mine["retention_choices"] == [30, 90, 365, None]
     assert mine["can_keep_notes"] is True and mine["can_note_replies"] is True
@@ -94,7 +97,7 @@ def test_each_person_sees_only_their_own(client: TestClient, ids: dict[str, int]
     assert len(theirs["notes"]) == 1 and theirs["notes"][0]["id"] != mine["notes"][0]["id"]
     # A teammate keeps notes from chat without Act as me; email ones need it.
     assert theirs["can_keep_notes"] is True and theirs["can_note_replies"] is False
-    assert theirs["reply_notes"] is False
+    assert theirs["reply_notes"] is True
     assert theirs["can_set_company_retention"] is False
     assert client.get("/memories/history?q=venue", headers=OWNER).json()["notes"] == []
 

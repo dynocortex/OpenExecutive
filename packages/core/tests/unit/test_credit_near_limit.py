@@ -1,6 +1,7 @@
-"""A warning before a customer reaches its credit limit (P-02,
-credit_near_limit): ERPNext's daily check, or a draft order's save with its
-amount, names the same readers a credit hold does. Taken only in the shape
+"""A warning before a customer reaches its credit limit
+(credit_near_limit): ERPNext's daily check, or a draft order's save with its
+amount, names the same readers a credit hold does, on an install that
+lists it in ERPNEXT_NAMED_KINDS (these tests list it). Taken only in the shape
 agreed with oe_connector; private, the named readers' and the principal's
 alone; no evidence, nothing suggested."""
 # ruff: noqa: F811 — pytest fixtures imported from other test modules share their names with the test parameters.
@@ -29,6 +30,12 @@ _VECTOR = json.loads(
 )["credit_near_limit"]
 DAILY: dict[str, Any] = _VECTOR["daily"]
 SAVE: dict[str, Any] = _VECTOR["save"]
+
+
+@pytest.fixture(autouse=True)
+def _listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This install lists the kind, as one that wants its readers named does."""
+    monkeypatch.setenv("ERPNEXT_NAMED_KINDS", "credit_hold,credit_near_limit")
 
 
 @pytest.mark.parametrize("event", [DAILY, SAVE], ids=["daily", "save"])
@@ -61,11 +68,16 @@ def test_anything_else_is_dropped(site: SimpleNamespace, key: str, title: str) -
     assert _post(site, {"events": [event]}).json() == {"accepted": 0}
 
 
-def test_at_most_five_readers_and_only_for_this_kind_and_credit_hold() -> None:
+def test_it_names_at_most_five_readers_only_where_this_install_lists_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Like every kind, it names readers only where ERPNEXT_NAMED_KINDS lists
+    it (default credit_hold alone), and then at most five."""
     users = [f"u{i}@co.com" for i in range(8)]
+    monkeypatch.setattr(erpnext_events, "named_kinds", lambda: frozenset({"credit_hold"}))
+    [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "for_users": users}]})
+    assert parsed["for_users"] == []
+    monkeypatch.setattr(erpnext_events, "named_kinds", lambda: frozenset({"credit_hold", "credit_near_limit"}))
     [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "for_users": users}]})
     assert len(parsed["for_users"]) == erpnext_events.MAX_NAMED == 5
-    assert {"credit_hold", "credit_near_limit"} == erpnext_events.NAMED_KINDS
 
 
 def test_it_opens_no_record() -> None:
@@ -113,7 +125,7 @@ def test_a_title_too_long_to_check_whole_is_dropped_not_cut(site: SimpleNamespac
     assert _post(site, {"events": [event]}).json() == {"accepted": 0}
 
 
-def test_evidence_on_a_named_kind_is_never_kept() -> None:
+def test_evidence_on_a_credit_card_is_never_kept() -> None:
     table = {"heading": "Open orders", "currency": "USD", "columns": [], "rows": []}
     [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "evidence": [table]}]})
     assert parsed["evidence"] is None

@@ -21,12 +21,13 @@
  *   signing in and out, top level;
  * - `/cards/*`: a card's own page, answered top level with the way back;
  * - `/embed/*`: pieces placed on the desk's own screens;
- * - `/chats/shared/*`: a shared chat, opened by someone who may have no desk.
+ * - `/chats/shared/*`: a shared chat, opened by someone who may have no desk;
+ * - `/shared/*`: a document's share link, opened by anyone with the link.
  * Every page and route handler under src/app is either here or in
  * REDIRECTED_ROUTES (scripts/deskRedirect.test.mjs).
  */
 export const STANDALONE_PATH =
-  /^\/(?:api(?:\/|$)|signin(?:\/(?:done|return|sso))?\/?$|signout\/sso\/?$|cards(?:\/|$)|embed(?:\/|$)|chats\/shared(?:\/|$))/;
+  /^\/(?:api(?:\/|$)|signin(?:\/(?:done|return|sso))?\/?$|signout\/sso\/?$|cards(?:\/|$)|embed(?:\/|$)|chats\/shared(?:\/|$)|shared(?:\/|$))/;
 
 /** The query flag that keeps a page top level: read here and nowhere else. */
 export const STANDALONE_PARAM = "standalone";
@@ -39,11 +40,13 @@ export const STANDALONE_PARAM = "standalone";
 export const FORWARDED_KEYS: ReadonlySet<string> = new Set([
   "add",
   "browse",
+  "card",
   "designer",
   "edit",
   "event_type",
   "find",
   "for",
+  "id",
   "mode",
   "new",
   "q",
@@ -52,6 +55,7 @@ export const FORWARDED_KEYS: ReadonlySet<string> = new Set([
   "session",
   "status",
   "tab",
+  "turned_on",
   "view",
 ]);
 

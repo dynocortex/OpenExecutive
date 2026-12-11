@@ -603,8 +603,14 @@ def test_a_refused_check_leaves_no_card_and_a_line_in_codes_words(
     assert "1 reminder drafts couldn't be prepared: the ERP didn't accept them." in notice.body
     # Newest first.
     assert [r.details["result"] for r in _audit_rows("watch_job_check")] == ["check_refused", "ok", "check_permission"]
-    everything = json.dumps([[r.summary, r.details] for r in _audit_rows("watch_job_check")]) + notice.body
-    assert CANARY not in everything and CANARY not in json.dumps(_run_row("collections"))
+    # ERPNext's own refusal is kept, bounded, on the private audit row's
+    # reason only: never in its summary, the notice or the run's row.
+    rows = _audit_rows("watch_job_check")
+    reasons = [r.details.get("reason", "") for r in rows]
+    assert reasons[0] == f"{CANARY} is not overdue" and reasons[1] == ""
+    assert reasons[2].startswith("Permission denied:") and len(reasons[2]) <= 200
+    everything = json.dumps([[r.summary, {k: v for k, v in r.details.items() if k != "reason"}] for r in rows])
+    assert CANARY not in everything + notice.body and CANARY not in json.dumps(_run_row("collections"))
 
 
 def test_every_check_refused_for_permissions_goes_to_the_principal(
@@ -616,6 +622,9 @@ def test_every_check_refused_for_permissions_goes_to_the_principal(
     assert (outcome.routed, outcome.routed_principal, outcome.draft_cards) == ("principal", "checks_refused", 0)
     [notice] = _alerts()
     assert notice.routed_to_person_id == team.principal
+    # No card is behind it, and the subject says so: code's words, no number.
+    assert "refused, so none is waiting" in notice.headline
+    assert "Permission denied" not in notice.headline
 
 
 @pytest.mark.parametrize("checked", [
@@ -1301,7 +1310,10 @@ def test_every_fact_the_reason_step_sees_is_a_number_or_a_ranking_constant() -> 
         {"customer": f"{HOSTILE} 1", "settled_invoices": HOSTILE, "paid_late": "3", "paid_on_time": 1,
          "median_days_after_due": HOSTILE, "note": HOSTILE},
         {"customer": f"{HOSTILE} 2", "settled_invoices": 2, "paid_late": True, "paid_on_time": 1,
-         "median_days_after_due": 4.5},
+         "median_days_after_due": 4.5,
+         "disputed": [{"sales_invoice": "SINV-H2", "dispute": HOSTILE, "opened_on": HOSTILE, "days_open": 3}]},
+        {"customer": f"{HOSTILE} 3", "settled_invoices": 1, "paid_late": 0, "paid_on_time": 1,
+         "disputed": [{"sales_invoice": "SINV-NONE", "dispute": HOSTILE, "days_open": HOSTILE}]},
     ]
     for ar, records in ((_ar(), _records()), (_ar([*AR_ROWS, *hostile_rows]), _records([*RECORDS, *hostile_records]))):
         notice, _drafts = _specs(ar=ar, records=records)
@@ -1312,7 +1324,8 @@ def test_every_fact_the_reason_step_sees_is_a_number_or_a_ranking_constant() -> 
         for item in notice.items:
             assert set(item.facts) <= {
                 "overdue_amount", "days_overdue", "overdue_invoices", "reminders_sent", "ranked_as",
-                "settled_invoices", "paid_late", "median_days_after_due"}, item.facts
+                "settled_invoices", "paid_late", "median_days_after_due",
+                "disputed_invoices", "oldest_dispute_days"}, item.facts
             for key, value in item.facts.items():
                 if key == "ranked_as":
                     assert value in rules, (key, value)
@@ -1321,3 +1334,90 @@ def test_every_fact_the_reason_step_sees_is_a_number_or_a_ranking_constant() -> 
         turn, _ids = runner.reason_turn(collections.JOB, notice.items)
         assert HOSTILE not in turn and "Big Old Ltd" not in turn
 
+
+
+
+# --------------------------------------------------------------------------- #
+# Disputed invoices aren't chased
+# --------------------------------------------------------------------------- #
+
+
+def _disputed(customer: str, *found: tuple[str, int]) -> list[dict[str, Any]]:
+    return [
+        {**r, "disputed": [{"sales_invoice": i, "dispute": f"DSP-{i}", "opened_on": _days_ago(d), "days_open": d}
+                           for i, d in found]} if r["customer"] == customer else r
+        for r in RECORDS
+    ]
+
+
+def test_a_disputed_invoice_gets_no_reminder_and_leaves_the_ranking() -> None:
+    two = [*AR_ROWS[:3], ("Small Late", "SINV-4", _days_ago(9), 100.0)]
+    notice, specs = _specs(ar=_ar(two), records=_records(_disputed("Small Late", ("SINV-3", 12))))
+    assert "SINV-3" not in {s.fields["sales_invoice"] for s in specs}
+    assert [s.fields["sales_invoice"] for s in specs if s.group == "Small Late"] == ["SINV-4"]
+    small = next(i for i in notice.items if i.summary == "Small Late")
+    values = dict(small.values)
+    # Its amount and days left the row: only SINV-4 (100.0, 9 days) is chased.
+    assert values["Overdue"] == "100.00 EUR" and values["Oldest"] == "9 days overdue"
+    assert values["Invoices overdue"] == "1"
+    assert values["Disputed"] == "SINV-3, open 12 days"
+    assert (small.facts["disputed_invoices"], small.facts["oldest_dispute_days"]) == (1, 12)
+    assert "1 disputed invoice isn't chased. Its dispute has been open 12 days." in notice.notes
+    # The total and the count are of what is chased.
+    assert dict(notice.values)["Overdue in all"] == "9,600.00 EUR"
+
+
+def test_a_customer_whose_every_overdue_invoice_is_disputed_leaves_the_list() -> None:
+    notice, specs = _specs(records=_records(_disputed("Prompt Co", ("SINV-2", 41))))
+    assert "Prompt Co" not in [i.summary for i in notice.items]
+    assert "Prompt Co" not in {s.group for s in specs}
+    assert notice.count == 2
+    assert "1 disputed invoice isn't chased. Its dispute has been open 41 days." in notice.notes
+    big = next(i for i in notice.items if i.summary == "Big Old Ltd")
+    assert "Disputed" not in dict(big.values) and "disputed_invoices" not in big.facts
+
+
+def test_the_note_counts_every_disputed_invoice_and_the_oldest() -> None:
+    records = _disputed("Prompt Co", ("SINV-2", 41))
+    records = [{**r, "disputed": [{"sales_invoice": "SINV-3", "days_open": 5}, {"sales_invoice": "SINV-4", "days_open": 1}]}
+               if r["customer"] == "Small Late" else r for r in records]
+    notice, specs = _specs(records=_records(records))
+    assert "3 disputed invoices aren't chased. The oldest dispute has been open 41 days." in notice.notes
+    # Each note is code's words: counts and days only, no invoice or customer.
+    assert not any("SINV" in n or "Prompt" in n for n in notice.notes)
+    assert {s.group for s in specs} == {"Big Old Ltd"}
+
+
+def test_a_dispute_on_an_invoice_not_overdue_or_malformed_changes_nothing() -> None:
+    baseline = _specs()
+    records = [{**r, "disputed": [{"sales_invoice": "SINV-5", "days_open": 3}, {"sales_invoice": "SINV-1"},
+                                  {"sales_invoice": "SINV-1", "days_open": True}, "SINV-1", {"days_open": 4}]}
+               if r["customer"] == "Big Old Ltd" else r for r in RECORDS]
+    notice, specs = _specs(records=_records(records))
+    assert [s.fields for s in specs] == [s.fields for s in baseline[1]]
+    assert not any("disputed" in n for n in notice.notes)
+    # Disputes off in oe_connector: the record has no `disputed` at all.
+    assert collections.disputed(_recs()) == {}
+
+
+def test_a_row_names_three_disputes_then_counts_the_rest() -> None:
+    found = [collections.Disputed(f"SINV-{n}", n) for n in range(1, 6)]
+    assert collections._disputed_value(found) == (
+        "SINV-1, open 1 day; SINV-2, open 2 days; SINV-3, open 3 days; and 2 more")
+    assert collections.disputed({"X": {"disputed": [{"sales_invoice": "S", "days_open": 10**9}]}}) == {}
+    capped = [{"sales_invoice": f"SINV-{n}", "days_open": 1} for n in range(30)]
+    assert len(collections.disputed({"X": {"disputed": capped}})["X"]) == collections.DISPUTED_MAX
+
+
+def test_the_reason_step_may_mention_disputes_but_never_judge_them() -> None:
+    instruction = collections.JOB.reason_schema.instruction  # type: ignore[union-attr]
+    assert "disputed" in instruction and "never say who is right" in instruction
+
+
+def test_a_refusal_reason_on_the_audit_is_one_bounded_printable_line() -> None:
+    from openexecutive.watch.cards import REFUSAL_REASON_MAX, _refusal_reason
+
+    said = "Nothing left\nto bill\x00 " + "x" * 500
+    kept = _refusal_reason(said)
+    assert "\n" not in kept and "\x00" not in kept
+    assert kept.startswith("Nothing left to bill") and len(kept) <= REFUSAL_REASON_MAX

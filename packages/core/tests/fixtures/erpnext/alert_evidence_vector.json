@@ -1,5 +1,5 @@
 {
-	"_comment": "One alert with evidence, as oe_connector sends it (alerts._event with evidence_table). OpenExecutive's tests parse the same file; a change here changes both sides' tests (docs/finance-extras-plan.md, A.2.1). `books_health` is P-01's case (docs/books-health-plan.md): OpenExecutive reads it once the kind is in KINDS; `event` is unchanged. `unusual_journal` is P-05's case (docs/manual-journals-plan.md): a journal card and a \"more\" card, read once the kind is in KINDS.",
+	"_comment": "One alert with evidence, as oe_connector sends it (alerts._event with evidence_table). OpenExecutive's tests parse the same file; a change here changes both sides' tests. `books_health` is the books-health alert's case: OpenExecutive reads it once the kind is in KINDS; `event` is unchanged. `unusual_journal` is the unusual-journal alert's case: a journal card and a \"more\" card, read once the kind is in KINDS.",
 	"event": {
 		"kind": "budget_exceeded",
 		"key": "Aurora Components (Demo):Marketing - ACD:Marketing Expenses - ACD:2026",

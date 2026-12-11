@@ -30,6 +30,7 @@ import {
   type WatchlistSeverity,
   type WatchlistSignalType,
 } from "@/lib/api";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // How a watch shows, and what the form offers, come from the API
 // (monitoring/presentation.py): each watch's words, group and menus
@@ -687,7 +688,7 @@ function SetUpWatch({ choices, onCreated }: { choices: WatchFormChoices | null; 
           }}
         />
         ) : (
-          <p className="py-3 text-[15px] text-fg-muted">Loading…</p>
+          <PageSpinner />
         )}
       </details>
     </section>
@@ -841,7 +842,7 @@ export default function WatchlistPage() {
 
           <SetUpWatch choices={choices} onCreated={(w) => setItems((prev) => [...prev, w])} />
 
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[15px] mb-4">
               {error}
