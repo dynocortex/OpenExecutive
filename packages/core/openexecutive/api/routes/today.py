@@ -4094,7 +4094,10 @@ def _kept_up_rows(caller: int | None, *, owner: bool, since: datetime) -> list[D
             found = conn.execute(
                 "SELECT id, headline, review_note, last_reviewed_at FROM alerts WHERE source = ? "
                 "AND status = 'resolved' AND review_verdict = ? AND last_reviewed_at >= ? "
+                # The principal's own rows only: never a named or a reader
+                # group's copy, which closed with it and would list it twice.
                 "AND dedup_key LIKE 'private:erpnext:%' AND instr(dedup_key, ':named:') = 0 "
+                "AND instr(dedup_key, ':readers:') = 0 "
                 "ORDER BY last_reviewed_at DESC LIMIT 20",
                 (SOURCE, VERDICT, since.isoformat()),
             ).fetchall()

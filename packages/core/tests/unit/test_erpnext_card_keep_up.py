@@ -240,13 +240,18 @@ def test_done_for_you_lists_what_erpnexts_answers_closed(on: None, roster: Simpl
         source="erpnext", external_id="b", severity="action", headline="Overdue invoice", body="b",
         dedup_key=f"private:{ref}:named:3",
     )
-    assert own is not None and named is not None
+    group = alert_store.insert_alert(
+        source="erpnext", external_id="c", severity="action", headline="Overdue invoice", body="b",
+        dedup_key=f"private:{ref}:readers:5,6",
+    )
+    assert own is not None and named is not None and group is not None
     update = ku.parse_update({
         "kind": "overdue_receivable", "key": INVOICE, "state": "cleared", "reason": "paid", "on": "2026-12-02",
         "seq": 41, "by": {"doctype": "Payment Entry", "name": "ACC-PAY-2026-00042"}, "figures": None,
     }, frozenset(ku.KINDS))
     assert update is not None
-    ku.apply(update)
+    # All three close together; only the principal's own row is listed.
+    assert sorted(ku.apply(update).closed) == sorted([own, named, group])
     card = _card(roster.principal, "ToDo", {"description": "Chase", "allocated_to": OWNER}, from_alert=own)
     cku.close_suggested([own])
     since = datetime.now(UTC) - timedelta(days=1)
