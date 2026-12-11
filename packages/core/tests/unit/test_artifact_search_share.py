@@ -409,20 +409,27 @@ async def test_an_erp_check_that_errors_on_open_keeps_the_link(
 # ---------------------------------------------------------------------------
 
 
+def _logged(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The info lines artifact_shares logs, recorded straight from its logger
+    (other tests' logging setup can keep them from pytest's capture)."""
+    lines: list[str] = []
+    monkeypatch.setattr(
+        artifact_shares.logger, "info", lambda msg, *args, **_kw: lines.append(msg % args if args else msg)
+    )
+    return lines
+
+
 @pytest.mark.parametrize("off", ["false", "0"])
-async def test_links_off_refuses_a_new_link(
-    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, off: str
-) -> None:
+async def test_links_off_refuses_a_new_link(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch, off: str) -> None:
     monkeypatch.setenv("SHARE_LINKS_ENABLED", off)
     cid = _draft(db, "a1", "Board memo", "text")
-    with caplog.at_level("INFO", logger=artifact_shares.__name__), pytest.raises(HTTPException) as exc:
+    lines = _logged(monkeypatch)
+    with pytest.raises(HTTPException) as exc:
         await artifacts_route.share_artifact(cid, _REQ)
     assert exc.value.status_code == 409
     assert exc.value.detail == artifact_shares.SHARE_LINKS_OFF
     assert artifact_shares.share_keys([cid]) == {}
-    assert [r.getMessage() for r in caplog.records] == [
-        f"artifact share refused: share links are off (artifact {cid})"
-    ]
+    assert lines == [f"artifact share refused: share links are off (artifact {cid})"]
     assert not [e for e, _ in db["audited"] if e == "document_shared"]
 
 
@@ -454,17 +461,14 @@ async def test_links_off_answers_not_found_and_on_again_brings_them_back(
     assert (await artifacts_route.shared_document(key, Response())).title == "Board memo"
 
 
-async def test_a_new_link_is_logged_once_without_its_key(
-    db: dict[str, Any], caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_a_new_link_is_logged_once_without_its_key(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     cid = _draft(db, "a1", "Board memo", "text")
-    with caplog.at_level("INFO", logger=artifact_shares.__name__):
-        key = artifact_shares.share(cid, viewer=PRINCIPAL)
-        # Asking again answers the same link: nothing new is created.
-        assert artifact_shares.share(cid, viewer=PRINCIPAL) == key
-    messages = [r.getMessage() for r in caplog.records]
-    assert messages == [f"artifact share created (artifact {cid})"]
-    assert key not in " ".join(messages)
+    lines = _logged(monkeypatch)
+    key = artifact_shares.share(cid, viewer=PRINCIPAL)
+    # Asking again answers the same link: nothing new is created.
+    assert artifact_shares.share(cid, viewer=PRINCIPAL) == key
+    assert lines == [f"artifact share created (artifact {cid})"]
+    assert key not in " ".join(lines)
 
 
 def test_links_are_on_unless_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
