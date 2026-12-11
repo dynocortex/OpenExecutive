@@ -247,9 +247,8 @@ def _may_change(composite_id: str, request: Request, viewer: Viewer, change: str
     from openexecutive.api.routes.people import caller_is_principal
 
     rec = _mutate(lambda: load_artifact(composite_id, viewer=viewer))
-    if not caller_is_principal(request) and (
-        rec.owner_person_id is None or rec.owner_person_id != viewer.person_id
-    ):
+    principal = viewer.is_principal or caller_is_principal(request)
+    if not principal and (rec.owner_person_id is None or rec.owner_person_id != viewer.person_id):
         raise HTTPException(status_code=403, detail="Only the owner can change this.")
     if rec.kind == "workflow":
         from openexecutive.workflows.persistence import STOPPABLE, get_run
