@@ -331,7 +331,22 @@ async def today_briefing() -> str:
 
     who = await _require_person()
     today = await asyncio.to_thread(home_for_person, who.person_id, principal=who.is_principal)
-    return _json(today.model_dump(mode="json"))
+    return _json(_for_a_model(today.model_dump(mode="json")))
+
+
+def _for_a_model(value: Any) -> Any:
+    """``/today``'s payload as a model should read it: each proposal's
+    ``body`` is its stored text (``model_body``, untrusted blocks and all),
+    never the copies shown to people."""
+    if isinstance(value, list):
+        return [_for_a_model(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out = {key: _for_a_model(item) for key, item in value.items()}
+    if "model_body" in out:
+        out["body"] = out.pop("model_body") or out.get("body", "")
+        out.pop("body_plain", None)
+    return out
 
 
 @mcp.resource(

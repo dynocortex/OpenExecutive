@@ -6424,10 +6424,14 @@ export interface PersonBriefItem {
 
 export interface ProposalItem {
   alert_id: number;
-  // `headline` is a 160-char excerpt used as the card title; `body` is
-  // the full intent text the UI seeds into the chat handoff so the
-  // Executive has the full context.
+  // `headline` is a 160-char excerpt used as the card title; `body` is the
+  // full text as a person reads it (Markdown). `model_body` is the stored
+  // text, untrusted blocks and all, which a chat handoff seeds so the
+  // Executive reads a record as untrusted; `body_plain` the text to edit
+  // before approving.
   body: string;
+  model_body?: string;
+  body_plain?: string;
   headline: string;
   routed_to_person_id: number | null;
   suggested_action: string;

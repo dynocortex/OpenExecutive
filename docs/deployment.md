@@ -1100,9 +1100,9 @@ sends nothing: the letter reaches the customer only when someone prints or
 emails it.
 
 A customer's dispute, and a credit note or a return against it, are three
-more kinds, each off until listed on both sides **and** until this install
-pins their oe_connector tools (`draft_dispute`, `draft_credit_note`,
-`draft_return_delivery`): until that release, listing them changes nothing.
+more kinds, each off until listed on both sides. Their oe_connector tools
+(`draft_dispute`, `draft_credit_note`, `draft_return_delivery`) are pinned
+with this release; with a tool unpinned, listing its kind changes nothing.
 
 - **OE Dispute** records what a customer disputes on one submitted invoice:
   its rows, a reason from a fixed list and a short plain note: the person's

@@ -11,6 +11,7 @@ from openexecutive.alerts.models import (
     AlertEvent,
     AlertSeverity,
     TriageDecision,
+    no_action_to_empty,
 )
 from openexecutive.audit.usage import log_model_usage
 from openexecutive.providers import get_provider
@@ -313,7 +314,7 @@ def _parse_decision(raw: dict) -> TriageDecision:
             channels=channels,
             headline=(raw.get("headline") or "")[:200],
             body=(raw.get("body") or "")[:2000],
-            suggested_action=(raw.get("suggested_action") or "")[:500],
+            suggested_action=no_action_to_empty(str(raw.get("suggested_action") or ""))[:500],
             topic_tags=topic_tags[:8],
             dedup_key=(raw.get("dedup_key") or "")[:120],
             reason_if_suppressed=(raw.get("reason_if_suppressed") or "")[:200],
