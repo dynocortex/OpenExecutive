@@ -309,14 +309,15 @@ Accept = Callable[[Any], Awaitable[dict[str, Any] | None]]
 
 def _check_row(summary: str, details: dict[str, Any]) -> None:
     """The row for a raise checked as the approver chosen for it, private to
-    the principal: it says how a colleague's check went, which isn't the
-    tapper's to read (as erpnext_sod_all's routed checks are)."""
+    the principal in any scope: it says how a colleague's check went, which
+    isn't the tapper's to read (as erpnext_sod_all's routed checks are), and
+    carries ids and codes only, no one's mail."""
     from openexecutive.audit import log_event
 
     try:
         log_event(
             "erpnext_credit_approver_checked", summary, actor="executive", details=details,
-            private=True, principal_only=True,
+            private=True, principal_only_always=True,
         )
     except Exception:
         logger.warning("erpnext_credit: couldn't write the approver check's row", exc_info=True)
