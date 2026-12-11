@@ -158,6 +158,12 @@ the owner. To invite your team, or to run it on a server or with `make docker`,
 set up Google or SSO sign-in by filling in the `AUTH_*` block (see
 [docs/auth.md](docs/auth.md) for the Google Cloud Console and SSO steps).
 
+`make dev` serves both apps on `127.0.0.1` only, with sign-in set up too, so
+other machines on your network can't reach them. To open the web app to your
+network with Google or SSO sign-in, run `make dev OE_DEV_HOST=0.0.0.0`. The
+Demo page's sample companies are off unless you run
+`make dev OE_FIXTURES_ENABLED=1`: its reset wipes the whole install.
+
 All configuration lives in that repo-root `.env` — `make dev` and `make docker`
 both load it for the API *and* the UI (Auth.js needs `AUTH_SECRET` /
 `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` at runtime). A

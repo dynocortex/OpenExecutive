@@ -15196,7 +15196,10 @@ route_gates:
   fixtures_flag: |
     The /fixtures router is mounted only when OE_FIXTURES_ENABLED is on and
     OE_PUBLIC_DEPLOYMENT is not (utils.deployment.fixtures_enabled). Off by
-    default; `make dev` exports OE_FIXTURES_ENABLED=1 unless already set.
+    default, under `make dev` too: the Demo page needs
+    `make dev OE_FIXTURES_ENABLED=1` (or the variable in .env). `make dev`
+    also binds both apps to 127.0.0.1; OE_DEV_HOST widens only the web app,
+    and only with Google or SSO sign-in.
     Documented in .env.example and docs/deployment.md. The demo-reset CLI
     (cli/demo_reset.py) works on the files directly and does not need it.
   scheduled_scope: |
