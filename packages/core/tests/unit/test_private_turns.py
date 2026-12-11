@@ -1457,7 +1457,10 @@ def test_a_private_turn_puts_a_send_to_others_on_an_approve_card(
 
 
 @pytest.mark.parametrize("mode", ["trust"])
-def test_hands_off_runs_a_private_turns_send(roster: SimpleNamespace, mode: str) -> None:
+def test_hands_off_still_cards_a_private_turns_send(roster: SimpleNamespace, mode: str) -> None:
+    """A hard rule (orchestrator.hard_rules, mail_read_and_private_turns): on
+    Hands-off too, a private turn's post to everyone goes on the owner's card
+    through the dispatch guard (levels.decide PRIVATE), never runs alone."""
     from openexecutive.orchestrator import executive as executive_module
     from openexecutive.orchestrator import outside_mode
 
@@ -1468,7 +1471,7 @@ def test_hands_off_runs_a_private_turns_send(roster: SimpleNamespace, mode: str)
         patch.dict(executive_module._ALL_SKILL_HANDLERS, {"send_company_broadcast": handler}),
     ):
         _run_loop(_private_turn(roster), [tool_use])
-    handler.assert_awaited_once()
+    handler.assert_not_awaited()
 
 
 def test_load_mcp_server_on_a_private_turn_is_told_not_dropped(roster: SimpleNamespace) -> None:

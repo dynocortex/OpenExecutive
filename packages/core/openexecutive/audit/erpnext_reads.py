@@ -117,3 +117,152 @@ def mark_carried(session_id: str | None, from_session_ids: set[str]) -> bool:
     except Exception:
         logger.warning("couldn't record that a conversation took in ERPNext figures", exc_info=True)
         return False
+
+
+# ── Reads outside someone's own turn, for workflow runs' documents ──────────
+#
+# A workflow run's document can be shared by link only when no ERPNext read
+# happened outside someone's own turn while the run was going: a run's
+# reads aren't tied to its id (it has no one place it runs from), so the
+# record is by time. A run that started before the record began, is still
+# going, or overlaps a read that couldn't be recorded counts as one that read
+# ERPNext.
+
+_READS_TABLE = "erpnext_reads_outside_turns"
+# Reads this process couldn't write down: their times, so a run around one
+# still counts as having read ERPNext until a restart (logged too).
+_UNRECORDED: list[str] = []
+_FINISHED = frozenset({"done", "error", "stopped"})
+
+
+def own_turn(session: Any) -> bool:
+    """Whether ``session`` is someone's own turn, whose ERPNext reads the
+    audit log ties to it: the web chat, a chat channel or the command line,
+    watched, not another AI app's call."""
+    if session is None or getattr(session, "unattended", False) is True:
+        return False
+    if getattr(session, "from_mcp_client", False) is True:
+        return False
+    return bool(
+        getattr(session, "from_web_chat", False)
+        or getattr(session, "origin_channel", "")
+        or getattr(session, "from_cli", False)
+    )
+
+
+def _now() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).isoformat()
+
+
+def _reads_conn() -> Any:
+    import sqlite3
+    from pathlib import Path
+
+    from openexecutive.memory import episodic
+
+    path = Path(episodic.DB_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10)
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {_READS_TABLE} ("  # noqa: S608 — constant table name
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, kind TEXT NOT NULL)"
+    )
+    # When the record began: a run older than this was never watched.
+    if conn.execute(f"SELECT 1 FROM {_READS_TABLE} WHERE kind = 'since'").fetchone() is None:  # noqa: S608
+        conn.execute(f"INSERT INTO {_READS_TABLE} (at, kind) VALUES (?, 'since')", (_now(),))  # noqa: S608
+    conn.commit()
+    return conn
+
+
+def start_recording() -> None:
+    """Begin the record (idempotent). Never raises."""
+    try:
+        _reads_conn().close()
+    except Exception:
+        logger.warning("couldn't start the record of ERPNext reads outside a turn", exc_info=True)
+
+
+def _record_read() -> bool:
+    """Write down a read now. False when it couldn't be written: it is kept
+    in this process's memory instead. Never raises."""
+    at = _now()
+    try:
+        conn = _reads_conn()
+        try:
+            conn.execute(f"INSERT INTO {_READS_TABLE} (at, kind) VALUES (?, 'read')", (at,))  # noqa: S608
+            conn.commit()
+        finally:
+            conn.close()
+        return True
+    except Exception:
+        logger.error("couldn't record an ERPNext read outside a turn; runs around it count as reading ERPNext")
+        _UNRECORDED.append(at)
+        return False
+
+
+def note_outside_read(session: Any) -> bool:
+    """Record that ERPNext was just read outside someone's own turn: no
+    session, an unattended or code-built one, another AI app's call, or a
+    workflow step's call (``erpnext_caller.in_workflow_call``) whatever
+    session it runs under. False when such a read couldn't be written down
+    (the gateway then refuses the call); True otherwise. Never raises."""
+    try:
+        from openexecutive.orchestrator.erpnext_caller import in_workflow_call
+
+        if own_turn(session) and not in_workflow_call():
+            return True
+    except Exception:
+        logger.warning("couldn't tell whose turn an ERPNext read was in — recording it", exc_info=True)
+    return _record_read()
+
+
+def note_run_input() -> bool:
+    """A workflow run was just started, or a waiting one answered, by the
+    current turn (``workflows.persistence``): what it is given (inputs, a
+    note, an answer) comes from that turn's context. Unless that is someone's
+    own turn in a conversation that read no ERPNext, count it as a read inside
+    the run, so its document isn't shared by link: a chat that read ERPNext,
+    an unattended or code-built session, another AI app, and no session at all
+    (a scheduled run's inputs were written in some earlier turn). False when
+    such a read couldn't be written down. Never raises."""
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+        if own_turn(session) and not conversation_read_erpnext(session):
+            return True
+    except Exception:
+        logger.warning("couldn't tell what a run was started from — counting it as an ERPNext read", exc_info=True)
+    return _record_read()
+
+
+def run_read_erpnext(run_id: str) -> bool:
+    """Whether workflow run ``run_id`` counts as having read ERPNext: True
+    unless it started after the record began, has finished, and no read
+    outside someone's own turn (recorded or not) fell between its start and
+    its last update. An unknown run is True. Raises on a database error, so
+    a caller can fail closed."""
+    from openexecutive.workflows.persistence import get_run
+
+    run = get_run(run_id)
+    if run is None or str(run.get("status") or "") not in _FINISHED:
+        return True
+    started, ended = str(run.get("created_at") or ""), str(run.get("updated_at") or "")
+    if not started or not ended:
+        return True
+    if any(started <= at <= ended for at in _UNRECORDED):
+        return True
+    conn = _reads_conn()
+    try:
+        since = conn.execute(f"SELECT MIN(at) FROM {_READS_TABLE} WHERE kind = 'since'").fetchone()[0]  # noqa: S608
+        if since is None or started < since:
+            return True
+        hit = conn.execute(
+            f"SELECT 1 FROM {_READS_TABLE} WHERE kind = 'read' AND at >= ? AND at <= ? LIMIT 1",  # noqa: S608
+            (started, ended),
+        ).fetchone()
+    finally:
+        conn.close()
+    return hit is not None

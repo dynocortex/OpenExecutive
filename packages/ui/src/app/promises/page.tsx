@@ -18,6 +18,7 @@ import {
   type PromisesPage,
 } from "@/lib/api";
 import { checkedLabel, focusedId, money, promiseStateLabel, promiseTerms, promiseWho, shortDay } from "@/lib/promiseWords";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // Your promises: what a customer promised to pay on an invoice, or a supplier
 // to deliver on an order, each kept to that ERP document and checked against
@@ -436,7 +437,7 @@ function PromisesInner() {
         </p>
       </div>
 
-      {page === undefined && !error && <p className="text-[15px] text-fg-muted">Loading…</p>}
+      {page === undefined && !error && <PageSpinner />}
       {error && (
         <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[15px] text-rose-500">
           {error}
