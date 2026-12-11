@@ -11750,7 +11750,12 @@ integrations:
     (repr(kind)[:40]), never its key. cash_low_point: weekly, per company
     with a floor set, the lowest week of oe_connector's Cash Outlook report
     under it; key {company}:{ISO week}; about a report, so Home opens
-    nothing. erpnext_events.KINDS lists all eleven;
+    nothing. books_health: the company's books checked daily, one event
+    per company and check; key {company}:{check} (_BOOKS_HEALTH_KEY_RE, the
+    check one of BOOKS_HEALTH_CHECKS) and a title exactly "<the check's
+    words> in <company>", else dropped; names no readers, opens no record,
+    its items, accounts or vouchers only as evidence.
+    erpnext_events.KINDS lists all twelve;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
     does not know is skipped yet the request is still accepted, so the event
