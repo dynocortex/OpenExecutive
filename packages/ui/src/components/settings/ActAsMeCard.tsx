@@ -430,7 +430,8 @@ function InboxSection({
 }
 
 // Read my calendar (PUT /delegation/calendar): the Executive reads your own
-// calendar, read-only, when you ask about your day. Turning it on checks the
+// calendar when you ask about your day, and for briefs and replies; the only
+// change it makes there is answering a meeting invite (delegation.invites). Turning it on checks the
 // calendar opens; a sign-in made without it shows the command that adds it,
 // and one that already includes it shows nothing more.
 function CalendarSection({
@@ -467,12 +468,12 @@ function CalendarSection({
       titleId="act-as-me-calendar-label"
       description={
         on
-          ? "Ask about your day or your week in chat and it reads your own calendar. It never changes it."
+          ? "It reads your own calendar when you ask about your day or week, for your briefs and to offer free times in replies. The only change it makes is answering a meeting invite: when you tap Accept or Decline, or an accept on its own under Handle it for me."
           : !mailboxConnected
             ? "Connect your mailbox above first."
             : actAsMeOn
-              ? "Off: it can't see your calendar. On, it reads it when you ask, and never changes it."
-              : "Set How far it goes as you above Off first."
+              ? "Off: it can't see your calendar. On, it reads it when you ask and for your briefs, brings meeting invites from people you know to Home, and answers one when you tap Accept or Decline, or accepts it on its own under Handle it for me."
+              : "Set How far it goes as you to When you ask or Your inbox first."
       }
       action={
         <Switch

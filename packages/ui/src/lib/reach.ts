@@ -55,11 +55,11 @@ export const APPROVALS_SENDS: Record<OutsideContentMode, { label: string; line: 
   },
   outsiders: {
     label: "Balanced",
-    line: "Replies and follow-ups go when it's sure and they leave nothing for you to answer, to the people the email was already with. Invites and suggested actions go for your team and contacts.",
+    line: "Replies and follow-ups go when it's sure and they leave nothing for you to answer, to the people the email was already with. Invites (accepted only with Read your calendar on and nothing clashing) and suggested actions, such as a message or a meeting, go for your team and contacts.",
   },
   trust: {
     label: "Hands-off",
-    line: "Replies and follow-ups go when it's sure and they leave nothing for you to answer, to the people the email was already with. Invites from people you've written to and suggested actions for anyone go too.",
+    line: "Replies and follow-ups go when it's sure and they leave nothing for you to answer, to the people the email was already with. Invites from people you've written to (with Read your calendar on and nothing clashing) and suggested actions, such as a message or a meeting, for anyone go too.",
   },
 };
 
@@ -97,7 +97,7 @@ export function reachLine(
   if (!handleIt) return "It drafts replies to your inbox. Every one waits for you to send, until you turn on Handle it for me.";
   if (inTraining) return "It drafts replies to your inbox. In training, every one waits for you until you allow that person.";
   if (level === "ask" || level === null) return "It drafts replies to your inbox. On Careful, every one waits for you.";
-  return `On ${APPROVALS_SENDS[level].label} it sends a reply itself when it is sure and the reply leaves nothing for you to answer. The rest wait on Home.`;
+  return `On ${APPROVALS_SENDS[level].label} it sends a reply itself when it is sure and the reply leaves nothing for you to answer, and some follow-ups, invite accepts and suggested actions go on their own too. The rest wait on Home.`;
 }
 
 export function sentTodayLine(n: number): string {
