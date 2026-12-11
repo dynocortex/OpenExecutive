@@ -11775,7 +11775,9 @@ integrations:
     severity high (hold) / medium (warning), tags the kind, credit and
     finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute of its tags.
     unusual_journal: a manual journal matching one of oe_connector's
-    six fixed review rules, the principal's alone, no suggestion, its
+    six fixed review rules, the principal's alone (PRINCIPAL_ONLY_KINDS:
+    named_kinds() never lists it, whatever ERPNEXT_NAMED_KINDS says), no
+    suggestion, its
     rules and lines as evidence. A journal card is keyed by the journal's
     name (no colon) and titled exactly "Journal <that name> matches 1
     review rule" or "... matches <2-6> review rules"; past ten a company a

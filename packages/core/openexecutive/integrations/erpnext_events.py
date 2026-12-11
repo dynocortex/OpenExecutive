@@ -210,11 +210,16 @@ _ledger = JtiLedger()
 _recent: deque[float] = deque()
 
 
+# Kinds that are the principal's alone whatever ERPNEXT_NAMED_KINDS lists: an
+# unusual journal is for the principal to look at, never a reader group's.
+PRINCIPAL_ONLY_KINDS = frozenset({"unusual_journal"})
+
+
 def named_kinds() -> frozenset[str]:
     """The kinds whose events may name readers on this install:
-    ``ERPNEXT_NAMED_KINDS``, of the kinds there are. A kind names readers only
-    when oe_connector lists it too. Settings that can't
-    be read name none."""
+    ``ERPNEXT_NAMED_KINDS``, of the kinds there are, never one of the
+    ``PRINCIPAL_ONLY_KINDS``. A kind names readers only when oe_connector
+    lists it too. Settings that can't be read name none."""
     from openexecutive.config import get_settings
 
     try:
@@ -222,7 +227,7 @@ def named_kinds() -> frozenset[str]:
     except Exception:
         logger.exception("erpnext events: couldn't read ERPNEXT_NAMED_KINDS; no kind names readers")
         return frozenset()
-    return frozenset(listed) & frozenset(KINDS)
+    return (frozenset(listed) & frozenset(KINDS)) - PRINCIPAL_ONLY_KINDS
 
 
 def _room(count: int, now: float) -> bool:

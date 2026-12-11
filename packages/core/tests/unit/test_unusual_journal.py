@@ -268,6 +268,14 @@ def test_ask_why_asks_which_rules_never_why_it_was_posted() -> None:
     assert ask.prompt is not None and ask.prompt.startswith("Why did this happen?")
 
 
-def test_it_names_no_one_and_is_never_a_named_kind() -> None:
-    assert "unusual_journal" not in erpnext_events.NAMED_KINDS
+def test_it_names_no_one_and_is_never_a_named_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The principal's alone, even on an install whose ERPNEXT_NAMED_KINDS
+    lists it: its readers are dropped and a reader group's copy with them."""
     assert "unusual_journal" in erpnext_events.KINDS
+    monkeypatch.setenv("ERPNEXT_NAMED_KINDS", "credit_hold,unusual_journal")
+    assert erpnext_events.named_kinds() == frozenset({"credit_hold"})
+    event = {"kind": "unusual_journal", "key": "ACC-JV-2026-00007",
+             "title": "Journal ACC-JV-2026-00007 matches 1 review rule", "for_users": ["sara@co.com"]}
+    [parsed] = erpnext_events.parse_events({"events": [event]})
+    assert parsed["for_users"] == []
+    assert erpnext_events.parse_events({"events": [{**event, "readers_only": True}]}) == []
