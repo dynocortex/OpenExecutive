@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import base64
 import json
+from typing import Any
+
+import pytest
 
 from openexecutive.integrations import channel_cards
 from openexecutive.memory.decision_ledger import DecisionInstance
@@ -145,3 +148,82 @@ def test_a_carried_out_step_serves_no_bytes_either() -> None:
     assert _PDF[:50] not in shown.proposed_payload_json
     assert shown.final_payload_json is not None and _PDF[:50] not in shown.final_payload_json
     assert json.loads(shown.final_payload_json)["result"] == "created"
+
+
+def test_a_message_that_isnt_text_is_shown_as_it_is_sent() -> None:
+    """Our own tools send a message or task as str(value): the card shows
+    exactly that, marked, never only the strings inside it."""
+    from openexecutive.orchestrator import card_details
+
+    shown = card_details.plain("message_person", {"person_id": 3, "text": ["Sign the NDA", 2000000]})
+    [line] = [d for d in shown if d["field"].startswith("Message")]
+    assert line["value"] == str(["Sign the NDA", 2000000])
+    assert "not plain text" in line["field"]
+    [task] = card_details.plain("assign_open_loop", {"person_id": 3, "task": {"a": 1}})[1:]
+    assert task["value"] == "{'a': 1}"
+
+
+def test_a_messages_document_is_shown_by_title_and_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import artifact_records, card_details
+
+    seen: list[Any] = []
+
+    def load(artifact_id: str, *, viewer: Any) -> Any:
+        seen.append((artifact_id, viewer))
+        return SimpleNamespace(id=artifact_id, title="Q3  board\npack")
+
+    monkeypatch.setattr(artifact_records, "load_artifact", load)
+    monkeypatch.setattr(artifact_records, "viewer_for_person", lambda person_id: f"viewer:{person_id}")
+    [line] = [d for d in card_details.plain("message_person", {"person_id": 3, "text": "See this", "artifact_id": "run:ab12"})
+              if d["field"] == "Attached"]
+    assert line["value"].startswith("📄 Q3 board pack — ") and line["value"].endswith("/artifacts/run:ab12")
+    # As Approve runs it (nobody), then as its recipient would open it.
+    assert seen == [("run:ab12", artifact_records.NOBODY), ("run:ab12", "viewer:3")]
+
+
+def test_a_document_that_cant_be_read_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import artifact_records, card_details
+
+    def load(artifact_id: str, *, viewer: Any) -> Any:
+        raise artifact_records.ArtifactNotFound(artifact_id)
+
+    monkeypatch.setattr(artifact_records, "load_artifact", load)
+    [line] = [d for d in card_details.plain("message_person", {"person_id": 3, "text": "x", "artifact_id": "run:zz"})
+              if d["field"] == "Attached"]
+    assert "won't attach" in line["value"] and "run:zz" in line["value"]
+
+
+def test_a_private_document_s_title_is_never_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A teammate's draft the card's reader can't open: Approve (run as
+    nobody) wouldn't attach it, and the card doesn't show its title."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import artifact_records, card_details
+
+    def load(artifact_id: str, *, viewer: Any) -> Any:
+        if viewer is artifact_records.NOBODY:
+            raise artifact_records.ArtifactNotFound(artifact_id)
+        return SimpleNamespace(id=artifact_id, title="PRIVATE: Q4 layoff list")
+
+    monkeypatch.setattr(artifact_records, "load_artifact", load)
+    monkeypatch.setattr(artifact_records, "viewer_for_person", lambda person_id: f"viewer:{person_id}")
+    shown = card_details.plain("message_person", {"person_id": 5, "text": "fyi", "artifact_id": "alert:17"})
+    assert all("layoff" not in d["value"] for d in shown)
+
+
+def test_an_empty_list_as_the_message_is_shown_too() -> None:
+    from openexecutive.orchestrator import card_details
+
+    shown = card_details.plain("message_person", {"person_id": 5, "text": []})
+    assert {"field": "Message (not plain text: sent exactly like this)", "value": "[]"} in shown
+    shown = card_details.plain("message_person", {"person_id": 5, "text": None})
+    assert {"field": "Message (not plain text: sent exactly like this)", "value": "None"} in shown
+
+
+def test_a_connected_apps_text_is_shown_as_before() -> None:
+    from openexecutive.orchestrator import card_details
+
+    [line] = card_details.plain("slack__post", {"text": ["a", "b"]}, mcp=True)
+    assert line == {"field": "Message", "value": "a, b"}

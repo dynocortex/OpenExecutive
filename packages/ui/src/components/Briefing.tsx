@@ -34,6 +34,7 @@ import {
 } from "@/lib/api";
 import type { BriefingPanel } from "@/lib/chatRoutes";
 import { greeting } from "@/lib/briefingSummary";
+import { cardFromSearch } from "@/lib/cardMentions";
 import { FIRST_RUN_LINKS } from "@/lib/firstRun";
 import { principalIdOf } from "@/lib/dueSoon";
 import {
@@ -85,6 +86,7 @@ import { buttonClass } from "./ui/Button";
 import OverflowMenu from "./ui/OverflowMenu";
 import SidePanel from "./ui/SidePanel";
 import { useWorkspace } from "./workspace/WorkspaceContext";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // The card pieces stay importable from here for pages that show them alone.
 export { ProposalCard };
@@ -508,6 +510,22 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     }, 120);
   };
 
+  // A link in a message (`/?card=220`, lib/cardMentions.ts and the server's
+  // alerts/card_refs.py) opens Home on that card, once the board has loaded.
+  const cardLinkDone = useRef(false);
+  useEffect(() => {
+    if (cardLinkDone.current || loading || !today || typeof window === "undefined") return;
+    cardLinkDone.current = true;
+    const cardId = cardFromSearch(window.location.search);
+    if (cardId === null) return;
+    // After this render: the card may sit behind "Older" or "Show more".
+    // No cleanup: a refresh of the board in the same tick must not cancel it.
+    setTimeout(() => {
+      setShowOlder(true);
+      jumpToAlert(cardId);
+    }, 0);
+  }, [loading, today]);
+
   // What Right now's rows open: the email (and its reply card, shared with
   // Needs you). ✕ on a row clears it at once; the server keeps it out until
   // something newer lands on it.
@@ -519,7 +537,10 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       })
       .catch((e) => console.error("Dismissing a Right now row failed", e));
   }, []);
-  const rightNowActions = { replies, onContinue, onDismiss: onDismissRow };
+  const onRowGone = useCallback((row: RightNowRow) => {
+    setToday((t) => t && { ...t, right_now: (t.right_now ?? []).filter((r) => r.key !== row.key) });
+  }, []);
+  const rightNowActions = { replies, onContinue, onDismiss: onDismissRow, onGone: onRowGone };
 
   const dateLabel = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 
@@ -950,7 +971,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       <div className="flex flex-col h-full bg-surface">
         <main className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
-            {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+            {loading && <PageSpinner />}
             {error && (
               <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[15px] text-rose-700 dark:text-rose-300">
                 {error}
@@ -1054,7 +1075,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
             </form>
           )}
 
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[15px] text-rose-700 dark:text-rose-300">
               {error}

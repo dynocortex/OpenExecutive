@@ -133,9 +133,44 @@ def _drive_link(key: str, value: Any) -> str | None:
     return f"https://drive.google.com/open?id={ident}"
 
 
-def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
+# Our own tools' message or task: sent as ``str(value)``, so shown that way
+# when it isn't text.
+_SENT_AS_STR = {"text", "task"}
+
+
+def _attachment(tool_input: dict[str, Any]) -> str:
+    """What a message's attached document adds to it: its title and link,
+    when Approve would attach it (``schedule_tools._artifact_link_line``:
+    Approve runs unattended, as nobody, and the recipient must open it too);
+    else a line saying Approve won't send it. Never raises. Only a document
+    anyone may see qualifies, so the card never shows the title of
+    someone's private document to whoever reads it."""
+    artifact_id = str(tool_input.get("artifact_id") or "").strip()
+    try:
+        from urllib.parse import quote
+
+        from openexecutive.config import get_settings
+        from openexecutive.orchestrator.artifact_records import (
+            NOBODY,
+            load_artifact,
+            viewer_for_person,
+        )
+
+        rec = load_artifact(artifact_id, viewer=NOBODY)
+        load_artifact(artifact_id, viewer=viewer_for_person(int(tool_input["person_id"])))
+        title = " ".join(rec.title.split())
+        return f"📄 {title} — {get_settings().ui_base_url.rstrip('/')}/artifacts/{quote(rec.id, safe=':')}"
+    except Exception:
+        return (f"A document ({artifact_id}) that can't be shown here, and that Approve "
+                "won't attach: the message isn't sent while it can't be.")
+
+
+def plain(tool: str, tool_input: Any, *, mcp: bool = False) -> list[dict[str, str]]:
     """Each field of the call worth showing, as ``{"field", "value"}`` in
-    plain words: never a file's bytes, an internal name or the plumbing."""
+    plain words: never a file's bytes, an internal name or the plumbing.
+    Everything Approve sends is here: a message's attached document by its
+    title and link, and our own tool's message that isn't text exactly as
+    it would go (``mcp``: a connected app's call, which gets JSON)."""
     if not isinstance(tool_input, dict):
         return []
     google = isinstance(tool, str) and tool.startswith("google_workspace__")
@@ -148,11 +183,21 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
         if norm in _REFS and value not in (None, "", [], {}):
             refs.append({"field": _label(key), "value": _text(value)})
             continue
+        if norm in _SENT_AS_STR and not mcp and not isinstance(value, str):
+            # Sent as str(value), "[]" and "None" included: shown exactly so.
+            field = f"{_label(key)} (not plain text: sent exactly like this)"
+            if field in seen:
+                field = f"{field} ({key.replace('_', ' ')})"
+            seen.add(field)
+            out.append({"field": field, "value": str(value)})
+            continue
         if (google and norm in _GOOGLE_ACCOUNT) or norm in _HIDDEN or value is None or value == "" or value == [] or value == {}:
             continue
         if norm in _SHOWN_UNLESS_DEFAULT and str(value).strip().lower() in _SHOWN_UNLESS_DEFAULT[norm]:
             continue
-        if _is_bytes(key, value):
+        if tool == "message_person" and not mcp and norm == "artifact_id":
+            field, text = "Attached", _attachment(tool_input)
+        elif _is_bytes(key, value):
             kind = _kind(tool_input)
             field, text = "File", f"{kind + ' file' if kind else 'A file'}, {_size(value)}"
         elif google and (norm in _FOLDER_KEYS or norm in _FILE_KEYS) and _drive_link(norm, value):
@@ -169,6 +214,28 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, str]]:
     return out or refs
 
 
+def held_steps(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every call a held card runs on Approve: its ``steps`` when one card
+    holds several (levels.hold_many), else its one ``input``."""
+    steps = payload.get("steps")
+    if isinstance(steps, list) and len(steps) > 1 and all(isinstance(s, dict) for s in steps):
+        return steps
+    tool_input = payload.get("input")
+    return [tool_input] if isinstance(tool_input, dict) else []
+
+
+def plain_steps(tool: str, steps: list[dict[str, Any]], *, mcp: bool = False) -> list[dict[str, str]]:
+    """``plain`` for each call one card holds, numbered when there are
+    several, so the card shows everything Approve does."""
+    if len(steps) == 1:
+        return plain(tool, steps[0], mcp=mcp)
+    return [
+        {"field": f"{n}. {detail['field']}", "value": detail["value"]}
+        for n, step in enumerate(steps, 1)
+        for detail in plain(tool, step, mcp=mcp)
+    ]
+
+
 def served(payload: dict[str, Any]) -> dict[str, Any]:
     """A held step's payload as a page reads it: its details in plain words
     (cards held before this read raw), and no field long enough to be a
@@ -177,8 +244,11 @@ def served(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(tool_input, dict):
         return payload
     out = dict(payload)
-    out["details"] = plain(str(payload.get("tool") or ""), tool_input)
-    out["input"] = {
-        k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in tool_input.items()
-    }
+    out["details"] = plain_steps(str(payload.get("tool") or ""), held_steps(payload), mcp=bool(payload.get("mcp")))
+    def short(step: dict[str, Any]) -> dict[str, Any]:
+        return {k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in step.items()}
+
+    out["input"] = short(tool_input)
+    if isinstance(payload.get("steps"), list):
+        out["steps"] = [short(s) if isinstance(s, dict) else s for s in payload["steps"]]
     return out

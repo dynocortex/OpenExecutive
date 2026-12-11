@@ -463,6 +463,13 @@ def test_an_erp_alert_with_what_moved_asks_why_in_place_of_discuss() -> None:
     assert [a.label for a in offered(proposal(evidence=None)) if a.key == "discuss"] == ["Discuss"]
 
 
+def test_a_held_take_the_lead_step_shows_on_the_held_card() -> None:
+    """Its card loads every field of the call before Approve, like a
+    department's held step; one in training keeps its own card."""
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG])) == "held_action"
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG, hr.LEAD_TRAINING_TAG])) == "lead_training"
+
+
 def test_a_card_with_no_action_offers_got_it_not_approve() -> None:
     """A card that proposes no action closes with "Got it": no Approve, and
     nothing to edit and approve. A card with an action is unchanged."""

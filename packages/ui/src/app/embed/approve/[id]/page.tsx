@@ -18,6 +18,7 @@ import {
 } from "@/lib/embed";
 import { alertIdFrom, approvedLine, offersApprove } from "@/lib/hostApprove";
 import { SeenGate, tracksVisibility, watchPanel, type Watch } from "@/lib/seen";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // The inline Approve a host places on its own screen for one of Home's cards
 // (lib/hostApprove.ts): a small frame of this app's own, showing the card's
@@ -172,7 +173,7 @@ export default function InlineApprove() {
           )}
         </div>
       ) : card === undefined || !proposal ? (
-        <p className="text-sm text-fg-muted">Loading the card…</p>
+        <PageSpinner label="Loading the card" />
       ) : done ? (
         <p className="text-sm text-fg" role="status">
           {done}

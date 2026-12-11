@@ -112,9 +112,11 @@ export const APP_ROUTES = [
   "promises",
   "review",
   "settings",
+  "shared",
   "signin",
   "signout",
   "skills",
+  "tasks",
   "today",
   "watchlist",
 ] as const;
