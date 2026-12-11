@@ -604,7 +604,7 @@ See [../.env.example](../.env.example) for the full list.
 
 `evals/`
 
-295 built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`), scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge.
+The built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`) are scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge.
 
 Each scenario YAML defines:
 - `query` — the question posed to the Executive

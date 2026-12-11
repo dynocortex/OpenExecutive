@@ -613,7 +613,7 @@ pytest packages/core/tests/unit/ -v
 
 ## Evaluation System
 
-`make eval` runs 295 built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`), scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge. Each scenario defines a query, simulated company context, expected topics, required specialist routing, and a domain-specific rubric. The judge rates five dimensions (persona coherence, domain accuracy, actionability, topic coverage, specificity) 1–5, and a scenario passes when its overall score is at least 3.5 and every deterministic check on the reply holds.
+`make eval` runs the built-in scenarios (`packages/core/openexecutive/evals/_scenarios/`), scored by `claude-opus-5-5` (`EVAL_JUDGE_MODEL`) as an LLM-as-judge. Each scenario defines a query, simulated company context, expected topics, required specialist routing, and a domain-specific rubric. The judge rates five dimensions (persona coherence, domain accuracy, actionability, topic coverage, specificity) 1–5, and a scenario passes when its overall score is at least 3.5 and every deterministic check on the reply holds.
 
 ## Privacy
 
