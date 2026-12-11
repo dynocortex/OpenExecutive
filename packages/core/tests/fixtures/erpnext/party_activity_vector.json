@@ -1,0 +1,401 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for party_activity: a person's own read, as them, of what is going on with one Customer or Supplier in one company. Both repos' tests read this file; a change here changes both. Every part is read with the person's own permissions; a part they can't read is named in not_shown, never guessed. Lists are newest first: count is how many the person may read in all, len(rows) <= min(count, list_max), and truncated is count > len(rows). period's dates are the site's own local date (its time zone setting), never UTC. not_shown lists each left-out part as {doctype, reason}: cannot_read (the person's permissions) or not_allowed (the site doesn't offer that part). No contact, address, email, phone, sales person, credit limit, remark or terms text is ever returned. A row of a DocType in attachment_doctypes carries attachments (how many files on it the person may read, no names) only where the site lets a person's turn read that DocType's attachments; otherwise the key is absent. A refusal arrives as a tool error with exactly its words ({company} and {party_type} filled in as plain text, no quotes); words marked with_pin_pair come from the caller layer once the tool is served. The company-only parts are absent exactly when withheld names them: withheld is {parts, reason} with reason not_a_company for a Customer or Supplier whose type is Individual or Partnership, else null; an unreadable part is in not_shown instead, never in withheld. Free text from ERPNext, to be held as untrusted: the party's names, projects[].project_name, issues[].subject and feedback[].ratings[].feedback (HTML stripped, at most 500 characters). The parts sit at the top level of the result beside party_type, party (the name) and company; the party's own fields are the part profile.",
+	"tool": "party_activity",
+	"caller": {
+		"kind": "user",
+		"purpose": "story",
+		"_note": "a person's own caller with a signed purpose of story only; refused for phase 1, every other caller kind and any job"
+	},
+	"arguments": {
+		"type": "object",
+		"properties": {
+			"party_type": {
+				"enum": [
+					"Customer",
+					"Supplier"
+				]
+			},
+			"party": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 140
+			},
+			"company": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 140
+			}
+		},
+		"required": [
+			"party_type",
+			"party"
+		],
+		"additionalProperties": false
+	},
+	"list_max": 10,
+	"windows_days": {
+		"activity": 90,
+		"record": 365
+	},
+	"attachment_doctypes": [
+		"Delivery Note",
+		"Purchase Receipt",
+		"Sales Order",
+		"Purchase Order"
+	],
+	"result": {
+		"party_type": "Customer",
+		"party": "Example Customer Ltd",
+		"company": "Example Company",
+		"currency": "USD",
+		"period": {
+			"activity_from": "2026-09-03",
+			"record_from": "2025-12-02",
+			"as_of": "2026-12-02"
+		},
+		"truncated": false,
+		"not_shown": [
+			{
+				"doctype": "Issue",
+				"reason": "cannot_read"
+			}
+		],
+		"notes": [
+			"What the customer owes in all is the Accounts Receivable report's figure, which counts unallocated payments and journals; this read doesn't state it.",
+			"This read says nothing about credit."
+		],
+		"withheld": null
+	},
+	"customer_parts": {
+		"profile": {
+			"name": "Example Customer Ltd",
+			"customer_name": "Example Customer Ltd",
+			"customer_type": "Company",
+			"customer_group": "Commercial",
+			"territory": "Example Territory",
+			"payment_terms": "Net 30",
+			"disabled": 0
+		},
+		"open_orders": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "SO-0001",
+					"transaction_date": "2026-11-20",
+					"delivery_date": "2026-12-10",
+					"status": "To Deliver and Bill",
+					"base_net_total": 1200.0,
+					"per_delivered": 0.0,
+					"per_billed": 0.0,
+					"attachments": 1
+				}
+			]
+		},
+		"deliveries": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "DN-0001",
+					"posting_date": "2026-11-25",
+					"status": "Completed",
+					"is_return": 0,
+					"base_net_total": 600.0,
+					"attachments": 0
+				}
+			]
+		},
+		"unpaid_invoices": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "SINV-0001",
+					"posting_date": "2026-10-01",
+					"due_date": "2026-10-31",
+					"base_grand_total": 900.0,
+					"outstanding_amount": 900.0
+				}
+			]
+		},
+		"overdue": {
+			"invoices": 1,
+			"amount": 900.0,
+			"oldest_due_date": "2026-10-31"
+		},
+		"settled": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"voucher_type": "Payment Entry",
+					"voucher_no": "PAY-0001",
+					"posting_date": "2026-11-15",
+					"against": "SINV-0000",
+					"amount": 450.0
+				}
+			]
+		},
+		"reminders": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "DUNN-0001",
+					"posting_date": "2026-11-10",
+					"dunning_type": "First notice"
+				}
+			]
+		},
+		"quotations": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "QTN-0001",
+					"transaction_date": "2026-11-28",
+					"valid_till": "2026-12-28",
+					"status": "Open",
+					"base_net_total": 300.0
+				}
+			]
+		},
+		"projects": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "PROJ-0001",
+					"project_name": "Example rollout",
+					"status": "Open",
+					"expected_end_date": "2027-01-31",
+					"actual_end_date": null,
+					"percent_complete": 40.0
+				}
+			]
+		},
+		"issues": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "ISS-0001",
+					"subject": "Late delivery",
+					"status": "Open",
+					"priority": "Medium",
+					"opening_date": "2026-11-30"
+				}
+			]
+		},
+		"feedback": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "QF-0001",
+					"date": "2026-11-01",
+					"ratings": [
+						{
+							"parameter": "Delivery",
+							"rating": 4,
+							"feedback": "On time, one box damaged."
+						}
+					]
+				}
+			]
+		},
+		"contracts": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "CON-0001",
+					"status": "Active",
+					"start_date": "2026-01-01",
+					"end_date": "2026-12-31",
+					"is_signed": 1
+				}
+			]
+		},
+		"record": {
+			"settled_invoices": 9,
+			"paid_late": 3,
+			"median_days_after_due": 4,
+			"most_days_after_due": 21
+		},
+		"sales": {
+			"last_order_date": "2026-11-20",
+			"invoiced_last_12_months": 14000.0,
+			"invoiced_12_months_before": 12500.0
+		}
+	},
+	"supplier_parts": {
+		"profile": {
+			"name": "Example Supplier Ltd",
+			"supplier_name": "Example Supplier Ltd",
+			"supplier_type": "Company",
+			"supplier_group": "Raw Material",
+			"country": "Example Country",
+			"payment_terms": "Net 30",
+			"disabled": 0,
+			"on_hold": 0,
+			"hold_type": null,
+			"release_date": null
+		},
+		"open_orders": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "PO-0001",
+					"transaction_date": "2026-11-18",
+					"schedule_date": "2026-12-05",
+					"status": "To Receive and Bill",
+					"base_net_total": 800.0,
+					"per_received": 0.0,
+					"per_billed": 0.0,
+					"attachments": 0
+				}
+			]
+		},
+		"unpaid_invoices": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "PINV-0001",
+					"posting_date": "2026-11-01",
+					"due_date": "2026-12-01",
+					"base_grand_total": 500.0,
+					"outstanding_amount": 500.0,
+					"on_hold": 0
+				}
+			]
+		},
+		"receipts": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "PREC-0001",
+					"posting_date": "2026-11-22",
+					"status": "Completed",
+					"is_return": 0,
+					"base_net_total": 400.0,
+					"attachments": 1
+				}
+			]
+		},
+		"settled": {
+			"count": 0,
+			"truncated": false,
+			"rows": []
+		},
+		"quotations": {
+			"count": 1,
+			"truncated": false,
+			"rows": [
+				{
+					"name": "SQTN-0001",
+					"transaction_date": "2026-11-26",
+					"valid_till": "2026-12-26",
+					"status": "Submitted",
+					"base_net_total": 700.0
+				}
+			]
+		},
+		"contracts": {
+			"count": 0,
+			"truncated": false,
+			"rows": []
+		},
+		"delivery_record": {
+			"lines_received": 20,
+			"lines_late": 3,
+			"late_percent": 15.0,
+			"average_days_late": 2.3,
+			"most_days_late": 5,
+			"lines_short": 1,
+			"lines_rejected": 0,
+			"open_lines_past_due": 0
+		},
+		"purchases": {
+			"billed_last_12_months": 9000.0,
+			"billed_12_months_before": 8000.0
+		}
+	},
+	"company_only_parts": [
+		"record",
+		"sales",
+		"delivery_record",
+		"purchases"
+	],
+	"refusals": [
+		{
+			"case": "switch_off",
+			"words": "party_activity is off on this site (oe_connector_party_activity)."
+		},
+		{
+			"case": "bad_arguments",
+			"words": "party_activity takes party_type (Customer or Supplier), party and, where you can see several companies, company."
+		},
+		{
+			"case": "company_needed",
+			"words": "party_activity: name the company; this ERPNext user can see several."
+		},
+		{
+			"case": "unknown_company",
+			"words": "Company {company} does not exist or this ERPNext user cannot read it."
+		},
+		{
+			"case": "unknown_party",
+			"words": "No {party_type} of that name that this ERPNext user can read."
+		},
+		{
+			"case": "not_a_person",
+			"words": "party_activity is a person's own read, with their signed caller.",
+			"with_pin_pair": true
+		},
+		{
+			"case": "not_a_story",
+			"words": "party_activity runs only in a person's own conversation turns (purpose story).",
+			"with_pin_pair": true
+		}
+	],
+	"not_shown_reasons": [
+		"cannot_read",
+		"not_allowed"
+	],
+	"withheld_reasons": [
+		"not_a_company"
+	],
+	"feedback_rating": {
+		"type": "integer",
+		"minimum": 1,
+		"maximum": 5,
+		"nullable": true,
+		"_note": "ERPNext's own 1 to 5 select; null where unrated"
+	},
+	"individual_example": {
+		"party_type": "Customer",
+		"party": "Example Person",
+		"company": "Example Company",
+		"currency": "USD",
+		"period": {
+			"activity_from": "2026-09-03",
+			"record_from": "2025-12-02",
+			"as_of": "2026-12-02"
+		},
+		"truncated": false,
+		"not_shown": [],
+		"withheld": {
+			"parts": [
+				"record",
+				"sales"
+			],
+			"reason": "not_a_company"
+		},
+		"_note": "customer_parts as above, with party.customer_type Individual and no record or sales key"
+	}
+}

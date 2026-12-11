@@ -1,0 +1,204 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for may_decide (who may decide a document in ERPNext, for one team member) and for separation of duties `all`. Both repos' tests read this file; a change here changes both. No list of users, no name and no record ever crosses: one verdict about the one person asked.",
+	"tool": "may_decide",
+	"caller": "service",
+	"_caller_note": "Only the `service` caller may call it, from code only (OpenExecutive's own marker, never offered to a model); every other caller (a person, a watch job, a supplier) is refused, and it is refused without signed callers. It is in SERVICE_TOOLS and ROLE_READ_TOOLS; check_service_scope lets it through untouched.",
+	"switch": {
+		"oe_connector": "oe_connector_role_reads",
+		"on": 1,
+		"openexecutive": "ERPNEXT_ROLE_READS"
+	},
+	"_switch_note": "oe_connector reads roles only while oe_connector_role_reads is exactly 1; anything else is off and every call gets the `off` refusal before anything is read. OpenExecutive calls only while its own switch is on.",
+	"arguments": {
+		"person": {
+			"type": "string",
+			"rule": "one email, lowercased, at most 320 characters"
+		},
+		"doctype": {
+			"enum": [
+				"Purchase Order",
+				"Purchase Invoice",
+				"Purchase Receipt",
+				"Sales Order",
+				"Sales Invoice",
+				"Quotation",
+				"Delivery Note",
+				"Material Request",
+				"Dunning",
+				"Customer"
+			]
+		},
+		"company": {
+			"type": "string",
+			"rule": "a company the service user can see"
+		},
+		"amount": {
+			"type": "number",
+			"rule": "finite, at least 0, in the company's currency; required for approve, refused for raise_credit"
+		},
+		"action": {
+			"enum": [
+				"approve",
+				"raise_credit"
+			],
+			"rule": "raise_credit only on Customer"
+		},
+		"own": {
+			"type": "boolean",
+			"default": false,
+			"rule": "the person would be the document's maker"
+		}
+	},
+	"call": {
+		"person": "nina.petrov@aurora-components.example",
+		"doctype": "Purchase Order",
+		"company": "Aurora Components (Demo)",
+		"amount": 6000.0,
+		"action": "approve",
+		"own": false
+	},
+	"result": {
+		"decides": "yes",
+		"code": "rule_role",
+		"reason": "holds Purchase Manager, the approving role for Purchase Orders from USD 2,000.00 by an Authorization Rule",
+		"doctype": "Purchase Order",
+		"company": "Aurora Components (Demo)",
+		"currency": "USD",
+		"amount": 6000.0,
+		"action": "approve"
+	},
+	"_result_note": "decides is yes, no or depends. code is one of `codes`; reason is that code's words filled in code, never naming the person asked, never naming any other user (a `rule_needs_user` no never says who), and naming at most one role: the one that grants or the one needed. For raise_credit, amount is null. For a yes the reason is the narrowest grant (an Authorization Rule's role or user, else the workflow's step, else may_submit); for a no or depends, the first check that didn't pass. A no beats a depends; a depends beats a yes. Bounds: every value filled into the words ({role}, {workflow}, {state}, {action}, {doctype}, {company}, {threshold}) is at most 140 characters with no control characters, and the whole reason is one line of at most 400; a value past them is cut, never the code. Currency: there is no currency argument. amount is always in the company's currency (a card passes its base_grand_total), and `currency` is the company's; OpenExecutive drops an answer whose currency isn't the one it expects.",
+	"codes": [
+		{
+			"code": "rule_role",
+			"decides": "yes",
+			"words": "holds {role}, the approving role for {doctype}s from {threshold} by an Authorization Rule"
+		},
+		{
+			"code": "rule_user",
+			"decides": "yes",
+			"words": "is the approving user for {doctype}s from {threshold} by an Authorization Rule"
+		},
+		{
+			"code": "workflow_role",
+			"decides": "yes",
+			"words": "holds {role}, which may {action} it to {state} in the {workflow} workflow"
+		},
+		{
+			"code": "may_submit",
+			"decides": "yes",
+			"words": "may submit {doctype}s for {company}, and no approval limit applies at this amount"
+		},
+		{
+			"code": "credit_role",
+			"decides": "yes",
+			"words": "holds {role}, the role that may raise credit limits here"
+		},
+		{
+			"code": "rule_needs_role",
+			"decides": "no",
+			"words": "{doctype}s from {threshold} need {role} by an Authorization Rule"
+		},
+		{
+			"code": "rule_needs_user",
+			"decides": "no",
+			"words": "{doctype}s from {threshold} need the approving user an Authorization Rule names"
+		},
+		{
+			"code": "workflow_needs_role",
+			"decides": "no",
+			"words": "the {workflow} workflow's approving step is for {role}"
+		},
+		{
+			"code": "self_approval",
+			"decides": "no",
+			"words": "the {workflow} workflow doesn't let whoever made the document approve it"
+		},
+		{
+			"code": "no_submit",
+			"decides": "no",
+			"words": "may not submit {doctype}s in ERPNext"
+		},
+		{
+			"code": "no_company",
+			"decides": "no",
+			"words": "may not act for {company} in ERPNext"
+		},
+		{
+			"code": "credit_needs_role",
+			"decides": "no",
+			"words": "raising a credit limit needs {role}"
+		},
+		{
+			"code": "no_user",
+			"decides": "no",
+			"words": "has no ERPNext user with this email"
+		},
+		{
+			"code": "not_a_decider",
+			"decides": "no",
+			"words": "decides nothing in ERPNext"
+		},
+		{
+			"code": "depends_discount",
+			"decides": "depends",
+			"words": "a discount limit applies, which only the document shows"
+		},
+		{
+			"code": "depends_condition",
+			"decides": "depends",
+			"words": "the {workflow} workflow's approving step has a condition only the document shows"
+		},
+		{
+			"code": "depends_workflow",
+			"decides": "depends",
+			"words": "which workflow governs it depends on the document's own fields"
+		}
+	],
+	"refusals": [
+		{
+			"case": "the switch is off",
+			"words": "Reading who decides is off on this site"
+		},
+		{
+			"case": "over the calls an hour or the people a day",
+			"words": "Too many who-decides reads"
+		},
+		{
+			"case": "a DocType not in the list",
+			"words": "may_decide takes doctype one of"
+		},
+		{
+			"case": "another action, or raise_credit on another DocType",
+			"words": "action must be"
+		},
+		{
+			"case": "a company the service user can't see",
+			"words": "No company"
+		},
+		{
+			"case": "a missing, negative or non-finite amount for approve, or any amount for raise_credit",
+			"words": "amount"
+		},
+		{
+			"case": "a person that isn't one email",
+			"words": "person must be one email"
+		},
+		{
+			"case": "any other caller than service",
+			"words": "only for OpenExecutive's own code"
+		}
+	],
+	"_refusals_note": "Each refusal is a tool error whose text contains these words. Match on the words, never the whole text.",
+	"limits": {
+		"calls_an_hour": 600,
+		"people_a_day": 100,
+		"_note": "Per site, in Redis; an operator may change both in site config. OpenExecutive paces itself at 500 calls an hour, works a card's line out once per card and caches answers 10 minutes per person and arguments."
+	},
+	"separation_of_duties": {
+		"setting": "oe_connector_draft_sod",
+		"value": "all",
+		"_note": "Set together with OpenExecutive's ERPNEXT_DRAFT_SOD=all. oe_connector accepts `all` only while oe_connector_role_reads is on; otherwise every draft is refused as now. Under `all`, a card's draft is refused when its approver's emails (renamed ones included) include the asked_by OpenExecutive signs, for a person's own card as for a job's (whose configurer is refused too, as under `agent`).",
+		"refusal_words": "Separation of duties"
+	}
+}

@@ -11,8 +11,13 @@ from typing import TYPE_CHECKING, Any
 from openexecutive.alerts import dispatcher, preferences, store
 from openexecutive.alerts.lifecycle import TTL_EXEMPT_SOURCES
 from openexecutive.alerts.models import (
+    NAMED_SOURCES,
+    NAMED_TAG_PREFIX,
+    READERS_ONLY_TAG,
+    Alert,
     AlertChannel,
     AlertEvent,
+    CodeCard,
     TriageDecision,
     is_private_alert,
     is_run_tag,
@@ -50,6 +55,12 @@ def _person_id_from_event(event: AlertEvent) -> int | None:
     The create_alert tool sets the explicit field itself.
     """
     return event.routed_to_person_id
+
+
+def _named_ids(ids: list[int]) -> list[int]:
+    """The People ids an event names, once each, in its order; anything
+    that isn't an int is dropped."""
+    return [i for i in dict.fromkeys(ids) if isinstance(i, int) and not isinstance(i, bool)]
 
 
 def _with_department_tag(tags: list[str], channel: str | None) -> list[str]:
@@ -151,6 +162,26 @@ def _label_team_raised(decision: TriageDecision, name: str) -> TriageDecision:
     return decision.model_copy(update={"body": f"{label} {body}".strip()})
 
 
+def _code_card_decision(event: AlertEvent, card: CodeCard, mutes: list[str]) -> TriageDecision:
+    """The decision for a card code wrote (``AlertEvent.card``): its own
+    words, severity and tags, stored only (a private card's channels are
+    set by ``_make_private`` anyway); dropped only by a mute on its tags."""
+    muted = preferences.matches_mute(card.topic_tags, mutes)
+    if muted:
+        logger.info("alerts.pipeline mute suppressing a code card source=%s ext_id=%s", event.source, event.external_id)
+    return TriageDecision(
+        alert=not muted,
+        severity=card.severity,
+        channels=[AlertChannel.PERSISTED],
+        headline=card.headline,
+        body=card.body,
+        suggested_action=card.action,
+        topic_tags=list(card.topic_tags),
+        dedup_key=event.dedup_hint or event.external_id,
+        reason_if_suppressed="muted" if muted else "",
+    )
+
+
 async def evaluate_and_dispatch(
     event: AlertEvent,
     db_path: Path | None = None,
@@ -180,6 +211,23 @@ async def evaluate_and_dispatch(
             None,
         )
 
+    if event.readers_only and not (
+        event.private and event.source in NAMED_SOURCES and _named_ids(event.named_person_ids)
+    ):
+        # A reader group's own copy with no reader is nobody's: it never
+        # falls back to the principal, whose own event carries it all.
+        logger.warning(
+            "alerts.pipeline dropped a readers_only event with no readers source=%s", event.source,
+        )
+        return (
+            TriageDecision(
+                alert=False,
+                dedup_key=f"no-readers-{event.source}-{event.external_id}",
+                reason_if_suppressed="no_readers",
+            ),
+            None,
+        )
+
     # Cheap pre-checks: load context for the triage prompt + post-decision mute.
     prefs = preferences.get_preferences(db_path=path)
     mutes = [m.pattern for m in store.list_mutes(db_path=path)]
@@ -194,8 +242,11 @@ async def evaluate_and_dispatch(
         # Never anyone's drafted documents: they are their owners' alone.
         for a in store.recent_alerts(limit=20, db_path=path, exclude_source="artifact")
         # Nor, for an event others may see, the principal's private alerts:
-        # triage could echo their headlines into a broadcast.
-        if event.private or not is_private_alert(a)
+        # triage could echo their headlines into a broadcast. An event that
+        # names readers (a reader group's copy, or a named alert) is others'
+        # to see too.
+        if (event.private and not event.readers_only and not event.named_person_ids)
+        or not is_private_alert(a)
     ]
     try:
         initiatives = get_active_initiatives()
@@ -204,15 +255,20 @@ async def evaluate_and_dispatch(
 
     from openexecutive.audit import cost_caps
 
-    agent = TriageAgent()
-    # One event's triage is one turn for the turn cap.
-    with cost_caps.bind_job("alert-triage"), cost_caps.bind_turn(fresh=True):
-        decision = await agent.triage(
-            event,
-            recent_alerts=recent,
-            mute_patterns=mutes,
-            active_initiatives=initiatives,
-        )
+    if event.card is not None:
+        decision = _code_card_decision(event, event.card, mutes)
+        if not decision.alert:
+            return decision, None
+    else:
+        agent = TriageAgent()
+        # One event's triage is one turn for the turn cap.
+        with cost_caps.bind_job("alert-triage"), cost_caps.bind_turn(fresh=True):
+            decision = await agent.triage(
+                event,
+                recent_alerts=recent,
+                mute_patterns=mutes,
+                active_initiatives=initiatives,
+            )
 
     # Post-decision mute check: triage may have produced a tag we mute.
     if decision.alert and preferences.matches_mute(decision.topic_tags, mutes):
@@ -235,7 +291,8 @@ async def evaluate_and_dispatch(
     # Triage rewrote the event into a headline and body nobody reads before
     # dispatch: keep only what the event itself (or the profile, or the
     # initiatives triage was shown) supports.
-    decision = _ground_decision(decision, event, initiatives)
+    if event.card is None:
+        decision = _ground_decision(decision, event, initiatives)
     if event.raised_by:
         decision = _label_team_raised(decision, event.raised_by)
 
@@ -255,7 +312,6 @@ async def evaluate_and_dispatch(
     if event.raised_by:
         # One team member's alert never folds into another's card.
         dedup_key = f"raised_by:{(event.from_ or event.raised_by).lower()}:{dedup_key}"
-    from openexecutive.alerts.models import NAMED_TAG_PREFIX
     from openexecutive.memory.decision_ledger import DECISION_INSTANCE_TAG_PREFIX
 
     # Tags only code writes, never the triage model:
@@ -263,24 +319,34 @@ async def evaluate_and_dispatch(
     # - A card's decision_instance tag links it to its ledger row; only the
     #   code that writes that row adds it, with store.insert_alert directly
     #   (calendar_tools, department_gate, take_the_lead), never through here.
-    code_only = (NAMED_TAG_PREFIX, DECISION_INSTANCE_TAG_PREFIX)
+    code_only = (NAMED_TAG_PREFIX, DECISION_INSTANCE_TAG_PREFIX, READERS_ONLY_TAG)
     topic_tags = [
         t for t in _with_department_tag(decision.topic_tags, event.department or event.channel)
         if not str(t).strip().lower().startswith(code_only)
     ]
     routed_to = _person_id_from_event(event)
-    named = [i for i in dict.fromkeys(event.named_person_ids) if isinstance(i, int) and not isinstance(i, bool)]
+    named = _named_ids(event.named_person_ids)
     if event.private:
         topic_tags, routed_to, dedup_key, effective_channels = _make_private(
             topic_tags, dedup_key
         )
         if named:
             topic_tags = [*topic_tags, *(f"{NAMED_TAG_PREFIX}{i}" for i in named)]
-            # Still the principal's card (routed to them, theirs to act on);
-            # the named people only see it. A different set of readers is a
-            # card of its own: folding it into the open one would keep the
-            # old readers on the new figures.
-            dedup_key = f"{dedup_key}:named:{','.join(str(i) for i in sorted(named))}"
+            ids = ",".join(str(i) for i in sorted(named))
+            if event.readers_only:
+                # A reader group's own copy (models.READERS_ONLY_TAG): never
+                # the principal's, so routed to its first reader, and a card
+                # of its own per group, apart from the principal's card and
+                # from a named one (which is the principal's).
+                topic_tags = [*topic_tags, READERS_ONLY_TAG]
+                routed_to = named[0]
+                dedup_key = f"{dedup_key}:readers:{ids}"
+            else:
+                # Still the principal's card (routed to them, theirs to act
+                # on); the named people only see it. A different set of
+                # readers is a card of its own: folding it into the open one
+                # would keep the old readers on the new figures.
+                dedup_key = f"{dedup_key}:named:{ids}"
     # Raised inside a research run: stamped with its id, so a demo reset can
     # keep this run's alerts (``monitoring/research/carry.py``).
     research_run = get_research_run_id()
@@ -319,6 +385,13 @@ async def evaluate_and_dispatch(
     )
     if coalesced is not None:
         existing_id, raised = coalesced
+        if event.readers_only:
+            # A reader group's copy folded a repeat: news again for a reader
+            # who dismissed their own copy, as a new card is for the principal.
+            try:
+                store.clear_reader_dismissals(existing_id, db_path=path)
+            except Exception:
+                logger.warning("alerts.pipeline couldn't clear readers' dismissals of alert=%s", existing_id)
         logger.info(
             "alerts.pipeline coalesced source=%s ext_id=%s into alert=%d raised=%s",
             event.source, event.external_id, existing_id, raised,
@@ -378,9 +451,36 @@ async def evaluate_and_dispatch(
         department_slug=decision.department_slug,
         broadcast_integration=decision.broadcast_integration,
     )
-    if event.private and named:
+    if event.private and named and event.push_once_a_day:
+        await _push_once_a_day(alert, named, event.push_once_a_day, path)
+    elif event.private and named:
         await dispatcher.push_to_named(alert, named)
     return decision, alert_id
+
+
+async def _push_once_a_day(alert: Alert, named: list[int], key: str, path: Path | None) -> None:
+    """Each named person is messaged about ``key`` at most once a day: the
+    day's slot is claimed before the message (so of cards raised at once
+    only one tells) and given back when nothing was sent (quiet hours, a
+    failed delivery), so a later card that day can still tell them."""
+    if alert.id is None:
+        return
+    for person_id in named:
+        try:
+            day = store.claim_named_message(key, person_id, alert.id, db_path=path)
+        except Exception:
+            # The day can't be checked: tell them (more than once beats never).
+            logger.exception("alerts.pipeline once-a-day claim failed alert=%s person=%s", alert.id, person_id)
+            await dispatcher.push_to_named(alert, [person_id])
+            continue
+        if day is None:
+            continue
+        sent = await dispatcher.push_to_named(alert, [person_id])
+        if not sent:
+            try:
+                store.release_named_message(key, person_id, day, db_path=path)
+            except Exception:
+                logger.exception("alerts.pipeline once-a-day release failed alert=%s person=%s", alert.id, person_id)
 
 
 def schedule_chat_message_evaluation(

@@ -28,11 +28,12 @@ import { isChatHomePath } from "@/lib/chatRoutes";
 import { PRODUCT, withProduct } from "@/lib/productName";
 
 // Routes that own their full layout and should not be wrapped by the
-// shell — sign-in, the onboarding wizard (full-screen flow), and the
-// chat home (`/`, `/chats/new`, `/chats/<id>`; lib/chatRoutes.ts), which
-// keeps its own top bar and debug panel but renders the same `AppSidebar`
-// as every other route.
-const EXEMPT_PREFIXES = ["/signin", "/onboard", "/api", "/embed"];
+// shell — sign-in, the onboarding wizard (full-screen flow), a shared
+// document's public page (opened by people with no account: none of the
+// app's chrome around it), and the chat home (`/`, `/chats/new`, `/chats/<id>`;
+// lib/chatRoutes.ts), which keeps its own top bar and debug panel but
+// renders the same `AppSidebar` as every other route.
+const EXEMPT_PREFIXES = ["/signin", "/onboard", "/api", "/embed", "/shared"];
 
 // Human-readable labels for path segments shown in the breadcrumb.
 // Dynamic segments (slugs / ids) are rendered raw and truncated by CSS.
@@ -62,6 +63,8 @@ const SEGMENT_LABELS: Record<string, string> = {
   demo: "Company Simulator",
   onboard: "Setup",
   watchlist: "Watch list",
+  promises: "Promises",
+  tasks: "Tasks",
   settings: "Settings",
   status: "Setup status",
   executive: PRODUCT,
@@ -121,7 +124,7 @@ function useFirstRunGate(pathname: string): boolean {
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "/";
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { mode, role, hasDepartments } = useWorkspace();
+  const { mode, role, hasDepartments, promisesOn } = useWorkspace();
   const redirecting = useFirstRunGate(pathname);
   const { embedded } = useEmbed();
   const product = useProductName();
@@ -139,7 +142,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <EmbeddedShell
             pathname={pathname}
             title={top ? labelFor(top, product) : "Home"}
-            hub={hubForPath(pathname, { mode, roleKind: role.role_kind })}
+            hub={hubForPath(pathname, { mode, roleKind: role.role_kind, promisesOn })}
             bare={isExempt(pathname) || redirecting}
           >
             {redirecting ? <div className="h-full bg-surface" /> : children}
@@ -162,7 +165,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const segments = pathname.split("/").filter(Boolean);
-  const hub = hubForPath(pathname, { mode, roleKind: role.role_kind, hasDepartments });
+  const hub = hubForPath(pathname, { mode, roleKind: role.role_kind, hasDepartments, promisesOn });
 
   return (
     <AskOEProvider>
@@ -239,7 +242,11 @@ function TopBar({
       label:
         idx === segments.length - 1 && idx > 0 && pageLabel
           ? pageLabel
-          : idx === 0 && segment === "company-profile"
+          : segments[0] === "cards" && /^\d+$/.test(segment)
+            // A card is named by what it is about, never its number: until
+            // its page says what that is, "Card".
+            ? "Card"
+            : idx === 0 && segment === "company-profile"
             ? profileLabel
             : labelFor(segment, product),
     };

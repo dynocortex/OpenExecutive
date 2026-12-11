@@ -102,6 +102,7 @@ class KnowledgeStore(ABC):
         collection: str,
         domain_filter: list[str] | None = None,
         n_results: int = 5,
+        where: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     @abstractmethod
@@ -156,6 +157,13 @@ class ChromaDBStore(KnowledgeStore):
     # architecture-facts.yaml. The collection is the boundary; a domain
     # value never was.
     ATTACHMENT_COLLECTION = "inbound_attachments"
+    # Company documents tagged to an ERP record (knowledge/record_docs.py).
+    # Uploads like COMPANY's, but read only through their record, by
+    # ``documents_about`` once the asker passed the record check as
+    # themselves: no general search, specialist, panel or unattended pass
+    # queries it. Each chunk carries its tag as ``erp_company``,
+    # ``erp_doctype`` and ``erp_name``.
+    RECORD_COLLECTION = "record_docs"
 
     def __init__(self, persist_directory: str | Path = "./chroma_db") -> None:
         import chromadb
@@ -196,19 +204,26 @@ class ChromaDBStore(KnowledgeStore):
         collection: str = BUILTIN_COLLECTION,
         domain_filter: list[str] | None = None,
         n_results: int = 5,
+        where: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        """The ``n_results`` chunks nearest ``query_text`` in ``collection``,
+        narrowed to ``domain_filter``'s domains and to ``where``, Chroma's
+        exact-match filter (both when both are given)."""
         col = self._get_or_create_collection(collection)
 
         count = col.count()
         if count == 0:
             return []
 
-        where: dict[str, Any] | None = None
+        clauses: list[dict[str, Any]] = []
         if domain_filter:
             if len(domain_filter) == 1:
-                where = {"domain": domain_filter[0]}
+                clauses.append({"domain": domain_filter[0]})
             else:
-                where = {"domain": {"$in": domain_filter}}
+                clauses.append({"domain": {"$in": domain_filter}})
+        if where:
+            clauses.append(where)
+        where = (clauses[0] if len(clauses) == 1 else {"$and": clauses}) if clauses else None
 
         query_kwargs: dict[str, Any] = {
             "query_texts": [query_text],
@@ -399,3 +414,13 @@ class ChromaDBStore(KnowledgeStore):
         self.delete_documents(
             collection=self.COMPANY_COLLECTION, where={"type": "attachment"}
         )
+
+    def delete_record_docs(self) -> None:
+        """Drop and recreate the tagged documents' collection, as a client
+        slot's restore and a fixture load do to COMPANY: each company's tagged
+        documents are its own, and are indexed again from its tags."""
+        import contextlib
+
+        with contextlib.suppress(Exception):
+            self._client.delete_collection(self.RECORD_COLLECTION)
+        self._get_or_create_collection(self.RECORD_COLLECTION)

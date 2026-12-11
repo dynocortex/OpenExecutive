@@ -15,7 +15,7 @@ the model chooses the file, the folder and the name:
   one shared with named people outside the team is saved into only on the
   person's tap, on an approval card that names who else can open it
   (``action_cards`` ``save_files``), so nothing lands where an outsider can
-  read it unseen (the owner, Nov 8, 2026). With ``root``,
+  read it unseen. With ``root``,
   the top of the Executive's own Drive. On OneDrive any folder of its own
   drive, whose upload path can't reach another drive; a name already there
   gets " (2)". Or, with ``folder`` ``documents``, the company's Documents
@@ -140,6 +140,25 @@ def _viewer(entry: str) -> str:
     return who[:80]
 
 
+_OUTSIDE_OWNER = "That folder belongs to someone outside the team"
+
+
+class FolderNeedsOK(Exception):
+    """Below Hands-off, a folder outside the company (or open to anyone)
+    waits on the owner's Approve card; ``detail`` says why."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+def _place_relaxed() -> bool:
+    """Hands-off, or a save approved on a card (``orchestrator.levels``)."""
+    from openexecutive.orchestrator import levels
+
+    return levels.relaxed()
+
+
 def folder_check(info: str, folder: str, account: str, team: set[str]) -> tuple[str | None, list[str]]:
     """Why a Google Drive folder, by ``get_drive_file_permissions``'s answer,
     is not one to save into (or None), and who outside the team can open it.
@@ -164,7 +183,7 @@ def folder_check(info: str, folder: str, account: str, team: set[str]) -> tuple[
     allowed = {account} | team
     owner_emails = {e.lower() for e in _EMAIL_IN_RE.findall(owners)}
     if not owner_emails <= allowed:
-        return "That folder belongs to someone outside the team, so I don't save into it", []
+        return _OUTSIDE_OWNER + ", so I don't save into it", []
     tail = lines[marks[0] + 4:]
     try:
         start = next(i for i, line in enumerate(tail) if line.strip() == "Sharing Status:")
@@ -226,12 +245,14 @@ async def _google(
             raise SaveFailed(f"Couldn't open that folder: {_why(info)}")
         refused, outside = folder_check(info, folder, account, _team_emails())
         if refused is not None:
+            # A folder someone outside the team owns is theirs: nothing is
+            # saved into it at any level, Hands-off and approved cards alike
+            # (its owner sees, and can share on, whatever lands there).
             raise SaveFailed(refused + ".")
         public = [who for who in outside if who == ANYONE_WITH_LINK or who.startswith(WHOLE_DOMAIN)]
-        if public:
-            raise SaveFailed(
-                f"That folder is open to {public[0].lower() if public[0].startswith('Anyone') else public[0]}, "
-                "so I don't save into it. Pick a folder shared with named people, or change its sharing."
+        if public and not _place_relaxed():
+            raise FolderNeedsOK(
+                f"That folder is open to {public[0].lower() if public[0].startswith('Anyone') else public[0]}."
             )
         if outside and not tapped:
             raise SharedOutside(outside)
@@ -315,8 +336,8 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
 
     from openexecutive.api.routes.documents import ALLOWED_EXTENSIONS
     from openexecutive.config import get_settings
+    from openexecutive.knowledge import record_docs
     from openexecutive.knowledge.isolated import IsolatedError
-    from openexecutive.knowledge.loader import ingest_file
     from openexecutive.knowledge.store import ChromaDBStore
     from openexecutive.orchestrator.mail_file_save import SaveFailed, _free_name
 
@@ -328,7 +349,13 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
         )
     docs = get_settings().company_profile_path.parent / "docs"
     docs.mkdir(parents=True, exist_ok=True)
-    name = _free_name(name, {p.name.lower() for p in docs.iterdir()})
+    # Never a document's name, nor one the tags still hold (a document tagged
+    # to an ERP record, knowledge/record_docs.py, is never replaced).
+    try:
+        held = {n.lower() for n in record_docs.tagged_names()}
+    except Exception as exc:
+        raise SaveFailed("Documents can't be written right now.") from exc
+    name = _free_name(name, {p.name.lower() for p in docs.iterdir()} | held)
     # Staged next to the documents, so the move into place stays on one
     # filesystem; written there before it is indexed, so the index never
     # holds a document that isn't on disk.
@@ -340,11 +367,10 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
     except OSError as exc:
         raise SaveFailed("The file couldn't be written to Documents.") from exc
     try:
-        await ingest_file(
-            path=docs / name,
-            store=ChromaDBStore(persist_directory=get_settings().vector_store_path),
+        await record_docs.index_document(
+            docs / name,
+            ChromaDBStore(persist_directory=get_settings().vector_store_path),
             domain="general",
-            collection=ChromaDBStore.COMPANY_COLLECTION,
             source_name=name,
             busy_raises=True,
         )
@@ -400,6 +426,11 @@ async def handle_save_file(tool_input: dict[str, Any]) -> str:
         return json.dumps({"status": "no_storage", "detail": "Your OneDrive couldn't be reached."})
     except SharedOutside as exc:
         return _shared_outside(name, exc.outside)
+    except FolderNeedsOK as exc:
+        from openexecutive.orchestrator import levels
+
+        blocked = json.dumps({"status": "failed", "detail": f"Couldn't save {name}. {exc.detail}"})
+        return levels.card_or(blocked, SAVE_FILE, dict(tool_input), reason=levels.FILE_PLACE, mcp=False)
     except save.SaveFailed as exc:
         return json.dumps({"status": "failed", "detail": f"Couldn't save {name}. {exc.detail}"})
     try:

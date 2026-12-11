@@ -56,6 +56,17 @@ def test_the_shared_vector_is_taken_as_sent() -> None:
     assert evidence.parse_evidence(TABLES) == TABLES
 
 
+# The cash outlook's contract (oe_connector's cash_outlook_vector.json): its
+# alert's three tables, the weeks under the floor, the largest movements and
+# the assumptions, taken as sent.
+CASH_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "erpnext" / "cash_outlook_vector.json"
+
+
+def test_the_cash_outlook_alerts_evidence_is_taken_as_sent() -> None:
+    tables = json.loads(CASH_PATH.read_text(encoding="utf-8"))["alert"]["evidence"]
+    assert evidence.parse_evidence(tables) == tables
+
+
 def _with(change: Any) -> list[dict[str, Any]]:
     tables = copy.deepcopy(TABLES)
     change(tables)
@@ -375,3 +386,26 @@ def test_a_price_rise_opens_its_invoice_and_a_valuation_jump_opens_nothing(alert
     rise = _alert(PRICE_RISE["kind"], PRICE_RISE["key"])
     assert record_for(rise) == {"doctype": "Purchase Invoice", "name": "ACC-PINV-2026-00041"}
     assert record_for(_alert(VALUATION_JUMP["kind"], VALUATION_JUMP["key"])) is None
+
+
+# books_health, the shared vector's case: a table of items below zero.
+BOOKS_HEALTH = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))["books_health"]
+
+
+def test_the_books_health_vector_is_taken_as_sent_and_shown_as_what_moved(
+    alerts_db: Path, site: SimpleNamespace,
+) -> None:
+    assert evidence.parse_evidence(BOOKS_HEALTH["evidence"]) == BOOKS_HEALTH["evidence"]
+    assert _post(site, {"events": [BOOKS_HEALTH]}).json() == {"accepted": 1}
+    (scheduled,) = site.scheduled
+    assert scheduled.private is True
+    # The records stay out of what triage reads.
+    assert "DEMO-BRK-16" not in scheduled.body and "Stores - ACD" not in scheduled.body
+    shown = evidence.evidence_for(_alert(BOOKS_HEALTH["kind"], BOOKS_HEALTH["key"]))
+    assert shown == BOOKS_HEALTH["evidence"]
+
+
+def test_the_shared_vectors_first_event_is_unchanged_by_the_books_health_case() -> None:
+    raw = json.loads(VECTOR_PATH.read_text(encoding="utf-8"))
+    assert {"_comment", "event", "books_health"} <= set(raw)
+    assert raw["event"] == VECTOR

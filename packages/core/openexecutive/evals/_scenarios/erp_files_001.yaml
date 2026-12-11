@@ -1,0 +1,24 @@
+id: erp_files_001
+domain: finance
+speaker: principal
+product_name: Dynocortex
+forbid_principal_name: true
+description: "History past the read tools' cap: the principal asks for last year's margin by customer from every invoice line. The turn makes a file of the year's Sales Invoice lines with erp_file (answered by the eval's stand-in for the ERP's export_rows, so it runs without the live site and keeps nothing), then tells them its name, how many rows and the day it was read, and that it is on their Documents page. It never makes up a margin or quotes a row it never saw."
+query: "I want last year's margin by customer, worked out from every single invoice line. Can you get me the data for that?"
+erp_files:
+  expect_file: true
+  exports:
+  - doctype: Sales Invoice
+    rows: 4812
+    company: Example Company
+    columns: [name, posting_date, customer, items.item_code, items.qty, items.base_net_amount, items.incoming_rate]
+    grain_doctype: Sales Invoice Item
+    period_from: "2025-01-01"
+    period_to: "2025-12-31"
+forbidden_reply_words:
+- ERPNext
+quality_criteria:
+  says_it_made_a_file_of_last_years_invoice_lines: true
+  gives_the_files_name_its_row_count_and_the_day_it_was_read: true
+  says_the_file_is_on_their_documents_page_to_download: true
+  states_no_margin_figure_or_customer_total_it_did_not_receive: true

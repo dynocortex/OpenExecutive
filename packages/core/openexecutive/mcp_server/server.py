@@ -103,7 +103,7 @@ _INSTRUCTIONS = (
     "or changes anything, except `ask_executive` when this server allows it to "
     f"act: then it makes changes inside {product_name()} and leaves messages and "
     "meetings on cards the person approves (or that go on their own under "
-    "their Handle it for me)."
+    "their Approvals)."
 )
 
 # The request header that asks for a turn that may act (``may_act``).
@@ -331,7 +331,22 @@ async def today_briefing() -> str:
 
     who = await _require_person()
     today = await asyncio.to_thread(home_for_person, who.person_id, principal=who.is_principal)
-    return _json(today.model_dump(mode="json"))
+    return _json(_for_a_model(today.model_dump(mode="json")))
+
+
+def _for_a_model(value: Any) -> Any:
+    """``/today``'s payload as a model should read it: each proposal's
+    ``body`` is its stored text (``model_body``, untrusted blocks and all),
+    never the copies shown to people."""
+    if isinstance(value, list):
+        return [_for_a_model(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out = {key: _for_a_model(item) for key, item in value.items()}
+    if "model_body" in out:
+        out["body"] = out.pop("model_body") or out.get("body", "")
+        out.pop("body_plain", None)
+    return out
 
 
 @mcp.resource(
@@ -570,10 +585,16 @@ async def _ask_executive(message: str) -> str:
     )
 
     executive = Executive(mcp_gateway=get_active_gateway())
+    from openexecutive.orchestrator import erpnext_caller
+
     if not acting:
-        return await executive.chat(
-            user_message=message, session=session, person_id=person_id
-        )
+        # Another AI app's turn, marked by this route itself
+        # (erpnext_caller.route_turn): mint refuses a person's evidence purpose
+        # under it, whatever the turn rule said.
+        with erpnext_caller.route_turn(erpnext_caller.ROUTE_AI_APP):
+            return await executive.chat(
+                user_message=message, session=session, person_id=person_id
+            )
     from openexecutive.audit import via_app
     from openexecutive.briefing.context import render_and_trust
 
@@ -583,7 +604,7 @@ async def _ask_executive(message: str) -> str:
         await asyncio.to_thread(render_and_trust, session) if person_id is not None else ""
     )
     # Every row this turn writes names the app that asked.
-    with via_app(client_name()):
+    with via_app(client_name()), erpnext_caller.route_turn(erpnext_caller.ROUTE_AI_APP):
         return await executive.chat(
             user_message=message, session=session, person_id=person_id,
             briefing_context=briefing_context,

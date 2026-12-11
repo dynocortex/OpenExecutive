@@ -16,7 +16,8 @@ free text: nothing reaches triage, and only that name, on the principal's
 own row's note, can reach a model that reads the board.
 
 **What it does,** for every alert row of the ref (the principal's, each
-named copy, a demo's shared one), in one write transaction:
+named copy, each reader group's copy, a demo's shared one), in one write
+transaction:
 
 - **cleared:** an open row closes as ``resolved`` with the verdict
   ``erp_moved`` and a reason line in code's words ("Paid on Dec 2"); its
@@ -34,8 +35,8 @@ closes an alert raised again since. A "current" never closes anything, so
 an event triage folds into an existing row can't make it stale.
 
 **Who sees what.** Figures, and the document that moved, go only on the
-principal's own row; a row that names readers, or a shared demo row, gets a
-line without them.
+principal's own row; a row that names readers (a named copy or a reader
+group's), or a shared demo row, gets a line without them.
 """
 from __future__ import annotations
 
@@ -139,8 +140,9 @@ KINDS: dict[str, KindSpec] = {
 _UPDATE_KEYS = frozenset({"kind", "key", "state", "reason", "on", "seq", "by", "figures"})
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-# The readers a named alert's dedup_key ends with (alerts.pipeline).
-_NAMED_SUFFIX_RE = re.compile(r":named:[1-9][0-9]*(?:,[1-9][0-9]*)*\Z")
+# The readers a named alert's, or a reader group's copy's, dedup_key ends
+# with (alerts.pipeline).
+_NAMED_SUFFIX_RE = re.compile(r":(?:named|readers):[1-9][0-9]*(?:,[1-9][0-9]*)*\Z")
 
 
 def enabled_kinds() -> frozenset[str]:
@@ -422,12 +424,14 @@ def again_line(update: Update) -> str:
 
 def _rows(conn: sqlite3.Connection, ref: str) -> list[sqlite3.Row]:
     """Every alert row of ``ref``: the principal's (``private:<ref>``), each
-    named copy (``private:<ref>:named:<ids>``, matched exactly), and a
-    demo's shared one (``<ref>``). Never a bare prefix: keys hold colons."""
+    named copy (``private:<ref>:named:<ids>``) and reader group's copy
+    (``private:<ref>:readers:<ids>``, alerts.readers), matched exactly, and
+    a demo's shared one (``<ref>``). Never a bare prefix: keys hold colons."""
     private = f"private:{ref}"
     rows = conn.execute(
-        "SELECT * FROM alerts WHERE source = ? AND (dedup_key IN (?, ?) OR substr(dedup_key, 1, ?) = ?)",
-        (SOURCE, private, ref, len(private) + 7, private + ":named:"),
+        "SELECT * FROM alerts WHERE source = ? AND (dedup_key IN (?, ?) OR substr(dedup_key, 1, ?) = ? "
+        "OR substr(dedup_key, 1, ?) = ?)",
+        (SOURCE, private, ref, len(private) + 7, private + ":named:", len(private) + 9, private + ":readers:"),
     ).fetchall()
     return [
         r for r in rows

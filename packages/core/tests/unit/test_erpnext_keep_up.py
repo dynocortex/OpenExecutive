@@ -131,17 +131,19 @@ def test_the_figures_bounds_are_the_contracts() -> None:
 def test_cleared_closes_every_row_of_the_ref_with_the_reason(alerts_db: Path) -> None:  # noqa: F811
     own = _alert(f"private:{REF}")
     named = _alert(f"private:{REF}:named:3,7")
+    group = _alert(f"private:{REF}:readers:5,6")
     shared = _alert(REF, external="demo")
     other = _alert(f"private:{REF}0")
     lookalike = _alert(f"private:{REF}:named:3,7x")
+    group_lookalike = _alert(f"private:{REF}:readers:5x")
     done = ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=50)))
-    assert sorted(done.closed) == sorted([own, named, shared])
+    assert sorted(done.closed) == sorted([own, named, group, shared])
     for alert_id, note in ((own, "Paid on Dec 2 · ACC-PAY-2026-00043"), (named, "Paid on Dec 2"),
-                           (shared, "Paid on Dec 2")):
+                           (group, "Paid on Dec 2"), (shared, "Paid on Dec 2")):
         alert = store.get_alert(alert_id)
         assert alert is not None
         assert (alert.status, alert.review_verdict, alert.review_note) == ("resolved", ku.VERDICT, note)
-    for alert_id in (other, lookalike):
+    for alert_id in (other, lookalike, group_lookalike):
         alert = store.get_alert(alert_id)
         assert alert is not None and alert.status == "unread"
 
@@ -175,13 +177,15 @@ def test_current_notes_the_figures_on_the_principals_row_only_and_restarts_its_t
     ku.raised("overdue_receivable", INVOICE, 12, {"outstanding": 8320.0, "currency": "USD"})
     own = _alert(f"private:{REF}")
     named = _alert(f"private:{REF}:named:3")
+    group = _alert(f"private:{REF}:readers:5")
     before = store.get_alert(own)
     done = ku.apply(_parsed(_update()))
-    assert sorted(done.updated) == sorted([own, named])
-    mine, theirs = store.get_alert(own), store.get_alert(named)
-    assert mine is not None and theirs is not None and before is not None
+    assert sorted(done.updated) == sorted([own, named, group])
+    mine, theirs, groups = store.get_alert(own), store.get_alert(named), store.get_alert(group)
+    assert mine is not None and theirs is not None and groups is not None and before is not None
     assert mine.review_note == "Now 3,200.00 USD outstanding, was 8,320.00 USD (Dec 2)"
-    assert theirs.review_note == "Still applies; changed on Dec 2"
+    # A reader group's copy, like a named one, gets no figures and no document.
+    assert theirs.review_note == groups.review_note == "Still applies; changed on Dec 2"
     assert mine.status == "unread" and mine.last_seen_at != before.last_seen_at
     # The same figures again: nothing changes.
     assert ku.apply(_parsed(_update(seq=43))).updated == []

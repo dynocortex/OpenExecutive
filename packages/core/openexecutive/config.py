@@ -188,6 +188,15 @@ class Settings(BaseSettings):
         None, ge=0.0, le=2.0, alias="KNOWLEDGE_BUILTIN_DISTANCE_THRESHOLD"
     )
     knowledge_builtin_n_results: int = Field(5, alias="KNOWLEDGE_BUILTIN_N_RESULTS")
+    # Whether the Executive's own chat turns (web chat, chat apps, email) get
+    # built-in playbook excerpts matched to the message. Off by
+    # default: on real turns most matches were unrelated (a procurement
+    # playbook for a pricing question, a board-meeting one for "when is the
+    # next daily meeting?"), and the good and bad matches score alike, so a
+    # stricter gate can't separate them. Company documents still come with
+    # every turn, and a specialist the Executive consults still reads its own
+    # domain's playbooks.
+    knowledge_chat_builtin: bool = Field(False, alias="KNOWLEDGE_CHAT_BUILTIN")
     knowledge_company_n_results: int = Field(3, alias="KNOWLEDGE_COMPANY_N_RESULTS")
     # Total characters of knowledge excerpts a chat turn carries (web chat,
     # Telegram, Discord, Google Chat). The closest matches are kept first.
@@ -264,6 +273,25 @@ class Settings(BaseSettings):
     # Audio sent to the speech server per UTC day, in MB (0 = no limit). The
     # servers bill by length, which a file can misstate; bytes it can't.
     transcription_max_mb_per_day: int = Field(200, alias="TRANSCRIPTION_MAX_MB_PER_DAY")
+
+    @field_validator("erpnext_promises", "erpnext_promises_mail", "erpnext_files", mode="before")
+    @classmethod
+    def _parse_promises(cls, v: Any) -> Any:
+        """Unset, blank or a comment is off; any case is accepted."""
+        if _blank_or_comment(v):
+            return "off"
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("share_links_enabled", mode="before")
+    @classmethod
+    def _parse_share_links(cls, v: Any) -> bool:
+        """Fails closed: only a clear yes ("true", "1", "yes", "on") or the
+        default (unset, or empty: ignored like every empty value here) keeps
+        share links on. Set to anything else (a typo) they are off, and the
+        API still starts."""
+        if isinstance(v, bool):
+            return v
+        return isinstance(v, str) and v.strip().lower() in {"true", "1", "yes", "on"}
 
     @field_validator("erpnext_watch_quiet_hours", mode="before")
     @classmethod
@@ -996,6 +1024,13 @@ class Settings(BaseSettings):
     # principal's morning brief shows (cash, receivables, payables, yesterday's
     # sales). Unset, the brief has no ERP NUMBERS block.
     erpnext_brief_company: str | None = Field(None, alias="ERPNEXT_BRIEF_COMPANY")
+    # Home's "Meetings to prepare" (briefing/meeting_brief.py): a person's
+    # meetings with someone outside the company, today's and tomorrow's, read
+    # from their own calendar under Act as me. `principal` lists them for the
+    # principal alone, `all` for every teammate who has Act as me and Read my
+    # calendar on. Unset (or anything else) is off. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    meeting_brief: str = Field("", alias="MEETING_BRIEF")
     # The answer check (orchestrator/answer_check.py, oe_connector's
     # docs/answer-check-plan.md): every figure in a reply that read ERPNext is
     # held to that turn's results and corrected before the person keeps it.
@@ -1010,6 +1045,12 @@ class Settings(BaseSettings):
     # approval card they tap; created only then, unsubmitted, as their own
     # ERPNext user. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_drafts_enabled: bool = Field(False, alias="ERPNEXT_DRAFTS_ENABLED")
+    # A person reads a document attached to an ERPNext record (oe_connector's
+    # read_attachment, signed with purpose "evidence") in their own private
+    # conversation only (orchestrator/erpnext_attachments.py). Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY and the matching oe_connector release; off by
+    # default, and off the tool stays withheld from every turn.
+    erpnext_attachment_reads: bool = Field(False, alias="ERPNEXT_ATTACHMENT_READS")
     # Which DocTypes those drafts may be (comma-separated), as oe_connector's
     # oe_connector_draft_doctypes lists them on its side. Phase 4b's
     # Quotation and Purchase Order face customers or commit money once
@@ -1028,6 +1069,17 @@ class Settings(BaseSettings):
     erpnext_draft_comment_doctypes: Annotated[list[str], NoDecode] = Field(
         default_factory=list, alias="ERPNEXT_DRAFT_COMMENT_DOCTYPES"
     )
+    # oe_connector's alert readers: the ERPNext alert kinds whose
+    # events may name readers (comma-separated). A kind names readers only
+    # when oe_connector's ``oe_connector_alert_readers`` lists it too, so
+    # neither app alone widens who sees ERPNext's alerts.
+    # ``none`` names no one: every kind's alert is the principal's alone (an
+    # empty value is ignored, so the default stands). A watch job with readers
+    # (``stalled-approvals``) listed here leaves its readers their own
+    # notices too (``watch.cards.readers_on``).
+    erpnext_named_kinds: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["credit_hold"], alias="ERPNEXT_NAMED_KINDS"
+    )
     # Phase 4b: a verified teammate may have drafts prepared too, for
     # themselves, in a conversation nobody else reads, as their own ERPNext
     # user (who may read ERPNext as themselves; erpnext_caller.caller_for).
@@ -1045,12 +1097,85 @@ class Settings(BaseSettings):
     # left when the principal prepared it). Set both the same; either
     # mismatch fails closed: the site on and this off refuses the approval
     # there, and this on with the site off only sends more cards to the
-    # principal.
-    erpnext_draft_sod: Literal["off", "agent"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
+    # principal. "all" (integrations/erpnext_sod_all.py) also routes a
+    # person's own draft card to someone else whom ERPNext's rules let decide
+    # it; it needs ERPNEXT_ROLE_READS (refused at boot otherwise) and the
+    # site's oe_connector_draft_sod "all", and acts only while may_decide is
+    # in the pin.
+    erpnext_draft_sod: Literal["off", "agent", "all"] = Field("off", alias="ERPNEXT_DRAFT_SOD")
+    # Party links (people/party_links.py): a person's own correspondents
+    # linked to ERPNext's customers and suppliers by web domain, from their
+    # own list read as them when they open Home. "principal" for the
+    # principal alone, "all" for every team member with Act as me too. Off
+    # by default; needs ERPNEXT_CALLER_PRIVATE_KEY and oe_connector's
+    # party_domains (the site's oe_connector_party_domains, and the pin).
+    erpnext_party_links: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_PARTY_LINKS")
+    # A customer's or supplier's story (orchestrator/party_story.py): the
+    # ERP's party_activity, read as the person and signed with purpose
+    # "story", and my_dealings_with, their own mail and meetings with that
+    # party, both only in a person's own private conversation in the web
+    # app's Conversations. Off by default: off, neither tool is offered or
+    # run. Needs ERPNEXT_CALLER_PRIVATE_KEY, and party links for the mail half.
+    erpnext_party_story: bool = Field(False, alias="ERPNEXT_PARTY_STORY")
+    # Approval limits from plain words (integrations/erpnext_rules.py): a
+    # person's own chat leaves a card with one ERP Authorization Rule, checked
+    # as them; their tap proposes it for another System Manager to turn on.
+    # Off by default: off, the tool is neither offered nor run. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY, the site listing "Authorization Rule" in
+    # oe_connector_rule_proposals, and the tools' pin pair.
+    erpnext_approval_rules: bool = Field(False, alias="ERPNEXT_APPROVAL_RULES")
+    # Promises a customer made to pay or a supplier made to deliver, each
+    # kept to one ERPNext document and checked against it as the person who
+    # recorded it (integrations/erpnext_promises.py). Unset or "off": no
+    # promise is recorded, checked, closed or reopened; a person may still
+    # list theirs and forget them. "principal": the principal only. "all":
+    # verified teammates too, each for themselves. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    erpnext_promises: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_PROMISES")
+    # Working days (Monday to Friday) after a promise's date before it counts
+    # as missed, so a payment entered the next morning is still on time.
+    erpnext_promise_grace_days: int = Field(1, ge=0, le=10, alias="ERPNEXT_PROMISE_GRACE_DAYS")
+    # Company documents tagged to an ERP record (knowledge/record_docs.py):
+    # a tagged document leaves the general search and is shown, opened and
+    # found by documents_about only for people who may read that record,
+    # checked as them. Off (the default): nothing is tagged or looked up, and
+    # documents already tagged stay hidden from every search until it is on
+    # again or the principal removes their tags. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY.
+    erpnext_record_tags: bool = Field(False, alias="ERPNEXT_RECORD_TAGS")
+    # A person's own file of ERP rows (orchestrator/erp_files.py): erp_file
+    # exports what they may export in the ERP, read once as them, into a CSV
+    # kept 7 days on their own Documents page. Unset or "off": erp_file is
+    # offered nowhere; files already made can still be downloaded and
+    # deleted by their owner until they expire. "principal": the principal
+    # only. "all": verified teammates too, each for themselves. Needs
+    # ERPNEXT_CALLER_PRIVATE_KEY and the ERP's oe_connector_export_rows.
+    erpnext_files: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_FILES")
+    # Share by link on the Documents page (orchestrator/artifact_shares.py):
+    # a read-only page anyone holding the link opens with no sign-in. On by
+    # default. Off ("false" or "0", and any set value that isn't a clear
+    # yes: it fails closed): no one can make a link, Share by link is
+    # not offered, and every link already made answers not found; the links
+    # are kept, so turning it on again brings them back.
+    share_links_enabled: bool = Field(True, alias="SHARE_LINKS_ENABLED")
+    # Promises proposed from a person's own mail (integrations/
+    # erpnext_promise_mail.py), on a card they tap, never recorded on their own.
+    # Unset or "off": nothing is proposed from mail. "turn": in their own chat,
+    # from an email that turn read. "scan": that, and the inbox watcher's pass
+    # over mail it records while their "Draft replies to my inbox" is on. Needs
+    # ERPNEXT_PROMISES, Act as me and party links.
+    erpnext_promises_mail: Literal["off", "turn", "scan"] = Field("off", alias="ERPNEXT_PROMISES_MAIL")
     # Watch jobs (watch/): the operator's master switch for the unattended
     # ERPNext jobs defined in code. Off, no job runs whatever its row in
     # `watch_jobs` says. Needs ERPNEXT_CALLER_PRIVATE_KEY; off by default.
     erpnext_watch_jobs_enabled: bool = Field(False, alias="ERPNEXT_WATCH_JOBS_ENABLED")
+    # Who decides, read from ERPNext's own rules (integrations/erpnext_authority.py):
+    # one verdict about one team member from oe_connector's may_decide, asked
+    # by OpenExecutive's own code as the service caller. Off (the default),
+    # no call is made and People's scopes decide, as before. Acts only while
+    # the site's oe_connector_role_reads is on too, and only while the tool's
+    # pin lists it (otherwise the gateway refuses the call).
+    erpnext_role_reads: bool = Field(False, alias="ERPNEXT_ROLE_READS")
     # Change notices from ERPNext (integrations/erpnext_change_notices.py,
     # POST /webhook/erpnext/changes): a listed document changed, which wakes
     # the watch jobs that declare it early, under their own caps. Off, the
@@ -1091,6 +1216,11 @@ class Settings(BaseSettings):
     # Off by default; it also needs oe_connector's draft_fill_purchase_invoice
     # pinned, and the job listed in oe_connector_watch_jobs on the site.
     erpnext_invoice_fill: bool = Field(False, alias="ERPNEXT_INVOICE_FILL")
+    # With it, a mailed bill with no order or receipt may be filled from the
+    # supplier's last bills when they all agree (erpnext_fill's history
+    # shape): the job reads them, and approval needs it on. Off: such bills
+    # are "a person fills these", as before.
+    erpnext_invoice_fill_history: bool = Field(False, alias="ERPNEXT_INVOICE_FILL_HISTORY")
 
     # ---- Calendar booking (first-climb autonomy, Build 1) ------------------
     # When true, the `create_calendar_event` / `cancel_calendar_event` tools
@@ -1174,7 +1304,8 @@ class Settings(BaseSettings):
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
         "research_specialists", "workflow_file_dirs", "erpnext_draft_doctypes",
-        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_keep_up", mode="before",
+        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_named_kinds", "erpnext_keep_up",
+        mode="before",
     )
     @classmethod
     def _parse_domain_list(cls, v: Any) -> list[str]:
@@ -1183,6 +1314,14 @@ class Settings(BaseSettings):
         if isinstance(v, str) and v.strip():
             return [x.strip() for x in v.split(",") if x.strip()]
         return []
+
+    @model_validator(mode="after")
+    def _validate_draft_sod_all(self) -> "Settings":
+        if self.erpnext_draft_sod == "all" and not self.erpnext_role_reads:
+            raise ValueError(
+                "ERPNEXT_DRAFT_SOD=all routes people's cards by ERPNext's own rules, so it needs ERPNEXT_ROLE_READS"
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_web_search(self) -> "Settings":
@@ -1440,7 +1579,7 @@ class Settings(BaseSettings):
         20, alias="DELEGATION_WORKFLOW_MAX_SENDS_PER_DAY", ge=1, le=500
     )
     # Whether the owner may let team members use Act as me for themselves
-    # (Delegate → Act as me → "Let team members use it", off until they turn
+    # (Delegate → Advanced → "Let team members use it", off until they turn
     # it on). Off: the owner alone, as before (delegation.settings).
     delegation_team_members: bool = Field(False, alias="DELEGATION_TEAM_MEMBERS")
 
