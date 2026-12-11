@@ -19,7 +19,10 @@ keep it that way:
   a session the API knows is theirs; this path checks that switch and the
   counted rules (one a thread a day, the daily limit) again, and refuses
   anything the tap path would ask a second yes for.
-  The watcher runs inside the scheduler's pause gate, so a pause stops it.
+  A pause stops it here too: the scheduled scan runs inside the scheduler's
+  pause gate, but a person's Check now (``POST /delegation/inbox/check``)
+  does not, so this path checks ``scheduler.pause.is_paused`` itself and
+  leaves the card for a tap.
 
 - ``send_for_workflow``, called only by ``workflow_email``'s
   ``oe__send_email_as_me``: a workflow its creator saved, from a session the
@@ -259,6 +262,12 @@ async def _send_checked(
         # The person's own switch stands in for their tap: it must still be
         # on, Approvals must still let it go, and the API must still be able
         # to tie it to them.
+        from openexecutive.scheduler.pause import is_paused
+
+        if is_paused():
+            # Paused, nothing goes on its own as them, whoever started the
+            # scan (a Check now runs outside the scheduler's gate).
+            raise SendRefused(409, "paused", handle_it.REASONS["paused"])
         stored = handle_it.get(person.id)
         if getattr(instance, "gate_mode", "") != "auto_execute" or not stored.enabled:
             raise SendRefused(409, "handle_it_off", "Sending on its own is off for this reply.")

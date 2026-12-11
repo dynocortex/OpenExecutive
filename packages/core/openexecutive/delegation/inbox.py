@@ -215,6 +215,7 @@ class ScanResult:
 # What each watch status tells the person on the Act as me card.
 STATUS_MESSAGES: dict[str, str] = {
     "off": "Off.",
+    "paused": "Paused: everything is paused.",
     "waiting": "On. It checks your inbox every few minutes.",
     "ok": "On.",
     "checking": "Checking your inbox now.",
@@ -1093,6 +1094,12 @@ def _note_later(person_id: int, card: Any, payload: dict[str, Any], later: list[
         _note_mail(person_id, m, relation=relation, card_id=card.id)
 
 
+def _paused() -> bool:
+    from openexecutive.scheduler.pause import is_paused
+
+    return is_paused()
+
+
 async def scan_person(person: Any, *, gmail: Any = None, now: datetime | None = None) -> ScanResult:
     """One scan of ``person``'s inbox. Never raises; the switch's status
     records how it went. With the switch off it only follows through a send
@@ -1115,9 +1122,13 @@ async def scan_person(person: Any, *, gmail: Any = None, now: datetime | None = 
         return ScanResult("checking")
     try:
         watch = get_watch(person.id)
-        settle_only = not watch.enabled
+        # Paused (a Check now runs outside the scheduler's pause gate), it
+        # only follows through sends the person already started: no new
+        # card, reply, follow-up or invite answer.
+        paused = _paused()
+        settle_only = paused or not watch.enabled
         if settle_only and not unsettled_sends(person.id):
-            return ScanResult("off")
+            return ScanResult("paused" if paused else "off")
         if not can_delegate(person) or not is_enabled(person.id):
             _update_watch(person.id, status="act_as_me_off", last_poll_at=moment.isoformat())
             return ScanResult("act_as_me_off")
@@ -1146,7 +1157,8 @@ async def scan_person(person: Any, *, gmail: Any = None, now: datetime | None = 
             if settle_only:
                 _LAST_SETTLE[person.id] = moment
                 own = {email, *await client.send_as_addresses()}
-                return ScanResult("off", closed=await settle_sends(person, client, now=moment, own=own))
+                closed = await settle_sends(person, client, now=moment, own=own)
+                return ScanResult("paused" if paused else "off", closed=closed)
             try:
                 result = await _scan(person, client, watch, moment)
             except GmailAuthError:

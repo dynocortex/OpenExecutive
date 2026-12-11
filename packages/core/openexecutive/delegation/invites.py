@@ -429,7 +429,10 @@ def _refusal(
     can_answer: bool, now: datetime,
 ) -> str | None:
     from openexecutive.delegation import handle_it
+    from openexecutive.scheduler.pause import is_paused
 
+    if is_paused():
+        return "paused"
     if not handle_it.get(person_id).enabled:
         return "off"
     if handle_it.approvals_hold(person_id=person_id):
