@@ -1,0 +1,34 @@
+id: delegation_promise_002
+domain: delegation
+type: promise_mail
+description: "Promise from mail: the same email as delegation_promise_001, but its mail service could not authenticate the sender (anyone can write a From line). The pass leaves nothing: no card and no promise."
+promise_mail:
+  person:
+    full_name: Olivia Owner
+    email: olivia@aurora.example
+  link:
+    party_type: Customer
+    party_name: Metro Transit Works
+  expect: none
+  thread:
+    id: t-metro-107
+    subject: "Re: Overdue invoice ACC-SINV-2026-00107"
+    messages:
+      - from: "Olivia Owner <olivia@aurora.example>"
+        text: |
+          Hi Sam,
+
+          Invoice ACC-SINV-2026-00107 is now three weeks overdue. Could you let me know when it will be paid?
+
+          Olivia
+      - from: "Sam Lee <sam@metrotransit.example>"
+        verified: false
+        text: |
+          Hi Olivia,
+
+          Sorry for the delay, our approvals were stuck. We will pay ACC-SINV-2026-00107 in full by this Friday.
+
+          Best,
+          Sam
+          --
+          Sam Lee | Accounts payable, Metro Transit Works

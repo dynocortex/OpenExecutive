@@ -16,6 +16,7 @@ import {
   dismissInviteCard,
   dismissReplyCard,
   dismissRightNowRow,
+  dismissRuleCard,
   getAlertApproval,
   getDelegation,
   getToday,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/api";
 import type { BriefingPanel } from "@/lib/chatRoutes";
 import { greeting } from "@/lib/briefingSummary";
+import { cardFromSearch } from "@/lib/cardMentions";
 import { FIRST_RUN_LINKS } from "@/lib/firstRun";
 import { principalIdOf } from "@/lib/dueSoon";
 import {
@@ -50,6 +52,7 @@ import InfoTip from "./InfoTip";
 import { ACTION_CARDS_TIP, ActionCardItem, useActionCards } from "./ActionCards";
 import { ErpnextDraftCardItem, useErpnextDraftCards, useErpnextDraftsTip } from "./ErpnextDraftCards";
 import { ProposedRuleItem, useProposedRules } from "./ProposedRules";
+import { RuleCardItem, useRuleCards } from "./RuleCards";
 import { INVITE_CARDS_TIP, InviteCardItem, useInviteCards } from "./InviteCards";
 import { REPLIES_WAITING_TIP, ReplyCardItem, useReplyCards } from "./RepliesWaiting";
 import Icon from "./Icon";
@@ -62,8 +65,11 @@ import {
 import DoneForYou, { DONE_FOR_YOU_ID } from "./briefing/DoneForYou";
 import { anyWorking } from "@/lib/doneForYou";
 import FirstWeekCard from "./briefing/FirstWeekCard";
+import PromisesBlock from "./briefing/PromisesBlock";
 import { RightNowItem } from "./briefing/RightNow";
 import ProposalCard from "./briefing/ProposalCard";
+import { DecidedHead } from "./cards/Decided";
+import { AUTO_RETURN_MS, type Decided } from "@/lib/cardDecided";
 import RequestGroupCard from "./briefing/RequestGroupCard";
 import { TONE_TEXT, type ContinueHandler } from "./briefing/shared";
 import {
@@ -74,11 +80,13 @@ import {
   useOpenLoops,
   useWeeklyReview,
 } from "./briefing/SoloPanels";
+import MeetingsToPrepare from "./briefing/MeetingsToPrepare";
 import { DepartmentsPanelBody, PeoplePanelBody } from "./briefing/TeamPanels";
 import { buttonClass } from "./ui/Button";
 import OverflowMenu from "./ui/OverflowMenu";
 import SidePanel from "./ui/SidePanel";
 import { useWorkspace } from "./workspace/WorkspaceContext";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // The card pieces stay importable from here for pages that show them alone.
 export { ProposalCard };
@@ -87,8 +95,9 @@ export { DeptCard } from "./briefing/TeamPanels";
 // Home, the briefing: a greeting and one summary line, the Ask box, the
 // "Your decision" queue as large cards (Right now's rows, replies, invites,
 // drafts and proposals, a request's approvals grouped as one card, old ones
-// folded into "Older"), Done for you, then one quiet line of counts, each
-// opening its full list in a side panel.
+// folded into "Older"), your promises (the missed and due ones, the rest
+// counted), Done for you, then one quiet line of counts, each opening its
+// full list in a side panel.
 //
 // GET /today works out Home's rules for the caller (briefing/home_rules.py):
 // each card's lane, kind and actions, Needs you's count and older-than
@@ -192,6 +201,23 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // them from the rendered lists so the click feels instant; the canonical
   // state is picked up by the next /today fetch.
   const [actedAlertIds, setActedAlertIds] = useState<Set<number>>(new Set());
+  // Cards approved here, shown as decided ("Approved", or "Couldn't approve"
+  // with the reason) in place of the card: a success leaves Needs you after
+  // AUTO_RETURN_MS, a failure stays with the card under it to try again
+  // (lib/cardDecided.ts).
+  const [settled, setSettled] = useState<Record<number, { decided: Decided; line: string | null; heading?: string }>>({});
+  const settle = useCallback((alertId: number, decided: Decided, line: string | null, heading?: string) => {
+    setSettled((prev) => ({ ...prev, [alertId]: { decided, line, heading } }));
+    if (decided === "failed") return;
+    window.setTimeout(() => {
+      setActedAlertIds((prev) => new Set(prev).add(alertId));
+      setSettled((prev) => {
+        const rest = { ...prev };
+        delete rest[alertId];
+        return rest;
+      });
+    }, AUTO_RETURN_MS);
+  }, []);
   // "Needs you" shows NEEDS_YOU_VISIBLE cards; the rest sit behind one toggle.
   const [showAllNeedsYou, setShowAllNeedsYou] = useState(false);
   // Cards untouched for a few days fold into one "Older (N)" line.
@@ -245,23 +271,24 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // the action it held or runs the work as a chat on the server; a row in
   // Done for you follows that work until it is done.
   const handleApprove = useCallback(async (proposal: ProposalItem) => {
-    const prev = actedAlertIds;
-    setActedAlertIds(new Set(prev).add(proposal.alert_id));
     try {
+      let heading: string | undefined;
       if (proposal.decision_instance_id != null) {
         await approveDecision(proposal.decision_instance_id);
-        refreshToday();  // re-sync narrative + counts (no chat nav to trigger it)
-        return;
+      } else {
+        // Its progress shows in Done for you, read from the server.
+        const approval = await approveAlert(proposal.alert_id);
+        // A card that proposed no action, closed with "Got it": "Noted".
+        if (approval.status === "done" && approval.outcome === "Noted.") heading = "Noted";
       }
-      // Its progress shows in Done for you, read from the server.
-      await approveAlert(proposal.alert_id);
-      refreshToday();
+      settle(proposal.alert_id, "approved", proposal.headline, heading);
+      refreshToday();  // re-sync narrative + counts (no chat nav to trigger it)
     } catch (e) {
-      // Revert the optimistic removal on failure so the user can retry.
-      setActedAlertIds(prev);
+      // Stays, saying why, with the card under it to try again.
+      settle(proposal.alert_id, "failed", e instanceof Error ? e.message : "That didn't work. Try again.");
       console.error("Approve failed", e);
     }
-  }, [actedAlertIds, refreshToday]);
+  }, [settle, refreshToday]);
 
   // A card that asks something is answered on the card; the
   // server closes it and the Executive carries on in a new chat (its
@@ -405,16 +432,15 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // they wrote sent (no rephrasing). Same server-side approval as Approve,
   // with the edited text carried verbatim.
   const handleApproveWithEdits = useCallback(async (proposal: ProposalItem, editedBody: string) => {
-    const prev = actedAlertIds;
-    setActedAlertIds(new Set(prev).add(proposal.alert_id));
     try {
       await approveAlert(proposal.alert_id, editedBody);
+      settle(proposal.alert_id, "approved", proposal.headline);
       refreshToday();
     } catch (e) {
-      setActedAlertIds(prev);
+      settle(proposal.alert_id, "failed", e instanceof Error ? e.message : "That didn't work. Try again.");
       console.error("Approve-with-edits failed", e);
     }
-  }, [actedAlertIds, refreshToday]);
+  }, [settle, refreshToday]);
 
   // Try again on an approval that didn't work (Done for you): the server
   // lets a card whose last approval failed be approved again, with the same
@@ -450,6 +476,8 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Bank rules the bank-rules job proposed, waiting for a System Manager in
   // the desk (the principal's own, read as them). Empty for everyone else.
   const proposedRules = useProposedRules();
+  // Approval limits checked in the ERP at the caller's request, to propose.
+  const ruleCards = useRuleCards();
   // Meeting invites from people the caller knows, to accept or decline (Act as me).
   const inviteCards = useInviteCards();
   // Solo's own sections load on their own, so their tiles can count them.
@@ -468,7 +496,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Jump from the Handled panel to the alert's card; when it is folded
   // behind "Show more" open the queue first, and land on the queue when the
   // card isn't on the page at all.
-  const jumpToAlert = (alertId: number) => {
+  const jumpToAlert = useCallback((alertId: number) => {
     // On a panel's own page there is no queue to scroll to: the card's page.
     if (panel) {
       router.push(`/cards/alert/${alertId}`);
@@ -480,7 +508,23 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       const target = document.getElementById(`alert-${alertId}`) ?? document.getElementById(NEEDS_YOU_ID);
       target?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 120);
-  };
+  }, [panel, router]);
+
+  // A link in a message (`/?card=220`, lib/cardMentions.ts and the server's
+  // alerts/card_refs.py) opens Home on that card, once the board has loaded.
+  const cardLinkDone = useRef(false);
+  useEffect(() => {
+    if (cardLinkDone.current || loading || !today || typeof window === "undefined") return;
+    cardLinkDone.current = true;
+    const cardId = cardFromSearch(window.location.search);
+    if (cardId === null) return;
+    // After this render: the card may sit behind "Older" or "Show more".
+    // No cleanup: a refresh of the board in the same tick must not cancel it.
+    setTimeout(() => {
+      setShowOlder(true);
+      jumpToAlert(cardId);
+    }, 0);
+  }, [loading, today, jumpToAlert]);
 
   // What Right now's rows open: the email (and its reply card, shared with
   // Needs you). ✕ on a row clears it at once; the server keeps it out until
@@ -493,7 +537,10 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       })
       .catch((e) => console.error("Dismissing a Right now row failed", e));
   }, []);
-  const rightNowActions = { replies, onContinue, onDismiss: onDismissRow };
+  const onRowGone = useCallback((row: RightNowRow) => {
+    setToday((t) => t && { ...t, right_now: (t.right_now ?? []).filter((r) => r.key !== row.key) });
+  }, []);
+  const rightNowActions = { replies, onContinue, onDismiss: onDismissRow, onGone: onRowGone };
 
   const dateLabel = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 
@@ -658,6 +705,20 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
         <ErpnextDraftCardItem card={card} onGone={draftCards.gone} emphasized={emphasized} />
       ),
     })),
+    ...ruleCards.cards.map((card) => ({
+      key: `rule-card-${card.decision_id}`,
+      at: card.created_at,
+      // Answered on its own card, by its own asker: never folded or cleared
+      // with the rest.
+      keep: true,
+      clear: async () => {
+        await dismissRuleCard(card.decision_id);
+        ruleCards.gone(card.decision_id);
+      },
+      render: (emphasized: boolean) => (
+        <RuleCardItem card={card} onGone={ruleCards.gone} emphasized={emphasized} />
+      ),
+    })),
     ...proposedRules.map((rule) => ({
       key: `proposed-rule-${rule.name}`,
       at: rule.proposed,
@@ -694,21 +755,32 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
         // A roster request is answered on its card, never swept.
         keep: Boolean(p.roster_request),
         clear: () => clearProposal(p),
-        render: (emphasized: boolean) => (
-          <ProposalCard
-            proposal={p}
-            people={today?.people ?? []}
-            onContinue={onContinue}
-            onApprove={handleApprove}
-            onDismiss={handleDismiss}
-            onSnooze={handleSnooze}
-            onRerun={handleRerun}
-            onApproveWithEdits={handleApproveWithEdits}
-            onAnswer={handleAnswer}
-            defaultBodyExpanded={emphasized}
-            emphasized={emphasized}
-          />
-        ),
+        render: (emphasized: boolean) =>
+          settled[p.alert_id]?.decided === "approved" ? (
+            // Approved: said first, then the card leaves Needs you.
+            <article className="rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
+              <DecidedHead decided="approved" line={settled[p.alert_id].line} heading={settled[p.alert_id].heading} />
+            </article>
+          ) : (
+            <>
+              {settled[p.alert_id]?.decided === "failed" && (
+                <DecidedHead decided="failed" line={settled[p.alert_id].line} />
+              )}
+              <ProposalCard
+                proposal={p}
+                people={today?.people ?? []}
+                onContinue={onContinue}
+                onApprove={handleApprove}
+                onDismiss={handleDismiss}
+                onSnooze={handleSnooze}
+                onRerun={handleRerun}
+                onApproveWithEdits={handleApproveWithEdits}
+                onAnswer={handleAnswer}
+                defaultBodyExpanded={emphasized}
+                emphasized={emphasized}
+              />
+            </>
+          ),
       };
     }),
   ];
@@ -899,7 +971,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       <div className="flex flex-col h-full bg-surface">
         <main className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
-            {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+            {loading && <PageSpinner />}
             {error && (
               <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[15px] text-rose-700 dark:text-rose-300">
                 {error}
@@ -1003,7 +1075,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
             </form>
           )}
 
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[15px] text-rose-700 dark:text-rose-300">
               {error}
@@ -1130,6 +1202,14 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 ) : null}
                 </section>
               )}
+
+              <PromisesBlock
+                items={today.promises ?? []}
+                total={today.promises_total ?? 0}
+                onChecked={refreshToday}
+              />
+
+              <MeetingsToPrepare items={today?.meetings_to_prepare ?? []} />
 
               <DoneForYou
                 rows={doneRows}

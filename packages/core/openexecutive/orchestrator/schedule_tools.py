@@ -194,6 +194,21 @@ def _record_send_to_activity(
         logger.exception("record_send_to_activity: outer guard caught failure")
 
 
+def _own_outreach() -> bool:
+    """Whether a send is the Executive's own outreach: a proactive pass
+    tagged it (``attunement.outcomes``), or no person is in the turn (an
+    unattended run, or no session at all). Errors count as its own."""
+    try:
+        from openexecutive.attunement.outcomes import current_tag
+
+        if current_tag() is not None:
+            return True
+        session = current_session.get()
+        return session is None or getattr(session, "unattended", False) is True
+    except Exception:
+        return True
+
+
 def _guard_outbound(*, tool: str, channel: str, channel_ref: str, text: str) -> str | None:
     """Run the outbound anti-spam guard before a direct send.
 
@@ -210,7 +225,11 @@ def _guard_outbound(*, tool: str, channel: str, channel_ref: str, text: str) -> 
     if outside_content.added_ref(channel_ref):
         # On the roster only since this turn (outside_content).
         return outside_content.added_person_error(f"{channel_ref!r}")
-    reason = check_outbound_allowed(channel, channel_ref, text)
+    # The duplicate and rate checks stop a runaway loop whoever started the
+    # turn (a stranger's mail could steer a burst of sends). Quiet hours are
+    # for the Executive's own outreach (a tagged proactive send, or a run
+    # nobody is in): what a person asks for in the turn isn't refused for them.
+    reason = check_outbound_allowed(channel, channel_ref, text, availability=_own_outreach())
     if reason is None:
         return _hold_outbound(tool=tool, channel=channel, channel_ref=channel_ref, text=text)
     from openexecutive.audit import log_event as audit_log
@@ -297,13 +316,29 @@ def _resolve_recipient_person_id(channel: str, channel_ref: str) -> int | None:
         return None
 
 
+def _off_roster_runs() -> bool:
+    """Whether a direct message to someone not in People goes ahead: under
+    Hands-off, or for a step approved on a card (``orchestrator.levels``)."""
+    from openexecutive.orchestrator import levels
+
+    return levels.relaxed()
+
+
+def _off_roster_card(blocked: str, tool: str, tool_input: dict[str, Any]) -> str:
+    """Below Hands-off, a direct message to someone not in People is an
+    Approve card for the owner; with nobody in the turn, the refusal."""
+    from openexecutive.orchestrator import levels
+
+    return levels.card_or(blocked, tool, dict(tool_input), reason=levels.NEW_PERSON, mcp=False)
+
+
 def _dm_recipient_on_roster(finder: Callable[..., Any], ref: str) -> bool:
     """Whether a raw DM tool may send to ``ref``: a team member always, a
     contact only when the principal asked on a verified surface (see
     ``people_tools.contacts_reachable_now``)."""
     from openexecutive.orchestrator.people_tools import (
         contacts_reachable_now,
-        turn_is_private_to_principal,
+        private_turn_holds,
     )
 
     person = finder(ref)
@@ -312,7 +347,7 @@ def _dm_recipient_on_roster(finder: Callable[..., Any], ref: str) -> bool:
     if person is None:
         return False
     # A turn about the principal's private mail reaches the principal only.
-    return not turn_is_private_to_principal() or getattr(person, "is_principal", False) is True
+    return not private_turn_holds() or getattr(person, "is_principal", False) is True
 
 
 def _record_outbound_context(
@@ -557,7 +592,8 @@ ACK_ALERT_TOOL: dict[str, Any] = {
         "when the user's first message mentions that the alert is already acked. Call "
         "ONLY when the user EXPLICITLY approves (\"ok\", \"approve\", \"go ahead\", "
         "\"do it\") or dismisses (\"never mind\", \"drop it\") a proposal you are "
-        "currently discussing.\n"
+        "currently discussing. Name the card to people by its headline, never by "
+        "its number: alert_id is for this call only.\n"
         "TRUSTED SOURCES for alert_id — two, both assembled by the server: an id "
         "listed under the OPEN-ITEMS header of the <briefing> block (the lines "
         "beginning `[N] (action|monitoring)`), which is present on the web and in the "
@@ -642,6 +678,16 @@ FIND_ALERTS_TOOL: dict[str, Any] = {
         "required": ["query"],
     },
 }
+
+
+# Said with every lookup that finds more than one person: the model must not
+# pick one of two Alexes silently, nor tell the principal something "wasn't
+# sent" after checking only one of them.
+SEVERAL_MATCH_NOTE = (
+    "More than one person matches. Unless the conversation makes clear which "
+    "one is meant, ask. Whatever you send or say was sent, name the person by "
+    "full name and email address."
+)
 
 
 LOOKUP_PERSON_TOOL: dict[str, Any] = {
@@ -992,10 +1038,12 @@ async def handle_send_telegram_message(tool_input: dict[str, Any]) -> str:
                 "send_telegram_message: refused chat_id=%s (not in People roster)",
                 chat_id,
             )
-            return json.dumps({"error": (
+            blocked = json.dumps({"error": (
                 f"chat_id {chat_id!r} is not in the People roster. Pass the person's "
                 "telegram_chat_id from lookup_person — NOT their person_id."
             )})
+            if not _off_roster_runs():
+                return _off_roster_card(blocked, "send_telegram_message", tool_input)
 
     # Anti-spam guard: suppress duplicates / rate-cap breaches / quiet-hours sends.
     suppressed = _guard_outbound(
@@ -1058,11 +1106,11 @@ async def handle_send_slack_dm(tool_input: dict[str, Any]) -> str:
     # A turn about the principal's private mail reaches the principal only.
     from openexecutive.orchestrator.people_tools import (
         PRIVATE_TURN_REFUSAL,
-        turn_is_private_to_principal,
+        private_turn_holds,
     )
     from openexecutive.people.store import find_person_by_slack_id
 
-    if turn_is_private_to_principal():
+    if private_turn_holds():
         recipient = find_person_by_slack_id(user_id)
         if recipient is None or not recipient.is_principal:
             return json.dumps({"error": PRIVATE_TURN_REFUSAL})
@@ -1076,11 +1124,13 @@ async def handle_send_slack_dm(tool_input: dict[str, Any]) -> str:
         logger.warning(
             "send_slack_dm: refused user_id=%s (not in People roster)", user_id
         )
-        return json.dumps({"error": (
+        blocked = json.dumps({"error": (
             f"user_id {user_id!r} is not in the People roster. Pass the person's "
             "slack_user_id from lookup_person (a Slack member id like U01ABCDEF) "
             "— NOT their person_id."
         )})
+        if not _off_roster_runs():
+            return _off_roster_card(blocked, "send_slack_dm", tool_input)
 
     settings = get_settings()
     if not settings.slack_bot_token:
@@ -1173,12 +1223,12 @@ def _recover_channel_id_from_person_id(value: str, channel: str) -> str | None:
         return None
     from openexecutive.orchestrator.people_tools import (
         contacts_reachable_now,
-        turn_is_private_to_principal,
+        private_turn_holds,
     )
 
     if person.kind != "team" and not contacts_reachable_now():
         return None
-    if turn_is_private_to_principal() and not person.is_principal:
+    if private_turn_holds() and not person.is_principal:
         return None
     if channel == "discord":
         # Discord user ids are positive numeric snowflakes; reject a malformed
@@ -1231,11 +1281,13 @@ async def handle_send_discord_dm(tool_input: dict[str, Any]) -> str:
                 "send_discord_dm: refused user_id=%s (not in People roster)",
                 discord_user_id,
             )
-            return json.dumps({"error": (
+            blocked = json.dumps({"error": (
                 f"discord_user_id {discord_user_id!r} is not in the People roster. "
                 "Pass the person's discord_user_id from lookup_person (a long Discord "
                 "snowflake) — NOT their person_id."
             )})
+            if not _off_roster_runs():
+                return _off_roster_card(blocked, "send_discord_dm", tool_input)
 
     # Anti-spam guard: suppress duplicates / rate-cap breaches / quiet-hours sends.
     suppressed = _guard_outbound(
@@ -1402,6 +1454,10 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
     # The audit log is readable by every signed-in user: count the team
     # matches only, so the principal's turn logs what anyone else's would.
     _audit(ok=True, matches_count=min(team_matches, _LOOKUP_PERSON_MAX_MATCHES))
+    # Only names make it ambiguous: two engineers matched by role are not.
+    name_hits = sum(1 for m in matches if query in (m["full_name"] or "").lower())
+    if name_hits > 1:
+        return json.dumps({"matches": matches, "note": SEVERAL_MATCH_NOTE})
     return json.dumps({"matches": matches})
 
 
@@ -1523,6 +1579,20 @@ async def handle_message_person(tool_input: dict[str, Any]) -> str:
     return await message_person(tool_input)
 
 
+def usable_chat_ref(channel: str, channel_ref: str | None) -> bool:
+    """Whether ``channel_ref`` is an id ``message_person`` can send to on
+    ``channel``: a Discord snowflake is all digits, a Telegram chat id an
+    integer with at most one leading '-' (a group's), a Slack id anything."""
+    if not channel_ref:
+        return False
+    if channel == "discord":
+        return channel_ref.isascii() and channel_ref.isdigit()
+    if channel == "telegram":
+        digits = channel_ref[1:] if channel_ref.startswith("-") else channel_ref
+        return channel_ref.isascii() and digits.isdigit()
+    return channel == "slack"
+
+
 def _chat_candidates(person: Any) -> list[tuple[str, str | None]]:
     """The person's chat channels as (channel, stored id) pairs, in
     ``people.reach.reach_order``'s order."""
@@ -1577,10 +1647,10 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
     from openexecutive.orchestrator.people_tools import (
         PRIVATE_TURN_REFUSAL,
         contacts_reachable_now,
-        turn_is_private_to_principal,
+        private_turn_holds,
     )
 
-    if turn_is_private_to_principal() and not person.is_principal:
+    if private_turn_holds() and not person.is_principal:
         return json.dumps({"error": PRIVATE_TURN_REFUSAL})
     from openexecutive.orchestrator import outside_content
 
@@ -1612,20 +1682,13 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
     for channel, channel_ref in candidates:
         if channel not in configured or not channel_ref:
             continue
+        if not usable_chat_ref(channel, channel_ref):
+            continue  # e.g. a Discord "@handle" or a Telegram "--1"
         if channel == "discord":
-            if not (channel_ref.isascii() and channel_ref.isdigit()):
-                continue  # not a usable Discord snowflake
             result = await handle_send_discord_dm(
                 {"discord_user_id": channel_ref, "text": text}
             )
         elif channel == "telegram":
-            # Telegram chat ids are integers; group ids carry ONE leading '-'.
-            # Strip a single sign (not lstrip, which would accept "--1") and
-            # require the rest to be ascii digits, so the value round-trips
-            # through int() in the delegate.
-            digits = channel_ref[1:] if channel_ref.startswith("-") else channel_ref
-            if not (channel_ref.isascii() and digits.isdigit()):
-                continue  # not a usable Telegram chat id (e.g. "--1", "@handle")
             result = await handle_send_telegram_message(
                 {"chat_id": channel_ref, "text": text}
             )
@@ -1905,6 +1968,9 @@ SOLO_UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # person's own request, never something stored text talks an unattended run
 # into (its handler refuses an unattended session too).
 UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    # A file of ERP rows (orchestrator.erp_file_tools): a person's own,
+    # made on their own attended turn only.
+    "erp_file",
     # Library work on files (workflows/python_job.py): the principal's own
     # turns only; research synthesis and reflection build from the full list.
     "run_python_job",
@@ -1996,6 +2062,8 @@ def unattended_withheld_error(tool_name: str) -> str:
 # included.
 PRIVATE_TURN_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "add_watchlist_entry",
+    # A file of ERP rows: never from an email (orchestrator.erp_file_tools).
+    "erp_file",
     "assign_open_loop",
     "cancel_calendar_event",
     "create_calendar_event",
@@ -2169,6 +2237,8 @@ MCP_CLIENT_WITHHELD_TOOLS: frozenset[str] = PRIVATE_TURN_WITHHELD_TOOLS | UNATTE
     "answer_card",
     "archive_person",
     "close_open_loop",
+    "reopen_open_loop",
+    "update_open_loop",
     "create_alert",
     "draft_workflow",
     "leave_out_of_brief",
@@ -2231,6 +2301,8 @@ MCP_CLIENT_RUNS_WHEN_ACTING: frozenset[str] = frozenset({
     "assign_open_loop",
     "cancel_followup",
     "close_open_loop",
+    "reopen_open_loop",
+    "update_open_loop",
     "create_alert",
     "create_goal",
     "forget_fact",
@@ -2329,7 +2401,7 @@ def host_allows_erpnext_read(tool_name: object, session: Any = None) -> bool:
     (``connected_systems.PINNED_ERPNEXT_TOOLS``), and on a host page's turn
     (``host_page_turn``) ERPNext's show tool, which writes nothing and names
     a view oe_connector checks again as the desk user; never a draft or
-    supplier tool. The owner's choice (Oct 29, 2026): the desk's Chats answer
+    supplier tool. By design, the desk's Chats answer
     ERPNext questions, and ``erpnext_caller.caller_for`` signs each call as
     the person signed in to this app, from the session alone. A script on
     the page already runs as that ERPNext user and reads the same records.
@@ -3065,8 +3137,11 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.artifact_records import current_viewer
 
     existing = alert_store.get_alert(alert_id)
-    # Someone else's drafted document answers as if it did not exist.
-    if existing is None or not visible_alert(existing, current_viewer()):
+    # Someone else's drafted document answers as if it did not exist, and so
+    # does a reader group's copy (cleared on each reader's own copy, on Home).
+    from openexecutive.alerts.models import is_readers_only
+
+    if existing is None or not visible_alert(existing, current_viewer()) or is_readers_only(existing):
         return json.dumps({"error": f"alert {alert_id} not found"})
     # A team member clears only what is assigned to them; the rest of the
     # board is the owner's to clear, and a dismiss also lowers a watch's trust.
@@ -3116,8 +3191,12 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
         actor="executive",
         details={"alert_id": alert_id, "from_status": prior_status, "to_status": status},
     )
+    # The headline names the card wherever this is shown (its chip); the id
+    # is for tool calls only.
+    headline = getattr(existing, "headline", None)
     return json.dumps(
-        {"status": status, "alert_id": alert_id, "prior_status": prior_status}
+        {"status": status, "alert_id": alert_id, "prior_status": prior_status,
+         **({"headline": headline} if isinstance(headline, str) and headline else {})}
     )
 
 

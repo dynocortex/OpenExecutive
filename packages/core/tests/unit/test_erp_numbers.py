@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -77,13 +78,85 @@ def test_the_block_holds_totals_from_four_reports(gateway: _Gateway) -> None:
         "- Payables today: 184,293.00 USD outstanding; nothing past due date; not yet due: 184,293.00 USD.",
         "- Sales yesterday (2026-10-12): no submitted sales invoices.",
     ]
-    # Fixed reports, fixed filters, the company named, and only one row each.
-    assert [c["report_name"] for c in gateway.calls] == list(erp_numbers.REPORTS)
-    assert all(c["filters"]["company"] == "Raveno Electric" and c["limit"] == 1 for c in gateway.calls)
+    # Fixed reports, fixed filters, the company named, and only one row each;
+    # the outlook (which refused here: no result) its 13 weeks.
+    assert [c["report_name"] for c in gateway.calls] == [*erp_numbers.REPORTS, *erp_numbers.OUTLOOK_REPORTS]
+    assert all(c["filters"]["company"] == "Raveno Electric" for c in gateway.calls)
+    assert [c["limit"] for c in gateway.calls] == [1, 1, 1, 1, 13]
+    assert gateway.calls[4]["filters"] == {"company": "Raveno Electric", "show": "Weeks", "from_date": "2026-10-13"}
+    assert "columns" not in gateway.calls[0] and gateway.calls[4]["columns"] == list(erp_numbers.OUTLOOK_COLUMNS)
     assert gateway.calls[3]["filters"]["from_date"] == gateway.calls[3]["filters"]["to_date"] == "2026-10-12"
     # Every call ran as the brief's own, and nothing after it.
     assert all(c["marked"] for c in gateway.calls)
     assert erpnext_caller.in_brief_run() is False
+
+
+def _weeks(closes: list[float], *, floor: float | None = None, **row: Any) -> dict[str, Any]:
+    rows = []
+    opening = 41300.0
+    for i, close in enumerate(closes, start=1):
+        start = date.fromordinal(TODAY.toordinal() + 7 * (i - 1)).isoformat()
+        rows.append({"week": i, "week_start": start, "opening": opening, "closing": close,
+                     **({"below_floor": 1 if close < floor else 0} if floor is not None else {}), **row})
+        opening = close
+    return {"currency": "USD", "rows": rows, "truncated": False}
+
+
+CLOSES = [39000.0, 30000.0, 21000.0, 15000.0, 9000.0, 8200.0, 8200.0, 12000.0, 19000.0, 25000.0, 30000.0,
+          32000.0, 35000.0]
+
+
+CASH = json.loads((Path(__file__).parent.parent / "fixtures" / "erpnext" / "cash_outlook_vector.json").read_text(
+    encoding="utf-8"))
+
+
+def test_the_outlook_line_is_the_shared_vectors(gateway: _Gateway, monkeypatch: pytest.MonkeyPatch) -> None:
+    """oe_connector's half reads the same file (dynocortex/oe_connector's
+    tests/fixtures/openexecutive/cash_outlook_vector.json): its filters, the
+    columns named, the limit, and the line from its weeks."""
+    company = CASH["report"]["unattended_filters"]["company"]
+    monkeypatch.setenv("ERPNEXT_BRIEF_COMPANY", company)
+    gateway.results["Cash Outlook"] = CASH["report"]["run_report_weeks"]
+    day = date.fromisoformat(CASH["report"]["unattended_filters"]["from_date"])
+    block = asyncio.run(erp_numbers.gather_erp_numbers(day))
+    assert block.splitlines()[-1] == f"- {CASH['brief']['line']}"
+    [call] = [c for c in gateway.calls if c["report_name"] == CASH["report"]["name"]]
+    assert call["filters"] == CASH["report"]["unattended_filters"]
+    assert (call["columns"], call["limit"]) == (CASH["brief"]["columns"], CASH["brief"]["limit"])
+    names = {c["fieldname"] for c in CASH["report"]["weeks_columns"]}
+    assert set(erp_numbers.OUTLOOK_COLUMNS) <= names
+
+
+def test_the_outlook_is_one_line_of_its_lowest_week(gateway: _Gateway) -> None:
+    gateway.results["Cash Outlook"] = _weeks(CLOSES, floor=10000.0)
+    block = asyncio.run(erp_numbers.gather_erp_numbers(TODAY))
+    # The lowest close, the earlier week on a tie; the book balance; the weeks under the floor.
+    assert block.splitlines()[-1] == (
+        "- Cash outlook from today's records: lowest in week 6, from 2026-11-17, at 8,200.00 USD; "
+        "41,300.00 USD in the books today; 3 weeks under the floor set in ERPNext."
+    )
+    # The outlook isn't one of the reports the scheduled metrics may use.
+    assert "Cash Outlook" not in erp_numbers.REPORTS
+
+
+def test_without_a_floor_the_outlook_says_no_weeks_under_it(gateway: _Gateway) -> None:
+    gateway.results["Cash Outlook"] = _weeks(CLOSES)
+    line = asyncio.run(erp_numbers.gather_erp_numbers(TODAY)).splitlines()[-1]
+    assert line.endswith("41,300.00 USD in the books today.") and "floor" not in line
+
+
+@pytest.mark.parametrize("odd", [
+    lambda r: {**r, "rows": r["rows"][:12]},                                         # not 13 weeks
+    lambda r: {**r, "rows": [r["rows"][1], r["rows"][0], *r["rows"][2:]]},           # out of order
+    lambda r: {**r, "rows": [{**r["rows"][0], "closing": "8200"}, *r["rows"][1:]]},  # a figure as text
+    lambda r: {**r, "rows": [{**r["rows"][0], "week_start": "next Monday"}, *r["rows"][1:]]},
+    lambda r: {**r, "rows": [{**r["rows"][0], "opening": None}, *r["rows"][1:]]},
+    lambda r: {**r, "rows": [{**r["rows"][0], "week": True}, *r["rows"][1:]]},
+])
+def test_an_outlook_of_another_shape_is_left_out(gateway: _Gateway, odd: Any) -> None:
+    gateway.results["Cash Outlook"] = odd(_weeks(CLOSES, floor=10000.0))
+    block = asyncio.run(erp_numbers.gather_erp_numbers(TODAY))
+    assert "Cash outlook" not in block and "Receivables today" in block
 
 
 def test_a_refused_report_is_left_out(gateway: _Gateway) -> None:

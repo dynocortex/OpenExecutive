@@ -78,7 +78,7 @@ test("a credit-limit raise card says what it raises and that the order is still 
   assert.doesNotMatch(words.changeMadeLine("match", "Bank Transaction", "BT-1", false), /unsubmitted|submit it/);
   assert.equal(words.changeMadeLine("match", "Bank Transaction", "BT-1", true), "Bank line BT-1 was already matched in the ERP.");
   assert.equal(words.cardKind("Purchase Invoice", "fill", false), "Fill a mailed supplier invoice");
-  assert.match(words.changeMadeLine("fill", "Purchase Invoice", "PINV-9", false), /^Invoice PINV-9 is filled in the ERP .*still a draft/);
+  assert.match(words.changeMadeLine("fill", "Purchase Invoice", "PINV-9", false), /^Invoice PINV-9 is filled in the ERP, still a draft\. Check its tax/);
   assert.equal(words.changeMadeLine("fill", "Purchase Invoice", "PINV-9", true), "Invoice PINV-9 was already filled in the ERP.");
   assert.equal(words.cardKind("Customer", "credit", false), "Raise a credit limit");
   assert.equal(
@@ -95,4 +95,40 @@ test("a watch job's card names its job and labels its reason line", async () => 
   assert.equal(words.jobCardKind("Dunning", "create", "Collections"), "Dunning draft from the Collections job");
   assert.equal(words.whyNowLine("Usually pays in 5 days; 30 days late now."),
     "Why now: Usually pays in 5 days; 30 days late now.");
+});
+
+test("a dispute is recorded, and a credit note or return is a draft to submit", async () => {
+  const words = await import("../src/lib/erpnextDraftWords.ts");
+  assert.equal(
+    words.draftMadeLine("OE Dispute", "DSP-2026-0003", false),
+    "Dispute DSP-2026-0003 is now recorded in the ERP. Reminders for its invoice stop while it's open.",
+  );
+  assert.doesNotMatch(words.draftMadeLine("OE Dispute", null, true), /submit/i);
+  assert.equal(
+    words.draftMadeLine("Sales Invoice", "ACC-SINV-2026-00131", false),
+    "Draft credit note ACC-SINV-2026-00131 is now in the ERP, unsubmitted. Review and submit it there.",
+  );
+  assert.equal(words.draftKind("OE Dispute", false), "Record a dispute");
+  assert.equal(words.draftKind("Sales Invoice", false), "Credit note draft");
+  assert.equal(words.draftKind("Delivery Note", false), "Return delivery draft");
+  assert.equal(words.openDraftLabel("Delivery Note", false), "Open the return delivery");
+  assert.equal(words.openDraftLabel("OE Dispute", false), "Open the dispute");
+});
+
+test("a card asked for in the ERP says so once: above its headline, not again in its notes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { ASKED_IN_NOTE_STARTS, askedInNote, shownNotes } = await import("../src/lib/erpnextDraftWords.ts");
+  // The server's own notes start as the UI expects (integrations/erpnext_drafts.py).
+  const py = readFileSync(new URL("../../core/openexecutive/integrations/erpnext_drafts.py", import.meta.url), "utf8");
+  for (const [name, start] of [["PANEL_NOTE", ASKED_IN_NOTE_STARTS[0]], ["DESK_NOTE", ASKED_IN_NOTE_STARTS[1]]]) {
+    const m = new RegExp(`^${name} = \\(\\s*"([^"]+)"`, "m").exec(py);
+    assert.ok(m && m[1].startsWith(start), name);
+  }
+  const panel = "Asked for in the ERP's panel. Approve it only if you asked for it there; otherwise dismiss it.";
+  const desk = "Asked for from the ERP's desk. Approve it only if you asked for it there; otherwise dismiss it.";
+  assert.deepEqual(shownNotes(["Price from the price list.", panel], "erpnext_panel"), ["Price from the price list."]);
+  assert.deepEqual(shownNotes([desk], "erpnext_desk"), []);
+  // Asked in this app's own chat: nothing is dropped, and no banner shows.
+  assert.deepEqual(shownNotes(["Price from the price list.", panel], ""), ["Price from the price list.", panel]);
+  assert.ok(askedInNote("erpnext_panel", false).startsWith("Asked for in the ERP's Ask panel."));
 });

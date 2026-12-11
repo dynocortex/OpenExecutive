@@ -702,6 +702,8 @@ def _month_notices(settings: Settings, today: date) -> Sequence[CardSpec]:
 JOB: WatchJob = WatchJob(
     id=JOB_ID,
     title="Bank matching",
+    # An imported bank line: match it.
+    wakes=frozenset({("Bank Transaction", "insert")}),
     reads=(
         WatchRead("bank_lines_to_match", LINES_SHAPE, _lines_args, "the bank lines to match", repeat=MAX_ACCOUNTS),
         WatchRead("bank_line_candidates", CANDIDATES_SHAPE, _candidates_args, "the bank lines' candidate vouchers",

@@ -24,6 +24,18 @@ tiles, the quiet day and the handled rows grouped, so no client holds a copy.
 GET /alerts/{id}/card is one of those proposal cards on its own, for its own
 person (the principal, or whoever it is routed to).
 
+GET /today also lists the caller's own meetings to prepare
+(``meetings_to_prepare``, ``briefing.meeting_brief``): their meetings with
+someone outside the company, today's and tomorrow's, served from what a
+background read after an earlier load found, and never built in
+``_build_today``. GET /today/meetings/{ref} is one of them for its own page,
+read again from their calendar, with who is outside. On that page,
+POST /today/meetings/parties searches the ERP's customers and suppliers as
+the person, and POST /today/meetings/{ref}/prepare makes the meeting's brief
+from the ERP, as the person, into a new conversation of theirs
+(``briefing.meeting_press``). A row they prepared says so (``prepared``)
+and links to that conversation (``brief_href``).
+
 GET /today/top-three and GET /today/weekly-review feed two solo-only
 Briefing cards — today's top three (as the morning brief picks them) and the
 latest completed weekly review — for the principal alone; null in team mode
@@ -38,7 +50,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from openexecutive.api.zones import TzQuery, caller_zone
 from openexecutive.briefing.home_rules import (
@@ -52,6 +64,7 @@ from openexecutive.briefing.home_rules import (
 )
 from openexecutive.briefing.value_summary import ValueSummary
 from openexecutive.clients.cockpit import ClientCockpitCard, format_practice_for_today
+from openexecutive.departments import authority as dept_authority
 
 if TYPE_CHECKING:
     from openexecutive.alerts.models import Alert
@@ -105,6 +118,9 @@ class DepartmentBriefItem(BaseModel):
     at_risk_count: int
     off_track_count: int
     awaiting_count: int
+    # Goals still on their "on track" default that no review has looked at:
+    # the UI says "not checked yet" for them instead of "on track". Additive.
+    unchecked_count: int = 0
     # The off-track/at-risk goals themselves (worst first), capped, so the card
     # is insightful at rest. Empty for healthy/inactive departments. Additive —
     # defaults to empty so older clients and test mocks keep working.
@@ -223,10 +239,16 @@ class ProposalItem(BaseModel):
     alert_id: int
     headline: str
     # Full intent text behind the proposal. `headline` is a 160-char
-    # excerpt used as the card title; `body` is the untruncated text
-    # the UI seeds into the chat handoff so the Executive has the
-    # full context when the user taps the card.
+    # excerpt used as the card title; `body` is the untruncated text as a
+    # person reads it (Markdown; a record's text inside an untrusted block
+    # shown as written, without the block's tag or notice:
+    # content_trust.for_people). `model_body` is the stored text, block
+    # and all, which a chat hand-off seeds so the model still reads the
+    # record as untrusted; `body_plain` the text to edit before approving,
+    # unwrapped and unescaped.
     body: str
+    model_body: str = ""
+    body_plain: str = ""
     routed_to_person_id: int | None
     suggested_action: str
     created_at: str
@@ -303,6 +325,13 @@ class ProposalItem(BaseModel):
     # carries the same opaque key, so Needs you shows them as one card with a
     # box per item. None on a card that stands alone.
     group_key: str | None = None
+    # Why an Approve card waited for the reader, in their words, when the
+    # card's own text doesn't say it (a gated booking, as recorded when it
+    # was held): '' otherwise.
+    waiting_because: str = ""
+    # Who else is waiting on this card: the teammate whose ask was held for
+    # the reader's OK. Home puts these first. '' when nobody else waits.
+    waiting_on: str = ""
 
 
 def _erp_record(alert: Alert) -> ErpRecord | None:
@@ -321,6 +350,23 @@ def _erp_evidence(alert: Alert) -> list[EvidenceTable] | None:
     return [EvidenceTable(**table) for table in found] if found else None
 
 
+def _model_body(alert: Alert) -> str:
+    """The card's stored text, untrusted blocks and all: what a chat
+    hand-off quotes to the model."""
+    if alert.source == "artifact":
+        return _proposal_body(alert)
+    return alert.body or alert.headline
+
+
+def _plain_body(alert: Alert) -> str:
+    """The card's text to edit before approving: unwrapped, plain."""
+    if alert.source == "artifact":
+        return _proposal_body(alert)
+    from openexecutive.alerts.models import body_for_people
+
+    return body_for_people(alert, markdown=False) or alert.headline
+
+
 def _proposal_body(alert: Alert) -> str:
     """Markdown the card and the chat handoff can show, for any alert.
 
@@ -328,7 +374,11 @@ def _proposal_body(alert: Alert) -> str:
     else is already the text to show.
     """
     if alert.source != "artifact":
-        return alert.body or alert.headline
+        # A record's text the model reads inside an untrusted block shows as
+        # written, without the block's tag or notice (watch notices).
+        from openexecutive.alerts.models import body_for_people
+
+        return body_for_people(alert) or alert.headline
     from openexecutive.orchestrator.artifact_formats import get_format
 
     return get_format(alert.artifact_format).display(alert.body or "") or alert.headline
@@ -462,6 +512,7 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         # never for a teammate, and never in the morning brief, the
         # end-of-day digest or the reflection, which all read this default.
         from openexecutive.alerts.models import is_private_alert, named_for
+        from openexecutive.alerts.readers import reader_copies
         from openexecutive.watch.cards import reviewer_notices
 
         # A private alert that names the viewer (models.named_people, an
@@ -470,8 +521,10 @@ def _board_alerts(now: datetime, *, include_private: bool, viewer: Any, fold_twi
         raw_alerts = [a for a in raw_alerts if not is_private_alert(a) or named_for(a, person_id)]
         # And a watch job's notices left for them as its reviewer, as their
         # own copies: their dismiss and snooze, not the principal's
-        # (watch.cards.reviewer_notices).
-        own = reviewer_notices(person_id, now)
+        # (watch.cards.reviewer_notices). And the reader groups' copies of
+        # ERPNext alerts that name them, as their own copies too
+        # (alerts.readers.reader_copies).
+        own = [*reviewer_notices(person_id, now), *reader_copies(person_id, now)]
         if own:
             seen = {getattr(a, "id", None) for a in raw_alerts}
             raw_alerts = sorted(
@@ -632,6 +685,48 @@ def _group_requests(items: list[ProposalItem]) -> None:
         shared = keys.get(p.alert_id)
         if shared is not None and counts[shared] > 1:
             p.group_key = shared
+
+
+def _mark_waiting(items: list[ProposalItem]) -> None:
+    """Fill ``waiting_because`` on a gated booking's card (the reason
+    calendar_tools recorded when it held it; its text doesn't say why) and
+    ``waiting_on`` on a teammate's held ask. Reads a decision only from its
+    own card: its class and approver match. Never raises: a card without
+    them still shows."""
+    from openexecutive.memory.decision_ledger import get_decision_instances
+    from openexecutive.orchestrator import department_gate
+
+    booking_tag = "decision_class:meeting_scheduling"
+    held_tag = f"decision_class:{department_gate.DECISION_CLASS}"
+    cards = [
+        p for p in items
+        if p.decision_instance_id is not None and (booking_tag in p.topic_tags or held_tag in p.topic_tags)
+    ]
+    if not cards:
+        return
+    try:
+        instances = get_decision_instances([i for p in cards if (i := p.decision_instance_id) is not None])
+    except Exception:
+        logger.debug("today: reading held cards failed", exc_info=True)
+        return
+    for p in cards:
+        inst = instances.get(p.decision_instance_id or 0)
+        if inst is None or inst.approver_person_id != p.routed_to_person_id:
+            continue
+        try:
+            payload = json.loads(inst.proposed_payload_json or "{}")
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if inst.decision_class == "meeting_scheduling" and booking_tag in p.topic_tags:
+            p.waiting_because = str(payload.get("waiting_because") or "").strip()
+        elif inst.decision_class == department_gate.DECISION_CLASS and held_tag in p.topic_tags:
+            asker = payload.get("requested_by_person_id")
+            name = str(payload.get("requested_by") or "").strip()
+            # The reader's own ask held for their own OK: nobody else waits.
+            if isinstance(asker, int) and asker != p.routed_to_person_id and name:
+                p.waiting_on = name
 
 
 def _parse_decision_instance_id(topic_tags: list[str]) -> int | None:
@@ -838,6 +933,116 @@ class CalendarNextItem(BaseModel):
     all_day: bool = False
 
 
+class MeetingItem(BaseModel):
+    """One of the caller's meetings to prepare (``briefing.meeting_brief``):
+    a meeting today (still ahead) or tomorrow with someone outside the
+    company. ``ref`` is opaque (``[A-Za-z0-9_-]``, 8 to 32 characters), never
+    the calendar's own id; ``day`` is the company's local date; ``start`` and
+    ``end`` are ISO 8601 with the company's offset; ``title`` is one line of
+    at most 80 characters; ``outside`` is how many people outside the
+    company; ``href`` is the meeting's own page. ``prepared`` is whether the
+    person made its brief in the last two days, still in their
+    Conversations; ``brief_href`` is that conversation, else null."""
+
+    ref: str
+    day: str
+    start: str
+    end: str
+    title: str
+    outside: int
+    prepared: bool
+    href: str
+    brief_href: str | None = None
+
+
+class MeetingAttendee(BaseModel):
+    """Someone outside the company at a meeting, as the person's own
+    calendar names them. ``name`` is "" when it gives none."""
+
+    name: str
+    email: str
+
+
+class MeetingParty(BaseModel):
+    """An ERPNext party a meeting's attendee is linked to."""
+
+    party_type: str
+    party: str
+    title: str
+
+
+class MeetingDetail(BaseModel):
+    """GET /today/meetings/{ref}: the meeting, and who is outside."""
+
+    meeting: MeetingItem
+    attendees: list[MeetingAttendee]
+    parties: list[MeetingParty]
+
+
+class PartySearchIn(BaseModel):
+    """POST /today/meetings/parties: the meeting's page, the letters the
+    person typed, and optionally a party type."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str = Field(min_length=8, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
+    text: str = Field(min_length=3, max_length=60)
+    party_type: Literal["Customer", "Supplier"] | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        text = " ".join(value.split())
+        if not 3 <= len(text) <= 60 or not text.isprintable():
+            raise ValueError("3 to 60 characters")
+        return text
+
+
+class PartyFound(BaseModel):
+    """A party the search found: ``party`` is the ERP's own name for it (what
+    the press takes), ``title`` and ``type`` are for showing, as text."""
+
+    party_type: str
+    party: str
+    title: str
+    type: str
+
+
+class PartySearchOut(BaseModel):
+    parties: list[PartyFound]
+    truncated: bool
+
+
+class PrepareIn(BaseModel):
+    """POST /today/meetings/{ref}/prepare: the party the person chose, and
+    optionally the company."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    party_type: Literal["Customer", "Supplier"]
+    party: str = Field(min_length=1, max_length=140)
+    company: str | None = Field(default=None, min_length=1, max_length=140)
+
+    @field_validator("party", "company")
+    @classmethod
+    def _as_named(cls, value: str | None) -> str | None:
+        if value is not None and (value != value.strip() or not value.isprintable()):
+            raise ValueError("the ERP's own name, as given")
+        return value
+
+
+class PreparedBriefOut(BaseModel):
+    """A brief made: its conversation (``href``), the company it is for, and
+    the others with this party's documents, each of which the page can
+    prepare for."""
+
+    conversation_id: str
+    href: str
+    title: str
+    company: str
+    other_companies: list[str]
+
+
 class DoneRow(BaseModel):
     """One thing in Home's Done for you. ``key`` names it (``approval:<card
     id>`` for a card the viewer approved, else the activity row), and its
@@ -855,6 +1060,67 @@ class DoneRow(BaseModel):
     alert_id: int | None = None
     approval_id: int | None = None
     artifact_id: str | None = None
+
+
+class PromiseItem(BaseModel):
+    """One of the viewer's own promises from a customer or supplier
+    (``integrations.erpnext_promises``), as Home shows it. Its shape is
+    agreed with the ERP's own Home, which shows the same rows: change it
+    only in step with that side. ``state``: ``missed`` (a check found it
+    unkept past its grace), ``due`` (past its date and not checked since),
+    else ``open``. ``note`` is this code's own words, never a model's."""
+
+    id: int
+    state: Literal["open", "due", "missed"]
+    kind: Literal["pay", "deliver"]
+    party: str
+    doctype: Literal["Sales Invoice", "Purchase Order"]
+    name: str
+    # To pay: the amount promised and its currency; None to deliver.
+    amount: float | None
+    currency: str | None
+    # To deliver: how many of the order's lines it covers; None to pay.
+    lines: int | None
+    # The day promised, YYYY-MM-DD.
+    by: str
+    # To pay: the invoice's outstanding at the last check; None until one.
+    outstanding: float | None
+    # When it was last checked (ISO 8601, UTC); None until it was.
+    checked_at: str | None
+    note: str | None
+    # Its own place on the Promises page: "/promises?id=<id>".
+    href: str
+
+
+class WatchingItem(BaseModel):
+    """One line of Home's Watching next: something the Executive is keeping
+    an eye on and when it acts on it next. ``key`` is ``action:<id>`` (a
+    follow-up or nudge it will send) or ``job:<id>`` (a standing job);
+    ``POST /today/watching/stop`` ends that one thing. ``detail`` says what
+    it does next ("I follow up with Priya Nair"), ``at`` when (ISO), which
+    the page writes as "tomorrow at 9:00 AM"."""
+
+    key: str
+    kind: Literal["follow_up", "standing_job"]
+    title: str
+    detail: str = ""
+    at: str | None = None
+
+
+class WaitingElsewhereItem(BaseModel):
+    """Something waiting on the reader that lives on another page (watch
+    suggestions on the Watch list, say): one row in Home's Needs you that
+    opens that page, so Home never calls the day quiet while it waits."""
+
+    key: str
+    title: str
+    detail: str = ""
+    count: int
+    href: str
+    # The row's button: "Review", "Look".
+    action: str
+    # The newest thing in it (ISO), for the row's age.
+    at: str = ""
 
 
 class TodayResponse(BaseModel):
@@ -902,10 +1168,23 @@ class TodayResponse(BaseModel):
     # the last day, one row per thing (``_done_for_you``). Home's only place
     # for it, so nothing in Needs you repeats it.
     done_for_you: list[DoneRow] = Field(default_factory=list)
+    # The viewer's own promises from customers and suppliers, never anyone
+    # else's (the principal's included): missed first, then due, then open
+    # by date, at most ten. ``promises_total`` counts every open, due and
+    # missed one, those beyond the ten included. [] / 0 when the switch
+    # (``ERPNEXT_PROMISES``) doesn't cover the viewer. The missed and due
+    # ones count in ``needs_you_count``. Read from this app's own rows only.
+    promises: list[PromiseItem] = Field(default_factory=list)
+    promises_total: int = 0
     # The principal's own: today's delivered morning brief and the meetings
     # still ahead today. Additive; None / empty for anyone else.
     morning_brief: MorningBriefItem | None = None
     calendar_next: list[CalendarNextItem] = Field(default_factory=list)
+    # The caller's own meetings to prepare (``briefing.meeting_brief``):
+    # always present, empty unless MEETING_BRIEF covers them and they have
+    # Act as me and Read my calendar on, verified as themselves. Set last in
+    # ``_today_for``, never in ``_build_today``.
+    meetings_to_prepare: list[MeetingItem] = Field(default_factory=list)
     # In-flight work the Executive will do soon (pending follow-ups / nudges)
     # and people we're awaiting a reply from. Both additive, default empty.
     in_flight: list[InFlightItem] = []
@@ -949,6 +1228,13 @@ class TodayResponse(BaseModel):
     quiet_banner: bool = False
     handled_rows: list[HandledRow] = Field(default_factory=list)
     snooze_choices: list[SnoozeChoice] = Field(default_factory=list)
+    # Watching next (``_watching``): what it is keeping an eye on for the
+    # reader, with when it acts next. The owner sees the company's; anyone
+    # else only what they asked it to do.
+    watching: list[WatchingItem] = Field(default_factory=list)
+    # What waits on the reader on other pages (``_waiting_elsewhere``):
+    # Needs you shows one row each and the day isn't quiet while any wait.
+    waiting_elsewhere: list[WaitingElsewhereItem] = Field(default_factory=list)
 
 
 class ActivityItem(BaseModel):
@@ -975,6 +1261,9 @@ class ActivityItem(BaseModel):
     # served, since this feed is the whole team's ("named, never quoted").
     mail_subject: str = Field(default="", exclude=True)
     mail_to: str = Field(default="", exclude=True)
+    # What Take the lead did, for Done for you only: how, what made it look, and
+    # what came of it (``_lead_line``). Never served, like the mail fields.
+    lead_line: str = Field(default="", exclude=True)
 
 
 class ActivityResponse(BaseModel):
@@ -1158,10 +1447,13 @@ def _build_today(
             slug=slug,
             title=title,
             authority_level=authority_level,
-            goal_count=len(goals),
+            goal_count=sum(1 for g in goals if g.status != "done"),
             at_risk_count=sum(1 for g in goals if g.status == "at_risk"),
             off_track_count=sum(1 for g in goals if g.status == "off_track"),
             awaiting_count=dept_awaiting.get(slug, 0) if slug else 0,
+            unchecked_count=sum(
+                1 for g in goals if g.status == "on_track" and not g.last_reviewed_at
+            ),
             attention_goals=[
                 GoalBrief(
                     key_result=g.key_result,
@@ -1176,7 +1468,7 @@ def _build_today(
         )
 
     dept_items = [
-        _brief_row(ds.config.slug, ds.config.title, ds.config.authority_level.value, ds.goals)
+        _brief_row(ds.config.slug, ds.config.title, dept_authority.department_level(ds.config.slug).value, ds.goals)
         for ds in depts
     ]
     unassigned = [v.goal for v in views if not v.goal.department_slug]
@@ -1299,6 +1591,8 @@ def _build_today(
             alert_id=alert.id or 0,
             headline=alert.headline,
             body=_proposal_body(alert),
+            model_body=_model_body(alert),
+            body_plain=_plain_body(alert),
             routed_to_person_id=alert.routed_to_person_id,
             suggested_action=alert.suggested_action,
             created_at=alert.created_at,
@@ -1344,6 +1638,7 @@ def _build_today(
     proposal_items.sort(key=lambda p: p.created_at, reverse=True)
     proposal_items.sort(key=lambda p: (0 if p.category == "action" else 1, -p.score))
     _group_requests(proposal_items)
+    _mark_waiting(proposal_items)
 
     response = TodayResponse(
         departments=dept_items,
@@ -1501,7 +1796,7 @@ _DECISION_STATUS_LABEL = {
     "rejected": "Rejected",
     "auto_no_response": "Expired (no response)",
     "reversed": "Reversed",
-    "executed": "Executed",
+    "executed": "Done",
     "failed": "Failed",
     "closed_externally": "Closed",
 }
@@ -1700,7 +1995,7 @@ def _build_activity(
     propose_only_depts = {
         d.config.slug
         for d in dept_store.list_departments()
-        if d.config.authority_level == "propose_only"
+        if dept_authority.department_level(d.config.slug) == "propose_only"
     }
 
     from openexecutive.alerts.models import is_private_alert, visible_alert
@@ -1859,6 +2154,8 @@ def _build_activity(
     except Exception:
         logger.warning("activity: couldn't read Take the lead's rows", exc_info=True)
         led = []
+    jobs = take_the_lead.jobs_by_id() if led else {}
+    answers = _answers([(r.to_person_id, r.at) for r in led if r.to_person_id is not None])
     for row in led:
         if row.status not in ("done", "approved"):
             continue
@@ -1883,6 +2180,7 @@ def _build_activity(
             at=row.at,
             mail_subject=row.mail_subject,
             mail_to=row.mail_to,
+            lead_line=_lead_line(row, jobs, answers),
         ))
 
     # Operational alerts the Executive raised. For the rail, all statuses are
@@ -2759,6 +3057,8 @@ async def _regen_briefing_narrative_locked(
                     rendered_context=context,
                     mode=mode,
                     reader=reader,
+                    # The principal's own header only, never the company one.
+                    owner_lessons=expected_scope == narrative_cache.DEFAULT_SCOPE,
                 ),
                 # 25 s for the draft, plus the rewrite's own budget.
                 timeout=25.0 + REWRITE_TIMEOUT_S,
@@ -2898,11 +3198,52 @@ async def get_today(
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     caller = _resolve_caller_person_id(request)
+    fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+    if caller is not None and (not fetch_site or fetch_site in _own_page_fetch_sites()):
+        # Party links: the person's own list, read as them after Home answers
+        # (people.party_links; at most once a day, never waiting). Never for
+        # another site's page, whose request would spend their day's read.
+        from openexecutive.api import caller as api_caller
+        from openexecutive.people import party_links
+
+        background_tasks.add_task(party_links.refresh_after_home, caller, api_caller.caller(request))
     # Every read below is SQLite on the request path, seconds of it on a slow
     # disk (Nov 3, 2026: WSL on /mnt/c). On the event loop that stalled every
     # other request, so an ERPNext panel question signed for 60 s was read
     # after its assertion had expired. A worker thread keeps the loop free.
-    return await asyncio.to_thread(_today_for, caller, background_tasks, tz, request)
+    return await asyncio.to_thread(_today_for, caller, _queue_for(request, background_tasks), tz, request)
+
+
+class _NoQueue(BackgroundTasks):
+    """Background tasks that are dropped: what a cross-site GET of /today
+    gets, so a page elsewhere carrying the person's cookie can't make it
+    read their calendar or rewrite a header."""
+
+    def add_task(self, func: Any, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _own_page_fetch_sites() -> frozenset[str]:
+    """The ``sec-fetch-site`` values a page of this app sends
+    (``api.main._OWN_PAGE_FETCH_SITES``)."""
+    from openexecutive.api.main import _OWN_PAGE_FETCH_SITES
+
+    return _OWN_PAGE_FETCH_SITES
+
+
+def _queue_for(request: Request, background_tasks: BackgroundTasks) -> BackgroundTasks:
+    """Where GET /today's work after the response goes: ``background_tasks``
+    for this app's own pages (no ``sec-fetch-site``, or one in
+    ``_own_page_fetch_sites``) and for the desk's verified host origin,
+    whose Home reads /today; anything else (a cross-site no-cors GET with
+    the person's cookie) is still answered, but queues nothing: no calendar
+    read for the meetings list, no narrative rewrite, no insight notes."""
+    from openexecutive.api import caller as api_caller
+
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if not site or site in _own_page_fetch_sites() or api_caller.from_host(request):
+        return background_tasks
+    return _NoQueue()
 
 
 def _today_for(
@@ -2938,9 +3279,95 @@ def _today_for(
         response.morning_brief = _morning_brief_today()
         response.calendar_next = _calendar_next(datetime.now(UTC))
         response.right_now = _right_now_rows()
+        response.waiting_elsewhere = _waiting_elsewhere()
     response.done_for_you = [] if no_one else _done_for_you(request, caller, datetime.now(UTC))
-    _attach_home_rules(response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz)
+    response.watching = [] if no_one else _watching(request, caller)
+    waiting_promises = 0 if no_one else _attach_promises(response, caller, request)
+    _attach_home_rules(
+        response, caller=caller, principal=principal, now=datetime.now(UTC), tz=tz, extra_waiting=waiting_promises,
+    )
+    # Last, after the narrative's inputs are taken, so they never see it.
+    response.meetings_to_prepare = _meetings_to_prepare(caller, request, background_tasks)
     return response
+
+
+def _promise_viewer(caller: int | None, request: Request) -> Any:
+    """The caller's People entry when Home shows them their own promises
+    (the request verified as them, ``promises.home_viewer``), else None.
+    Never raises."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.promises import home_viewer
+    from openexecutive.people.store import get_person
+
+    if caller is None:
+        return None
+    try:
+        person = get_person(caller)
+        return person if home_viewer(person, api_caller.caller(request)) else None
+    except Exception:
+        logger.warning("today: reading the caller for promises failed", exc_info=True)
+        return None
+
+
+def promise_items(view: Any) -> list[PromiseItem]:
+    """Home's promise rows from an ``erpnext_promises.HomeView``."""
+    items = []
+    for promise, state in view.shown:
+        pay = promise.doctype == "Sales Invoice"
+        items.append(PromiseItem(
+            id=promise.id, state=state, kind="pay" if pay else "deliver", party=promise.party,
+            doctype=promise.doctype, name=promise.name,
+            amount=promise.amount if pay else None,
+            currency=(promise.currency or None) if pay else None,
+            lines=None if pay else len(promise.lines),
+            by=promise.by,
+            outstanding=promise.outstanding_checked if pay else None,
+            checked_at=promise.checked_at, note=promise.note or None,
+            href=f"/promises?id={promise.id}",
+        ))
+    return items
+
+
+def _attach_promises(response: TodayResponse, caller: int | None, request: Request) -> int:
+    """The caller's own promises on Home: read only, this app's own rows.
+    How many wait on them (missed and due), for Needs you."""
+    from openexecutive.integrations import erpnext_promises as store
+
+    person = _promise_viewer(caller, request)
+    if person is None:
+        return 0
+    try:
+        view = store.home(person.id, store.email_of(person))
+        items = promise_items(view)
+    except Exception:
+        # One row that doesn't fit is an empty block, never a broken Home.
+        logger.warning("today: reading the caller's promises failed", exc_info=True)
+        return 0
+    response.promises = items
+    response.promises_total = view.total
+    return view.needs_you
+
+
+def _promise_done_rows(caller: int | None, request: Request, since: datetime) -> list[DoneRow]:
+    """The caller's own promises a check or their expiry closed since
+    ``since``: what became of each, in this code's words, naming no party."""
+    from openexecutive.integrations import erpnext_promises as store
+
+    person = _promise_viewer(caller, request)
+    if person is None:
+        return []
+    try:
+        closed = store.closed_since(person.id, store.email_of(person), since)
+    except Exception:
+        logger.warning("today: reading the caller's closed promises failed", exc_info=True)
+        return []
+    return [
+        DoneRow(
+            key=f"promise:{p.id}", kind="promise", title=store.closed_title(p),
+            detail=f"Promise on {p.name}", at=p.closed_at or "",
+        )
+        for p in closed
+    ]
 
 
 def _departments_for_members(response: TodayResponse, request: Request, *, principal: bool) -> None:
@@ -3121,6 +3548,191 @@ def home_for_person(caller: int | None, *, principal: bool) -> TodayResponse:
     return response
 
 
+def _meeting_item(row: Any, briefs: dict[str, str] | None = None) -> MeetingItem:
+    session_id = (briefs or {}).get(row.ref)
+    return MeetingItem(
+        ref=row.ref, day=row.day, start=row.start, end=row.end, title=row.title,
+        outside=row.outside, prepared=session_id is not None, href=f"/briefing/prepare/{row.ref}",
+        brief_href=f"/chats/{session_id}" if session_id is not None else None,
+    )
+
+
+def _meetings_to_prepare(
+    caller: int | None, request: Request, background_tasks: BackgroundTasks
+) -> list[MeetingItem]:
+    """The caller's meetings to prepare from what this process holds, and a
+    background read queued at most every 15 minutes. Empty, and nothing
+    queued, unless every check passes (``meeting_brief.home_person``). Each
+    row's ``prepared`` is read from their ``meeting_briefs`` rows, read
+    only."""
+    from openexecutive.briefing import meeting_brief, meeting_press
+
+    try:
+        person = meeting_brief.home_person(caller, request)
+        if person is None or person.id is None:
+            return []
+        if meeting_brief.due(person.id):
+            background_tasks.add_task(meeting_brief.refresh, person.id)
+        rows = meeting_brief.rows_for(person)
+        briefs = meeting_press.prepared_for(person.id) if rows else {}
+        return [_meeting_item(row, briefs) for row in rows]
+    except Exception as exc:
+        logger.warning("today: meetings to prepare failed (%s)", type(exc).__name__)
+        return []
+
+
+_MEETING_GONE = {"code": "gone", "message": "That meeting isn't on your calendar any more."}
+
+
+@router.get("/today/meetings/{ref}", response_model=MeetingDetail, tags=["today"])
+async def get_meeting_to_prepare(ref: str, request: Request) -> MeetingDetail:
+    """One of the caller's meetings to prepare, read again from their own
+    calendar: its time and title, and who is outside the company. Theirs
+    alone: anyone else, or a meeting no longer listed, is a 404. Reads no
+    ERPNext and writes nothing, but for the install's ref key: the first ref
+    an install makes writes its one ``meeting_brief_key`` row, and if that
+    write fails the answer is the same 404. Never from a host's page."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.briefing import meeting_brief
+
+    gone = HTTPException(status_code=404, detail=_MEETING_GONE)
+    if api_caller.from_host(request) or not meeting_brief.REF_RE.fullmatch(ref):
+        raise gone
+    caller = _resolve_caller_person_id(request)
+    person = await asyncio.to_thread(meeting_brief.home_person, caller, request)
+    if person is None:
+        raise gone
+    try:
+        found = await meeting_brief.meeting(person, ref)
+    except meeting_brief.CalendarUnavailable as exc:
+        logger.info("today: a meeting's calendar read failed (%s)", exc)
+        if str(exc) == meeting_brief.NOT_CONNECTED:
+            # Their mailbox doesn't open as theirs: no list for them at all.
+            raise gone from None
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "calendar_unavailable", "message": "Your calendar couldn't be read just now."},
+        ) from None
+    except Exception as exc:
+        # The install's ref key couldn't be made or read: the type alone.
+        logger.warning("today: a meeting's page failed (%s)", type(exc).__name__)
+        raise gone from None
+    if found is None:
+        raise gone
+    from openexecutive.briefing import meeting_press
+
+    briefs: dict[str, str] = {}
+    if person.id is not None:
+        # The page's party search runs only for a meeting opened here today.
+        await asyncio.to_thread(meeting_press.note_opened, person.id, ref)
+        briefs = await asyncio.to_thread(meeting_press.prepared_for, person.id)
+    return MeetingDetail(
+        meeting=_meeting_item(found.meeting, briefs),
+        attendees=[MeetingAttendee(name=a.name, email=a.email) for a in found.attendees],
+        parties=[],
+    )
+
+
+async def _press_person(request: Request) -> Person:
+    """The person whose meeting page this request is from, every check of
+    Home's passed again (``meeting_brief.home_person``); a 404 for anyone
+    else, and always from a host's page."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.briefing import meeting_brief
+
+    gone = HTTPException(status_code=404, detail=_MEETING_GONE)
+    if api_caller.from_host(request):
+        raise gone
+    person = await asyncio.to_thread(meeting_brief.home_person, _resolve_caller_person_id(request), request)
+    if person is None or person.id is None:
+        raise gone
+    return person
+
+
+def _refused(exc: Any) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
+
+
+@router.post("/today/meetings/parties", response_model=PartySearchOut, tags=["today"])
+async def search_meeting_parties(body: PartySearchIn, request: Request) -> PartySearchOut:
+    """The ERP's customers and suppliers whose name holds what the person
+    typed, as they may read them (``find_parties``, as their own ERPNext
+    user): at most 10. A POST, so the letters stay out of access logs; it
+    writes nothing. 30 searches an hour per person. Theirs alone, as the
+    meeting's page is: 404 for anyone else, from a host's page, and for a
+    ref whose page they haven't opened (GET /today/meetings/{ref}) on the
+    company's day."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.briefing import meeting_brief, meeting_press, party_brief
+
+    if not meeting_brief.REF_RE.fullmatch(body.ref):
+        raise HTTPException(status_code=404, detail=_MEETING_GONE)
+    person = await _press_person(request)
+    try:
+        found, more = await meeting_press.search(
+            person, api_caller.caller(request), body.ref, body.text, body.party_type,
+        )
+    except meeting_press.PressRefused as exc:
+        raise _refused(exc) from None
+    return PartySearchOut(
+        parties=[
+            PartyFound(party_type=p.party_type, party=p.name, title=party_brief.plain(p.title), type=party_brief.plain(p.type))
+            for p in found
+        ],
+        truncated=more,
+    )
+
+
+@router.post("/today/meetings/{ref}/prepare", response_model=PreparedBriefOut, tags=["today"])
+async def prepare_meeting_brief(ref: str, body: PrepareIn, request: Request) -> PreparedBriefOut:
+    """The meeting's brief from the ERP, for the party the person chose (and
+    the company, when they chose one), made into a new conversation of
+    theirs (``briefing.meeting_press``). The meeting is found again in their
+    own calendar, with someone outside, first: 404 when it isn't there or
+    isn't theirs, and from a host's page. One press at a time per person,
+    and 10 a day. When the ERP refuses, nothing is made and ``detail`` says
+    why in plain words."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.briefing import meeting_brief, meeting_press
+
+    if api_caller.from_host(request) or not meeting_brief.REF_RE.fullmatch(ref):
+        raise HTTPException(status_code=404, detail=_MEETING_GONE)
+    person = await _press_person(request)
+    person_id = person.id or 0  # never 0: _press_person answers a person with an id
+    try:
+        with meeting_press.one_at_a_time(person_id):
+            await asyncio.to_thread(meeting_press.ready, person_id)
+            try:
+                found = await meeting_brief.meeting(person, ref)
+            except meeting_brief.CalendarUnavailable as exc:
+                logger.info("today: a press's calendar read failed (%s)", exc)
+                if str(exc) == meeting_brief.NOT_CONNECTED:
+                    raise HTTPException(status_code=404, detail=_MEETING_GONE) from None
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": "calendar_unavailable", "message": "Your calendar couldn't be read just now."},
+                ) from None
+            except Exception as exc:
+                # The install's ref key couldn't be made or read: the type alone.
+                logger.warning("today: a press's meeting read failed (%s)", type(exc).__name__)
+                raise HTTPException(status_code=404, detail=_MEETING_GONE) from None
+            if found is None:
+                raise HTTPException(status_code=404, detail=_MEETING_GONE)
+            prepared = await meeting_press.prepare(
+                person, api_caller.caller(request), found.meeting,
+                party_type=body.party_type, party=body.party, company=body.company,
+                actor=api_caller.actor(request),
+            )
+    except meeting_press.PressRefused as exc:
+        raise _refused(exc) from None
+    return PreparedBriefOut(
+        conversation_id=prepared.session_id, href=f"/chats/{prepared.session_id}", title=prepared.title,
+        company=prepared.company, other_companies=list(prepared.other_companies),
+    )
+
+
 def _workspace_solo() -> bool:
     from openexecutive.memory.workspace_settings import get_workspace
 
@@ -3147,12 +3759,16 @@ def _waiting_cards(caller: int | None) -> int:
     return waiting_card_count(person)
 
 
-def needs_you_count(caller: int | None, *, principal: bool, now: datetime, all_cards: bool = False) -> int:
+def needs_you_count(
+    caller: int | None, *, principal: bool, now: datetime, all_cards: bool = False, who: Any = None,
+) -> int:
     """Home's "Needs you" count for ``caller`` without building the page
     (GET /badges): the same cards, lanes and waiting cards as
-    ``_attach_home_rules`` counts, read from the board alone."""
+    ``_attach_home_rules`` counts, read from the board alone, and, for the
+    request's API caller ``who``, their missed and due promises."""
     from types import SimpleNamespace
 
+    from openexecutive.api.routes.promises import needs_you_promises
     from openexecutive.briefing import home_rules
     from openexecutive.briefing.ranking import score_and_categorize
     from openexecutive.orchestrator.artifact_records import viewer_for_person
@@ -3181,7 +3797,7 @@ def needs_you_count(caller: int | None, *, principal: bool, now: datetime, all_c
             card, caller_id=caller, caller_is_principal=principal, solo=solo, caller_is_demo=demo,
         ) == "needs_you":
             mine += 1
-    return mine + _waiting_cards(caller)
+    return mine + _waiting_cards(caller) + (needs_you_promises(caller, who) if who is not None else 0)
 
 
 def _demo_caller(caller: int | None, *, principal: bool) -> bool:
@@ -3315,9 +3931,12 @@ def principal_by_role_for(caller: int | None, value: Any) -> Any:
 
 def _attach_home_rules(
     response: TodayResponse, *, caller: int | None, principal: bool, now: datetime, tz: str | None = None,
+    extra_waiting: int = 0,
 ) -> None:
     """Fill Home's rules for ``caller`` (briefing.home_rules) on ``response``;
-    ``tz`` is the zone their client shows times in, when it says."""
+    ``tz`` is the zone their client shows times in, when it says.
+    ``extra_waiting``: what else waits on them that needs the request to
+    count (their missed and due promises)."""
     from openexecutive.alerts.models import is_private_alert
     from openexecutive.briefing import home_rules
 
@@ -3343,7 +3962,7 @@ def _attach_home_rules(
     mine = [p for p in response.proposals if p.lane == "needs_you"]
     team = [p for p in response.proposals if p.lane == "team"]
     monitoring = [p for p in response.proposals if p.lane == "monitoring"]
-    waiting = _waiting_cards(caller)
+    waiting = _waiting_cards(caller) + extra_waiting
     response.needs_you_count = len(mine) + waiting
     # A demo person's Needs you is mostly cards nobody owns: nothing to sweep.
     response.dismiss_older = home_rules.dismiss_offer(
@@ -3498,6 +4117,7 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
                 ))
         except Exception:
             logger.warning("today: reading approvals for Done for you failed", exc_info=True)
+    rows.extend(_promise_done_rows(caller, request, since))
     try:
         # The shared feed is what the Executive did for the company, so it
         # is "done for you" only to the principal; anyone else gets their
@@ -3539,7 +4159,7 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
                 title = f"{title}: {item.mail_subject}"
         rows.append(DoneRow(
             key=key, kind=item.kind, title=title[:240],
-            detail=item.detail or "", at=item.at, artifact_id=item.artifact_id,
+            detail=item.lead_line or item.detail or "", at=item.at, artifact_id=item.artifact_id,
         ))
     rows.sort(key=lambda r: _parse_aware(r.at) or datetime.min.replace(tzinfo=UTC), reverse=True)
     rows.sort(key=lambda r: 0 if r.status == "working" else 1)
@@ -3552,6 +4172,176 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
         if isinstance(row.detail, str):
             row.detail = in_product_reply(row.detail)
     return rows[:_DONE_MAX]
+
+
+def _lead_line(row: Any, jobs: dict[int, Any], answers: dict[tuple[int, str], str]) -> str:
+    """Done for you's second line for something Take the lead did: how it did it,
+    what made it look (or the standing job it was for) and what came of it.
+    "By email, as me · When new mail came in · Riley Park answered at
+    9:40 AM". Never raises."""
+    from openexecutive.orchestrator import take_the_lead
+
+    try:
+        how = take_the_lead.how_line(row.tool, to_person_id=row.to_person_id)
+        parts = [f"{how}, as me" if how else "Take the lead"]
+        job = jobs.get(row.job_id) if row.job_id is not None else None
+        if job is not None:
+            parts.append(f"For your standing job: {job.text}")
+        elif row.prompted_by:
+            parts.append(row.prompted_by)
+        answered = answers.get((row.to_person_id, row.at), "") if row.to_person_id is not None else ""
+        if answered:
+            parts.append(answered)
+        elif row.outcome:
+            parts.append(row.outcome)
+        return " · ".join(parts)
+    except Exception:
+        logger.warning("today: couldn't write Take the lead's line", exc_info=True)
+        return ""
+
+
+def _answers(sent: list[tuple[int, str]]) -> dict[tuple[int, str], str]:
+    """"Riley answered at 9:40 AM" for each (person, sent at) whose message
+    was replied to (``outbound_context`` recorded beside the send, then
+    consumed). One query for the whole feed; a message with no answer is
+    left out, and one that can't be named doesn't cost the others. Never
+    raises."""
+    from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+    from openexecutive.memory.workspace_settings import get_user_timezone
+    from openexecutive.people.store import get_person
+
+    out: dict[tuple[int, str], str] = {}
+    window = timedelta(minutes=2)
+    when = {(pid, at): _parse_aware(at) for pid, at in sent}
+    times = [t for t in when.values() if t is not None]
+    if not times:
+        return out
+    try:
+        path = _resolve_db_path(None)
+        if not path.exists():
+            return out
+        people = sorted({pid for pid, _ in when})
+        with _get_conn(path) as conn:
+            rows = conn.execute(
+                "SELECT recipient_person_id, created_at, consumed_at FROM outbound_context "
+                f"WHERE recipient_person_id IN ({','.join('?' * len(people))}) "
+                "AND created_at >= ? AND created_at <= ? AND consumed_at IS NOT NULL "
+                "ORDER BY created_at",
+                (*people, (min(times) - window).isoformat(), (max(times) + window).isoformat()),
+            ).fetchall()
+        zone = get_user_timezone()
+    except Exception:
+        logger.warning("today: couldn't read who answered", exc_info=True)
+        return out
+    replies = [(r["recipient_person_id"], _parse_aware(r["created_at"]), _parse_aware(r["consumed_at"]))
+               for r in rows]
+    # The message Take the lead sent is recorded beside its log row, so each reply
+    # belongs to the send nearest it (within the window), and to one only:
+    # two messages to Riley a minute apart, one answered, give one line.
+    matched: dict[tuple[int, str], datetime] = {}
+    for p, made, consumed in replies:
+        if made is None or consumed is None:
+            continue
+        near = [(abs(made - t), key) for key, t in when.items()
+                if key[0] == p and t is not None and abs(made - t) <= window and key not in matched]
+        if near:
+            matched[min(near)[1]] = consumed
+    names: dict[int, str] = {}
+    for (pid, at), replied in matched.items():
+        try:
+            if pid not in names:
+                person = get_person(pid)
+                names[pid] = (person.full_name or "").split()[0] if person is not None and person.full_name else "They"
+            out[(pid, at)] = f"{names[pid]} answered at {replied.astimezone(zone).strftime('%I:%M %p').lstrip('0')}"
+        except Exception:
+            logger.warning("today: couldn't name who answered", exc_info=True)
+    return out
+
+
+# Home's Watching next: the follow-ups and nudges it will send, then the
+# standing jobs, at most this many lines.
+_WATCHING_MAX = 6
+_WATCHING_KINDS = frozenset({"ad_hoc", "proactive_nudge"})
+
+
+def _next_look() -> str | None:
+    """When Take the lead looks next (its daily look, or a wake already waiting),
+    ISO; None when none is scheduled. Never raises."""
+    from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+    from openexecutive.scheduler.runner import TAKE_THE_LEAD_WAKE_KIND
+
+    try:
+        path = _resolve_db_path(None)
+        if not path.exists():
+            return None
+        with _get_conn(path) as conn:
+            row = conn.execute(
+                "SELECT run_at FROM scheduled_actions WHERE status = 'pending' AND kind IN (?, ?) "
+                "ORDER BY run_at LIMIT 1",
+                ("executive_reflection", TAKE_THE_LEAD_WAKE_KIND),
+            ).fetchone()
+        return str(row["run_at"]) if row is not None else None
+    except Exception:
+        return None
+
+
+def _watching(request: Request, caller: int | None) -> list[WatchingItem]:
+    """Watching next for this reader: the follow-ups and nudges it will
+    send (the owner sees all of them, anyone else the ones they asked for),
+    soonest first, then, for the owner while Take the lead is on, the standing
+    jobs with when it looks next. Never raises."""
+    from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.memory.episodic import list_pending_scheduled_actions
+    from openexecutive.orchestrator import take_the_lead
+    from openexecutive.people.store import list_people
+
+    try:
+        owner = _caller_is_principal_or_unclaimed(request)
+        # Standing jobs are the owner's alone, as on the Take the lead tab.
+        principal = caller_is_principal(request)
+    except Exception:
+        owner = principal = False
+    if not owner and caller is None:
+        return []
+    items: list[WatchingItem] = []
+    try:
+        names = {p.id: p.full_name for p in list_people(include_archived=True) if p.id is not None}
+        lookup = _build_channel_lookup()
+        mine = None if owner else caller
+        for action in list_pending_scheduled_actions(
+            limit=_WATCHING_MAX, kinds=_WATCHING_KINDS, created_by_person_id=mine,
+        ):
+            if action.id is None:
+                continue
+            target = names.get(action.assigned_to_person_id) if action.assigned_to_person_id else None
+            target = target or _resolve_channel_target(lookup, action.channel, action.channel_ref or "")
+            verb = "I nudge" if action.kind == "proactive_nudge" else "I follow up with"
+            items.append(WatchingItem(
+                key=f"action:{action.id}",
+                kind="follow_up",
+                title=" ".join(action.intent_text.split())[:200],
+                detail=f"{verb} {target}" if target else "I follow up",
+                at=action.run_at,
+            ))
+    except Exception:
+        logger.warning("today: reading follow-ups for Watching next failed", exc_info=True)
+    items = items[:_WATCHING_MAX]
+    if principal:
+        try:
+            if take_the_lead.executive_on():
+                look = _next_look()
+                for job in take_the_lead.list_jobs():
+                    items.append(WatchingItem(
+                        key=f"job:{job.id}",
+                        kind="standing_job",
+                        title=job.text,
+                        detail="Standing job · I look again" if look else "Standing job",
+                        at=look,
+                    ))
+        except Exception:
+            logger.warning("today: reading standing jobs for Watching next failed", exc_info=True)
+    return items[: _WATCHING_MAX + take_the_lead.JOBS_MAX]
 
 
 def _mail_names(mail_to: str, *, team_only: bool = False) -> str:
@@ -3618,10 +4408,138 @@ def _right_now_rows(now: datetime | None = None) -> list[RightNowRow]:
     ]
 
 
+# How many watch suggestions Home's row names before "and N more".
+_ELSEWHERE_NAMED = 2
+
+
+def _watch_label(target: str) -> str:
+    """A suggestion's short name: a URL's host, or the target itself."""
+    from urllib.parse import urlsplit
+
+    text = " ".join(str(target or "").split())
+    try:
+        host = urlsplit(text).hostname if "://" in text else None
+    except ValueError:  # a malformed bracketed host
+        host = None
+    if host:
+        return host.removeprefix("www.")
+    return text if len(text) <= 40 else text[:39].rstrip() + "…"
+
+
+def _named(labels: list[str]) -> str:
+    """ "a, b and 3 more" from the first few labels."""
+    seen: list[str] = []
+    for label in labels:
+        if label and label not in seen:
+            seen.append(label)
+    if not seen:
+        return ""
+    shown = seen[:_ELSEWHERE_NAMED]
+    rest = len(seen) - len(shown)
+    if rest > 0:
+        return f"{', '.join(shown)} and {rest} more"
+    return " and ".join(shown) if len(shown) == 2 else shown[0]
+
+
+def _waiting_elsewhere() -> list[WaitingElsewhereItem]:
+    """The principal's things waiting on other pages: the Watch list's
+    suggestions waiting for a yes or no. Never raises."""
+    from openexecutive.monitoring import store as monitoring_store
+
+    items: list[WaitingElsewhereItem] = []
+    try:
+        # A suggestion routed to a department head is that head's to answer
+        # (watch_policy._nudge_if_piled_up); the rest are the principal's.
+        suggestions = [
+            w for w in monitoring_store.list_pending_suggestions() if w.route_to_person_id is None
+        ]
+    except Exception:
+        logger.exception("today: reading watch suggestions failed")
+        suggestions = []
+    if suggestions:
+        n = len(suggestions)
+        items.append(
+            WaitingElsewhereItem(
+                key="watch-suggestions",
+                title=f"{n} {'thing' if n == 1 else 'things'} I'd like to watch",
+                detail=_named([_watch_label(w.target) for w in suggestions]),
+                count=n,
+                href="/watchlist",
+                action="Look",
+                at=max((w.created_at or "" for w in suggestions), default=""),
+            )
+        )
+    return items
+
+
 class DismissRowRequest(BaseModel):
     """A Right now row to clear, by the ``key`` ``GET /today`` served it with."""
 
     key: str = Field(min_length=1, max_length=200)
+
+
+class StopWatchingRequest(BaseModel):
+    """A Watching next line to stop, by the ``key`` ``GET /today`` served."""
+
+    key: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/today/watching/stop", tags=["today"])
+async def stop_watching(body: StopWatchingRequest, request: Request) -> dict[str, bool]:
+    """Stop one line of Watching next: cancel that follow-up, or stop that
+    standing job. Nothing else changes. The owner may stop any line; anyone
+    else only a follow-up they asked for. 404 when it isn't there (or isn't
+    theirs), 409 when it already ran."""
+    from openexecutive.api.routes.chat import (
+        _caller_is_principal_or_unclaimed,
+        _resolve_caller_person_id,
+    )
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.audit import log_event as audit_log
+    from openexecutive.memory.episodic import cancel_scheduled_action, get_scheduled_action
+    from openexecutive.orchestrator import take_the_lead
+
+    kind, _, raw = body.key.partition(":")
+    try:
+        item_id = int(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="That isn't there any more.") from exc
+    caller = _resolve_caller_person_id(request)
+    owner = _caller_is_principal_or_unclaimed(request)
+    if kind == "job":
+        # The owner's alone, the same check as DELETE /take-the-lead/jobs.
+        job = take_the_lead.stop_job(item_id) if caller_is_principal(request) else None
+        if job is None:
+            raise HTTPException(status_code=404, detail="That isn't there any more.")
+        if job.stopped_at is None:
+            audit_log("take_the_lead_changed", "Standing job stopped from Home", actor="user",
+                      details={"job_id": item_id})
+        return {"stopped": True}
+    if kind != "action":
+        raise HTTPException(status_code=404, detail="That isn't there any more.")
+    action = get_scheduled_action(item_id)
+    if (
+        action is None or action.kind not in _WATCHING_KINDS or action.channel == "__internal__"
+        or (not owner and (caller is None or action.created_by_person_id != caller))
+    ):
+        raise HTTPException(status_code=404, detail="That isn't there any more.")
+    result = cancel_scheduled_action(item_id)
+    if result == "not_found":
+        raise HTTPException(status_code=404, detail="That isn't there any more.")
+    if result != "cancelled":
+        # Stopped already (another tab) is a stop that worked; anything else
+        # ran or is running.
+        current = get_scheduled_action(item_id)
+        if current is not None and current.status == "cancelled":
+            return {"stopped": True}
+        raise HTTPException(status_code=409, detail="It already went out.")
+    audit_log(
+        "scheduled_action_cancelled",
+        f"Stopped from Watching next: {action.kind} #{item_id}",
+        actor="user",
+        details={"action_id": item_id, "kind": action.kind, "via": "watching_next"},
+    )
+    return {"stopped": True}
 
 
 @router.post("/today/right-now/dismiss", tags=["today"])

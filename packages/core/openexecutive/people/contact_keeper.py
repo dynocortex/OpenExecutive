@@ -163,6 +163,8 @@ class RunResult:
     meetings_read: bool = True
     # A mailbox refusal met after adds began; raised once the notes are done.
     refused: Exception | None = None
+    # Party link cards left this pass (people.party_cards).
+    party_cards: int = 0
 
 
 # --------------------------------------------------------------------------- #
@@ -737,14 +739,40 @@ async def run_once(*, client: Any = None, now: datetime | None = None) -> RunRes
     logger.info(
         "contact_keeper: added %d, suggested %d, updated %d", result.added, result.suggested, result.updated,
     )
-    if result.added or result.suggested or result.updated:
+    if result.added or result.suggested or result.updated or result.party_cards:
         from openexecutive.audit import log_event
 
         log_event(
             "contacts_kept", "Kept the contacts up to date", actor="executive", private=True,
-            details={"added": result.added, "suggested": result.suggested, "updated": result.updated},
+            details={"added": result.added, "suggested": result.suggested, "updated": result.updated,
+                     "party_cards": result.party_cards},
         )
     return result
+
+
+async def _party_cards(principal_id: int, seen: dict[str, Seen], everyone: list[Any]) -> int:
+    """Party link cards from this pass (people.party_cards), matched in code
+    against the principal's kept list: calls nothing. Only correspondents the
+    principal mailed (``Seen.emailed``) or whose mail the mail service
+    authenticated (``Seen.wrote``): never a meeting's attendee alone, whose
+    address is whatever the event's author wrote. The busiest first; a
+    contact's card names them, anyone else's only the domain. Never raises."""
+    import asyncio
+
+    from openexecutive.people import party_cards
+
+    names = {changes.norm(a): p.full_name for p in everyone if p.kind == "contact" and p.active
+             for a in [p.email, *p.email_aliases] if a}
+    ranked = sorted(
+        ((a, e) for a, e in seen.items() if e.emailed or e.wrote),
+        key=lambda item: item[1].emailed + 2 * item[1].met + item[1].wrote, reverse=True,
+    )
+    candidates = [(address, names.get(address, "")) for address, _e in ranked]
+    try:
+        return await asyncio.to_thread(party_cards.offer, principal_id, candidates)
+    except Exception:
+        logger.warning("contact_keeper: the party link pass failed", exc_info=True)
+        return 0
 
 
 async def _run(client: Any, mode: str, email: str, now: datetime) -> RunResult:
@@ -765,6 +793,9 @@ async def _run(client: Any, mode: str, email: str, now: datetime) -> RunResult:
     latest_seen: dict[str, Any] = {}
     await _read_roles(client, mode, people, now, result, latest_seen)
     seen = await gather(client, own=own, known=known, now=now, watch=watch, result=result)
+    principal_id = next((p.id for p in everyone if p.is_principal and p.id is not None), None)
+    if principal_id is not None:
+        result.party_cards = await _party_cards(principal_id, seen, everyone)
 
     # A second address for a contact they already have, mailed at least
     # EMAILED_MIN times under their exact full name as the principal wrote

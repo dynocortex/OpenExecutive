@@ -889,7 +889,7 @@ async def erpnext_panel_chat(request: Request) -> JSONResponse:
     if email in _in_flight:
         return _error(429, "busy", "The Executive is still answering your last question.")
     # A demo person's cap is the day's (people.demo, below), not the hour's: a
-    # prospect working through the guides asks many in a row (owner, Oct 29).
+    # prospect working through the guides asks many in a row.
     demo_asker = getattr(person, "demo", False) is True
     if not demo_asker and not _rate.allow(email, time.monotonic()):
         return _error(429, "rate_limited", "You have asked a lot this hour; try again later.")
@@ -908,8 +908,12 @@ async def erpnext_panel_chat(request: Request) -> JSONResponse:
     from openexecutive.orchestrator import answer_check
 
     checked = answer_check.AnswerCheckTurn()
+    from openexecutive.orchestrator import erpnext_caller
+
     try:
-        with answer_check.collect(checked):
+        # The panel's own mark for this turn (erpnext_caller.route_turn): mint
+        # refuses a person's evidence purpose under it, whatever the turn rule said.
+        with erpnext_caller.route_turn(erpnext_caller.ROUTE_PANEL), answer_check.collect(checked):
             reply = await _answer(person, email, conversation_id, message.strip(), data.get("page"))
     except TimeoutError:
         return _error(504, "timeout", "That took too long to answer; try a narrower question.")

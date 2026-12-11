@@ -295,7 +295,8 @@ class FormInitial(BaseModel):
 
 def form_initial(draft: Any) -> FormInitial:
     """An unknown signal type starts as a stock, an unknown cadence as every
-    15 minutes, and anything but a dry run as active."""
+    15 minutes, a draft with no severity (the describer sets none) as every
+    change, and anything but a dry run as active."""
     known = {s.value for s in SIGNAL_TYPES}
     return FormInitial(
         slug=draft.slug,
@@ -304,8 +305,8 @@ def form_initial(draft: Any) -> FormInitial:
         display_label=draft.display_label,
         trigger=dict(draft.trigger or {}),
         cadence=draft.cadence if draft.cadence in CADENCES else "15min",
-        severity_floor=draft.severity_floor,
-        severity_ceiling=draft.severity_ceiling,
+        severity_floor=getattr(draft, "severity_floor", "low"),
+        severity_ceiling=getattr(draft, "severity_ceiling", "urgent"),
         mode="dry_run" if draft.mode == "dry_run" else "active",
         notes=draft.notes,
     )

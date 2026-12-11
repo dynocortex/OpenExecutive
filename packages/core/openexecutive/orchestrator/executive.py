@@ -47,9 +47,15 @@ from openexecutive.orchestrator import (
     app_control_catalog,  # noqa: F401  (fills the app tools' catalog)
     claim_check,
     department_gate,
+    erp_file_tools,
+    erpnext_attachments,
+    erpnext_caller,
     extensions,
     levels,
     outside_content,
+    party_story,
+    record_doc_tools,
+    reply_card_tools,
     take_the_lead,
     tool_groups,
     turn_progress,
@@ -120,6 +126,8 @@ from openexecutive.orchestrator.document_tools import (
     DOCUMENT_TOOL_HANDLERS,
     DOCUMENT_TOOLS,
 )
+from openexecutive.orchestrator.erpnext_attachments import WRAP_SOURCE as EVIDENCE_WRAP_SOURCE
+from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
 from openexecutive.orchestrator.fact_tools import (
     FACT_TOOL_HANDLERS,
     FACT_TOOLS,
@@ -254,6 +262,12 @@ def _kept_after_empty_rewrite(first: str) -> str:
 # The tools that read the speaker's own notes or earlier chats: private rows,
 # withheld from the process log, and checked like a mail read.
 _OWN_RECALL_TOOL_NAMES: frozenset[str] = HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_NAMES
+# documents_about reads documents only people who may read their ERP record
+# see: private rows, withheld from the process log.
+_RECORD_DOC_TOOL_NAMES: frozenset[str] = record_doc_tools.RECORD_DOC_TOOL_NAMES
+# erp_file's input names the ERP data asked for and its label carries the
+# ERP's text about it: private rows, withheld from the process log.
+_ERP_FILE_TOOL_NAMES: frozenset[str] = erp_file_tools.ERP_FILE_TOOL_NAMES
 
 
 def _private_to_principal(session: Any) -> bool:
@@ -322,6 +336,12 @@ def _is_erpnext_tool(name: object) -> bool:
     return isinstance(name, str) and name.strip().lower().replace("-", "_").startswith("erpnext__")
 
 
+def _speaker_id(session: Any) -> int | None:
+    """The turn's speaker (``Session.caller_person_id``), or None."""
+    pid = getattr(session, "caller_person_id", None)
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
+
+
 def _loggable_tool(label: str) -> str:
     """``label`` for the process log. A call_tool's inner name is the model's
     own text: on a turn private to the principal, or one that read their
@@ -334,16 +354,30 @@ def _loggable_tool(label: str) -> str:
 def _log_value(tool_name: str, value: Any) -> str:
     """A tool's input or result for the process log, which is not private to
     anyone: withheld for the tools that read the speaker's own mailbox or
-    notes, and for every tool once the turn has read their mail (the private
-    audit row keeps it)."""
+    notes, for a record's attachment (``erpnext_attachments``: none of its text
+    is kept), for a party's story (``party_story``: it names the party), and for every tool once the turn has read their mail (the
+    private audit row keeps it)."""
     from openexecutive.delegation.settings import turn_touched_delegate_mail
+    from openexecutive.orchestrator.erpnext_attachments import is_evidence_tool
 
     if (
         tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
+        or tool_name in _RECORD_DOC_TOOL_NAMES
+        or tool_name in _ERP_FILE_TOOL_NAMES
+        or is_evidence_tool(tool_name)
+        or party_story.story_call("call_tool", {"name": tool_name}) is not None
         or turn_touched_delegate_mail()
     ):
         return "<private>"
     return _trunc(value)
+
+
+def _erp_job(tool_name: str, tool_input: Any) -> bool:
+    """Whether a tool use is a Python job on the person's own ERP files
+    (``erp:`` handles in its ``files``)."""
+    from openexecutive.orchestrator.file_refs import names_erp
+
+    return tool_name == "run_python_job" and isinstance(tool_input, dict) and names_erp(tool_input.get("files"))
 
 
 def _trunc(value: Any, limit: int = 200) -> str:
@@ -957,6 +991,8 @@ def _private_tool_row(tool_name: str) -> bool:
         tool_name in DELEGATION_TOOL_NAMES
         or tool_name in FACT_TOOL_HANDLERS
         or tool_name in _OWN_RECALL_TOOL_NAMES
+        or tool_name in _RECORD_DOC_TOOL_NAMES
+        or tool_name in _ERP_FILE_TOOL_NAMES
         # An installed extension's tool that quotes the speaker's own data
         # (orchestrator/extensions.py, private_row).
         or extensions.private_row(tool_name)
@@ -1027,6 +1063,41 @@ def _speaker_text(memory_text: str | None, user_message: str) -> str:
     the caller's ``memory_text`` when given (``""`` included — it means
     "nothing the person wrote"), else the prompt itself."""
     return memory_text if memory_text is not None else user_message
+
+
+def _turn_lessons(session: Session, person_id: int | None, text: str) -> str:
+    """The ``<lessons>`` body for this turn (``memory.lessons``), counted
+    under the surface the turn is on: the session's ``memory_surface`` when
+    its caller set one, an email for a turn that answers one, else a chat.
+    A turn with no single speaker (a shared call) reads the lessons of
+    ``session.lessons_person_id``, whoever the call belongs to, and is not
+    graded against them: nobody there is that person speaking alone."""
+    from openexecutive.memory import lessons as lessons_store
+
+    surface = str(getattr(session, "memory_surface", "") or "")
+    if surface not in lessons_store.SURFACES:
+        surface = (
+            lessons_store.SURFACE_EMAIL
+            if getattr(session, "origin_channel", "") == "email"
+            else lessons_store.SURFACE_CHAT
+        )
+    owner_id = getattr(session, "lessons_person_id", None)
+    shared = person_id is None and owner_id is not None
+    return lessons_store.build_lessons_block(
+        owner_id if shared else person_id,
+        text,
+        count=not chat_replay.is_replay(session),
+        surface=surface,
+        graded=not shared,
+    )
+
+
+def _lookup_text(memory_text: str | None, user_message: str) -> str:
+    """What the memory lookups (lessons, figures, standing facts) rank
+    against: the speaker's own words when the caller gave them, so notes put
+    before the question (a call's recap, a shared screen) don't steer them;
+    the prompt when there are none."""
+    return _speaker_text(memory_text, user_message).strip() or user_message
 
 
 def _sync_consulted_departments_to_honcho(
@@ -1297,6 +1368,15 @@ EMPTY_ROUND_CONTINUE_NOTE = (
 # a follow-up) and a silent end are no reason to ask for more.
 _WHOLE_REPLY_END = re.compile(r"[.!?)\]\"'*_`]\s*$")
 
+
+# Said in place of a round's results when nothing came back to put there (a
+# round the model ended on a tool call the loop had no call for). The API
+# refuses a user message with no content, which would end the whole turn
+# mid-task, after its earlier steps already ran.
+NO_RESULTS_NOTE = (
+    "Nothing came back from that step. Carry on from where you are: make the "
+    "call again if you still need it, or answer from what you have."
+)
 
 def _round_separator(tail: str, text: str) -> str:
     """What goes between the text already streamed (its last characters,
@@ -1593,9 +1673,8 @@ class Executive:
         # lets the principal or the loop's owner close a loop.
         session.caller_person_id = person_id
         # A demo person's turn is held to the panel's narrow tools on every
-        # surface, not only where the route said so (people.demo). Google
-        # Chat names its sender only as the gate's.
-        speaker = person_id if person_id is not None else getattr(session, "gate_sender_person_id", None)
+        # surface, not only where the route said so (people.demo).
+        speaker = person_id if person_id is not None else getattr(session, "caller_person_id", None)
         if isinstance(speaker, int) and not isinstance(speaker, bool):
             session.demo_caller = session.demo_caller or await asyncio.to_thread(is_demo_person, speaker)
         # Persona and model can be overridden via the Agent Council admin UI.
@@ -1701,24 +1780,23 @@ class Executive:
                     reasoning_level=peer_memory_reasoning_level,
                 )
             from openexecutive.attunement.style import build_style_block
-            from openexecutive.memory.lessons import build_lessons_block
 
             working_style = build_style_block(person_id)
             # What this workspace asked for differently before (memory.lessons):
             # a SQLite read, off the event loop like the facts.
             lessons = await asyncio.to_thread(
-                build_lessons_block, person_id, user_message, count=not chat_replay.is_replay(session)
+                _turn_lessons, session, person_id, _lookup_text(memory_text, user_message)
             )
             from openexecutive.memory.worked_out import build_worked_out_block
 
             worked_out = await asyncio.to_thread(
-                build_worked_out_block, person_id, user_message, session=session
+                build_worked_out_block, person_id, _lookup_text(memory_text, user_message), session=session
             )
             if standing_facts is None:
                 # A SQLite read: off the event loop, like the other context.
                 # A demo person reads what the company knows, not who said it.
                 standing_facts = await asyncio.to_thread(
-                    lambda: render_facts_for_prompt(query=user_message, attributed=not demo_turn(session))
+                    lambda: render_facts_for_prompt(query=_lookup_text(memory_text, user_message), attributed=not demo_turn(session))
                 )
             if demo_turn(session):
                 (
@@ -1768,6 +1846,7 @@ class Executive:
                 user_message=user_message,
                 attachment_blocks=attachment_blocks,
                 retrieved_context=retrieved_context,
+                own_words=memory_text,
             )
             # The answer check's sources besides ERPNext's results: what the
             # person gave, and the conversation the turn starts from.
@@ -1905,6 +1984,7 @@ class Executive:
         # loops, style, review or mirror of it (should_extract and
         # schedule_chat_notes refuse a replay session themselves).
         kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
+        repeat_offer: dict[str, Any] | None = None
         mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
 
         # Re-bind the audit ContextVars for the duration of these calls so
@@ -1978,13 +2058,29 @@ class Executive:
                 record_turn(own_text, full_response, session=session,
                             person_id=person_id, calls=turn_calls, mail=touched_mail)
 
+            # The same ask on a few different days: offer to do it on a
+            # schedule (workflows.repeat_asks), under this reply and on
+            # Workflows. Only words they typed: not a turn private to their
+            # mailbox, a host page's or a replay (``kept``), nor one whose
+            # words were composed for them (``memory_text``: a card's
+            # Approve line, a hand-off, a shared chat's or attachment's).
+            if kept and memory_text is None:
+                from openexecutive.workflows.repeat_asks import note_ask
+
+                repeat_offer = await asyncio.to_thread(
+                    note_ask, own_text, session=session, person_id=person_id, calls=turn_calls,
+                )
+
             # What it worked out (memory.worked_out): figures the reply worked
             # out from what the turn read, kept for this person alone (private
             # when the turn touched their mailbox).
             from openexecutive.memory.worked_out import schedule_worked_out_pass
 
-            schedule_worked_out_pass(full_response, turn_calls, session=session,
-                                     person_id=person_id, private=touched_mail)
+            # Not from a turn the person wrote nothing in (``memory_text=""``,
+            # e.g. an app's own ask): its numbers repeat what it was shown.
+            if own_text.strip():
+                schedule_worked_out_pass(full_response, turn_calls, session=session,
+                                         person_id=person_id, private=touched_mail)
 
             # Mirror the completed exchange into Honcho so its server-side
             # extraction can update the peer card. Fire-and-forget; the
@@ -1994,7 +2090,10 @@ class Executive:
             # mail, and peer and department memory are read on other people's
             # turns. Nor for a turn that touched the speaker's own mailbox, or
             # read ERPNext (the asker's own view: Session.read_erpnext).
-            if not _private_to_principal(session) and kept and not _conversation_read_erpnext(session):
+            if (
+                not _private_to_principal(session) and kept and own_text.strip()
+                and not _conversation_read_erpnext(session)
+            ):
                 from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
                 _honcho_sync(
                     speaker_text,
@@ -2017,6 +2116,10 @@ class Executive:
                 )
             elif mail_words:
                 _sync_mail_turn_words(mail_words, person_id=person_id, session_id=session.session_id)
+
+        # Outside the turn's context block: the next step may run on another task.
+        if repeat_offer is not None:
+            yield {"type": "repeat_offer", "offer": repeat_offer, "session_id": session.session_id}
 
     async def stream_chat_with_committee(
         self,
@@ -2071,9 +2174,8 @@ class Executive:
         # lets the principal or the loop's owner close a loop.
         session.caller_person_id = person_id
         # A demo person's turn is held to the panel's narrow tools on every
-        # surface, not only where the route said so (people.demo). Google
-        # Chat names its sender only as the gate's.
-        speaker = person_id if person_id is not None else getattr(session, "gate_sender_person_id", None)
+        # surface, not only where the route said so (people.demo).
+        speaker = person_id if person_id is not None else getattr(session, "caller_person_id", None)
         if isinstance(speaker, int) and not isinstance(speaker, bool):
             session.demo_caller = session.demo_caller or await asyncio.to_thread(is_demo_person, speaker)
 
@@ -2168,20 +2270,19 @@ class Executive:
                 reasoning_level=peer_memory_reasoning_level,
             )
         from openexecutive.attunement.style import build_style_block
-        from openexecutive.memory.lessons import build_lessons_block
 
         working_style = build_style_block(person_id)
         lessons = await asyncio.to_thread(
-            build_lessons_block, person_id, user_message, count=not chat_replay.is_replay(session)
+            _turn_lessons, session, person_id, _lookup_text(memory_text, user_message)
         )
         from openexecutive.memory.worked_out import build_worked_out_block
 
         worked_out = await asyncio.to_thread(
-            build_worked_out_block, person_id, user_message, session=session
+            build_worked_out_block, person_id, _lookup_text(memory_text, user_message), session=session
         )
         if standing_facts is None:
             standing_facts = await asyncio.to_thread(
-                lambda: render_facts_for_prompt(query=user_message, attributed=not demo_turn(session))
+                lambda: render_facts_for_prompt(query=_lookup_text(memory_text, user_message), attributed=not demo_turn(session))
             )
         if demo_turn(session):
             (
@@ -2244,6 +2345,7 @@ class Executive:
             user_message=user_message,
             attachment_blocks=attachment_blocks,
             retrieved_context=retrieved_context,
+            own_words=memory_text,
         )
         # The answer check's sources besides ERPNext's (see stream_chat).
         check_turn = answer_check.current()
@@ -2634,6 +2736,7 @@ class Executive:
         # private_rows: see stream_chat — the scheduled passes copy it.
         # A replay (memory.replay) is kept nowhere — see stream_chat.
         kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
+        repeat_offer: dict[str, Any] | None = None
         mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
         with private_rows(touched_mail), cost_caps.unbind_turn():
             if should_extract(speaker_text, session=session):
@@ -2670,16 +2773,28 @@ class Executive:
                 record_turn(own_text, final_response, session=session,
                             person_id=person_id, calls=turn_calls, mail=touched_mail)
 
+            # Repeated asks — see stream_chat.
+            if kept and memory_text is None:
+                from openexecutive.workflows.repeat_asks import note_ask
+
+                repeat_offer = await asyncio.to_thread(
+                    note_ask, own_text, session=session, person_id=person_id, calls=turn_calls,
+                )
+
             # What it worked out — see stream_chat.
             from openexecutive.memory.worked_out import schedule_worked_out_pass
 
-            schedule_worked_out_pass(final_response, turn_calls, session=session,
-                                     person_id=person_id, private=touched_mail)
+            if own_text.strip():
+                schedule_worked_out_pass(final_response, turn_calls, session=session,
+                                         person_id=person_id, private=touched_mail)
 
         # Mirror the completed exchange into Honcho (see stream_chat for
         # rationale, and for why a turn private to the principal — or one
         # that touched the speaker's own mailbox — is not).
-        if not _private_to_principal(session) and kept and not _conversation_read_erpnext(session):
+        if (
+            not _private_to_principal(session) and kept and own_text.strip()
+            and not _conversation_read_erpnext(session)
+        ):
             from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
             _honcho_sync(
                 speaker_text,
@@ -2699,6 +2814,9 @@ class Executive:
         elif mail_words:
             with private_rows(True):
                 _sync_mail_turn_words(mail_words, person_id=person_id, session_id=session.session_id)
+
+        if repeat_offer is not None:
+            yield {"type": "repeat_offer", "offer": repeat_offer, "session_id": session.session_id}
 
         # Reset audit ContextVars at normal completion. The abandoned-stream
         # case (SSE client drop mid-yield) doesn't reach here — accept that
@@ -2772,7 +2890,7 @@ class Executive:
         # The untrusted-content policy: a tool that changes the install for
         # every later turn (load_mcp_server) is offered only while the
         # principal is speaking on a verified, interactive surface — never on
-        # an inbound email, a teammate's turn or Google Chat
+        # an inbound email, a teammate's turn or a Google Chat space
         # (`content_trust.principal_only_withheld`).
         principal_withheld = principal_only_withheld(current_session.get())
         # A turn from ERPNext's panel only asks: its specialists and ERPNext's
@@ -2817,8 +2935,13 @@ class Executive:
         # since the owner last did (`Session.others_spoke_last`): nothing
         # that sends to people or changes contacts (`SHARED_CHAT_WITHHELD_TOOLS`,
         # and the gateway's mail writes through `shared_chat_withholds`).
+        # Also a chat no longer shared, or one a member has left, where
+        # someone else wrote last (`Session.had_other_writers`).
         others_spoke = (
-            getattr(current_session.get(), "shared_chat", False) is True
+            (
+                getattr(current_session.get(), "shared_chat", False) is True
+                or getattr(current_session.get(), "had_other_writers", False) is True
+            )
             and getattr(current_session.get(), "others_spoke_last", False) is True
         )
         shared_withheld = SHARED_CHAT_WITHHELD_TOOLS if others_spoke else frozenset()
@@ -2846,6 +2969,11 @@ class Executive:
             and pinned_delegation is not None and pinned_delegation.offered
         )
         delegation_tools = DELEGATION_TOOLS if ghostwrite_offered else []
+        # A customer's or supplier's story (orchestrator.party_story):
+        # my_dealings_with is offered only while ERPNEXT_PARTY_STORY is on, a
+        # process-wide switch, so each prefix stays the same all turn.
+        if delegation_tools and not party_story.story_on():
+            delegation_tools = [t for t in delegation_tools if t["name"] != party_story.MY_DEALINGS_WITH]
         turn_handlers = (
             {**_ALL_SKILL_HANDLERS, **DELEGATION_TOOL_HANDLERS}
             if ghostwrite_offered
@@ -2870,6 +2998,25 @@ class Executive:
         if not mcp_client and not replaying and search_person(current_session.get()) is not None:
             delegation_tools = [*delegation_tools, *CHAT_SEARCH_TOOLS]
             turn_handlers = {**turn_handlers, **CHAT_SEARCH_TOOL_HANDLERS}
+        # Documents tagged to an ERP record: documents_about joins the same
+        # way, only on a person's own private turn with record tags on
+        # (record_doc_tools.offered: never the panel, a host page, an AI app,
+        # a demo person, an email turn or an unattended run).
+        if not mcp_client and not replaying and record_doc_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *record_doc_tools.RECORD_DOC_TOOLS]
+            turn_handlers = {**turn_handlers, **record_doc_tools.RECORD_DOC_TOOL_HANDLERS}
+        # A file of ERP rows: erp_file joins the same way, only on a person's
+        # own private turn with ERPNEXT_FILES on for them (erp_file_tools.offered:
+        # never the panel, a host page, an AI app, a demo person, an email
+        # turn, a turn private to the principal or an unattended run).
+        if not mcp_client and not replaying and erp_file_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *erp_file_tools.ERP_FILE_TOOLS]
+            turn_handlers = {**turn_handlers, **erp_file_tools.ERP_FILE_TOOL_HANDLERS}
+        # The inbox's work turn on a reply card (delegation.card_work):
+        # update_reply_card hands back what it did, with Act as me's tools.
+        if ghostwrite_offered and reply_card_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *reply_card_tools.REPLY_CARD_TOOLS]
+            turn_handlers = {**turn_handlers, **reply_card_tools.REPLY_CARD_TOOL_HANDLERS}
         # Tools an installed extension adds (orchestrator/extensions.py): only
         # on a turn someone is in, never an unattended run or a turn private
         # to the principal, and only where each tool says it is offered.
@@ -2880,12 +3027,20 @@ class Executive:
             not unattended_withheld and not private_turn and not replaying
             and host_turn(current_session.get())
         ):
-            # ERPNext's desk (114.a): of the extension tools, only the draft
+            # ERPNext's desk: of the extension tools, only the draft
             # card, and only where erpnext_drafts.offered agrees (the person
             # signed in, on a private conversation). Approving stays in this
             # app; everything else a host turn can't do stays withheld.
+            from openexecutive.integrations.erpnext_promise_cards import (
+                TOOL_NAMES as PROMISE_TOOL_NAMES,
+            )
+
+            # And the promise tools, where erpnext_promise_cards.offered
+            # agrees: a card only the person's own tap records, and their
+            # own promises.
             extra_tools = [
-                t for t in extensions.offered_tools(current_session.get()) if t.name == erpnext_drafts.PROPOSE
+                t for t in extensions.offered_tools(current_session.get())
+                if t.name == erpnext_drafts.PROPOSE or t.name in PROMISE_TOOL_NAMES
             ]
         if extra_tools:
             delegation_tools = [*delegation_tools, *(t.definition for t in extra_tools)]
@@ -2920,7 +3075,7 @@ class Executive:
         # Take the lead on, the reflection looks at it soon, batched.
         origin = str(getattr(current_session.get(), "origin_channel", "") or "")
         if origin and not unattended_withheld and not replaying:
-            take_the_lead.wake(f"a message on {origin}")
+            take_the_lead.wake(take_the_lead.arrival_reason(origin))
         current_messages = list(messages)
         if self._settings.enable_caching:
             system_blocks, current_messages = _apply_history_cache_marker(
@@ -3359,6 +3514,17 @@ class Executive:
                     replayed = reading_budget.replay(tu)
                     if replayed is not None:
                         group_results[tu["id"]] = replayed
+            # A customer's or supplier's story (orchestrator.party_story):
+            # either of its tools on a turn that may not tell one (the panel,
+            # a host page, a chat app, a shared or demo turn, a run nobody
+            # watches) gets its refusal before any guard notices it, so it is
+            # never put on an Approve card. The gateway and the handler check
+            # again.
+            for tu in tool_uses:
+                if tu["id"] not in group_results:
+                    story_refused = party_story.loop_refusal(tu)
+                    if story_refused is not None:
+                        group_results[tu["id"]] = story_refused
             # ERPNext's panel: anything but its specialists and ERPNext's read
             # tools gets an error result before any guard or handler sees it.
             if panel_turn:
@@ -3470,9 +3636,10 @@ class Executive:
             # mail read is checked once its round is done (check_mail_read
             # below), and Balanced then holds it all only if one was flagged
             # or too big to check; a round that reads mail holds it all for
-            # that round, since its reads aren't checked yet. Posts to
-            # everyone and roster changes stay shut at every level
-            # (delegation.lockdown.mail_turn_withholds).
+            # that round, since its reads aren't checked yet. On Hands-off the
+            # posts to everyone and roster changes still wait, as a card at
+            # every level (delegation.lockdown.mail_turn_withholds,
+            # levels.decide OWN_MAIL).
             mail_touched_uses: list[dict[str, Any]] = []
             reads_mail_now = any(
                 tu["name"] in MAILBOX_TOOL_NAMES or tu["name"] in _OWN_RECALL_TOOL_NAMES for tu in dispatch_uses
@@ -3520,8 +3687,13 @@ class Executive:
                 for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
                 if tu["id"] in gate_reasons
             }
+            mail_why = levels.mail_reason() if mail_touched_uses else levels.OWN_MAIL
             for tu in mail_touched_uses:
-                noticed.setdefault(tu["id"], (tu, levels.OWN_MAIL))
+                # The mail read's card holds at every level: a reason noticed
+                # first that would run never stands in for it.
+                current = noticed.get(tu["id"])
+                if current is None or levels.decide(current[1], mode=turn_level) != levels.CARD:
+                    noticed[tu["id"]] = (tu, mail_why)
             for tu in outside_uses:
                 noticed.setdefault(tu["id"], (tu, levels.STRANGER if stranger else levels.OUTSIDE))
             held_uses = [
@@ -3623,6 +3795,9 @@ class Executive:
             yield self._THINKING
 
             results_by_id: dict[str, str] = dict(group_results)
+            # This round's reads of a record's attachment, as the gateway
+            # returned them, for the reader's own audit row.
+            attachment_results: dict[str, str] = {}
             # A cost cap a tool's own model call hit this round: the round
             # ends on it once its calls are done, and so does the turn.
             round_cap: cost_caps.CostCapReached | None = None
@@ -3632,6 +3807,7 @@ class Executive:
 
             event_cursor = len(debug_collector._events) if debug_collector else 0
             session_id = getattr(current_session.get(), "session_id", None)
+            to_card: dict[tuple[str, bool, str], list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
             for tu, reason in held_uses:
                 # Never dropped: the exact step goes on an Approve card for
                 # the owner, or the model is told why it didn't run.
@@ -3673,19 +3849,27 @@ class Executive:
                     },
                     private=private_turn or bool(
                         pinned_delegation is not None and pinned_delegation.touched_mail
-                    ) or reason in (levels.OWN_MAIL, levels.PRIVATE),
+                    ) or reason in (levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.PRIVATE),
                 )
                 if not can_card:
                     results_by_id[tu["id"]] = levels.not_carriable_error(label, reason)
                     continue
+                to_card.setdefault((held_tool, held_mcp, reason), []).append((tu, label, held_input))
+            # Steps of one kind held together (fourteen renames in a round)
+            # go on one card, so one Approve does them all.
+            for (held_tool, held_mcp, reason), group in to_card.items():
                 held_result = await asyncio.to_thread(
-                    levels.hold, held_tool, held_input, mcp=held_mcp, reason=reason,
-                    session=current_session.get(),
+                    levels.hold, held_tool, group[0][2],
+                    mcp=held_mcp, reason=reason, session=current_session.get(),
+                ) if len(group) == 1 else await asyncio.to_thread(
+                    levels.hold_many, held_tool, [held_input for _, _, held_input in group],
+                    mcp=held_mcp, reason=reason, session=current_session.get(),
                 )
-                results_by_id[tu["id"]] = held_result
+                for tu, _, _ in group:
+                    results_by_id[tu["id"]] = held_result
                 # The card shows under this reply (the web chat) and goes to
                 # the chat app the turn came from (Executive.chat's cards).
-                held_chip = levels.waiting_chip(held_result, label=label, iteration=iteration)
+                held_chip = levels.waiting_chip(held_result, label=group[0][1], iteration=iteration)
                 if held_chip is not None:
                     yield held_chip
             for tu in withheld_uses:
@@ -3838,17 +4022,32 @@ class Executive:
                                 "error": repr(raw)[:ERROR_DETAIL_LEN],
                             },
                             # Act as me reads the speaker's own mailbox; the
-                            # fact tools carry the principal's own words.
+                            # fact tools carry the principal's own words; a
+                            # job on ERP files is its speaker's alone.
                             private=_private_tool_row(tu["name"])
-                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                            private_to_person=_artifact_row_owner(tu["name"]),
+                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                            or (
+                                _erp_job(tu["name"], tu["input"])
+                                and _speaker_id(current_session.get()) is None
+                            ),
+                            private_to_person=(
+                                _speaker_id(current_session.get())
+                                if _erp_job(tu["name"], tu["input"])
+                                else _artifact_row_owner(tu["name"])
+                            ),
                         )
                         # Hand the model an error tool_result and move on. No
                         # chip: summarize_action must never see an exception.
                         results_by_id[tu["id"]] = _tool_error_result(tu["name"], raw)
                         continue
                     result = raw
-                    logger.info("← skill:%s  result=%s", tu["name"], _log_value(tu["name"], result))
+                    # A job on the person's own ERP files: its output never
+                    # reaches the process log or the tool row (python_job).
+                    erp_job = _erp_job(tu["name"], tu["input"])
+                    logger.info(
+                        "← skill:%s  result=%s", tu["name"],
+                        "<private>" if erp_job else _log_value(tu["name"], result),
+                    )
                     results_by_id[tu["id"]] = result
                     # Inline action chip for side-effecting tools. None
                     # when the tool is read-only (search_skills, load_skill,
@@ -3891,18 +4090,22 @@ class Executive:
                             "tool": tu["name"],
                             "kind": "skill",
                             "iteration": iteration,
-                            "result_preview": audit_tool_result(tu["name"], result),
+                            "result_preview": python_job.ERP_JOB_ROW if erp_job else audit_tool_result(tu["name"], result),
                         },
                         full={
                             "input": audit_tool_input_full(tu["name"], tu["input"]),
-                            "result": audit_tool_result_full(tu["name"], result),
+                            "result": python_job.ERP_JOB_ROW if erp_job else audit_tool_result_full(tu["name"], result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
                         # A document tool quotes the speaker's own
-                        # documents: the row is theirs alone.
+                        # documents: the row is theirs alone; so is a job on
+                        # their ERP files.
                         private=_private_tool_row(tu["name"])
-                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
-                        private_to_person=_artifact_row_owner(tu["name"]),
+                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS
+                        or (erp_job and _speaker_id(current_session.get()) is None),
+                        private_to_person=(
+                            _speaker_id(current_session.get()) if erp_job else _artifact_row_owner(tu["name"])
+                        ),
                     )
 
             if mcp_tool_uses and self._mcp_gateway is not None:
@@ -3933,7 +4136,7 @@ class Executive:
                         logger.info(
                             "→ %s  args=%s",
                             tu["input"].get("name", "call_tool"),
-                            _log_value(tu["name"], tu["input"].get("arguments", "")),
+                            _log_value(str(tu["input"].get("name", tu["name"])), tu["input"].get("arguments", "")),
                         )
                     else:
                         logger.info("→ %s  input=%s", tu["name"], _log_value(tu["name"], tu["input"]))
@@ -3996,7 +4199,13 @@ class Executive:
                         results_by_id[tu["id"]] = _tool_error_result(tool_label, raw)
                         continue
                     result = raw
-                    if tu["name"] == "call_tool" and _is_erpnext_tool(tool_label):
+                    file_read = tu["name"] == "call_tool" and is_evidence_tool(tool_label)
+                    if file_read:
+                        # A document attached to a record: an outsider's
+                        # text, labelled as such (orchestrator.erpnext_attachments).
+                        result = wrap_untrusted(result, source=EVIDENCE_WRAP_SOURCE, author=tool_label)
+                        attachment_results[tu["id"]] = raw
+                    elif tu["name"] == "call_tool" and _is_erpnext_tool(tool_label):
                         # ERPNext free text (remarks, descriptions, names) is
                         # written by customers and suppliers too. Labelled here,
                         # on the way to the model only: a run_script program
@@ -4032,6 +4241,10 @@ class Executive:
                             "result": audit_tool_result_full(tool_label, result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
+                        # A record's attachment: the reader's alone, as its own
+                        # row (erpnext_attachments.audit_read) is.
+                        private=file_read,
+                        private_to_person=_speaker_id(current_session.get()) if file_read else None,
                     )
 
             if script_tool_uses and self._mcp_gateway is not None:
@@ -4107,22 +4320,24 @@ class Executive:
                     # A script's call is checked as a direct one would be:
                     # what a gate notices runs or waits on an Approve card,
                     # by the owner's level (orchestrator.levels).
-                    script_reason: str | None = None
+                    # Every reason it noticed is asked, and the first that cards
+                    # decides: an outside read never stands in for the mail
+                    # read's card, which holds at every level.
+                    script_reasons: list[str] = []
+                    if pinned_delegation is not None and mail_turn_withholds(
+                        probe_name, probe_input, pinned=pinned_delegation
+                    ):
+                        script_reasons.append(levels.mail_reason())
                     if outside_content.read_outside() and outside_content.outside_withholds(
                         probe_name, probe_input
                     ):
-                        script_reason = (
+                        script_reasons.append(
                             levels.STRANGER if outside_content.answers_off_team_mail() else levels.OUTSIDE
                         )
-                    elif pinned_delegation is not None and mail_turn_withholds(
-                        probe_name, probe_input, pinned=pinned_delegation
-                    ):
-                        script_reason = levels.OWN_MAIL
-                    if (
-                        script_reason is not None
-                        and levels.decide(script_reason, mode=turn_level) == levels.CARD
-                        and not levels.only_to_owner(probe_name, probe_input)
-                    ):
+                    script_reason = next(
+                        (r for r in script_reasons if levels.decide(r, mode=turn_level) == levels.CARD), None,
+                    )
+                    if script_reason is not None and not levels.only_to_owner(probe_name, probe_input):
                         if isinstance(arguments, dict) and levels.carriable(tool, mcp=not own):
                             held = await asyncio.to_thread(
                                 levels.hold, tool, dict(arguments), mcp=not own,
@@ -4139,7 +4354,10 @@ class Executive:
                         if own:
                             text = str(await _handlers[tool](arguments))
                         else:
-                            text = str(await _call({"name": tool, "arguments": arguments}))
+                            # Marked as a script's, so the gateway never reads a
+                            # record's attachment for it (erpnext_attachments).
+                            with erpnext_caller.script_calls():
+                                text = str(await _call({"name": tool, "arguments": arguments}))
                     except asyncio.CancelledError:
                         # Stopped mid-call (the script's clock, or the turn):
                         # it may have run, and the drain below won't see it.
@@ -4410,6 +4628,14 @@ class Executive:
                     )
                     if notice:
                         results_by_id[tu["id"]] = _with_notice(results_by_id.get(tu["id"], ""), notice)
+                    if tu["id"] in attachment_results and erpnext_caller.evidence_turn(current_session.get()):
+                        # The reader's own row: what was read, never its text.
+                        erpnext_attachments.audit_read(
+                            current_session.get(),
+                            tu["input"].get("arguments") if isinstance(tu["input"], dict) else None,
+                            attachment_results[tu["id"]],
+                            flagged=bool(notice) and notice.startswith(outside_content.FLAG_NOTICE[:40]),
+                        )
             # The owner's own mail this round read is checked the same way,
             # and decides how much of the Act as me lockdown holds from the
             # next round on (delegation.lockdown.mail_lock_holds).
@@ -4491,6 +4717,12 @@ class Executive:
                 yield {"type": "handing_over"}
             if iteration == max_iterations - 1 and not handing_over:
                 tool_results.append({"type": "text", "text": LAST_ROUND_NOTE})
+            if not tool_results:
+                logger.warning(
+                    "round %d ended on %s with no tool call to answer; blocks=%s",
+                    iteration, final_msg.stop_reason, [b.get("type") for b in response_content],
+                )
+                tool_results.append({"type": "text", "text": NO_RESULTS_NOTE})
             current_messages.append({"role": "user", "content": tool_results})
             # Bounded to the messages this loop appended: current_messages
             # is a shallow copy, so anything at a lower index is still owned
@@ -4690,6 +4922,14 @@ class Executive:
             # A retry that wrote nothing keeps the first reply, with the
             # line that its claim isn't confirmed (stream_chat sends it so).
             result = result.lstrip() or _kept_after_empty_rewrite(before)
+        # A card named by its number ("card 220") tells the reader nothing:
+        # name it by its headline, linked to it on Home (alerts.card_refs).
+        # Private cards only when the principal reads it alone.
+        from openexecutive.alerts.card_refs import name_cards_in_reply
+
+        result = await asyncio.to_thread(
+            name_cards_in_reply, result, session, person_id, co_present_person_ids,
+        )
         if product_words:
             from openexecutive.prompts.connected_systems import in_product_reply
 
