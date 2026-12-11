@@ -71,6 +71,12 @@ def links_on() -> bool:
     return bool(get_settings().share_links_enabled)
 
 
+def state_line() -> str:
+    """The API's start-up line for the switch: "share links: on" or "share
+    links: off", with no other setting in it."""
+    return "share links: on" if links_on() else "share links: off"
+
+
 class ShareRefused(ValueError):
     """The document can't be shared by link (a link into another app, or an
     archived one). The message is plain words for the page."""

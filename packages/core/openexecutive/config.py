@@ -282,6 +282,17 @@ class Settings(BaseSettings):
             return "off"
         return v.strip().lower() if isinstance(v, str) else v
 
+    @field_validator("share_links_enabled", mode="before")
+    @classmethod
+    def _parse_share_links(cls, v: Any) -> bool:
+        """Fails closed: only a clear yes ("true", "1", "yes", "on") or the
+        default (unset, or empty: ignored like every empty value here) keeps
+        share links on. Set to anything else (a typo) they are off, and the
+        API still starts."""
+        if isinstance(v, bool):
+            return v
+        return isinstance(v, str) and v.strip().lower() in {"true", "1", "yes", "on"}
+
     @field_validator("erpnext_watch_quiet_hours", mode="before")
     @classmethod
     def _parse_watch_quiet_hours(cls, v: Any) -> Any:
@@ -1142,7 +1153,8 @@ class Settings(BaseSettings):
     erpnext_files: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_FILES")
     # Share by link on the Documents page (orchestrator/artifact_shares.py):
     # a read-only page anyone holding the link opens with no sign-in. On by
-    # default. Off ("false" or "0"): no one can make a link, Share by link is
+    # default. Off ("false" or "0", and any set value that isn't a clear
+    # yes: it fails closed): no one can make a link, Share by link is
     # not offered, and every link already made answers not found; the links
     # are kept, so turning it on again brings them back.
     share_links_enabled: bool = Field(True, alias="SHARE_LINKS_ENABLED")

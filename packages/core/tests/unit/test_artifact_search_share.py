@@ -419,7 +419,7 @@ def _logged(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return lines
 
 
-@pytest.mark.parametrize("off", ["false", "0"])
+@pytest.mark.parametrize("off", ["false", "0", "flase", "maybe"])
 async def test_links_off_refuses_a_new_link(db: dict[str, Any], monkeypatch: pytest.MonkeyPatch, off: str) -> None:
     monkeypatch.setenv("SHARE_LINKS_ENABLED", off)
     cid = _draft(db, "a1", "Board memo", "text")
@@ -476,3 +476,39 @@ def test_links_are_on_unless_switched_off(monkeypatch: pytest.MonkeyPatch) -> No
     assert artifact_shares.links_on() is True
     monkeypatch.setenv("SHARE_LINKS_ENABLED", "0")
     assert artifact_shares.links_on() is False
+
+
+def test_the_start_up_line_names_only_the_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SHARE_LINKS_ENABLED", raising=False)
+    assert artifact_shares.state_line() == "share links: on"
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "false")
+    assert artifact_shares.state_line() == "share links: off"
+
+
+def test_the_api_logs_the_start_up_line() -> None:
+    import inspect
+
+    from openexecutive.api import main as api_main
+
+    assert 'logging.getLogger("openexecutive").info(state_line())' in inspect.getsource(api_main)
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on", " On "])
+def test_a_clear_yes_keeps_links_on(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", value)
+    assert artifact_shares.links_on() is True
+
+
+@pytest.mark.parametrize("value", ["flase", "maybe", "2", "enabled", "  "])
+def test_anything_else_set_fails_closed_and_still_starts(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    from openexecutive.config import get_settings
+
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", value)
+    assert get_settings().share_links_enabled is False
+    assert artifact_shares.state_line() == "share links: off"
+
+
+def test_a_blank_value_is_unset_and_keeps_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    # As for every setting here, an empty value is ignored (env_ignore_empty).
+    monkeypatch.setenv("SHARE_LINKS_ENABLED", "")
+    assert artifact_shares.links_on() is True
