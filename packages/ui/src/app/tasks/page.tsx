@@ -151,7 +151,7 @@ function TaskEditor({
         value={draft.title}
         onChange={(e) => setDraft({ ...draft, title: e.target.value })}
         autoFocus
-        maxLength={500}
+        maxLength={200}
       />
       <input
         className={fieldCls}

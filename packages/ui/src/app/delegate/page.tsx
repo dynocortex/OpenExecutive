@@ -142,7 +142,7 @@ export default function DelegatePage() {
               id={AS_ME_ANCHOR}
               hidden={tab !== AS_ME_ANCHOR}
               lede={named(
-                "In its own name, without being asked. Every day before your brief, and when something comes up, it follows up with people, books meetings, starts workflows, assigns tasks and makes changes in your apps. People can see it's {product}.",
+                "In its own name, without being asked. Every day before your brief, it finds where to follow up with people, book meetings, start workflows, assign tasks and make changes in your apps, and asks for your yes on Home. People can see it's {product}.",
               )}
             >
               <div className="grid gap-4 @4xl:grid-cols-2 @4xl:items-start">

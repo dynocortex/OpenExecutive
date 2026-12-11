@@ -41,7 +41,7 @@ test("the Now line says what happens at each step, with In training above Approv
   assert.match(reachLine("inbox", true, "trust", true), /In training, every one waits/);
   assert.match(reachLine("inbox", false, "ask", true), /On Careful, every one waits/);
   assert.match(reachLine("inbox", false, null, true), /every one waits/);
-  assert.match(reachLine("inbox", false, "outsiders", true), /^On Balanced it sends a reply itself when it is sure and the reply leaves nothing for you to answer\./);
+  assert.match(reachLine("inbox", false, "outsiders", true), /^On Balanced it sends a reply itself when it is sure and the reply leaves nothing for you to answer, and some follow-ups, invite accepts and suggested actions go on their own too\. The rest wait on Home\./);
   assert.match(reachLine("inbox", false, "trust", true), /^On Hands-off it sends a reply itself .* The rest wait on Home\./);
 });
 
