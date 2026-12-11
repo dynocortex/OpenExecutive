@@ -837,6 +837,13 @@ def reopen_alert(alert_id: int, request: Request) -> Alert:
         _audit_own_copy("alert_reopened_own_copy", f"Reopened their copy of alert {alert_id}", alert_id, teammate)
         return existing
     prior = existing.status
+    if existing.source == "erpnext" and prior in ("resolved", "expired", "dismissed"):
+        # A person's Reopen holds: ERPNext's later "cleared" only adds a note.
+        # Marked before the reopen, so an answer applied in between can't
+        # close what they just reopened.
+        from openexecutive.integrations.erpnext_keep_up import reopened_by_hand
+
+        reopened_by_hand(alert_id)
     if not store.reopen_alert(
         alert_id, exclude_sources=tuple(lifecycle.TTL_EXEMPT_SOURCES)
     ):

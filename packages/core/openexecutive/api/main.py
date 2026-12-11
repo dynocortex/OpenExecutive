@@ -81,6 +81,7 @@ from openexecutive.integrations.erpnext_change_notices import (
 )
 from openexecutive.integrations.erpnext_demo_people import router as erpnext_demo_people_router
 from openexecutive.integrations.erpnext_events import router as erpnext_events_router
+from openexecutive.integrations.erpnext_keep_up import router as erpnext_keep_up_router
 from openexecutive.integrations.erpnext_panel import router as erpnext_panel_router
 from openexecutive.integrations.google_chat import router as google_chat_router
 from openexecutive.integrations.slack_events import router as slack_events_router
@@ -190,6 +191,7 @@ _UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
         "/webhook/erpnext/changes",
+        "/webhook/erpnext/alert-updates",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
         "/a2a/suppliers",
@@ -956,13 +958,14 @@ def _webhook_verifies_its_caller(path: str) -> bool:
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
         "/webhook/erpnext/changes",
+        "/webhook/erpnext/alert-updates",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
     ):
         # Every request needs oe_connector's Ed25519 signature over its body
         # (integrations/erpnext_panel.py, erpnext_events.py,
-        # erpnext_change_notices.py, erpnext_demo_people.py); without the
-        # keys they answer 503.
+        # erpnext_change_notices.py, erpnext_keep_up.py,
+        # erpnext_demo_people.py); without the keys they answer 503.
         return True
     if path in ("/a2a/suppliers", "/.well-known/agent-card.json"):
         # Every A2A request needs a registered supplier's Ed25519 signature
@@ -1147,6 +1150,7 @@ def create_app() -> FastAPI:
     app.include_router(erpnext_panel_router, tags=["erpnext"])
     app.include_router(erpnext_events_router, tags=["erpnext"])
     app.include_router(erpnext_change_notices_router, tags=["erpnext"])
+    app.include_router(erpnext_keep_up_router, tags=["erpnext"])
     app.include_router(erpnext_demo_people_router, tags=["erpnext"])
     app.include_router(erpnext_a2a_router, tags=["erpnext"])
     app.include_router(erpnext_drafts.router, tags=["erpnext"])
