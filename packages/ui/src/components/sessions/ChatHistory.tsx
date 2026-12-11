@@ -34,6 +34,7 @@ import {
   type TopicEntry,
   type TopicGroup,
 } from "@/lib/sessionGroups";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 const GROUP_CAP = 20;
 // Chats an open topic shows before "Show N more".
@@ -230,7 +231,7 @@ function TopicHistory({
   const toggle = (key: string) => setOpened((prev) => ({ ...prev, [key]: !isOpen(key) }));
 
   if (raw === null && sessions.length > 0) {
-    return <p className="px-1 py-6 text-[15px] text-fg-muted">Loading…</p>;
+    return <PageSpinner />;
   }
   if (!layout.pinned && !layout.other && layout.bands.length === 0) {
     return <p className="px-1 py-6 text-[15px] text-fg-muted">No conversations match.</p>;
@@ -1079,7 +1080,7 @@ export function SharePanel({
           </button>
         </p>
       ) : !loaded ? (
-        <p className="text-sm text-fg-muted">Loading your team…</p>
+        <PageSpinner label="Loading your team" />
       ) : loaded.people.length === 0 ? (
         <p className="text-sm text-fg-muted">There&apos;s no one else on your team to share with yet.</p>
       ) : (

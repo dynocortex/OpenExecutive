@@ -408,7 +408,7 @@ def test_chat_saves_a_script_and_lists_then_runs_it(
     saved = json.loads(_any_result(provider, "tu-s"))["saved"]
     assert saved == {"name": "file_scans", "version": 1,
                      "uses_tools": ["drive__list_items", "drive__move_file"], "enabled": True,
-                     "workflows": "off until the owner turns it on in Settings → Advanced → Custom tools"}
+                     "workflows": "off until the owner turns it on in Settings → Advanced → Tools I built"}
     listed = json.loads(_any_result(provider, "tu-l"))["saved_tools"]
     assert [t["name"] for t in listed] == ["file_scans"]
     again = json.loads(_any_result(provider, "tu-r"))
@@ -681,3 +681,37 @@ def test_no_nudge_for_a_short_list_or_without_scripts(monkeypatch: pytest.Monkey
 )
 def test_lists_many(text: str, many: bool) -> None:
     assert step_script.lists_many(text) is many
+
+
+def test_on_hands_off_an_outside_read_never_stands_in_for_the_mail_reads_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hard rule (orchestrator.hard_rules, mail_read_and_private_turns): on
+    Hands-off, a turn an outside read marked and the owner's mail read, a
+    script's call the mail-read rule withholds goes on a card, though the
+    outside read alone would let it run."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import executive as executive_module
+    from openexecutive.orchestrator import levels, outside_content, outside_mode
+
+    made: list[dict[str, Any]] = []
+
+    async def create_alert(tool_input: dict[str, Any]) -> str:
+        made.append(tool_input)
+        return json.dumps({"ok": True})
+
+    monkeypatch.setitem(executive_module._ALL_SKILL_HANDLERS, "create_alert", create_alert)
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    monkeypatch.setattr(levels, "turn_level", lambda session=None: outside_mode.TRUST)
+    pinned = SimpleNamespace(offered=False, touched_mail=True, read_mail=True)
+    monkeypatch.setattr("openexecutive.orchestrator.executive.turn_delegation", lambda _s: pinned)
+    monkeypatch.setattr(outside_content, "read_outside", lambda: True)
+    monkeypatch.setattr(outside_content, "outside_withholds", lambda name, _input, **_kw: name == "create_alert")
+    monkeypatch.setattr(
+        executive_module, "mail_turn_withholds", lambda name, _input, **_kw: name == "create_alert"
+    )
+    assert levels.decide(levels.OUTSIDE, mode=outside_mode.TRUST) == levels.RUN
+    provider = _script_turn("create_alert(title='Mail said', severity='low')\nlen(inputs)")
+    _run(provider, _Gateway())
+    assert made == []

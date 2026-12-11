@@ -171,6 +171,12 @@ function youTabs(isOnboarded: boolean, roleKind: RoleKind | null): NavItem[] {
 
 const WORK_TABS: NavItem[] = [
   {
+    href: "/tasks",
+    label: "Tasks",
+    icon: "check-circle",
+    description: "What you and your team owe, with who, when and where it came from.",
+  },
+  {
     href: "/jobs",
     label: "Workflows",
     icon: "doc",
@@ -200,33 +206,15 @@ export const PROMISES_TAB: NavItem = {
   description: "What customers promised to pay and suppliers to deliver, checked against the ERP as you.",
 };
 
-// The Delegate hub's tabs: what the Executive does as you (Act as me,
-// Handle it for me) and on its own (Take the lead). Each is a named feature,
-// so its tab shows the brand label. What it does for you sits beside each
-// tab (DelegatePage).
-const DELEGATE_TABS: NavItem[] = [
-  {
-    href: "/delegate/act-as-me",
-    label: "Act as me",
-    icon: "mail",
-    feature: "act_as_me",
-    description: "Your mailbox, drafts written as you, and how you write.",
-  },
-  {
-    href: "/delegate/handle-it",
-    label: "Handle it for me",
-    icon: "check-circle",
-    feature: "handle_it",
-    description: "Replies and follow-ups it sends as you on its own.",
-  },
-  {
-    href: "/delegate/take-the-lead",
-    label: "Take the lead",
-    icon: "bolt",
-    feature: "take_the_lead",
-    description: "What it does in its own name without waiting to be asked.",
-  },
-];
+// Delegate: one page (app/delegate/page.tsx) in three tabs: Act as me
+// (with Handle it for me), Take the lead and Approvals. The older tab pages'
+// addresses open their tab (lib/pageAliases.ts).
+export const DELEGATE_NAV_ITEM: NavItem = {
+  href: "/delegate",
+  label: "Delegate",
+  icon: "check-circle",
+  description: "What it does as you and in its own name, and what waits for your yes.",
+};
 
 /**
  * A hub: one menu entry that holds several pages, shown as a row of tabs at
@@ -234,7 +222,7 @@ const DELEGATE_TABS: NavItem[] = [
  * the first tab.
  */
 export interface Hub {
-  key: "work" | "company" | "you" | "delegate";
+  key: "work" | "company" | "you";
   label: string;
   icon: IconName;
   description: string;
@@ -252,7 +240,7 @@ export function buildHubs({
     key: "work",
     label: "Work",
     icon: "briefcase",
-    description: "Workflows, finished documents and the watch list.",
+    description: "Tasks, workflows, finished documents and the watch list.",
     tabs: promisesOn ? [...WORK_TABS, PROMISES_TAB] : WORK_TABS,
   };
   const people: Hub =
@@ -271,14 +259,7 @@ export function buildHubs({
           description: "People, goals, departments and the company profile.",
           tabs: companyTabs(isOnboarded, hasDepartments),
         };
-  const delegate: Hub = {
-    key: "delegate",
-    label: "Delegate",
-    icon: "check-circle",
-    description: "What it does as you, and on its own: Act as me, Handle it for me, Take the lead.",
-    tabs: DELEGATE_TABS,
-  };
-  return [work, people, delegate];
+  return [work, people];
 }
 
 // The hub a page belongs to, or null for a page that isn't in one.
@@ -343,6 +324,7 @@ export function buildDestinations({
       description: "Every conversation, searchable — including Slack, Telegram and Discord.",
     },
     ...hubs.map(hubEntry),
+    { key: "delegate", ...DELEGATE_NAV_ITEM },
     {
       key: "knowledge",
       href: "/knowledge",
@@ -610,8 +592,8 @@ export function settingsPageForHash(hash: string): SettingsPageDef | null {
 }
 
 // Old Settings anchors for pages that moved out of Settings, and where they
-// went: Act as me is a tab of Delegate now.
-const MOVED_HASHES: Record<string, string> = { "act-as-me": "/delegate/act-as-me" };
+// went: Act as me is a tab of the Delegate page now.
+const MOVED_HASHES: Record<string, string> = { "act-as-me": "/delegate#act-as-me" };
 
 // Where an old `/settings#<hash>` link should go: its Settings page, or the
 // page it moved to, or null.

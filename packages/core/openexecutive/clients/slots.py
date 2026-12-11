@@ -211,6 +211,9 @@ _BLANK_WIPE_TABLES = (
     "watch_reader_pushes",
     "people",
     "department_goals",
+    # Each department's own notes (memory.department_notes): decisions,
+    # updates and check-ins of this company.
+    "department_notes",
     "departments",
     "departments_meta",
 )

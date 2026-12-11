@@ -62,7 +62,7 @@ def test_compose_returns_the_choices(monkeypatch: pytest.MonkeyPatch) -> None:
     draft = asyncio.run(gw.compose(
         writer_name="Olivia Owner", voice_block="", thread_text="hi", reply_subject="Re: x", intent="reply",
         recipients=[gw.Recipient(email="dana@northpeak.example")], signature="", exec_name="Open Executive",
-        model="m",
+        model="m", writer_person_id=None,
     ))
     assert draft.open_questions == ["Which week?"]
     assert draft.question_choices[0].choices == ["This week", "Next week"]
@@ -81,7 +81,7 @@ def test_the_summary_has_no_link_or_address_and_stays_short(monkeypatch: pytest.
     draft = asyncio.run(gw.compose(
         writer_name="Olivia Owner", voice_block="", thread_text="hi", reply_subject="Re: x", intent="reply",
         recipients=[gw.Recipient(email="dana@northpeak.example")], signature="", exec_name="Open Executive",
-        model="m",
+        model="m", writer_person_id=None,
     ))
     # No summary from the composer: none on the card.
     assert draft.gist == ""
@@ -514,3 +514,65 @@ def test_the_signature_and_ai_line_stay_out_of_the_rewrite(monkeypatch: pytest.M
     main, tail = answers._split_tail(f"Hi Dana,\n\nSoon.\n\nOlivia Owner\nFernway\n\n{LINE}", "Olivia Owner\nFernway")
     assert main == "Hi Dana,\n\nSoon."
     assert tail == f"Olivia Owner\nFernway\n\n{LINE}"
+
+
+def test_a_reply_written_in_chat_goes_onto_the_waiting_card(
+    ids: dict[str, int], monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    from openexecutive.delegation import card_drafts
+    from openexecutive.memory.decision_ledger import get_decision_instance
+
+    mailbox, card_id = _card(ids["principal"], monkeypatch, cc=("sam@northpeak.example",))
+    person = people_store.get_person(ids["principal"])
+    card = get_decision_instance(card_id)
+    payload = asyncio.run(card_drafts.from_chat(
+        card, person, mailbox, words="Hi Dana,\n\nFriday at 10 works.\n\nOlivia",
+        to=["dana@northpeak.example"], cc=["sam@northpeak.example"],
+    ))
+    assert "Friday at 10 works." in payload["draft_body"]
+    assert payload["draft_to"] == ["dana@northpeak.example", "sam@northpeak.example"]
+    assert payload[card_drafts.QUESTIONS_SETTLED] is True
+    assert card_drafts.EDITED_ON_CARD not in payload
+    # Changed in their Drafts too, and still the one card.
+    assert mailbox.drafts["d1"].message.text == payload["draft_body"]
+    assert [c.id for c in inbox.open_cards(ids["principal"])] == [card_id]
+
+
+def test_a_question_on_the_card_gets_an_answer_and_leaves_the_reply(
+    client: TestClient, ids: dict[str, int], monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    answers._ANSWERED.clear()
+
+    async def fake(model: str, system: str, turn: str) -> dict[str, Any]:
+        # Even a body that differs is ignored: a question never edits the reply.
+        return {"body": "Something else entirely.", "question": True, "note": "You offered Thursday at 2."}
+
+    monkeypatch.setattr(answers, "_call_model", fake)
+    mailbox, card_id = _card(ids["principal"], monkeypatch)
+    monkeypatch.setattr("openexecutive.delegation.gmail.gmail_for", lambda email: mailbox)
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    before = mailbox.drafts["d1"].message.text
+    resp = client.post(f"/delegation/replies/{card_id}/change", json={"text": "What time did I offer?"}, headers=OWNER)
+    assert resp.status_code == 200, resp.text
+    card = resp.json()
+    assert card["draft_body"] == before and card["changed_sentences"] == []
+    assert mailbox.drafts["d1"].message.text == before
+    assert [(t["kind"], t["text"]) for t in card["conversation"]] == [
+        ("asked", "What time did I offer?"),
+        ("note", "You offered Thursday at 2."),
+    ]
+    assert "a question never edits the reply" in answers.REWRITE_PROMPT
+
+
+def test_a_question_that_needs_looking_up_goes_to_the_executive_as_a_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake(model: str, system: str, turn: str) -> dict[str, Any]:
+        return {"body": "Hi", "question": True, "needs_tools": True}
+
+    monkeypatch.setattr(answers, "_call_model", fake)
+    monkeypatch.setattr(answers, "_check_rate", lambda *a: None)
+    person = type("P", (), {"id": 1, "full_name": "Rae Moss", "email": "rae@example.com"})()
+    with pytest.raises(answers.NeedsWork) as raised:
+        asyncio.run(answers.rewrite(person, {"draft_body": "Hi"}, [], change="Who signed the LOI?"))
+    assert raised.value.question is True
