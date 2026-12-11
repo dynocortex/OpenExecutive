@@ -99,12 +99,26 @@ def test_the_vector_is_the_routes_contract() -> None:
     {"figures": {"outstanding": 10.0, "currency": "USD", "note": "pay now"}},
     {"extra": 1},
     {"key": "ACC-SINV-1:named:5"},
+    {"key": "ACC-SINV-1:readers:5"},
+    {"key": "ACC-SINV-1:readers:5,6"},
     {"by": {"doctype": ["Payment Entry"], "name": "ACC-PAY-1"}},
     {"state": "cleared", "reason": ["paid"], "figures": None},
     {"figures": {"outstanding": 10**400, "currency": "USD"}},
 ])
 def test_an_update_outside_its_exact_shape_is_dropped(bad: dict[str, Any]) -> None:
     assert ku.parse_update(_update(**bad), ALL) is None
+
+
+def test_an_update_keyed_as_a_copy_never_reaches_that_copy(alerts_db: Path) -> None:  # noqa: F811
+    """An update whose key ends as a named or reader group's copy would read
+    as that copy's own ref, and the copy as the principal's row: refused, so
+    the copy is untouched; the principal's own key still closes it."""
+    group = _alert(f"private:{REF}:readers:5")
+    for suffix in (":readers:5", ":named:5"):
+        assert ku.parse_update(_update(key=f"{INVOICE}{suffix}"), ALL) is None
+    copy = store.get_alert(group)
+    assert copy is not None and copy.status == "unread" and copy.review_note in (None, "")
+    assert ku.apply(_parsed(_update(state="cleared", reason="paid", figures=None, seq=70))).closed == [group]
 
 
 def test_a_kind_this_install_doesnt_keep_up_is_dropped() -> None:

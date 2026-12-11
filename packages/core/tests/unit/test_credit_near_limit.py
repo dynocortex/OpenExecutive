@@ -324,6 +324,12 @@ def test_figures_and_comparisons_read_as_sent() -> None:
     assert _inert("balance (1,200.00); overdue > 90 days; ACC_SINV_1") == "balance (1,200.00); overdue › 90 days; ACC_SINV_1"
 
 
+def test_every_credit_kind_is_a_code_card_tag() -> None:
+    from openexecutive.alerts.models import CODE_CARD_TAGS
+
+    assert erpnext_events.CREDIT_KINDS <= CODE_CARD_TAGS
+
+
 def test_mute_this_topic_on_a_credit_card_mutes_only_its_kind() -> None:
     from openexecutive.alerts.lifecycle import mute_pattern_for
 
@@ -340,13 +346,35 @@ def test_triage_never_runs_on_a_credit_card(roster: SimpleNamespace, monkeypatch
     assert alert.severity == "medium" and "credit_near_limit" in alert.topic_tags
 
 
-@pytest.mark.parametrize(("mute", "kept"), [("credit_near_limit", False), ("credit", False), ("finance", False), ("credit_hold", True), ("shipping", True)])
-def test_a_mute_on_its_own_tags_drops_a_credit_card(
+@pytest.mark.parametrize(
+    ("mute", "kept"),
+    [
+        ("credit_near_limit", False),
+        (" Credit_Near_Limit ", False),
+        # A generic mute never hides a code card.
+        ("credit", True),
+        ("finance", True),
+        ("credit_near", True),
+        ("credit_hold", True),
+        ("shipping", True),
+    ],
+)
+def test_only_a_mute_of_its_kind_drops_a_credit_card(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
 ) -> None:
     alert_store.add_mute(mute, db_path=roster.db)
     [alert], pushed = _through_the_pipeline(roster, monkeypatch, [DAILY])
     assert (alert is not None, bool(pushed)) == (kept, kept)
+
+
+@pytest.mark.parametrize(("mute", "kept"), [("credit_hold", False), ("finance", True), ("credit", True)])
+def test_only_a_mute_of_its_kind_drops_a_credit_hold_card(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
+) -> None:
+    alert_store.add_mute(mute, db_path=roster.db)
+    event = {"kind": "credit_hold", "key": "Aurora:SO-0002", "title": "Aurora is over its credit limit", "text": "Aurora owes more."}
+    [alert], _ = _through_the_pipeline(roster, monkeypatch, [event])
+    assert (alert is not None) == kept
 
 
 def test_a_text_inert_to_nothing_falls_back_to_codes_words(
