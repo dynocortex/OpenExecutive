@@ -7863,6 +7863,8 @@ export interface ClientsStatus {
 
 export async function listClients(): Promise<ClientsStatus> {
   const res = await fetch(`${API_BASE}/clients`);
+  // The list carries each slot's fees, contacts and notes: the owner's alone.
+  if (res.status === 403) throw new Error("Only the owner manages client companies.");
   if (!res.ok) throw new Error("Failed to list clients");
   return res.json() as Promise<ClientsStatus>;
 }

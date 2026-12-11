@@ -236,11 +236,52 @@ async def download_artifact(
     )
 
 
+def _may_change(composite_id: str, request: Request, viewer: Viewer, change: str) -> ArtifactRecord:
+    """The artifact, when the caller may archive, restore or delete it: the
+    principal, or the person it belongs to (a draft they asked for, a run
+    they started). A draft with no owner is the principal's and a workflow
+    output with none is the team's, so only the principal changes those
+    (403). A run still going or waiting on someone is refused (409): Stop
+    run ends it first. Every change writes an audit row private to the
+    person the artifact belongs to."""
+    from openexecutive.api.routes.people import caller_is_principal
+
+    rec = _mutate(lambda: load_artifact(composite_id, viewer=viewer))
+    if not caller_is_principal(request) and (
+        rec.owner_person_id is None or rec.owner_person_id != viewer.person_id
+    ):
+        raise HTTPException(status_code=403, detail="Only the owner can change this.")
+    if rec.kind == "workflow":
+        from openexecutive.workflows.persistence import STOPPABLE, get_run
+
+        run = get_run(rec.id.partition(":")[2])
+        if run is not None and run.get("status") in STOPPABLE:
+            raise HTTPException(status_code=409, detail="This run hasn't finished. Stop it first.")
+    _audit_change(rec, change, viewer)
+    return rec
+
+
+def _audit_change(rec: ArtifactRecord, change: str, viewer: Viewer) -> None:
+    from openexecutive.audit import log_event
+
+    owner = rec.owner_person_id
+    log_event(
+        f"artifact_{change}",
+        f"Artifact {change}: {rec.id}",
+        actor="user",
+        details={"artifact_id": rec.id, "kind": rec.kind, "by_person_id": viewer.person_id},
+        private=True,
+        private_to_person=owner,
+    )
+
+
 @router.post("/artifacts/{composite_id}/archive")
 async def archive_artifact(composite_id: str, request: Request) -> dict[str, str]:
     """Soft-hide an artifact (reversible). Drops it from the default list and
-    from the Executive's recall (knowledge index)."""
+    from the Executive's recall (knowledge index). The principal's or its
+    owner's to do (``_may_change``)."""
     viewer = _viewer(request)
+    _may_change(composite_id, request, viewer, "archived")
     await _notify_collection(composite_id, request, "archived")
     rec = _mutate(lambda: set_artifact_archived(composite_id, archived=True, viewer=viewer))
     from openexecutive.orchestrator.artifact_tools import unindex_artifact
@@ -253,8 +294,10 @@ async def archive_artifact(composite_id: str, request: Request) -> dict[str, str
 async def restore_artifact(composite_id: str, request: Request) -> dict[str, str]:
     """Un-archive an artifact, returning it to the active list and, for a
     drafted artifact, to the knowledge index, unless it was made from the
-    person's ERP files (``artifact_tools.index_artifact`` skips those)."""
+    person's ERP files (``artifact_tools.index_artifact`` skips those).
+    The principal's or its owner's to do (``_may_change``)."""
     viewer = _viewer(request)
+    _may_change(composite_id, request, viewer, "restored")
     await _notify_collection(composite_id, request, "restored")
     rec = _mutate(lambda: set_artifact_archived(composite_id, archived=False, viewer=viewer))
     if rec.kind == "draft" and rec.stored:
@@ -266,8 +309,10 @@ async def restore_artifact(composite_id: str, request: Request) -> dict[str, str
 
 @router.delete("/artifacts/{composite_id}")
 async def delete_artifact(composite_id: str, request: Request) -> dict[str, str]:
-    """Permanently delete the underlying alert / workflow-run row."""
+    """Permanently delete the underlying alert / workflow-run row. The
+    principal's or its owner's to do (``_may_change``)."""
     viewer = _viewer(request)
+    _may_change(composite_id, request, viewer, "deleted")
     await _notify_collection(composite_id, request, "deleted")
     rec = _mutate(lambda: delete_artifact_record(composite_id, viewer=viewer))
     from openexecutive.orchestrator.artifact_tools import unindex_artifact
