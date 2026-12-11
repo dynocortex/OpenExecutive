@@ -3,7 +3,7 @@
 After a run has stored and marked its notices, each reviewer it left a
 notice for (or rewrote one for because the finding changed) gets one
 chat-app message: the job's title, the day, and how many notices wait on
-their Home (the owner's L6 Q6 a). Never a notice's subject, body or any
+their Home. Never a notice's subject, body or any
 ERPNext figure: those stay on Home, behind sign-in.
 
 It goes through ``schedule_tools.message_person`` with no alert fallback

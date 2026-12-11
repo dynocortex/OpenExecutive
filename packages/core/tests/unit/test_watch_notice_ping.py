@@ -1,5 +1,5 @@
 """A watch job's reviewer hears, in their chat app, that notices wait
-(watch.notice_ping; the owner's L6 Q6 a), and nobody else ever does."""
+(watch.notice_ping), and nobody else ever does."""
 # ruff: noqa: F811 — pytest fixtures imported from another test module share their names with the test parameters.
 from __future__ import annotations
 
