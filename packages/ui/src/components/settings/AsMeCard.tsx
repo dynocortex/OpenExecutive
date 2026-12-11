@@ -31,9 +31,6 @@ import { PageSpinner } from "@/components/ui/Spinner";
 // on its own) and on its next card. The owner's alone: anyone else sees who
 // can change it.
 
-// What makes it look, besides its daily look before your brief
-// (orchestrator.take_the_lead: wake and watch).
-const LOOKS = ["New mail", "A chat message", "A goal slips", "A workflow fails", "A meeting ends", "A task goes overdue"];
 
 function things(n: number): string {
   return `${n} ${n === 1 ? "thing" : "things"}`;
@@ -182,15 +179,13 @@ export default function AsMeCard({
           </SettingsCard>
         )}
 
-        <SettingsCard title="When I look" description="Every day before your brief, and when any of these happen.">
-          <ul className="flex flex-wrap gap-2">
-            {LOOKS.map((look) => (
-              <li key={look} className="rounded-lg bg-surface-overlay px-3 py-1.5 text-[15px] text-fg">
-                {look}
-              </li>
-            ))}
-          </ul>
-        </SettingsCard>
+        {/* Only the daily look runs: each step it would take waits for your
+            yes on every level, so an event during the day starts no extra
+            look (orchestrator.take_the_lead.wake). */}
+        <SettingsCard
+          title="When I look"
+          description="Every day before your brief. What comes up during the day waits for that look, since every step it takes waits for your yes."
+        />
       </div>
 
       <div className="flex min-w-0 flex-col gap-4">

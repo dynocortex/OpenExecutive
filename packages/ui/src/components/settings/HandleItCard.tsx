@@ -47,7 +47,7 @@ export default function HandleItCard({
       <SettingsCard
         title="Handle it for me"
         titleId="handle-it-label"
-        description="Replies it writes for your inbox that it may send on its own."
+        description="What it may do on its own as you: send replies it writes for your inbox and follow-ups, accept meeting invites (with Read your calendar on) and take the actions your mail suggests."
       >
         {handleIt.needs_choice && (
           <div className="mb-4 rounded-lg border border-line bg-surface-overlay px-3 py-2 text-sm text-fg">
@@ -78,7 +78,7 @@ export default function HandleItCard({
         <p className="mt-3 text-sm text-fg-muted leading-relaxed">
           {current === "off"
             ? handleIt.available
-              ? "Every reply waits for you to send."
+              ? "Every reply, follow-up, invite and suggested action waits for you."
               : "Needs signed sign-ins on this server."
             : handleIt.needs_choice
               ? "Everything waits for you until you choose again."
@@ -88,7 +88,7 @@ export default function HandleItCard({
         </p>
         {confirming && (
           <ConfirmDown
-            text="Turn Handle it for me off? Every reply will wait for you to send."
+            text="Turn Handle it for me off? Every reply, follow-up, invite and suggested action will wait for you."
             busy={busy}
             onConfirm={() => void save(() => setReach("inbox")).then((ok) => ok && setConfirming(false))}
             onCancel={() => setConfirming(false)}

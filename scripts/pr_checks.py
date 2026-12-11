@@ -158,6 +158,7 @@ GUIDE_FOR: dict[str, set[str]] = {
     "components/settings/AsMeCard.tsx": {"delegate"},
     "components/settings/BeforeAnythingCard.tsx": {"delegate"},
     "components/settings/GoOnItsOwnCard.tsx": {"delegate"},
+    "components/settings/HandleItCard.tsx": {"delegate"},
     "components/settings/ReachCard.tsx": {"delegate"},
     "components/settings/SentCard.tsx": {"delegate"},
     "components/settings/TrainingCard.tsx": {"delegate"},
