@@ -11773,7 +11773,7 @@ integrations:
     a bare domain's dots as U+2024, <url|text>, "](" and mentions broken),
     CREDIT_ACTION,
     severity high (hold) / medium (warning), tags the kind, credit and
-    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute of its tags.
+    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute equal to that kind tag, ignoring case (preferences.matches_kind_mute): a generic mute such as "finance" or "credit", matched as a substring over other cards' tags, never hides a code card. A triaged card loses any tag equal to a code card's kind (models.CODE_CARD_TAGS), so no model-written tag offers "Mute this topic" on a kind.
     unusual_journal: a manual journal matching one of oe_connector's
     six fixed review rules, the principal's alone (PRINCIPAL_ONLY_KINDS:
     named_kinds() never lists it, whatever ERPNEXT_NAMED_KINDS says), no

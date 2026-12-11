@@ -204,9 +204,10 @@ def test_an_accounts_markup_never_reaches_the_card(roster: SimpleNamespace, monk
 
 
 @pytest.mark.parametrize(("mute", "kept"), [
-    ("unusual_journal", False), ("journals", False), ("finance", False), ("credit", True), ("books_health", True),
+    ("unusual_journal", False), ("UNUSUAL_JOURNAL", False), ("journals", True), ("finance", True), ("credit", True),
+    ("books_health", True),
 ])
-def test_a_mute_on_its_own_tags_drops_it(
+def test_only_a_mute_of_its_kind_drops_it(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, mute: str, kept: bool,
 ) -> None:
     alert_store.add_mute(mute, db_path=roster.db)

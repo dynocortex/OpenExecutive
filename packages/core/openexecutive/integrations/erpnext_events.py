@@ -477,7 +477,9 @@ def _credit_card(event: dict[str, Any]) -> Any:
         body=in_product_reply(_inert(event["text"]) or headline),
         action=in_product_reply(CREDIT_ACTION),
         severity=AlertSeverity.HIGH if kind == "credit_hold" else AlertSeverity.MEDIUM,
-        # Most specific first: "Mute this topic" mutes the first tag.
+        # Most specific first: "Mute this topic" mutes the first tag, and
+        # only a mute equal to it, the kind, drops the card
+        # (preferences.matches_kind_mute).
         topic_tags=[kind, "credit", "finance"],
     )
 

@@ -233,7 +233,8 @@ def _refuse_demo_caller(request: Request, alert: Alert | None = None) -> None:
 class AckBody(BaseModel):
     status: str = Field(..., pattern="^(read|ack|dismissed)$")
     # Optional on a dismiss: a topic pattern to mute (see alerts/preferences
-    # matches_mute), or true to derive one from the alert's own tags
+    # matches_mute, and matches_kind_mute for a card code wrote), or true to
+    # derive one from the alert's own tags
     # (`external:<watch slug>` / `department:<slug>` / first tag).
     mute_topic: str | bool | None = None
 
