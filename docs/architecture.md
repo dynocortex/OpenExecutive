@@ -29,7 +29,7 @@ openexecutive/
 │   │       ├── audit/                # SQLite-backed audit log
 │   │       ├── architecture/         # Self-documenting architecture module
 │   │       └── cli.py                # Click CLI
-│   └── ui/                           # Next.js 15 web UI
+│   └── ui/                           # Next.js 16 web UI
 ├── evals/                            # Eval scenarios + LLM-as-judge runner
 ├── docker/                           # Dockerfile + docker-compose.yml
 └── docs/                             # This file + deployment, setup guides
@@ -49,7 +49,7 @@ openexecutive/
 | Package manager | `uv` | Fast, reproducible |
 | Vector store | ChromaDB (local) | Zero-config embedded DB |
 | Episodic memory | SQLite | Decision continuity + alerts + audit in one file |
-| Web UI | Next.js 15 (App Router) + Tailwind | Streaming-ready, TypeScript |
+| Web UI | Next.js 16 (App Router) + Tailwind | Streaming-ready, TypeScript |
 | License | Apache 2.0 | Permissive for commercial internal deployments |
 
 ---

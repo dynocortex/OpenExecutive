@@ -32,7 +32,7 @@ See it working: a free 14-day demo at https://www.dynocortex.com/try/
 [![CI](https://github.com/SenteLabsAI/OpenExecutive/actions/workflows/ci.yml/badge.svg)](https://github.com/SenteLabsAI/OpenExecutive/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Next.js 15](https://img.shields.io/badge/Next.js-15-black.svg)](https://nextjs.org/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
 
 Open Executive is designed to transform leadership and management. Highly configurable, it can be deployed at any management level. Out of the box it supports spend approval thresholds, integration with corporate knowledge systems, and defined governance for how it interacts with human colleagues and other AI systems. Open Executive can also act as a busy leader's digital twin: with **Act as me** switched on, it drafts email in their own voice, from their own Gmail, for them to review and send—so leaders can truly scale their impact through AI without giving up the final say.
 
@@ -101,7 +101,7 @@ See [docs/architecture.md](docs/architecture.md) for the full design.
 | Package manager | `uv` |
 | Vector store | ChromaDB (local, embedded) |
 | Episodic memory | SQLite |
-| Web UI | Next.js 15 (App Router) + Tailwind |
+| Web UI | Next.js 16 (App Router) + Tailwind |
 | License | Apache 2.0 |
 
 ## Repo Layout
@@ -125,7 +125,7 @@ openexecutive/
 │   │       ├── architecture/     # Internal architecture utilities
 │   │       ├── workflows/        # Multi-step workflow definitions
 │   │       └── cli.py            # Click CLI
-│   └── ui/                       # Next.js 15 web UI
+│   └── ui/                       # Next.js 16 web UI
 ├── evals/                        # Eval scenarios + LLM-as-judge runner
 ├── fixtures/                     # Demo company fixtures (profiles, docs, rosters)
 ├── scripts/                      # Operator scripts (Google auth)
