@@ -234,7 +234,7 @@ def card_text(decision_id: int) -> str | None:
         if not steps:
             return None
         lines.append("")
-        for detail in card_details.plain_steps(str(payload.get("tool") or ""), steps):
+        for detail in card_details.plain_steps(str(payload.get("tool") or ""), steps, mcp=bool(payload.get("mcp"))):
             lines.append(f"{detail['field']}: {detail['value']}")
     elif instance.decision_class == "app_action":
         # Written by the server from the change itself (workflow_change.card_text).

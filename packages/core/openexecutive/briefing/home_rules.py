@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 # (the UI's LeadTrainingCard and HeldActionCard).
 LEAD_TRAINING_TAG = "take_the_lead:training"
 HELD_ACTION_TAG = "decision_class:department_action"
+# A step Take the lead held (not in training): the same card, since it too
+# shows every field of the call before Approve.
+LEAD_HELD_TAG = "decision_class:take_the_lead_action"
 
 # "Dismiss N older than X days" in Needs you's menu.
 NEEDS_YOU_DISMISS_OLDER_THAN_DAYS = 7
@@ -190,7 +193,7 @@ def card_kind(proposal: Any) -> CardKind:
     if proposal.decision_instance_id is not None:
         if LEAD_TRAINING_TAG in tags:
             return "lead_training"
-        if HELD_ACTION_TAG in tags:
+        if HELD_ACTION_TAG in tags or LEAD_HELD_TAG in tags:
             return "held_action"
     return "proposal"
 

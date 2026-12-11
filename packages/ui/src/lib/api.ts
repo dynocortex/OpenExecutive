@@ -8244,7 +8244,8 @@ export interface LeadCardPayload {
   // cards made before they were saved.
   headline: string;
   where: string;
-  // What a connected app's call would send, read-only (to, subject, message).
+  // Every field of the call in full, read-only (orchestrator.card_details,
+  // as served): what it sends is never only the summary.
   details: LeadCardField[];
   reason: string;
   kind: string;
@@ -8261,10 +8262,17 @@ export async function getLeadCard(id: number, signal?: AbortSignal): Promise<Lea
     summary: String(payload.summary ?? ""),
     headline: String(payload.headline ?? ""),
     where: String(payload.where ?? ""),
-    details: Array.isArray(payload.details) ? payload.details : [],
     reason: String(payload.reason ?? ""),
     kind: String(payload.kind ?? ""),
     fields: Array.isArray(payload.fields) ? payload.fields : [],
+    details: (Array.isArray(payload.details) ? payload.details : []).map(
+      (d: { field?: unknown; label?: unknown; long?: unknown; value?: unknown }) => ({
+        field: String(d.field ?? ""),
+        label: String(d.label ?? d.field ?? ""),
+        long: Boolean(d.long),
+        value: String(d.value ?? ""),
+      }),
+    ),
     allow: payload.allow && typeof payload.allow.key === "string" ? payload.allow : undefined,
   };
 }

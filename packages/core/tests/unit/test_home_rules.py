@@ -461,3 +461,10 @@ def test_an_erp_alert_with_what_moved_asks_why_in_place_of_discuss() -> None:
     assert ask.memory_text == 'Why did this happen.\n"Marketing is over budget"'
     assert [a.label for a in offered(proposal()) if a.key == "discuss"] == ["Discuss"]
     assert [a.label for a in offered(proposal(evidence=None)) if a.key == "discuss"] == ["Discuss"]
+
+
+def test_a_held_take_the_lead_step_shows_on_the_held_card() -> None:
+    """Its card loads every field of the call before Approve, like a
+    department's held step; one in training keeps its own card."""
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG])) == "held_action"
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG, hr.LEAD_TRAINING_TAG])) == "lead_training"
