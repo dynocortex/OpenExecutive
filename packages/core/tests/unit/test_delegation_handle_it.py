@@ -913,18 +913,102 @@ def test_the_owners_hands_off_is_not_a_teammates(owner: Any, monkeypatch: pytest
     assert handle_it.content_hold("Pay $48,200 today", person_id=owner.id) is None
 
 
-def test_a_table_from_before_gets_chosen_at_empty(tmp_path: Path) -> None:
-    from openexecutive.delegation.schema import HANDLE_IT_TABLE, ensure_schema
+def _table_from_before(path: Path, rows: list[tuple[int, int]]) -> sqlite3.Connection:
+    """A Handle it for me table from before ``chosen_at`` existed, with
+    (person_id, enabled) rows."""
+    from openexecutive.delegation.schema import HANDLE_IT_TABLE
 
-    conn = sqlite3.connect(str(tmp_path / "old.db"))
+    conn = sqlite3.connect(str(path))
     conn.execute(
         f"CREATE TABLE {HANDLE_IT_TABLE} (person_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0, "
         "levels TEXT NOT NULL DEFAULT '{}', mode TEXT NOT NULL DEFAULT 'balanced', updated_at TEXT, updated_by TEXT)"
     )
-    conn.execute(f"INSERT INTO {HANDLE_IT_TABLE} (person_id, enabled) VALUES (7, 1)")
+    conn.executemany(f"INSERT INTO {HANDLE_IT_TABLE} (person_id, enabled) VALUES (?, ?)", rows)
+    conn.commit()
+    return conn
+
+
+def test_a_table_from_before_gets_chosen_at_stamped_only_where_it_is_on(tmp_path: Path) -> None:
+    """Once, on upgrade, a switch that was on keeps acting without the
+    choose-again step: its chosen_at is the upgrade's done_at. One that was
+    off stays off and unchosen."""
+    from openexecutive.delegation.schema import (
+        HANDLE_IT_TABLE,
+        KEEP_HANDLE_IT_ON,
+        UPGRADES_TABLE,
+        ensure_schema,
+    )
+
+    conn = _table_from_before(tmp_path / "old.db", [(7, 1), (8, 0)])
     ensure_schema(conn)
-    assert conn.execute(f"SELECT chosen_at FROM {HANDLE_IT_TABLE} WHERE person_id = 7").fetchone() == (None,)
+    (done_at,) = conn.execute(f"SELECT done_at FROM {UPGRADES_TABLE} WHERE name = ?", (KEEP_HANDLE_IT_ON,)).fetchone()
+    assert conn.execute(f"SELECT enabled, chosen_at FROM {HANDLE_IT_TABLE} WHERE person_id = 7").fetchone() == (
+        1, done_at,
+    )
+    assert conn.execute(f"SELECT enabled, chosen_at FROM {HANDLE_IT_TABLE} WHERE person_id = 8").fetchone() == (
+        0, None,
+    )
+    # What a rehearsal counts: the rows it kept on, and none left to choose.
+    assert conn.execute(
+        f"SELECT COUNT(*) FROM {HANDLE_IT_TABLE} WHERE chosen_at = "  # noqa: S608
+        f"(SELECT done_at FROM {UPGRADES_TABLE} WHERE name = ?)", (KEEP_HANDLE_IT_ON,),
+    ).fetchone() == (1,)
+    assert conn.execute(
+        f"SELECT COUNT(*) FROM {HANDLE_IT_TABLE} WHERE enabled = 1 AND chosen_at IS NULL"  # noqa: S608
+    ).fetchone() == (0,)
     conn.close()
+
+
+def test_the_keep_on_upgrade_runs_once(tmp_path: Path) -> None:
+    """A second run changes nothing, and a switch left unchosen after it (as
+    the choose-again safeguard still allows) is not stamped by it again."""
+    from openexecutive.delegation.schema import HANDLE_IT_TABLE, UPGRADES_TABLE, ensure_schema
+
+    conn = _table_from_before(tmp_path / "old.db", [(7, 1)])
+    ensure_schema(conn)
+    before = conn.execute(f"SELECT * FROM {HANDLE_IT_TABLE} ORDER BY person_id").fetchall()
+    upgrades = conn.execute(f"SELECT * FROM {UPGRADES_TABLE} ORDER BY name").fetchall()
+    ensure_schema(conn)
+    assert conn.execute(f"SELECT * FROM {HANDLE_IT_TABLE} ORDER BY person_id").fetchall() == before
+    assert conn.execute(f"SELECT * FROM {UPGRADES_TABLE} ORDER BY name").fetchall() == upgrades
+    conn.execute(f"INSERT INTO {HANDLE_IT_TABLE} (person_id, enabled) VALUES (9, 1)")
+    conn.commit()
+    ensure_schema(conn)
+    assert conn.execute(f"SELECT chosen_at FROM {HANDLE_IT_TABLE} WHERE person_id = 9").fetchone() == (None,)
+    conn.close()
+
+
+def test_a_switch_kept_on_by_the_upgrade_acts_at_the_persons_level(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On stays acting: after the upgrade the switch is chosen, so the
+    person's level applies and nothing asks them to choose again. Off stays
+    off."""
+    from openexecutive.delegation.schema import UPGRADES_TABLE, ensure_schema
+    from openexecutive.memory import episodic
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    _on(owner)
+    teammate = people_store.upsert_person(full_name="Tia Team", email="tia@co.example")
+    people_registry.invalidate()
+    handle_it.set_(teammate, enabled=False, updated_by="test")
+    conn = sqlite3.connect(str(episodic.DB_PATH))
+    # As before the upgrade: no one has chosen, and it hasn't run.
+    conn.execute("UPDATE delegation_handle_it SET chosen_at = NULL")
+    conn.execute(f"DELETE FROM {UPGRADES_TABLE}")
+    conn.commit()
+    assert conn.execute(
+        "SELECT chosen_at FROM delegation_handle_it WHERE person_id = ?", (owner.id,)
+    ).fetchone() == (None,)
+    # Any connection runs it (handle_it reads through ensure_schema too).
+    ensure_schema(conn)
+    conn.close()
+    assert handle_it.get(owner.id).enabled and handle_it.get(owner.id).chosen
+    assert handle_it.person_level(owner.id) == outside_mode.TRUST
+    assert not handle_it.approvals_hold(person_id=owner.id)
+    assert route._handle_it_out(owner.id).needs_choice is False
+    assert not handle_it.get(teammate).enabled and not handle_it.get(teammate).chosen
 
 
 # ── In training: nothing goes as them until they allow the person ────────────
@@ -1189,3 +1273,52 @@ def test_a_long_dotted_word_reads_quickly() -> None:
     started = time.monotonic()
     handle_it.content_hold("ok", link_texts=("a.b" * 10_000,), below_hands_off=True)
     assert time.monotonic() - started < 5
+
+
+def test_the_keep_on_upgrade_writes_one_audit_event_with_the_count_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner's trail shows that the upgrade, not the people, kept the
+    switches on: one event, the count, no one named; none when it kept none,
+    and none on a second run."""
+    import openexecutive.audit as audit
+    from openexecutive.delegation.schema import KEEP_HANDLE_IT_ON_EVENT, ensure_schema
+
+    events: list[tuple[str, str, dict[str, Any]]] = []
+    monkeypatch.setattr(audit, "log_event", lambda event, summary, **kw: events.append((event, summary, kw)))
+    conn = _table_from_before(tmp_path / "old.db", [(7, 1), (8, 1), (9, 0)])
+    ensure_schema(conn)
+    ensure_schema(conn)
+    conn.close()
+    assert len(events) == 1
+    event, summary, kw = events[0]
+    assert event == KEEP_HANDLE_IT_ON_EVENT == "delegation_handle_it_kept_on"
+    assert kw["details"] == {"kept_on": 2} and kw["principal_only"] is True and kw["actor"] == "system"
+    assert "2 people" in summary and "7" not in summary and "8" not in summary
+    # A database with no switch on keeps none, and writes no event.
+    conn = _table_from_before(tmp_path / "none.db", [(9, 0)])
+    ensure_schema(conn)
+    conn.close()
+    assert len(events) == 1
+
+
+def test_the_keep_on_upgrade_runs_even_when_its_audit_event_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import openexecutive.audit as audit
+    from openexecutive.delegation.schema import (
+        HANDLE_IT_TABLE,
+        KEEP_HANDLE_IT_ON,
+        UPGRADES_TABLE,
+        ensure_schema,
+    )
+
+    def _broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(audit, "log_event", _broken)
+    conn = _table_from_before(tmp_path / "old.db", [(7, 1)])
+    ensure_schema(conn)
+    assert conn.execute(f"SELECT 1 FROM {UPGRADES_TABLE} WHERE name = ?", (KEEP_HANDLE_IT_ON,)).fetchone()
+    assert conn.execute(f"SELECT chosen_at IS NOT NULL FROM {HANDLE_IT_TABLE} WHERE person_id = 7").fetchone() == (1,)
+    conn.close()
