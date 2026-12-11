@@ -195,7 +195,9 @@ def test_gateway_env_check_holds_fastembed_to_the_baked_version() -> None:
 # The first release of each package with the fix for an advisory against the
 # version the gateway's env had at the 2026-09-23 cutoff (Dependabot triage and
 # the in-repo review, Nov 29), and, for the packages that env was already past,
-# their version at the 2026-11-10 cutoff (security_reviewer, Nov 29). The cutoff
+# their version at the 2026-11-10 cutoff (security_reviewer, Nov 29). filelock's
+# is the first release with the fix for the advisories against 4.2.1-4.2.12
+# (Dependabot, Dec 4), which the 2026-11-10 cutoff resolved inside. The cutoff
 # must come after every one, and docker/check-gateway-env.py's floors must name
 # each.
 _SECURITY_FIXES = {
@@ -205,7 +207,7 @@ _SECURITY_FIXES = {
     "cryptography": ("50.0.0", "2026-07-31T14:23:33Z"),
     "dnspython": ("2.9.2", "2026-11-03T23:56:52Z"),
     "fastmcp": ("4.1.2", "2026-10-20T14:01:33Z"),
-    "filelock": ("4.2.1", "2026-10-17T16:48:12Z"),
+    "filelock": ("4.3.0", "2026-11-22T02:15:01Z"),
     "fsspec": ("2026.6.0", "2026-06-16T01:57:26Z"),
     "idna": ("3.15", "2026-05-12T22:45:55Z"),
     "joserfc": ("1.7.6", "2026-10-18T23:12:17Z"),

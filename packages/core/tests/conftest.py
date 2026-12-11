@@ -74,6 +74,18 @@ def _own_default_db(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
 
 
 @pytest.fixture(autouse=True)
+def _url_gate_unset():
+    """Start every test with the read-only gate for URL servers unset, as
+    before any gateway start: its state is process-wide, so a test that starts
+    a gateway would otherwise leave it on for the next test on that worker."""
+    from openexecutive.orchestrator import url_gate
+
+    url_gate.reset()
+    yield
+    url_gate.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_ai_disclosure(monkeypatch: pytest.MonkeyPatch):
     """Leave the AI disclosure line (orchestrator.disclosure) off what tests
     send, so a test's exact-text assertions don't depend on it, and forget
@@ -87,6 +99,16 @@ def _no_ai_disclosure(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_inbox_work(monkeypatch: pytest.MonkeyPatch):
+    """The inbox's work turn on a reply card (delegation.card_work) runs a
+    whole Executive turn: never in a test that only makes cards.
+    test_delegation_card_work.py starts it with its own Executive."""
+    from openexecutive.delegation import card_work
+
+    monkeypatch.setattr(card_work, "start", lambda *_a, **_k: False)
+
+
+@pytest.fixture(autouse=True)
 def _outside_content_asks(monkeypatch: pytest.MonkeyPatch):
     """Hold every outside read, as "Ask every time" does
     (orchestrator.outside_mode), whatever the test database stores, so the
@@ -95,6 +117,25 @@ def _outside_content_asks(monkeypatch: pytest.MonkeyPatch):
     from openexecutive.orchestrator import outside_mode
 
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.ASK)
+
+
+@pytest.fixture
+def stored_department_levels(monkeypatch: pytest.MonkeyPatch):
+    """Run each department at the level its test stored on it
+    (``authority_level``), instead of the company's Approvals level
+    (``departments.authority.department_level``), so routing tests can set
+    one department per level. No department, or an unknown one, is
+    Balanced's."""
+    from openexecutive.departments import authority
+    from openexecutive.departments import registry as dept_registry
+    from openexecutive.departments.models import AuthorityLevel
+
+    def stored(slug: str) -> AuthorityLevel:
+        state = dept_registry.get_state(slug) if slug else None
+        return state.config.authority_level if state is not None else AuthorityLevel.PROPOSE_ONLY
+
+    monkeypatch.setattr(authority, "department_level", stored)
+    monkeypatch.setattr(authority, "turn_department_level", stored)
 
 
 @pytest.fixture(autouse=True)
@@ -282,6 +323,15 @@ def pytest_terminal_summary(terminalreporter) -> None:  # type: ignore[no-untype
         "its own DB. Its rows can break other modules' tests in a full run. Find it "
         "with a serial run of the modules you changed, then delete the file."
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_sender_check_wait(monkeypatch: pytest.MonkeyPatch):
+    """The email poller tries a failed sender check again after a short wait
+    (``email_poller._PROVE_RETRY_S``); tests don't wait for it."""
+    from openexecutive.integrations import email_poller
+
+    monkeypatch.setattr(email_poller, "_PROVE_RETRY_S", 0.0)
 
 
 @pytest.fixture(autouse=True)

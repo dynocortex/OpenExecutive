@@ -16,7 +16,7 @@ import inspect
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from datetime import date
 from types import SimpleNamespace
 from typing import Any, ParamSpec
@@ -351,11 +351,13 @@ def _audit(tool: str, kind: str, ok: bool, summary: str, details: dict[str, Any]
 # Surfaces that verify who sent every message: the web chat (the signed-in
 # Google account, stamped by the UI proxy), and Slack / Discord (the platform's
 # own user id, over an authenticated connection). Email (an unauthenticated
-# From header), Google Chat (its sender is matched by email for the department gate only), the CLI, the MCP server
-# (unless the turn may act: `Session.mcp_client_may_act`) and unattended runs (scheduler, workflows, alert review) don't. Telegram only
-# sometimes — see `_is_verified_speaker_surface`. A channel adapter this module
-# doesn't know counts when it verified the sender itself
-# (`Session.speaker_verified`, with the `caller_person_id` it resolved).
+# From header), the CLI, the MCP server (unless the turn may act:
+# `Session.mcp_client_may_act`) and unattended runs (scheduler, workflows,
+# alert review) don't. Telegram only sometimes — see
+# `_is_verified_speaker_surface`. A channel adapter this module doesn't know
+# counts when it verified the sender itself (`Session.speaker_verified`, with
+# the `caller_person_id` it resolved), as Google Chat does for a sender on
+# People (by the Google account email on Google's signed event).
 _VERIFIED_SPEAKER_CHANNELS = frozenset({"slack", "discord"})
 
 
@@ -389,11 +391,24 @@ def _is_verified_speaker_surface(session: Any) -> bool:
     # never does.
     if getattr(session, "from_mcp_client", False) is True:
         return getattr(session, "mcp_client_may_act", False) is True and _adapter_verified_turn(session)
+    # A Google Chat space: Google Chat turns no one away, so people off
+    # People write into the conversation this turn reads, unlabelled. Only
+    # the DM between the app and the sender alone counts as theirs; in a
+    # space the sender is still the department gate's (caller_person_id),
+    # but nothing private to them (ERPNext as them, contacts) is offered.
+    if str(getattr(session, "origin_channel", "") or "") == "google_chat" and not getattr(
+        session, "private_chat", False
+    ):
+        return False
     if getattr(session, "speaker_verified", False) is True and _adapter_verified_turn(session):
         return True
     channel = str(getattr(session, "origin_channel", "") or "")
     if channel in _VERIFIED_SPEAKER_CHANNELS:
         return True
+    # Mail is never a verified speaker surface, even authenticated: a
+    # domain's signature proves the domain, not who wrote it, and the
+    # install's people, contacts and powers are changed from the web app or
+    # chat, not by mail.
     if channel != "telegram":
         return False
     # Telegram identifies the chat, not the sender, and its webhook is exempt
@@ -457,6 +472,17 @@ def turn_is_private_to_principal() -> bool:
     from openexecutive.orchestrator.schedule_tools import current_session
 
     return getattr(current_session.get(), "private_to_principal", False) is True
+
+
+def private_turn_holds() -> bool:
+    """Whether a private turn (``turn_is_private_to_principal``) keeps a send
+    to the principal alone right now: at every level, except for a step
+    approved on a card (``orchestrator.levels.is_approved``)."""
+    if not turn_is_private_to_principal():
+        return False
+    from openexecutive.orchestrator import levels
+
+    return not levels.is_approved()
 
 
 PRIVATE_TURN_REFUSAL = (
@@ -578,7 +604,7 @@ def audit_row_private_to_principal(*payloads: Any) -> bool:
 
 
 def sent_by_principal(
-    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False
+    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False, private_chat: bool = False
 ) -> bool:
     """Whether a message a chat adapter received on ``channel`` from
     ``sender`` (the Person it resolved, or None) starts the principal's own
@@ -586,34 +612,40 @@ def sent_by_principal(
     turn's session is bound. ``channel_ref`` is the id that session carries as
     its ``origin_channel_ref`` (Telegram's chat id decides whether it is
     verified at all). ``speaker_verified``: the adapter verified ``sender``
-    itself, as it will say on the turn's session (``Session.speaker_verified``)."""
+    itself, as it will say on the turn's session (``Session.speaker_verified``);
+    ``private_chat`` likewise (``Session.private_chat``)."""
     if sender is None or getattr(sender, "is_principal", False) is not True:
         return False
     if getattr(sender, "active", True) is False:
         return False
-    return _is_verified_speaker_surface(_inbound_surface(channel, channel_ref, sender, speaker_verified))
+    return _is_verified_speaker_surface(_inbound_surface(channel, channel_ref, sender, speaker_verified, private_chat))
 
 
-def _inbound_surface(channel: str, channel_ref: str, sender: Any, speaker_verified: bool) -> SimpleNamespace:
+def _inbound_surface(
+    channel: str, channel_ref: str, sender: Any, speaker_verified: bool, private_chat: bool = False
+) -> SimpleNamespace:
     """The surface an inbound message's turn will have, before its session exists."""
     return SimpleNamespace(
         from_web_chat=False,
         origin_channel=channel,
         origin_channel_ref=channel_ref,
         speaker_verified=speaker_verified,
+        private_chat=private_chat,
         caller_person_id=getattr(sender, "id", None),
     )
 
 
 def sent_by_teammate(
-    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False
+    channel: str, channel_ref: str, sender: Any, *, speaker_verified: bool = False, private_chat: bool = False
 ) -> int | None:
     """The teammate (not the principal) a chat adapter's inbound message on
     ``channel`` is from, when the channel proved who sent it — the person
     whose own turn it starts (``teammate_turn_owner``) — else None."""
     if sender is None or getattr(sender, "id", None) is None:
         return None
-    if not _is_verified_speaker_surface(_inbound_surface(channel, channel_ref, sender, speaker_verified)):
+    if not _is_verified_speaker_surface(
+        _inbound_surface(channel, channel_ref, sender, speaker_verified, private_chat)
+    ):
         return None
     return team_member_id(int(sender.id))
 
@@ -917,7 +949,37 @@ async def handle_list_people(tool_input: dict[str, Any]) -> str:
         f"list_people returned {team_count}",
         {"count": team_count, "include_archived": include_archived},
     )
+    shared = _shared_first_names(p for p in people if not p.archived)
+    if shared:
+        return json.dumps({
+            "people": out, "count": len(out),
+            "shared_first_names": shared, "note": SHARED_NAME_NOTE,
+        })
     return json.dumps({"people": out, "count": len(out)})
+
+
+SHARED_NAME_NOTE = (
+    "Some people share a first name (shared_first_names). When the principal "
+    "names one of them, ask which one unless the conversation makes it clear, "
+    "and whatever you send or say was sent, name the person by full name and "
+    "email address."
+)
+
+
+def _shared_first_names(people: Iterable[Any]) -> list[str]:
+    """First names that more than one listed person has, as written."""
+    seen: dict[str, str] = {}
+    shared: dict[str, str] = {}
+    for p in people:
+        first = ((p.full_name or "").split() or [""])[0]
+        key = first.casefold()
+        if not key:
+            continue
+        if key in seen:
+            shared[key] = seen[key]
+        else:
+            seen[key] = first
+    return sorted(shared.values())
 
 
 def _hold_until_next_turn(person_id: int) -> None:
@@ -948,6 +1010,18 @@ def _new_way_to_reach(existing: Any, tool_input: dict[str, Any], aliases: list[s
         known.add(norm(getattr(existing, "email", None)))
         return any(norm(a) not in known for a in aliases)
     return False
+
+
+
+def _is_store_refusal(exc: BaseException) -> bool:
+    """True for a rule the people store refuses a write with: a plain
+    ``ValueError`` or one of its named refusals. Other ``ValueError``
+    subclasses (a pydantic or JSON error, say) are faults, not refusals."""
+    from openexecutive.people import store as people_store
+
+    return type(exc) is ValueError or isinstance(
+        exc, (people_store.AddressInUseError, people_store.PrincipalContactError)
+    )
 
 
 async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
@@ -1113,7 +1187,14 @@ async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
         if details is not None:
             people_store.set_person_details(new_id, details, source="chat_tool")
     except Exception as exc:
-        logger.exception("upsert_person: failed")
+        if _is_store_refusal(exc):
+            # A rule the store explains (address already on someone, bad
+            # alias, too many addresses): the reason goes back to the model
+            # and the person, so it is not a fault worth an error report. The
+            # traceback stays in the log in case it ever is one.
+            logger.warning("upsert_person: refused (%s)", type(exc).__name__, exc_info=True)
+        else:
+            logger.exception("upsert_person: failed")
         # Always invalidate — a partial write (e.g. row inserted but scopes
         # failed) must not leave the registry serving stale data.
         people_registry.invalidate()
@@ -1402,7 +1483,9 @@ def _contact_note_answer(person_id: int, target_person_id: int | None) -> str | 
 
 
 async def handle_ask_about_person(input: dict[str, Any]) -> str:
-    """Query Honcho's per-person memory via the directional_chat wrapper.
+    """Query Honcho's per-person memory via the directional_chat wrapper,
+    falling back to our own stores (``memory.person_recall``) when it has
+    nothing: off, or nothing known yet.
 
     Lives here (vs. honcho_client) because it's the Anthropic tool
     *handler*: parameter coercion, error JSON shape, and clamping the
@@ -1468,6 +1551,11 @@ async def handle_ask_about_person(input: dict[str, Any]) -> str:
             target_person_id=None,
             reasoning_level=reasoning_level,
         )
+        if not answer:
+            # Peer memory off or empty: how they work, from our own stores.
+            from openexecutive.memory.person_recall import work_style
+
+            answer = work_style(person_id)
         if guard_contacts and answer and _names_a_contact((answer,)):
             return json.dumps(
                 {"person_id": person_id, "target_person_id": None,
@@ -1485,6 +1573,12 @@ async def handle_ask_about_person(input: dict[str, Any]) -> str:
         target_person_id=target_person_id,
         reasoning_level=reasoning_level,
     )
+    if not answer and target_person_id is None:
+        # Peer memory off or empty: their own notes and how they like
+        # replies, from our own stores.
+        from openexecutive.memory.person_recall import own_memory
+
+        answer = own_memory(person_id, question)
     # Empty answer is a normal outcome (Honcho disabled, no data, error
     # swallowed by the wrapper) — surface `found: false` rather than a
     # raw "" so the model knows it's an empty result, not a tool failure.
