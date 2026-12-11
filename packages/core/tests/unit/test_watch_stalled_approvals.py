@@ -1477,3 +1477,27 @@ def test_old_notice_runs_rows_get_a_stamp_and_their_reader(tmp_path: Path) -> No
         dismissals.forget_person(conn, 9)
         assert dict(conn.execute("SELECT key, person_id FROM watch_notice_runs").fetchall()) == {
             "watch:stalled-approvals:000000000000000000000042": None}
+
+
+def test_a_readers_own_notice_is_never_in_the_reviewers_chat_message(
+    readers_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], model: SimpleNamespace,
+    chat: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader hears of their own notice through the readers' push, once:
+    the reviewer's message (watch.notice_ping) counts only the notices left
+    for review, even when the reviewer is also a reader."""
+    from openexecutive.watch import notice_ping
+
+    told: list[int] = []
+
+    async def fake(_job: Any, _day: str, alert_ids: list[int]) -> int:
+        told.extend(alert_ids)
+        return 1
+
+    monkeypatch.setattr(notice_ping, "ping_reviewers", fake)
+    erp.replies.append(_reply())
+    _run()
+    by = {a.routed_to_person_id: a for a in _alerts()}
+    readers_notices = {by[team.ellen].id, by[team.nina].id}
+    assert told and not readers_notices & set(told)
+    assert told == [by[team.principal].id]
