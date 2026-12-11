@@ -364,13 +364,20 @@ class ThreadSummary:
     # The mail service found the sender's domain authenticated
     # (``MailMessage.sender_authenticated``); False when it can't tell.
     sender_authenticated: bool = False
+    # The To and Cc addresses of the message summarized.
+    participants: list[str] = field(default_factory=list)
+    # Whether the message summarized is the thread's newest. Gmail's search
+    # reads each thread's last message; Outlook's lists the first message
+    # that matched, which a later one may follow.
+    newest: bool = True
 
 
 # The headers a search reads of each thread's newest message: what it lists,
 # and what proving its sender takes (``headers_authenticated``, which a list's
 # own headers make fail).
 _SUMMARY_HEADERS = (
-    "Subject", "From", "Date", "Authentication-Results", "List-Id", "X-Google-Group-Id", "Mailing-List",
+    "Subject", "From", "To", "Cc", "Date", "Authentication-Results", "List-Id", "X-Google-Group-Id",
+    "Mailing-List",
 )
 
 
@@ -846,6 +853,28 @@ def _plain_or_ours(msg: EmailMessage) -> bool:
     return isinstance(html_part, EmailMessage) and is_ours(str(html_part.get_content()))
 
 
+def _attached_files(msg: EmailMessage) -> list[EmailMessage] | None:
+    """The files attached to ``msg`` when it is words (``_plain_or_ours``)
+    plus attached files, the shape ``build_raw`` saves: rewriting its words
+    keeps these. [] for words alone; None for anything else (an inline
+    picture, a nested message, mail-app formatting), whose words aren't
+    rewritten here."""
+    if _plain_or_ours(msg):
+        return []
+    if msg.get_content_type() != "multipart/mixed":
+        return None
+    parts = list(msg.iter_parts())
+    if len(parts) < 2 or not isinstance(parts[0], EmailMessage) or not _plain_or_ours(parts[0]):
+        return None
+    files = parts[1:]
+    if any(
+        not isinstance(p, EmailMessage) or p.is_multipart() or p.get_content_disposition() != "attachment"
+        for p in files
+    ):
+        return None
+    return [p for p in files if isinstance(p, EmailMessage)]
+
+
 def build_raw(sender: str, spec: DraftSpec) -> str:
     """The draft as a base64url RFC 2822 message (Gmail's ``raw``)."""
     msg = EmailMessage()
@@ -1109,6 +1138,7 @@ class DelegateGmail:
                     sender_authenticated=headers_authenticated(
                         _header_message(payload), normalize_email(from_addr)
                     ),
+                    participants=[*_addresses(headers.get("to", "")), *_addresses(headers.get("cc", ""))],
                 ))
         return summaries
 
@@ -1336,7 +1366,8 @@ class DelegateGmail:
         and ``cc`` instead. Returns its new version (the
         message id Gmail gives the edited draft). Raises ``GmailNotFound``
         when it is gone and ``DraftChanged`` when it changed meanwhile or is
-        more than plain text. Nothing is sent."""
+        more than words and attached files (``_attached_files``): its files
+        stay on it. Nothing is sent."""
         if not valid_id(draft_id):
             raise GmailError("invalid draft id")
         async with self._client() as client:
@@ -1354,13 +1385,22 @@ class DelegateGmail:
                 msg = message_from_bytes(_b64decode(raw), policy=policy.default)
             except (ValueError, TypeError) as exc:
                 raise GmailError("gmail returned an unreadable draft") from exc
-            if not isinstance(msg, EmailMessage) or not _plain_or_ours(msg):
+            files = _attached_files(msg) if isinstance(msg, EmailMessage) else None
+            if not isinstance(msg, EmailMessage) or files is None:
                 raise DraftChanged("not_plain")
             msg.clear_content()
             msg.set_content(text)
             markup = body_html(text)
             if markup is not None:
                 msg.add_alternative(markup, subtype="html")
+            # Its files go back on as they were: only the words change.
+            for part in files:
+                file_bytes = part.get_payload(decode=True)
+                msg.add_attachment(
+                    file_bytes if isinstance(file_bytes, bytes) else b"",
+                    maintype=part.get_content_maintype(), subtype=part.get_content_subtype(),
+                    filename=part.get_filename() or "attachment",
+                )
             if to is not None:
                 del msg["To"]
                 del msg["Cc"]
@@ -1589,10 +1629,11 @@ def status_memo() -> Iterator[None]:
         _STATUS_MEMO.reset(token)
 
 
-async def gmail_status(person_email: str | None, *, gmail: Any = None) -> GmailStatus:
+async def gmail_status(person_email: str | None, *, gmail: Any = None, notify: bool = True) -> GmailStatus:
     """Whether ``person_email``'s own mailbox can be used right now. Asks
     the mail service which mailbox the credential opens (once per
-    ``status_memo`` block). Never raises."""
+    ``status_memo`` block). ``notify=False`` records no sign-in notice, for
+    a read on a GET that must write nothing. Never raises."""
     address = normalize_email(person_email)
     memo = _STATUS_MEMO.get() if gmail is None else None
     if memo is not None and address in memo:
@@ -1600,7 +1641,7 @@ async def gmail_status(person_email: str | None, *, gmail: Any = None) -> GmailS
     status = await _gmail_status(address, gmail=gmail)
     if memo is not None:
         memo[address] = status
-    if gmail is None or _real_client(gmail):
+    if notify and (gmail is None or _real_client(gmail)):
         # A break of the saved sign-in is told to the person once
         # (``delegation.sign_in_notice``); a test's own client tells nothing.
         from openexecutive.delegation import sign_in_notice

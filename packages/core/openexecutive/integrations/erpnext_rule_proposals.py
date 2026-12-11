@@ -1,5 +1,8 @@
 """The proposed rules waiting for a System Manager, on the principal's Home
-(phase 3: the bank-rules job's proposals, ``watch.jobs.bank_rules``).
+(phase 3: the bank-rules job's proposals, ``watch.jobs.bank_rules``; and the
+approval limits a person's card proposed, ``integrations.erpnext_rules``,
+as oe_connector summarizes that kind: the document, from what amount, the
+currency, the role, and whether the principal asked for it themselves).
 
 Read from code only, never a turn: oe_connector's ``proposed_rules`` is
 withheld from chat (``connected_systems.ERPNEXT_WITHHELD_TOOLS``) and runs
@@ -31,7 +34,10 @@ CALL_TIMEOUT_S = 30.0
 MAX_ITEMS = 50
 _NAME_RE = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,140}")
 _WORD_RE = re.compile(r"[a-z]{5,30}")
-_KINDS = frozenset({"Bank Transaction Rule"})
+BANK_KIND = "Bank Transaction Rule"
+APPROVAL_KIND = "Authorization Rule"
+_KINDS = frozenset({BANK_KIND, APPROVAL_KIND})
+_CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _TYPES = frozenset({"Withdrawal", "Deposit", "Any"})
 # Frappe's timestamp ("2026-11-12 10:30:00.123456"), kept to the second.
 _WHEN_RE = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?")
@@ -53,6 +59,14 @@ class ProposedRule:
     url: str
     # When the job proposed it (ERPNext's time, ISO to the second), or "".
     proposed: str = ""
+    # An approval limit's (APPROVAL_KIND; the bank fields above are then
+    # empty): its document, from what amount, the currency, the role, and
+    # whether the principal asked for it (another System Manager decides).
+    transaction: str = ""
+    at_or_above: float | None = None
+    currency: str = ""
+    approving_role: str = ""
+    asked_by_you: bool = False
 
 
 # person id -> (when read, what waits)
@@ -67,12 +81,42 @@ def _count(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100_000 else 0
 
 
+def _approval_item(raw: dict[str, Any]) -> ProposedRule | None:
+    """A waiting approval limit, as oe_connector summarizes that kind (the
+    shared vector's ``proposed_rules_summary``), or None for anything else."""
+    from openexecutive.integrations.erpnext_drafts import _desk_link
+    from openexecutive.orchestrator.erpnext_caller import RULE_AMOUNT_MAX, RULE_TRANSACTIONS
+
+    rule = raw.get("rule")
+    if not isinstance(rule, dict) or rule.get("kind") not in (None, APPROVAL_KIND):
+        return None
+    name, company, role = _text(raw.get("name")), _text(raw.get("company")), _text(rule.get("approving_role"))
+    amount, currency, asked = rule.get("at_or_above"), rule.get("currency"), rule.get("asked_by_you")
+    transaction = rule.get("transaction")
+    when = _WHEN_RE.fullmatch(raw["proposed"]) if isinstance(raw.get("proposed"), str) else None
+    if (
+        not name or not company or not role or transaction not in RULE_TRANSACTIONS
+        or isinstance(amount, bool) or not isinstance(amount, int | float) or not 0 < amount <= RULE_AMOUNT_MAX
+        or not (isinstance(currency, str) and _CURRENCY_RE.fullmatch(currency)) or not isinstance(asked, bool)
+    ):
+        return None
+    return ProposedRule(
+        name=name, kind=APPROVAL_KIND, company=company, account="", transaction_type="", word="",
+        lines=0, misses=0, url=_desk_link(raw.get("url")),
+        proposed=f"{when.group(1)}T{when.group(2)}" if when else "",
+        transaction=str(transaction), at_or_above=round(float(amount), 2), currency=currency,
+        approving_role=role, asked_by_you=asked,
+    )
+
+
 def _item(raw: Any) -> ProposedRule | None:
     """One waiting proposal, or None for anything not oe_connector's shape."""
     from openexecutive.integrations.erpnext_drafts import _desk_link
 
     if not isinstance(raw, dict) or raw.get("status") != "Proposed" or raw.get("kind") not in _KINDS:
         return None
+    if raw.get("kind") == APPROVAL_KIND:
+        return _approval_item(raw)
     rule, evidence = raw.get("rule"), raw.get("evidence")
     if not isinstance(rule, dict) or not isinstance(evidence, dict):
         return None

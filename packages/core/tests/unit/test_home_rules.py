@@ -464,7 +464,7 @@ def test_an_erp_alert_with_what_moved_asks_why_in_place_of_discuss() -> None:
 
 
 def test_a_books_health_alert_with_its_records_asks_why_in_the_principals_turn() -> None:
-    """P-01: a books_health finding came with what moved (its items), so its
+    """A books_health finding came with what moved (its items), so its
     card offers Ask why, which opens the principal's own chat on the alert,
     the records left out of the seed."""
     table = SimpleNamespace(
@@ -481,3 +481,22 @@ def test_a_books_health_alert_with_its_records_asks_why_in_the_principals_turn()
     assert ask.prompt.startswith("Why did this happen? Stock below zero in Aurora Components (Demo)")
     assert "alert_id=7" in ask.prompt and "do not ack or dismiss" in ask.prompt
     assert "DEMO-BRK-16" not in ask.prompt
+
+
+def test_a_held_take_the_lead_step_shows_on_the_held_card() -> None:
+    """Its card loads every field of the call before Approve, like a
+    department's held step; one in training keeps its own card."""
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG])) == "held_action"
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG, hr.LEAD_TRAINING_TAG])) == "lead_training"
+
+
+def test_a_card_with_no_action_offers_got_it_not_approve() -> None:
+    """A card that proposes no action closes with "Got it": no Approve, and
+    nothing to edit and approve. A card with an action is unchanged."""
+    keys = {a.key: a.label for a in offered(proposal(suggested_action=""))}
+    assert keys.get("approve") == "Got it" and "approve_with_edits" not in keys
+    keys = {a.key: a.label for a in offered(proposal())}
+    assert keys.get("approve") == "Approve" and keys.get("approve_with_edits") == "Edit & approve"
+    # A decision-backed card keeps its Approve: the decision is its action.
+    keys = {a.key: a.label for a in offered(proposal(suggested_action="", decision_instance_id=7))}
+    assert keys.get("approve") == "Approve"

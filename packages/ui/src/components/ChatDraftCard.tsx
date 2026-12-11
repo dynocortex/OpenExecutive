@@ -6,6 +6,7 @@ import Button from "@/components/ui/Button";
 import {
   ReplySendError,
   changeChatDraft,
+  deleteChatDraft,
   getChatDraft,
   sendChatDraft,
   setChatDraftText,
@@ -69,7 +70,18 @@ function Who({ to, cc, subject }: { to: string[]; cc: string[]; subject: string 
   );
 }
 
-export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
+// Home's Needs you opens a draft here too, with `canDelete` (a Delete that
+// removes it from your Drafts) and `onFinished` (told once it is sent or
+// isn't in your Drafts any more, so the row can go).
+export default function ChatDraftCard({
+  draft,
+  canDelete = false,
+  onFinished,
+}: {
+  draft: ChatDraft;
+  canDelete?: boolean;
+  onFinished?: () => void;
+}) {
   const [now, setNow] = useState<ChatDraftState | null>(null);
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
@@ -102,10 +114,30 @@ export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
     return () => ctl.abort();
   }, [draft.row]);
 
+  const finished = Boolean(done) || now?.status === "sent" || now?.status === "gone";
+  useEffect(() => {
+    if (finished) onFinished?.();
+  }, [finished, onFinished]);
+
   const failed = (err: unknown, fallback: string) => {
     const code = err instanceof ReplySendError ? err.code : "";
     setError(err instanceof Error ? err.message : fallback);
     if (STALE.has(code)) void load();
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    setConfirm(null);
+    try {
+      const state = await deleteChatDraft(draft.row);
+      if (state.status === "gone") setDone("✓ Deleted from your Drafts.");
+      else setNow(state);
+    } catch (err) {
+      failed(err, "Couldn't delete it.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const send = async (threadMovedOn = false) => {
@@ -177,6 +209,7 @@ export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
   const cc = open ? now.cc : draft.cc;
   const subject = open ? now.subject : draft.subject;
   const body = open ? now.body : draft.preview;
+  const files = open ? (now.files ?? []) : [];
   const cut = !open && draft.preview.length >= PREVIEW_CHARS;
   const theirs = now?.status === "changed";
   const canChange = open && !done && !theirs;
@@ -185,6 +218,24 @@ export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
     <article className="mt-3 rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
       <div className="text-xs font-semibold uppercase tracking-wide text-accent">Email as you</div>
       <Who to={to} cc={cc} subject={subject} />
+      {files.length > 0 && (
+        <div className="mt-2">
+          <div className="text-xs text-fg-muted">
+            {files.length === 1 ? "1 file attached" : `${files.length} files attached`}
+          </div>
+          <ul className="mt-1 flex flex-wrap gap-1.5">
+            {files.map((name, i) => (
+              <li
+                key={`${i}-${name}`}
+                className="max-w-full truncate rounded-lg border border-line bg-surface px-2 py-1 text-xs text-fg"
+                title={name}
+              >
+                {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {editing !== null ? (
         <div className="mt-2">
           <textarea
@@ -273,6 +324,16 @@ export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
                   <span className="text-xs text-fg-muted">Or change it in your Drafts and send it from there.</span>
                 )
               )}
+              {canDelete && canChange && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void remove()}
+                  className="min-h-10 cursor-pointer px-2 text-sm font-medium text-rose-500 disabled:opacity-50"
+                >
+                  Delete
+                </button>
+              )}
             </div>
             {canChange && (
               <div className="mt-3 border-t border-line pt-3">
@@ -299,8 +360,8 @@ export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
                 >
                   <input
                     type="text"
-                    aria-label="Tell me what to change"
-                    placeholder="Tell me what to change…"
+                    aria-label="Ask me something, or tell me what to change"
+                    placeholder="Ask me something, or tell me what to change…"
                     value={ask}
                     maxLength={500}
                     disabled={busy}
@@ -309,7 +370,7 @@ export default function ChatDraftCard({ draft }: { draft: ChatDraft }) {
                   />
                   {ask.trim() && (
                     <Button type="submit" variant="secondary" disabled={busy}>
-                      {working === "Changing…" ? "Changing…" : "Change"}
+                      {working === "Changing…" ? "Working…" : "Go"}
                     </Button>
                   )}
                 </form>

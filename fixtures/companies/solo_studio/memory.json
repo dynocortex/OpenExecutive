@@ -26,6 +26,14 @@
       "outcome": "One contractor on a per-project agreement; I stay the single point of contact for every client.",
       "tags": "operations,contractors",
       "department": "strategy"
+    },
+    {
+      "timestamp": "2026-09-08T09:00:00+00:00",
+      "domain": "operations",
+      "summary": "Stop taking rush projects with less than two weeks' notice, even at a premium.",
+      "rationale": "The last two rush jobs pushed booked sprints back and cost more in rework than the premium paid. Turning them away protects the sprint calendar.",
+      "tags": "operations,scheduling,capacity",
+      "department": "strategy"
     }
   ],
   "initiatives": [

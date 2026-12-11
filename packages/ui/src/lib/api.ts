@@ -1,3 +1,4 @@
+import type { ArtifactErpFile, ErpFileList } from "@/lib/erpFiles";
 import type { AlertApproval } from "@/lib/approvals";
 import type { AnswerSources } from "@/lib/answerSources";
 import type { DirectoryListing, DirectoryOption } from "@/lib/chatDirectory";
@@ -52,6 +53,8 @@ export interface ChatDraftState {
   cc: string[];
   subject: string;
   body: string;
+  // The names of the files attached to it (an older backend sends none).
+  files?: string[];
   // After a change: the sentences that are new, and a line on what changed.
   changed_sentences: string[];
   note: string;
@@ -220,7 +223,27 @@ export interface ProgressEvent {
   found: string[];
 }
 
+// An offer to do an ask the person has made on a few different days on a
+// schedule (workflows/repeat_asks.py). Sent at the end of the reply to it,
+// and listed on Workflows until they answer it.
+export interface RepeatOffer {
+  id: number;
+  // Their latest ask, in their own words.
+  ask: string;
+  // When it would run (workflow cadence, UTC): "weekly@mon@13:00".
+  cadence: string;
+  // When they asked, oldest first (ISO).
+  asked_at: string[];
+}
+
+export interface RepeatOfferEvent {
+  type: "repeat_offer";
+  offer: RepeatOffer;
+  session_id?: string;
+}
+
 export type StreamItem =
+  | RepeatOfferEvent
   | ChatChunk
   | DebugEvent
   | ActionTaken
@@ -400,22 +423,6 @@ export async function transcribeRecording(recording: Blob, filename: string): Pr
 export async function stopChat(clientTurnId: string): Promise<boolean> {
   try {
     const res = await fetch(`${API_BASE}/chat/stop`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_turn_id: clientTurnId }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-// I'll finish it: stop the running turn's work and have it write up what it
-// has for the person to finish. False when the turn won't take it (finished
-// or stopped); the reply that arrives is then the turn's own.
-export async function handOverChat(clientTurnId: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/chat/hand-over`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ client_turn_id: clientTurnId }),
@@ -704,11 +711,17 @@ export async function updateCompanyProfile(patch: Partial<CompanyProfile>): Prom
 
 export async function uploadDocument(
   file: File,
-  domain = "general"
+  domain = "general",
+  record: { doctype: string; name: string } | null = null
 ): Promise<{ filename: string; chunks_indexed: number; domain: string }> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("domain", domain);
+  if (record) {
+    // Linked to an ERP record as it is uploaded (only its uploader may).
+    formData.append("erp_doctype", record.doctype);
+    formData.append("erp_name", record.name);
+  }
 
   const res = await fetch(`${API_BASE}/documents`, {
     method: "POST",
@@ -736,13 +749,92 @@ export interface CompanyDoc {
   domain?: string | null;
   /** A standing rule: in every chat turn (front matter `always: true`). */
   standing?: boolean;
+  /** The ERP record it is linked to; listed only for people who may read it. */
+  record?: DocRecord | null;
+  /** Whether the viewer may link it to a record or remove its link. */
+  may_tag?: boolean;
+}
+
+/** The ERP record a document is linked to. */
+export interface DocRecord {
+  doctype: string;
+  name: string;
+  company: string;
+  tagged_at: string;
+  source?: string;
+}
+
+/** Whether documents can be linked to ERP records here, and to which kinds. */
+export interface RecordTagsInfo {
+  enabled: boolean;
+  doctypes: string[];
+  /** The owner only: linked documents they can't open (never their names). */
+  hidden?: number;
+}
+
+export interface CompanyDocList {
+  documents: CompanyDoc[];
+  record_tags: RecordTagsInfo;
 }
 
 export async function listDocuments(): Promise<CompanyDoc[]> {
+  return (await listDocumentsWithTags()).documents;
+}
+
+export async function listDocumentsWithTags(): Promise<CompanyDocList> {
   const res = await fetch(`${API_BASE}/documents`);
   if (!res.ok) throw new Error("Failed to list documents");
   const data = await res.json();
-  return data.documents;
+  return {
+    documents: data.documents ?? [],
+    record_tags: data.record_tags ?? { enabled: false, doctypes: [] },
+  };
+}
+
+async function docDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") return data.detail;
+  } catch {
+    // not JSON
+  }
+  return fallback;
+}
+
+/** Records of one kind whose names start with `text`, as the ERP shows them to the viewer. */
+export async function searchRecords(doctype: string, text: string): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/documents/records/search`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ doctype, text }),
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The ERP couldn't be searched just now."));
+  const data = await res.json();
+  return (data.records ?? []).map((r: { name: string }) => r.name);
+}
+
+export async function linkDocument(filename: string, doctype: string, name: string): Promise<DocRecord> {
+  const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}/record`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ doctype, name }),
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The document couldn't be linked."));
+  return (await res.json()).record;
+}
+
+export async function unlinkDocument(filename: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}/record`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error(await docDetail(res, "The link couldn't be removed."));
+}
+
+/** The owner's: remove the links of every linked document they can't open. */
+export async function releaseHiddenLinks(): Promise<number> {
+  const res = await fetch(`${API_BASE}/documents/records/release`, { method: "POST" });
+  if (!res.ok) throw new Error(await docDetail(res, "The links couldn't be removed."));
+  return (await res.json()).released ?? 0;
 }
 
 export async function deleteDocument(filename: string): Promise<void> {
@@ -1998,7 +2090,7 @@ export async function pauseExecutive(reason?: string): Promise<ExecutiveStatus> 
 
 export async function resumeExecutive(): Promise<ExecutiveStatus> {
   const res = await fetch(`${API_BASE}/executive/resume`, { method: "POST" });
-  if (res.status === 403) throw new Error("Only the principal can resume it.");
+  if (res.status === 403) throw new Error("Only the account owner can resume it.");
   if (!res.ok) throw new Error("Failed to resume");
   delegationChanged();
   return res.json();
@@ -2042,6 +2134,9 @@ export interface WorkspaceSettings extends PrincipalRole {
   // Whether any department exists; the Departments tab shows only then.
   // Optional so an older API build reads as "yes" (the tab stays).
   has_departments?: boolean;
+  // Whether the Promises page answers you (your own promises, with the
+  // switch covering you); the navigation lists it only then.
+  promises_on?: boolean;
 }
 
 // Partial update: only the fields present change. `timezone: null` (or "")
@@ -2080,7 +2175,7 @@ export async function updateWorkspace(update: WorkspaceUpdate): Promise<Workspac
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(update),
   });
-  if (res.status === 403) throw new Error("Only the principal can change workspace settings.");
+  if (res.status === 403) throw new Error("Only the owner can change workspace settings.");
   if (res.status === 422) {
     // FastAPI validation errors: `detail` is a list of {msg}; surface the
     // first one ("timezone 'Mars/Base' is not a known IANA zone",
@@ -2126,7 +2221,7 @@ export interface DelegationSettings {
   inbox?: InboxWatch;
   // Absent (or null) on a backend that predates Handle it for me.
   handle_it?: HandleIt | null;
-  // Absent (or null) on a backend that predates per-setting training.
+  // Learn from my edits. Absent (or null) on an older backend.
   training?: Training | null;
   // Absent (or null) on a backend that predates the AI line on replies.
   disclosure?: ReplyDisclosure | null;
@@ -2153,7 +2248,7 @@ export interface DelegationTeam {
   members: DelegationTeamMember[];
 }
 
-// "Draft replies to my inbox": the Executive watches your own inbox and, for
+// "Draft replies to your inbox": the Executive watches your own inbox and, for
 // mail that needs you, saves a first reply in your Gmail Drafts; each waits
 // on a card on Today (GET /delegation/replies).
 export interface InboxWatch {
@@ -2170,35 +2265,26 @@ export interface InboxWatch {
   mailbox_drafts?: boolean;
 }
 
-// Handle it for me: the inbox watcher sends some replies on its own,
-// decided by plain code (delegation/handle_it.py). Each kind of reply has a
-// level; "ask" leaves a card as before.
-// How much Handle it for me sends on its own (delegation/handle_it.py RULES).
-export type HandleItMode = "careful" | "balanced" | "bold";
-
-// Act as me's settings that can each be in training (delegation/training.py).
-export type TrainingSetting = "replies" | "follow_ups" | "actions" | "drafts";
-
-// Something Act as me learned in training, yours alone (DELETE
-// /delegation/learned/{id}): a person replies or follow-ups may go to, an
-// action allowed with Approve + allow, or how you write to someone.
+// Something Act as me learned, yours alone (DELETE /delegation/learned/{id}):
+// someone it may send to on its own ("training"), or how you write to
+// someone ("drafts").
 export interface TrainingLearned {
   id: number;
   label: string;
-  setting: TrainingSetting;
+  setting: "training" | "drafts" | string;
   // What you sent after changing a draft, kept as an example ("").
   example: string;
   uses: number;
   created_at: string;
 }
 
+// In training and Learn from my edits (delegation/training.py). `training`:
+// nothing goes out as you on its own, on any Approvals level, until you tick
+// "Send to them on its own next time" on a card; `drafts`: a draft you change
+// before sending is kept as how you write to that person.
 export interface Training {
-  replies: boolean;
-  follow_ups: boolean;
-  actions: boolean;
+  training: boolean;
   drafts: boolean;
-  // Suggested actions On: carried out with no tick (false while in training).
-  actions_on?: boolean;
   learned: TrainingLearned[];
 }
 
@@ -2222,17 +2308,18 @@ export interface ReplyDisclosure {
   line: string;
 }
 
+// Whether replies to your inbox may go on their own (delegation/handle_it.py):
+// no switch of its own. On while Your inbox drafts is on; Approvals and In
+// training decide each one.
 export interface HandleIt {
   enabled: boolean;
-  mode: HandleItMode;
   // Whether this server can tie the switch to you (signed sign-ins or local
   // login); without it nothing is sent on its own.
   available: boolean;
   sent_today: number;
-  // Take the lead as you: the setting gives way to your rules. Only the
-  // owner can have it for now (lead_available).
-  lead?: boolean;
-  lead_available?: boolean;
+  // On, but set before Approvals took over from its dial: everything waits
+  // for you until you turn it on again.
+  needs_choice?: boolean;
 }
 
 // One reply sent on its own, yours alone (GET /delegation/handled).
@@ -2290,10 +2377,10 @@ export interface ReplyCard {
   waited_because?: string;
   // "follow_up": the draft chases your own unanswered email.
   source?: string;
-  // In training: Send + allow is offered (replies, or a follow-up's people,
-  // aren't allowed yet).
+  // In training: "Send to them on its own next time" is offered (this
+  // sender, or a follow-up's people, aren't allowed yet).
   can_allow?: boolean;
-  // Drafts in training: "Do it like this next time" keeps your changed draft.
+  // Learn from my edits: "Do it like this next time" keeps your changed draft.
   learns_style?: boolean;
   // Also saved in your mailbox's Drafts; false when it waits on this card
   // alone until you send it.
@@ -2320,6 +2407,11 @@ export interface ReplyCard {
   // When the reply was last brought up to date with newer mail; Send passes
   // it back, so a version you never saw asks again.
   caught_up_at?: string;
+  // The Executive is doing what the email asks right now; the card polls
+  // until it is done.
+  working?: boolean;
+  // The files your reply carries, by name: attached when it is sent.
+  files?: string[];
 }
 
 // One thing a reply leaves you to decide (GET /delegation/replies).
@@ -2556,7 +2648,12 @@ export interface ReflectionLesson {
   shown: number;
   fine_after: number;
   miss_after: number;
+  /** How often it was used on each surface. */
+  used_in?: Partial<Record<LessonSurface, number>>;
 }
+
+/** Where a lesson can be used. */
+export type LessonSurface = "chat" | "one_on_one" | "email" | "meeting" | "brief" | "lead";
 
 export interface ReflectionState {
   misses: ReflectionMiss[];
@@ -2567,6 +2664,10 @@ export interface ReflectionState {
   replay: ReflectionReplay;
   /** The principal also sees shared chats' misses; a teammate their own only. */
   sees_everyone: boolean;
+  /** This week, over the lessons listed: how many were learned and how often
+   * they were used on each surface. */
+  learned_this_week?: number;
+  used_this_week?: Partial<Record<LessonSurface, number>>;
 }
 
 /** The caller's misses and weekly counts; null when there is nothing for
@@ -2626,7 +2727,7 @@ export async function setInboxWatch(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(update),
   });
-  if (!res.ok) throw await delegationError(res, "Couldn't change Draft replies to my inbox.");
+  if (!res.ok) throw await delegationError(res, "Couldn't change Draft replies to your inbox.");
   delegationChanged();
   return res.json();
 }
@@ -2682,7 +2783,7 @@ export async function changeReply(id: number, text: string): Promise<ReplyCard> 
   return (await res.json()) as ReplyCard;
 }
 
-// Forget one thing it learned in training: it asks again from now on.
+// Forget one thing it learned from your edits.
 export async function removeTrainingLearned(id: number): Promise<DelegationSettings> {
   const res = await fetch(`${API_BASE}/delegation/learned/${id}`, { method: "DELETE" });
   if (!res.ok) throw await delegationError(res, "Couldn't remove that.");
@@ -2690,16 +2791,14 @@ export async function removeTrainingLearned(id: number): Promise<DelegationSetti
   return (await res.json()) as DelegationSettings;
 }
 
-// Put Act as me's settings in or out of training.
-export async function setTraining(
-  update: Partial<Record<TrainingSetting | "actions_on", boolean>>,
-): Promise<DelegationSettings> {
+// In training, or Learn from my edits, on or off.
+export async function setTraining(update: { training?: boolean; drafts?: boolean }): Promise<DelegationSettings> {
   const res = await fetch(`${API_BASE}/delegation/training`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(update),
   });
-  if (!res.ok) throw await delegationError(res, "Couldn't change training.");
+  if (!res.ok) throw await delegationError(res, "Couldn't change that.");
   delegationChanged();
   return (await res.json()) as DelegationSettings;
 }
@@ -2710,7 +2809,7 @@ export async function setReadMyCalendar(enabled: boolean): Promise<DelegationSet
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),
   });
-  if (!res.ok) throw await delegationError(res, "Couldn't change Read my calendar.");
+  if (!res.ok) throw await delegationError(res, "Couldn't change Read your calendar.");
   return res.json();
 }
 
@@ -2724,20 +2823,6 @@ export async function setReplyDisclosure(update: {
     body: JSON.stringify(update),
   });
   if (!res.ok) throw await delegationError(res, "Couldn't change the AI line on your replies.");
-  return res.json();
-}
-
-export async function setHandleIt(update: {
-  enabled?: boolean;
-  mode?: HandleItMode;
-}): Promise<DelegationSettings> {
-  const res = await fetch(`${API_BASE}/delegation/handle-it`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(update),
-  });
-  if (!res.ok) throw await delegationError(res, "Couldn't change Handle it for me.");
-  delegationChanged();
   return res.json();
 }
 
@@ -2827,9 +2912,10 @@ function strings(value: unknown): string[] {
 // Send the reply's draft from your Gmail, exactly as it is there (POST
 // /decisions/{id}/approve). `confirm` is your second yes: the recipients you
 // were shown, and that a newer message in the thread is fine.
-// `allow` is Send + allow in training: replies to this sender (follow-ups to
-// these people) go on their own from now on; `example` keeps your sent
-// version when you changed the draft (Drafts in training).
+// `allow` is "Send to them on its own next time" (In training): replies and
+// follow-ups to this sender (a follow-up's people) go on their own from now
+// on, where Approvals lets them; `example` keeps your sent version when you
+// changed the draft (Learn from my edits).
 export async function sendReplyCard(
   id: number,
   confirm?: {
@@ -2893,6 +2979,14 @@ async function chatDraftError(res: Response, fallback: string): Promise<ReplySen
   return new ReplySendError(message, typeof detail.code === "string" ? detail.code : "error");
 }
 
+// Delete the draft from your Drafts (DELETE /delegation/drafts/{row}): only
+// the version its card last saw. Sends nothing.
+export async function deleteChatDraft(row: number): Promise<ChatDraftState> {
+  const res = await fetch(`${API_BASE}/delegation/drafts/${row}`, { method: "DELETE" });
+  if (!res.ok) throw await chatDraftError(res, "Couldn't delete the draft.");
+  return (await res.json()) as ChatDraftState;
+}
+
 // Your own words in the draft, here and in your Drafts. Sends nothing.
 export async function setChatDraftText(row: number, text: string): Promise<ChatDraftState> {
   const res = await fetch(`${API_BASE}/delegation/drafts/${row}/text`, {
@@ -2935,7 +3029,7 @@ export interface ActionCard {
   created_at: string;
   why: string;
   actions: ActionCardAction[];
-  // In training: Approve + allow is offered.
+  // In training: "on its own next time" is offered.
   can_allow?: boolean;
 }
 
@@ -2957,8 +3051,8 @@ export async function getActionCards(signal?: AbortSignal): Promise<ActionCard[]
 }
 
 // Do the ticked actions (`only`, by index) of an action card. Returns what
-// happened to each. `allow` is Approve + allow (Suggested actions in
-// training): the same kind, with the same people, happens on its own from now on.
+// happened to each. `allow` is "on its own next time" (In training): everyone
+// the ticked actions reach may be written to on its own from now on.
 export async function approveActionCard(id: number, only: number[], allow = false): Promise<ActionCardResult[]> {
   const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
     method: "POST",
@@ -2997,9 +3091,9 @@ export interface InviteCard {
   clash_checked: boolean;
   // false: your calendar sign-in can read but not answer invites yet.
   can_answer: boolean;
-  // Replies in training: the "Accept from them on its own next time" tick.
-  can_allow: boolean;
-  // Why Handle it for me left it for you ("" when it was off).
+  // In training: "Accept from them on its own next time" is offered.
+  can_allow?: boolean;
+  // Why it waited for you instead of accepting ("" when nothing held it).
   waited_because: string;
   connect_command: string;
 }
@@ -3013,8 +3107,8 @@ export async function getInviteCards(signal?: AbortSignal): Promise<InviteCard[]
   return body.cards;
 }
 
-// Accept or decline an invite in your own calendar. `allow` (accept, Replies
-// in training): their invites are accepted on their own from now on.
+// Accept or decline an invite in your own calendar. `allow` (accept, In
+// training): everything sent as you to that person goes on its own from now on.
 export async function answerInviteCard(id: number, answer: "accept" | "decline", allow = false): Promise<void> {
   const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
     method: "POST",
@@ -3106,6 +3200,178 @@ export interface ErpnextDraftCard {
   // reason line for it, a model's words shown as "Why now".
   job_title?: string;
   why_now?: string;
+  // On your own collections Dunning or late-deliveries ToDo card: your open
+  // or missed promise on its invoice or order, else null. Display only.
+  promise?: ErpnextCardPromise | null;
+  // A dispute card's records as the ERP's check read them (delivered and
+  // invoiced, prices, inspections); [] or absent on every other card.
+  evidence?: EvidenceTable[];
+  // The ERP's own lines beside them: its text, shown labelled as the ERP's.
+  erp_notes?: string[];
+}
+
+// The promise on the document a card is about (GET /erpnext/drafts).
+export interface ErpnextCardPromise {
+  id: number;
+  kind: "pay" | "deliver";
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+}
+
+// ── Promises from customers and suppliers ───────────────────────────────────
+
+// A card that offers "Record a promise", with its form's prefill
+// (GET /promises/recordable): your own Dunning or late-deliveries card, or an
+// overdue alert. Only you see yours; [] when promises aren't on for you.
+export interface RecordablePromise {
+  decision_id: number | null;
+  alert_id: number | null;
+  doctype: "Sales Invoice" | "Purchase Order";
+  name: string;
+  maker: "customer" | "supplier";
+  amount: number | null;
+  currency: string | null;
+  by: string;
+}
+
+// One of your promises (GET /promises).
+export interface PromiseRow {
+  id: number;
+  maker: string;
+  party: string;
+  doctype: string;
+  name: string;
+  currency: string;
+  amount: number | null;
+  by: string;
+  state: string;
+  open: boolean;
+  note: string;
+  // Optional for older API builds.
+  reason?: string;
+  lines?: { item: string; qty: number }[];
+  made_on?: string;
+  quote?: string | null;
+  outcome_day?: string | null;
+  outcome_doc?: string | null;
+  held?: boolean;
+  checked_at?: string | null;
+  closed_at?: string | null;
+  replaced_by?: number | null;
+  // To pay: the invoice's outstanding at the last check; null until one.
+  outstanding?: number | null;
+}
+
+// The Promises page's list: whether you may record and check promises now,
+// and your open ones and those closed in the last 12 months.
+export interface PromisesPage {
+  enabled: boolean;
+  promises: PromiseRow[];
+  // Your promise cards still waiting for your tap, newest first (decision
+  // ids): one the inbox watcher left from an email sits under no chat reply.
+  waiting_cards?: number[];
+}
+
+export type PromiseCloseOutcome = "kept" | "not_needed" | "error" | "new_date";
+
+export async function getRecordablePromises(signal?: AbortSignal): Promise<RecordablePromise[]> {
+  const res = await fetch(`${API_BASE}/promises/recordable`, { signal });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { cards: RecordablePromise[] };
+  return body.cards;
+}
+
+export async function getPromises(signal?: AbortSignal): Promise<PromiseRow[]> {
+  const res = await fetch(`${API_BASE}/promises`, { signal });
+  if (!res.ok) return [];
+  const body = (await res.json()) as { promises: PromiseRow[] };
+  return body.promises;
+}
+
+// The Promises page. Null when it doesn't answer you (404).
+export async function getPromisesPage(signal?: AbortSignal): Promise<PromisesPage | null> {
+  const res = await fetch(`${API_BASE}/promises`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be loaded.");
+  return (await res.json()) as PromisesPage;
+}
+
+// Check your promises against the ERP as you (a few reads at most), or the
+// one `id` names; the list as it stands after.
+export async function checkPromises(id?: number): Promise<PromisesPage & { reads: number }> {
+  const res = await fetch(`${API_BASE}/promises/check`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(id === undefined ? {} : { id }),
+  });
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be checked.");
+  return res.json();
+}
+
+// Close one by hand: kept, not needed, recorded in error, or a new date
+// (`by`, which records a new promise in its place).
+export async function closePromise(id: number, outcome: PromiseCloseOutcome, by?: string): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/${id}/close`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(by ? { outcome, by } : { outcome }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be closed.");
+  return res.json();
+}
+
+export async function reopenPromise(id: number): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/${id}/reopen`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be reopened.");
+  return res.json();
+}
+
+// Delete every promise of yours; the counts deleted.
+export async function forgetPromises(): Promise<{ promises: number; proposals: number }> {
+  const res = await fetch(`${API_BASE}/promises/forget`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "Promises couldn't be forgotten.");
+  return res.json();
+}
+
+// The Record a promise form's submit. `source` is a label only: the server
+// checks every term against the ERP as you. "speaker" when you typed the
+// terms yourself (the Promises page), else "card".
+export async function recordPromise(body: {
+  doctype: string;
+  name: string;
+  maker: string;
+  by: string;
+  amount?: number;
+  party?: string;
+  source?: "card" | "speaker";
+}): Promise<PromiseRow> {
+  const res = await fetch(`${API_BASE}/promises/record`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source: "card", ...body }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
+  return (await res.json()) as PromiseRow;
+}
+
+// Record a promise a chat reply left on a card (decision class erpnext_promise).
+export async function recordPromiseCard(id: number): Promise<DecisionInstance> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: null }),
+  });
+  if (!res.ok) throw await delegationError(res, "The promise couldn't be recorded.");
+  return res.json();
+}
+
+// Prepare follow-up on a missed promise: leaves the ToDo draft card to approve.
+export async function followUpPromise(id: number): Promise<{ decision_id: number; already_waiting: boolean }> {
+  const res = await fetch(`${API_BASE}/promises/${id}/follow-up`, { method: "POST" });
+  if (!res.ok) throw await delegationError(res, "The follow-up couldn't be prepared.");
+  return res.json();
 }
 
 // What an approval made in ERPNext.
@@ -3170,6 +3436,8 @@ export async function getErpnextDraftCards(signal?: AbortSignal): Promise<Erpnex
 // (GET /erpnext/proposed-rules). `word` is bank-line text: shown as text only.
 export interface ProposedRule {
   name: string;
+  // "Bank Transaction Rule" (the bank-rules job's) or "Authorization Rule"
+  // (an approval limit a person's card proposed).
   kind: string;
   company: string;
   account: string;
@@ -3179,6 +3447,81 @@ export interface ProposedRule {
   misses: number;
   url: string;
   proposed: string;
+  // An approval limit's: its document, from what amount, the currency, the
+  // role that approves, and whether you asked for it (another System
+  // Manager decides).
+  transaction?: string;
+  at_or_above?: number | null;
+  currency?: string;
+  approving_role?: string;
+  asked_by_you?: boolean;
+}
+
+// An approval limit checked in the ERP for you, waiting for your tap
+// (GET /erpnext/rule-cards). Every line is this app's own fixed words, built
+// from the ERP's check: shown as text only.
+export interface RuleCardView {
+  rule: string;
+  company: string;
+  transaction: string;
+  amount: string;
+  role: string;
+  // The Executive's own line on what was asked.
+  why: string;
+  bands: { shown: boolean; before: string[]; after: string[]; flags: string[]; hidden: string };
+  preview: string;
+  exceptions: string[];
+  notes: string[];
+}
+
+export interface RuleCard {
+  decision_id: number;
+  created_at: string;
+  expires_at: string;
+  view: RuleCardView;
+  // Approvals tried that the ERP didn't answer; approving again is safe.
+  attempts: number;
+}
+
+// What approving a card proposed: the proposal's name in the ERP and its seal.
+export interface RuleProposed {
+  name: string;
+  row_hash: string;
+  chain_index: number;
+}
+
+export async function getRuleCards(signal?: AbortSignal): Promise<RuleCard[]> {
+  const res = await fetch(`${API_BASE}/erpnext/rule-cards`, { signal });
+  if (res.status === 403 || res.status === 404) return [];
+  if (!res.ok) throw await delegationError(res, "Couldn't load the approval limits waiting for you.");
+  const body = (await res.json()) as { cards: RuleCard[] };
+  return body.cards;
+}
+
+export async function approveRuleCard(id: number): Promise<RuleProposed | null> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: null }),
+  });
+  if (!res.ok) throw await delegationError(res, "Couldn't propose the rule.");
+  const body = (await res.json()) as { final_payload_json?: string | null };
+  try {
+    const payload = JSON.parse(body.final_payload_json ?? "{}") as { proposed?: RuleProposed };
+    return payload.proposed ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function dismissRuleCard(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/reject`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: "" }),
+  });
+  if (res.status === 404 || res.status === 409) return; // already gone or handled
+  if (!res.ok) throw await delegationError(res, "Couldn't dismiss that card.");
 }
 
 // [] for anyone but the principal, a principal who isn't a System Manager,
@@ -3312,7 +3655,7 @@ export async function setDecisionClassMode(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode }),
   });
-  if (res.status === 403) throw new Error("Only the principal can change this setting.");
+  if (res.status === 403) throw new Error("Only the owner can change this setting.");
   // 409: auto-booking can't be turned on before a principal exists; the
   // backend's detail says so in plain words.
   if (res.status === 409) throw await onboardError(res, "This setting can't be turned on yet.");
@@ -3445,6 +3788,10 @@ export interface DynamicWorkflowDef {
   // Who created it (server-managed; echoing it back in a body has no effect).
   // Asked to approve the workflow's first write to a new target.
   owner_person_id?: number | null;
+  // Whether this caller may delete it, or change or switch it: its creator or
+  // the principal (server-managed, from GET /workflows/custom).
+  can_delete?: boolean;
+  can_change?: boolean;
 }
 
 // The specialists a dynamic step may consult (matches SPECIALIST_REGISTRY,
@@ -3707,7 +4054,8 @@ export type WorkflowRunStatus =
   | "error"
   | "awaiting_human"
   | "resolved"
-  | "timed_out";
+  | "timed_out"
+  | "stopped";
 
 /** Statuses the run will not move on from by itself. Anything else means a
  *  poll is worth repeating: `running` is working, `awaiting_human` is waiting
@@ -3716,6 +4064,7 @@ export const TERMINAL_RUN_STATUSES: ReadonlySet<WorkflowRunStatus> = new Set([
   "done",
   "error",
   "timed_out",
+  "stopped",
 ]);
 
 /** How the gate's question actually reached the approver. Anything other than
@@ -3777,7 +4126,9 @@ export interface WorkflowEvent {
     | "artifact"
     | "done"
     | "error"
-    | "awaiting_human";
+    | "awaiting_human"
+    // Someone pressed Stop run; the stream ends here.
+    | "stopped";
   run_id?: string;
   title?: string;
   workflow?: string;
@@ -3850,6 +4201,17 @@ export async function getWorkflowRun(runId: string): Promise<WorkflowRunDetail> 
   return res.json();
 }
 
+/** Stop a run that hasn't finished. Nothing more runs; what it did stays done. */
+export async function stopWorkflowRun(runId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}/stop`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body?.detail === "string" ? body.detail : "Couldn't stop the run.");
+  }
+}
+
 export async function deleteWorkflowRun(runId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/workflows/runs/${encodeURIComponent(runId)}`, {
     method: "DELETE",
@@ -3886,6 +4248,14 @@ export interface ArtifactSummary {
   // (packages/core/openexecutive/orchestrator/extensions.py).
   collection?: string | null;
   collection_label?: string | null;
+  // The Documents page group ("chats" | "briefs" | "c:<name>" | "wf:<name>")
+  // and its plain name.
+  group: string;
+  group_label: string;
+  // Share by link: whether you may share it, and the link's path on this
+  // app's address while it is shared.
+  can_share?: boolean;
+  share_path?: string | null;
 }
 
 export type ArtifactFormat = "docx" | "html" | "link" | "markdown" | "xlsx";
@@ -3902,6 +4272,9 @@ export interface ArtifactDetail extends ArtifactSummary {
   // Sanitized HTML for "html"; Markdown for every other format.
   body: string;
   rationale: string | null;
+  // Made from, or listing, the viewer's own ERP files (lib/erpFiles.ts).
+  from_erp_files?: boolean;
+  erp_files?: ArtifactErpFile[];
 }
 
 // Same-origin proxy URL, so a plain <a href> download carries the session.
@@ -3911,10 +4284,14 @@ export function artifactDownloadUrl(id: string, as?: ArtifactFormat): string {
 }
 
 export async function listArtifacts(
-  opts?: { archived?: boolean }
+  opts?: { archived?: boolean; q?: string; signal?: AbortSignal }
 ): Promise<ArtifactSummary[]> {
-  const qs = opts?.archived ? "?archived=true" : "";
-  const res = await fetch(`${API_BASE}/artifacts${qs}`);
+  const params = new URLSearchParams();
+  if (opts?.archived) params.set("archived", "true");
+  const q = opts?.q?.trim();
+  if (q) params.set("q", q);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${API_BASE}/artifacts${qs}`, { signal: opts?.signal });
   if (!res.ok) throw new Error("Failed to list artifacts");
   const data = await res.json();
   return data.artifacts;
@@ -3947,6 +4324,50 @@ export async function deleteArtifact(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("Failed to delete artifact");
+}
+
+// A person's own files of ERP rows (lib/erpFiles.ts): theirs alone, kept a
+// fixed number of days from when they were read.
+export async function listErpFiles(): Promise<ErpFileList> {
+  const res = await fetch(`${API_BASE}/erp-files`);
+  if (!res.ok) throw new Error("Failed to list ERP files");
+  return res.json();
+}
+
+export async function deleteErpFile(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/erp-files/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok && res.status !== 404) throw new Error("Failed to delete the file");
+}
+
+// Share by link: answers the link's path on this app's address.
+export async function shareArtifact(id: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/artifacts/${encodeURIComponent(id)}/share`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new Error(
+      typeof detail?.detail === "string" && res.status === 409
+        ? detail.detail
+        : "That couldn't be shared. Try again."
+    );
+  }
+  const data = (await res.json()) as { share_path: string };
+  return data.share_path;
+}
+
+export async function stopSharingArtifact(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/artifacts/${encodeURIComponent(id)}/share`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("The link couldn't be stopped. Try again.");
+}
+
+// The full link to give someone, on this app's own address.
+export function shareLink(sharePath: string): string {
+  return `${window.location.origin}${sharePath}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -4035,10 +4456,129 @@ export async function getReviewStats(): Promise<ReviewStats> {
 }
 
 /** The navigation's counts for the caller (lib/badges.ts). */
+// Party links (people/party_links.py): your own correspondents linked to
+// ERPNext's customers and suppliers by web domain, and the cards asking
+// which party a domain is. Yours alone; null when links aren't on for you.
+export interface PartyRef {
+  party_type: string;
+  party_name: string;
+  title: string;
+}
+
+export interface PartyCard {
+  decision_id: number;
+  domain: string;
+  parties: PartyRef[];
+  met_through: string;
+  created_at: string;
+}
+
+export interface PartyLinks {
+  read_at: string | null;
+  cards: PartyCard[];
+}
+
+export interface ContactPartyLink {
+  link: PartyRef | null;
+  source: string;
+  choices: PartyRef[];
+}
+
+export async function getPartyLinks(): Promise<PartyLinks | null> {
+  const res = await fetch(`${API_BASE}/party-links`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Couldn't load your ERPNext links.");
+  return res.json();
+}
+
+/** Yes for the parties ticked (their places on the card); [] is None of them. */
+export async function answerPartyCard(id: number, ticked?: number[]): Promise<void> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ edits: ticked === undefined ? {} : { ticked } }),
+  });
+  if (res.status === 409) return; // already answered
+  if (!res.ok) throw new Error("Couldn't save that answer.");
+}
+
+export async function forgetPartyLinks(): Promise<void> {
+  const res = await fetch(`${API_BASE}/party-links/forget`, { method: "POST" });
+  if (!res.ok) throw new Error("Couldn't forget your links.");
+}
+
+export async function getContactPartyLink(personId: number): Promise<ContactPartyLink | null> {
+  const res = await fetch(`${API_BASE}/people/${personId}/party-link`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Couldn't load this contact's ERPNext link.");
+  return res.json();
+}
+
+/** Set a contact's party by hand from your own list, or clear it with null. */
+export async function setContactPartyLink(personId: number, party: PartyRef | null): Promise<void> {
+  const res = await fetch(`${API_BASE}/people/${personId}/party-link`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(party ? { party_type: party.party_type, party_name: party.party_name } : null),
+  });
+  if (!res.ok) throw new Error("Couldn't change this contact's link.");
+}
+
 export async function getBadges(): Promise<{ counts: Record<string, number> }> {
   const res = await fetch(`${API_BASE}/badges`);
   if (!res.ok) throw new Error("Failed to get badge counts");
   return res.json();
+}
+
+// Questions it could not answer (knowledge_questions route): what people
+// asked about the company that no document covered. Owner only; anyone else
+// gets an empty list.
+export interface UnansweredQuestion {
+  id: number;
+  question: string;
+  /** "You", or the name of who asked it last. */
+  asked_by: string;
+  /** "chat", or the chat app it was asked in. */
+  place: string;
+  last_asked_at: string;
+  times: number;
+}
+
+export interface UnansweredQuestions {
+  questions: UnansweredQuestion[];
+  count: number;
+}
+
+export async function listUnansweredQuestions(): Promise<UnansweredQuestions> {
+  const res = await fetch(`${API_BASE}/knowledge/questions`);
+  if (!res.ok) throw new Error("Failed to load the questions");
+  return res.json();
+}
+
+async function closeUnansweredQuestion(
+  id: number,
+  action: "answer" | "document" | "dismiss",
+  body?: unknown
+): Promise<UnansweredQuestions> {
+  const res = await fetch(`${API_BASE}/knowledge/questions/${id}/${action}`, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't update the question"));
+  return res.json();
+}
+
+export function answerUnansweredQuestion(id: number, answer: string): Promise<UnansweredQuestions> {
+  return closeUnansweredQuestion(id, "answer", { answer });
+}
+
+export function markQuestionDocumented(id: number): Promise<UnansweredQuestions> {
+  return closeUnansweredQuestion(id, "document");
+}
+
+export function dismissUnansweredQuestion(id: number): Promise<UnansweredQuestions> {
+  return closeUnansweredQuestion(id, "dismiss");
 }
 
 export async function patchReviewItem(itemId: string, patch: ReviewItemPatch): Promise<ReviewItem> {
@@ -4256,8 +4796,6 @@ export interface PersonaMeta {
   display_name: string;
   is_builtin: boolean;
   is_customized: boolean;
-  // Hidden from the voice picker but still loadable (named built-in voices).
-  is_legacy: boolean;
   // Picker copy from a built-in voice's frontmatter ("" for custom voices).
   description: string;
   sample: string;
@@ -4270,7 +4808,6 @@ export interface Persona {
   is_builtin: boolean;
   is_customized: boolean;
   source_notes: string;
-  is_legacy: boolean;
   description: string;
   sample: string;
 }
@@ -4923,7 +5460,8 @@ export interface Goal {
   key_result: string;
   target: string;
   current: string;
-  status: "on_track" | "at_risk" | "off_track";
+  // "done" is a person's call; the weekly reviews leave a done goal alone.
+  status: "on_track" | "at_risk" | "off_track" | "done";
   created_at: string;
   updated_at: string;
   // When OE last graded this goal (department_check_in workflow, or
@@ -4964,7 +5502,6 @@ export async function getDepartment(slug: string): Promise<DepartmentDetail> {
 export interface DepartmentPatch {
   title?: string;
   charter?: DepartmentCharter;
-  authority_level?: DepartmentConfig["authority_level"];
   cadences?: Record<string, string>;
   head_person_id?: number | null;
   headcount?: number | null;
@@ -5026,12 +5563,34 @@ export interface GoalView extends Goal {
   owner_id: number | null;
   owner_name: string;
   department_title: string | null;
+  /** Names of the watch-list items that are for this goal. */
+  watching?: string[];
 }
 
 /** Every goal, with or without a department. */
 export async function listGoals(): Promise<GoalView[]> {
   const res = await fetch(`${API_BASE}/goals`, { cache: "no-store" });
   if (!res.ok) throw await goalError(res, "Couldn't load goals");
+  return res.json();
+}
+
+// What the Executive did for a goal (GET /goals/week, /goals/{id}/activity).
+export interface GoalWeek {
+  done: { text: string; at: string }[];
+  /** Steps held for a yes; card_id opens that card on Home. */
+  waiting: { text: string; at: string; card_id: number | null }[];
+}
+
+export async function listGoalWeeks(): Promise<Record<string, GoalWeek>> {
+  const res = await fetch(`${API_BASE}/goals/week`, { cache: "no-store" });
+  if (!res.ok) throw await goalError(res, "Couldn't load what was done for the goals");
+  const body = (await res.json()) as { goals: Record<string, GoalWeek> };
+  return body.goals;
+}
+
+export async function getGoalActivity(id: number): Promise<GoalWeek> {
+  const res = await fetch(`${API_BASE}/goals/${id}/activity`, { cache: "no-store" });
+  if (!res.ok) throw await goalError(res, "Couldn't load what was done for this goal");
   return res.json();
 }
 
@@ -5375,7 +5934,7 @@ export async function findSlackPersonByEmail(email: string): Promise<DirectoryOp
 
 // Adding, editing and archiving people is the principal's alone (403 for anyone
 // else): the People list is also who can sign in and who the Executive emails.
-const PEOPLE_PRINCIPAL_ONLY = "Only the principal can change the People list.";
+const PEOPLE_PRINCIPAL_ONLY = "Only the owner can change the People list.";
 
 export async function createPerson(body: PersonCreate): Promise<Person> {
   const res = await fetch(`${API_BASE}/people`, {
@@ -5546,7 +6105,7 @@ export interface AssignNotice {
 
 export async function getPersonOpenLoops(id: number): Promise<OpenLoop[]> {
   const res = await fetch(`${API_BASE}/people/${id}/open-loops`);
-  if (!res.ok) throw new Error(`Failed to load open loops: ${res.statusText}`);
+  if (!res.ok) throw new Error(`Failed to load tasks: ${res.statusText}`);
   return res.json();
 }
 
@@ -5577,7 +6136,129 @@ export async function closeOpenLoop(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
   });
-  if (!res.ok) throw new Error(`Failed to close open loop: ${res.statusText}`);
+  if (!res.ok) throw new Error(`Failed to close task: ${res.statusText}`);
+}
+
+// ---- Tasks (the Tasks page) ----
+// What people owe: the same records as a person's tasks above, every state.
+// The principal sees everyone's; anyone else on the team only their own.
+
+export type TaskStatus = "open" | "in_progress" | "waiting" | "done";
+
+export interface Task {
+  task_id: number;
+  title: string;
+  description: string;
+  notes: string;
+  status: TaskStatus;
+  owner_person_id: number;
+  owner_name: string;
+  // When it is due (open), or was due when it closed.
+  due_at: string | null;
+  created_at: string;
+  updated_at: string | null;
+  completed_at: string | null;
+  closed_reason: string | null;
+  // The chat it came from, only when that chat is the viewer's own.
+  session_id: string | null;
+}
+
+export interface TaskList {
+  tasks: Task[];
+  total: number;
+}
+
+export interface TaskChanges {
+  title?: string;
+  notes?: string;
+  status?: Exclude<TaskStatus, "done">;
+  due_date?: string;
+  owner_person_id?: number;
+}
+
+// The values the editor saw for the fields they change. A 409 means someone
+// else changed one of them meanwhile: it carries the latest copy.
+export interface TaskBase {
+  title?: string;
+  notes?: string;
+  status?: string;
+  due_date?: string | null;
+  owner_person_id?: number;
+}
+
+export class TaskConflict extends Error {
+  constructor(
+    message: string,
+    readonly fields: string[],
+    readonly latest: Task,
+  ) {
+    super(message);
+  }
+}
+
+export async function listTasks(
+  opts: { state?: "open" | "done"; ownerPersonId?: number; limit?: number; offset?: number } = {},
+): Promise<TaskList> {
+  const q = new URLSearchParams();
+  if (opts.state) q.set("state", opts.state);
+  if (opts.ownerPersonId != null) q.set("owner_person_id", String(opts.ownerPersonId));
+  if (opts.limit != null) q.set("limit", String(opts.limit));
+  if (opts.offset != null) q.set("offset", String(opts.offset));
+  const res = await fetch(`${API_BASE}/tasks?${q.toString()}`);
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't load tasks"));
+  return res.json();
+}
+
+export async function createTask(body: {
+  task: string;
+  owner_person_id?: number;
+  due_date?: string;
+  notes?: string;
+}): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't add the task"));
+  return res.json();
+}
+
+export async function updateTask(taskId: number, changes: TaskChanges, base: TaskBase): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...changes, base }),
+  });
+  if (res.status === 409) {
+    const body = await res.json().catch(() => null);
+    const detail = body?.detail;
+    if (detail && typeof detail === "object" && detail.task) {
+      throw new TaskConflict(String(detail.message ?? "Changed meanwhile"), detail.fields ?? [], detail.task);
+    }
+    throw new Error(typeof detail === "string" ? detail : "Couldn't save the task");
+  }
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't save the task"));
+  return res.json();
+}
+
+export async function completeTask(
+  taskId: number,
+  reason: "done" | "not_needed" | "cancelled" = "done",
+): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/done`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't close the task"));
+  return res.json();
+}
+
+export async function reopenTask(taskId: number): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/reopen`, { method: "POST" });
+  if (!res.ok) throw new Error(await errorDetail(res, "Couldn't reopen the task"));
+  return res.json();
 }
 
 // Attunement outcome ledger: how a person responded to proactive outreach
@@ -5596,6 +6277,34 @@ export async function getPersonOutreach(id: number): Promise<OutreachStat[]> {
   const res = await fetch(`${API_BASE}/people/${id}/outreach`);
   if (!res.ok) throw new Error(`Failed to load outreach: ${res.statusText}`);
   return res.json();
+}
+
+// A reply time or channel to suggest from how the person really answers
+// (GET /people/{id}/reply-habits). Use it is a plain updatePerson; Keep mine
+// hides that suggestion until the evidence changes.
+export interface ReplyHabitSuggestion {
+  kind: "reply_time" | "channel";
+  /** reply_time: whole hours; channel: email, slack, telegram or discord. */
+  value: string;
+  headline: string;
+  evidence: string;
+}
+
+export async function getPersonReplyHabits(id: number): Promise<ReplyHabitSuggestion[]> {
+  const res = await fetch(`${API_BASE}/people/${id}/reply-habits`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Failed to load reply habits: ${res.statusText}`);
+  const body = (await res.json()) as { suggestions: ReplyHabitSuggestion[] };
+  return body.suggestions;
+}
+
+export async function keepPersonReplyHabit(id: number, kind: ReplyHabitSuggestion["kind"]): Promise<void> {
+  const res = await fetch(`${API_BASE}/people/${id}/reply-habits/keep`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind }),
+  });
+  // 409: nothing left to keep (the evidence moved); the panel just reloads.
+  if (!res.ok && res.status !== 409) throw new Error(`Couldn't keep it: ${res.statusText}`);
 }
 
 // Attunement working style: a few short "how they like replies" rules pinned
@@ -5682,6 +6391,9 @@ export interface DepartmentBriefItem {
   at_risk_count: number;
   off_track_count: number;
   awaiting_count: number;
+  // Goals on their "on track" default that nothing has checked yet. Optional
+  // so older API builds / test mocks without it still typecheck.
+  unchecked_count?: number;
   // The actual problem goals (worst first, capped). Optional so older API
   // builds / test mocks without the field still typecheck.
   attention_goals?: GoalBrief[];
@@ -5712,10 +6424,14 @@ export interface PersonBriefItem {
 
 export interface ProposalItem {
   alert_id: number;
-  // `headline` is a 160-char excerpt used as the card title; `body` is
-  // the full intent text the UI seeds into the chat handoff so the
-  // Executive has the full context.
+  // `headline` is a 160-char excerpt used as the card title; `body` is the
+  // full text as a person reads it (Markdown). `model_body` is the stored
+  // text, untrusted blocks and all, which a chat handoff seeds so the
+  // Executive reads a record as untrusted; `body_plain` the text to edit
+  // before approving.
   body: string;
+  model_body?: string;
+  body_plain?: string;
   headline: string;
   routed_to_person_id: number | null;
   suggested_action: string;
@@ -5789,6 +6505,12 @@ export interface ProposalItem {
   // (integrations/erpnext_evidence.py). Every cell is shown as text; null on
   // every other card.
   evidence?: EvidenceTable[] | null;
+  // Why an Approve card waited for you, when its own text doesn't say it
+  // (a gated booking). '' or absent otherwise.
+  waiting_because?: string;
+  // Who else waits on this card: the teammate whose ask was held for your
+  // OK. Home puts these cards first.
+  waiting_on?: string;
 }
 
 export type EvidenceCell = string | number | { doctype: string; name: string } | null;
@@ -5960,6 +6682,35 @@ export interface PointSource {
 // One row of Home's Done for you (GET /today `done_for_you`): a card the
 // viewer approved (`kind` "approval", one row per card, its status changing
 // in place) or something the Executive did on its own in the last day.
+// One line of Home's Watching next (GET /today `watching`): a follow-up it
+// will send (`action:<id>`) or a standing job (`job:<id>`), what it does
+// next and when. Stop ends that one thing (POST /today/watching/stop).
+export interface WatchingItem {
+  key: string;
+  kind: "follow_up" | "standing_job";
+  title: string;
+  detail: string;
+  at: string | null;
+}
+
+export async function stopWatching(key: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/today/watching/stop`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  if (!res.ok) {
+    let message = "Couldn't stop it.";
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") message = body.detail;
+    } catch {
+      // keep the fallback
+    }
+    throw new Error(message);
+  }
+}
+
 export interface DoneRow {
   key: string;
   kind: string;
@@ -5971,6 +6722,18 @@ export interface DoneRow {
   alert_id?: number | null;
   approval_id?: number | null;
   artifact_id?: string | null;
+}
+
+/** Something waiting on the reader that lives on another page: Home's Needs
+ *  you shows it as one row whose button opens that page. */
+export interface WaitingElsewhereItem {
+  key: string;
+  title: string;
+  detail: string;
+  count: number;
+  href: string;
+  action: string;
+  at: string;
 }
 
 export interface RightNowRow {
@@ -6003,6 +6766,109 @@ export interface CalendarNextItem {
   all_day?: boolean;
 }
 
+// One of the viewer's own meetings to prepare (GET /today
+// `meetings_to_prepare`): today's still ahead or tomorrow's, with someone
+// outside the company. Times are ISO 8601 with the company's offset; `ref`
+// is opaque and `href` is the meeting's own page. `prepared` once the viewer
+// made its brief, and `brief_href` is that conversation (optional for older
+// API builds).
+export interface MeetingItem {
+  ref: string;
+  day: string;
+  start: string;
+  end: string;
+  title: string;
+  outside: number;
+  prepared: boolean;
+  href: string;
+  brief_href?: string | null;
+}
+
+export interface MeetingAttendee {
+  name: string;
+  email: string;
+}
+
+export interface MeetingParty {
+  party_type: string;
+  party: string;
+  title: string;
+}
+
+// GET /today/meetings/{ref}: the meeting and who is outside, for its page.
+export interface MeetingDetail {
+  meeting: MeetingItem;
+  attendees: MeetingAttendee[];
+  parties: MeetingParty[];
+}
+
+/** One meeting to prepare, or null when it isn't the caller's or is gone. */
+export async function getMeetingToPrepare(ref: string, signal?: AbortSignal): Promise<MeetingDetail | null> {
+  const res = await fetch(`${API_BASE}/today/meetings/${encodeURIComponent(ref)}`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (res.status === 503) throw new Error("Your calendar couldn't be read just now. Try again in a minute.");
+  if (!res.ok) throw new Error(`Failed to load the meeting: ${res.statusText}`);
+  return res.json();
+}
+
+export type PartyType = "Customer" | "Supplier";
+
+// A customer or supplier the ERP found for the picker: `party` is the ERP's
+// own name (what Prepare takes); `title` and `type` are shown as text.
+export interface PartyFound {
+  party_type: PartyType;
+  party: string;
+  title: string;
+  type: string;
+}
+
+export interface PartySearch {
+  parties: PartyFound[];
+  truncated: boolean;
+}
+
+// A brief made: its conversation (`href`), the company it is for, and the
+// others with this party's documents (each can be prepared for in turn).
+export interface PreparedBrief {
+  conversation_id: string;
+  href: string;
+  title: string;
+  company: string;
+  other_companies: string[];
+}
+
+// The server's own words for why a search or a press didn't go ahead.
+async function meetingError(res: Response, fallback: string): Promise<Error> {
+  if (res.status === 404) return new Error("That meeting isn't on your calendar any more.");
+  if (res.status === 422) return new Error(fallback);
+  return delegationError(res, fallback);
+}
+
+/** The ERP's customers and suppliers whose name holds `text`, as the viewer may read them. */
+export async function searchMeetingParties(ref: string, text: string, partyType?: PartyType): Promise<PartySearch> {
+  const res = await fetch(`${API_BASE}/today/meetings/parties`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(partyType ? { ref, text, party_type: partyType } : { ref, text }),
+  });
+  if (!res.ok) throw await meetingError(res, "Type 3 to 60 letters of the name.");
+  return res.json();
+}
+
+/** Prepare the meeting's brief for one party (and company): a new conversation of the viewer's. */
+export async function prepareMeetingBrief(
+  ref: string,
+  choice: { party_type: PartyType; party: string; company?: string },
+): Promise<PreparedBrief> {
+  const res = await fetch(`${API_BASE}/today/meetings/${encodeURIComponent(ref)}/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(choice),
+  });
+  if (!res.ok) throw await meetingError(res, "The brief couldn't be prepared. Try again in a moment.");
+  return res.json();
+}
+
 export interface Today {
   departments: DepartmentBriefItem[];
   people: PersonBriefItem[];
@@ -6033,15 +6899,21 @@ export interface Today {
   right_now?: RightNowRow[];
   // Done for you: what the Executive did or is doing for the viewer today.
   done_for_you?: DoneRow[];
+  watching?: WatchingItem[];
   inbox_also_total?: number;
   // The owner's own: today's delivered morning brief and the meetings still
   // ahead today.
   morning_brief?: MorningBriefItem | null;
   calendar_next?: CalendarNextItem[];
+  // The viewer's own meetings to prepare. Optional for older API builds.
+  meetings_to_prepare?: MeetingItem[];
   // The install's first week (the principal's Home only): the first-week
   // card shows instead of a quiet day. Optional for older API builds.
   first_week?: boolean;
   first_week_card?: FirstWeekCard | null;
+  // What waits on the reader on other pages (watch suggestions, …): one row
+  // each in Needs you. Optional for older API builds.
+  waiting_elsewhere?: WaitingElsewhereItem[];
   // In-flight commitments (pending follow-ups/nudges) + people we're awaiting
   // a reply from. Optional/default-empty for older API builds + test mocks.
   in_flight?: InFlightItem[];
@@ -6074,6 +6946,31 @@ export interface Today {
   quiet_banner?: boolean;
   handled_rows?: HandledRow[];
   snooze_choices?: SnoozeChoice[];
+  // Your own promises from customers and suppliers, never anyone else's:
+  // missed first, then due, then open by date, at most ten; the total counts
+  // every open one. Empty / 0 when promises aren't on for you. Optional for
+  // older API builds.
+  promises?: PromiseItem[];
+  promises_total?: number;
+}
+
+// One of your promises as Home shows it (GET /today `promises`). "due": past
+// its date and not checked since; "missed": a check found it unkept.
+export interface PromiseItem {
+  id: number;
+  state: "open" | "due" | "missed";
+  kind: "pay" | "deliver";
+  party: string;
+  doctype: "Sales Invoice" | "Purchase Order";
+  name: string;
+  amount: number | null;
+  currency: string | null;
+  lines: number | null;
+  by: string;
+  outstanding: number | null;
+  checked_at: string | null;
+  note: string | null;
+  href: string;
 }
 
 // The zone this browser shows times in, for the snooze times /today offers.
@@ -6204,7 +7101,8 @@ export async function ackAlert(
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Failed to ack alert ${alertId}: ${res.statusText}`);
+  // Shown on the card's own page: the card, never its number.
+  if (!res.ok) throw new Error(`Couldn't clear that card: ${res.statusText}`);
 }
 
 // Groom many alerts at once. The briefing sends explicit ids (it knows which
@@ -6233,7 +7131,7 @@ export async function snoozeAlert(alertId: number, until: string | Date | null):
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ until: until == null ? null : typeof until === "string" ? until : until.toISOString() }),
   });
-  if (!res.ok) throw new Error(`Failed to snooze alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't snooze that card: ${res.status} ${res.statusText}`);
 }
 
 // Run a failed scheduled run again (a check-in, a saved workflow on a
@@ -6252,7 +7150,7 @@ export async function rerunWorkflowRun(runId: string): Promise<void> {
 export async function reopenAlert(alertId: number): Promise<void> {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/reopen`, { method: "POST" });
   // 409 = already open (not an Undo target any more); callers treat it as done.
-  if (!res.ok) throw new Error(`Failed to reopen alert ${alertId}: ${res.status} ${res.statusText}`);
+  if (!res.ok) throw new Error(`Couldn't reopen that card: ${res.status} ${res.statusText}`);
 }
 
 export interface AlertReviewSummary {
@@ -6409,6 +7307,23 @@ export interface WatchlistItem {
   trust_score: number;
   notes: string;
   origin: WatchlistOrigin | string;
+  /** The goal it is for, when it has one. */
+  goal_id: number | null;
+  /** What the last check found, and why it stayed quiet when it did. */
+  last_check_note: string;
+  /** Its name as a person would say it ("Initech (INTC) stock"). */
+  title: string;
+  /** What makes it speak, e.g. "It moves 5% or more in a day, up or down". */
+  tells_you_when: string;
+  /** "It checks every 15 minutes." */
+  checks: string;
+  /** The newest thing it told you; null when it has said nothing yet. */
+  last_told: { at: string; summary: string; url: string } | null;
+  goal_title: string;
+  /** Who it tells, when that is a teammate; "" means the owner. */
+  person_name: string;
+  person_role: string;
+  department_title: string;
   /** Detail route only: how many of its recent alerts were dismissed. */
   noise?: WatchNoise;
   // How the list and the page show it (monitoring/presentation.py).
@@ -6498,8 +7413,6 @@ export interface WatchDraft {
   trigger: Record<string, unknown>;
   cadence: WatchlistCadence | string;
   mode: WatchlistMode | string;
-  severity_floor: WatchlistSeverity;
-  severity_ceiling: WatchlistSeverity;
   notes: string;
   watching: string;
   tell_you_when: string;
@@ -6548,22 +7461,24 @@ export interface WatchlistCreate {
   trigger?: Record<string, unknown>;
   config?: Record<string, unknown>;
   cadence?: WatchlistCadence | string;
-  severity_floor?: WatchlistSeverity;
-  severity_ceiling?: WatchlistSeverity;
   mode?: WatchlistMode | string;
   route_to_specialist?: string;
   notes?: string;
   display_label?: string;
+  severity_floor?: string;
+  severity_ceiling?: string;
 }
 
 export interface WatchlistPatch {
   enabled?: boolean;
   mode?: WatchlistMode | string;
   cadence?: WatchlistCadence | string;
-  severity_floor?: WatchlistSeverity;
-  severity_ceiling?: WatchlistSeverity;
   trigger?: Record<string, unknown>;
   notes?: string;
+  /** The goal it is for; null clears it. */
+  goal_id?: number | null;
+  /** The teammate it tells; null means the owner. */
+  person_id?: number | null;
   /** Stop asking whether this watch is too noisy (for the alerts so far). */
   quiet_noise_nudge?: boolean;
 }
@@ -6591,8 +7506,6 @@ export function draftToCreate(draft: WatchDraft): WatchlistCreate {
     trigger: draft.trigger,
     cadence: draft.cadence,
     mode: draft.mode,
-    severity_floor: draft.severity_floor,
-    severity_ceiling: draft.severity_ceiling,
     notes: draft.notes,
   };
 }
@@ -6616,12 +7529,13 @@ export async function getWatchlistItem(slug: string): Promise<WatchlistItem> {
   return res.json();
 }
 
+/** What a watch told you, newest first (only what reached you). */
 export async function getWatchlistSignals(
   slug: string,
   limit: number = 50,
 ): Promise<WatchlistSignal[]> {
   const res = await fetch(
-    `${API_BASE}/watchlist/${encodeURIComponent(slug)}/signals?limit=${limit}`,
+    `${API_BASE}/watchlist/${encodeURIComponent(slug)}/signals?limit=${limit}&told=true`,
   );
   if (!res.ok) throw new Error(`Failed to load signals: ${res.statusText}`);
   return res.json();
@@ -6682,7 +7596,7 @@ export async function approveWatchSuggestion(slug: string): Promise<WatchlistIte
 export interface WatchDeclineResponse {
   slug: string;
   reason: string;
-  /** "removed" (declined + deleted) or "kept_high_floor" (too_noisy → live, only high-severity signals surface). */
+  /** "removed" (declined + deleted) or "kept_high_floor" (too_noisy → live, big changes only). */
   result: "removed" | "kept_high_floor" | string;
 }
 
@@ -6703,9 +7617,10 @@ export async function declineWatchSuggestion(
   return res.json();
 }
 
-// How far it goes as you (PUT /delegation/reach): one dial over Act as me,
-// the inbox watcher, Handle it for me and its level, and Everything.
-export type ReachStep = "off" | "when_asked" | "inbox" | HandleItMode | "everything";
+// How far it goes as you (PUT /delegation/reach): Off, When you ask, or
+// Your inbox too (drafts for mail that needs you; Approvals decides which
+// go on their own).
+export type ReachStep = "off" | "when_asked" | "inbox" | "handle_it";
 
 export async function setReach(step: ReachStep): Promise<DelegationSettings> {
   const res = await fetch(`${API_BASE}/delegation/reach`, {
@@ -7109,11 +8024,15 @@ export async function updateClientMeta(
 // ── Take the lead (Delegate → Take the lead) ────────────────
 
 export type LeadRuleKind = "person" | "domain" | "words" | "amount";
+// "wait": always waits for your yes; "go": goes on its own where the level
+// would hold it (never past Careful or In training).
+export type LeadRuleEffect = "wait" | "go";
 
 export interface LeadRule {
   id: number;
   kind: LeadRuleKind;
   value: string;
+  effect: LeadRuleEffect;
 }
 
 // An action it was allowed in training, and the edit it keeps as an example.
@@ -7143,6 +8062,18 @@ export interface TakeTheLead {
   suggested: LeadSuggested[];
   available: boolean;
   paused: boolean;
+  // Things you asked it to keep doing, with what it did for each this week.
+  jobs?: LeadJob[];
+  // Today: what it did on its own, and what it left for your yes.
+  done_today?: number;
+  left_today?: number;
+}
+
+export interface LeadJob {
+  id: number;
+  text: string;
+  created_at: string;
+  this_week: string;
 }
 
 async function leadError(res: Response, fallback: string): Promise<Error> {
@@ -7179,11 +8110,15 @@ export async function setTakeTheLead(update: {
   return res.json();
 }
 
-export async function addCompanyLeadRule(kind: LeadRuleKind, value: string): Promise<TakeTheLead> {
+export async function addCompanyLeadRule(
+  kind: LeadRuleKind,
+  value: string,
+  effect: LeadRuleEffect = "wait",
+): Promise<TakeTheLead> {
   const res = await fetch(`${API_BASE}/take-the-lead/rules`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind, value }),
+    body: JSON.stringify({ kind, value, effect }),
   });
   if (!res.ok) throw await leadError(res, "Couldn't add the rule.");
   delegationChanged();
@@ -7208,6 +8143,88 @@ export async function allowLeadSuggestion(key: string): Promise<TakeTheLead> {
   return res.json();
 }
 
+export async function addLeadJob(text: string): Promise<TakeTheLead> {
+  const res = await fetch(`${API_BASE}/take-the-lead/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await leadError(res, "Couldn't add it.");
+  return res.json();
+}
+
+export async function stopLeadJob(id: number): Promise<TakeTheLead> {
+  const res = await fetch(`${API_BASE}/take-the-lead/jobs/${id}`, { method: "DELETE" });
+  if (!res.ok) throw await leadError(res, "Couldn't stop it.");
+  return res.json();
+}
+
+// Delegate → Approvals (GET /approvals/summary): the reader's last 7 days,
+// and what they approved three times unchanged that could go on its own.
+export type ApprovalsSide = "as_you" | "as_me";
+
+export interface ApprovalsWaited {
+  at: string;
+  side: ApprovalsSide;
+  label: string;
+  // Why it waited, as a sentence ('' when it didn't say).
+  why: string;
+  outcome: "approved" | "declined" | "waiting" | "closed";
+}
+
+export interface ApprovalsWeek {
+  days: number;
+  went: number;
+  waited: number;
+  approved: number;
+  declined: number;
+  because_count: number;
+  because: string;
+  items: ApprovalsWaited[];
+}
+
+export interface ApprovalsOffer {
+  key: string;
+  side: ApprovalsSide;
+  label: string;
+  approvals: number;
+  last_at: string;
+  // Act as me: who replies would go to on their own ('' for Take the lead).
+  address: string;
+  name: string;
+}
+
+export interface ApprovalsSummary {
+  week: ApprovalsWeek;
+  offers: ApprovalsOffer[];
+}
+
+// Fired with the new summary after Let it go or Keep asking, so the
+// Approvals tab and the cards on Home drop the same offer.
+export const APPROVALS_OFFERS_CHANGED = "oe:approvals-offers-changed";
+
+export async function getApprovalsSummary(signal?: AbortSignal): Promise<ApprovalsSummary | null> {
+  const res = await fetch(`${API_BASE}/approvals/summary`, { signal });
+  if (res.status === 403 || res.status === 404) return null;
+  if (!res.ok) throw await leadError(res, "Couldn't load what Approvals did.");
+  return res.json();
+}
+
+export async function answerApprovalsOffer(key: string, answer: "let-go" | "keep-asking"): Promise<ApprovalsSummary> {
+  const res = await fetch(`${API_BASE}/approvals/offers/${answer}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key }),
+  });
+  if (!res.ok) throw await leadError(res, "Couldn't save that.");
+  const next: ApprovalsSummary = await res.json();
+  if (answer === "let-go") delegationChanged();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<ApprovalsSummary>(APPROVALS_OFFERS_CHANGED, { detail: next }));
+  }
+  return next;
+}
+
 export async function removeLeadLearned(id: number): Promise<TakeTheLead> {
   const res = await fetch(`${API_BASE}/take-the-lead/learned/${id}`, { method: "DELETE" });
   if (!res.ok) throw await leadError(res, "Couldn't remove it.");
@@ -7227,6 +8244,13 @@ export interface LeadCardField {
 // Edit and Approve + allow. Only its approver and the owner can read it.
 export interface LeadCardPayload {
   summary: string;
+  // Who and what in a few words, and where it would go ("On Slack"). Empty on
+  // cards made before they were saved.
+  headline: string;
+  where: string;
+  // Every field of the call in full, read-only (orchestrator.card_details,
+  // as served): what it sends is never only the summary.
+  details: LeadCardField[];
   reason: string;
   kind: string;
   fields: LeadCardField[];
@@ -7240,9 +8264,19 @@ export async function getLeadCard(id: number, signal?: AbortSignal): Promise<Lea
   const payload = JSON.parse(instance.proposed_payload_json || "{}");
   return {
     summary: String(payload.summary ?? ""),
+    headline: String(payload.headline ?? ""),
+    where: String(payload.where ?? ""),
     reason: String(payload.reason ?? ""),
     kind: String(payload.kind ?? ""),
     fields: Array.isArray(payload.fields) ? payload.fields : [],
+    details: (Array.isArray(payload.details) ? payload.details : []).map(
+      (d: { field?: unknown; label?: unknown; long?: unknown; value?: unknown }) => ({
+        field: String(d.field ?? ""),
+        label: String(d.label ?? d.field ?? ""),
+        long: Boolean(d.long),
+        value: String(d.value ?? ""),
+      }),
+    ),
     allow: payload.allow && typeof payload.allow.key === "string" ? payload.allow : undefined,
   };
 }
@@ -7287,41 +8321,6 @@ export async function approveLeadCard(
   });
   if (!res.ok) throw await leadError(res, "Couldn't approve it.");
   return res.json();
-}
-
-export async function setLeadAsYou(enabled: boolean): Promise<DelegationSettings> {
-  const res = await fetch(`${API_BASE}/delegation/take-the-lead`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-  if (!res.ok) throw await delegationError(res, "Couldn't change Take the lead as you.");
-  delegationChanged();
-  return res.json();
-}
-
-export async function getMyLeadRules(signal?: AbortSignal): Promise<LeadRule[]> {
-  const res = await fetch(`${API_BASE}/delegation/take-the-lead/rules`, { signal });
-  if (!res.ok) throw await delegationError(res, "Couldn't load your rules.");
-  return ((await res.json()) as { rules: LeadRule[] }).rules;
-}
-
-export async function addMyLeadRule(kind: LeadRuleKind, value: string): Promise<LeadRule[]> {
-  const res = await fetch(`${API_BASE}/delegation/take-the-lead/rules`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind, value }),
-  });
-  if (!res.ok) throw await delegationError(res, "Couldn't add the rule.");
-  delegationChanged();
-  return ((await res.json()) as { rules: LeadRule[] }).rules;
-}
-
-export async function deleteMyLeadRule(id: number): Promise<LeadRule[]> {
-  const res = await fetch(`${API_BASE}/delegation/take-the-lead/rules/${id}`, { method: "DELETE" });
-  if (!res.ok) throw await delegationError(res, "Couldn't remove the rule.");
-  delegationChanged();
-  return ((await res.json()) as { rules: LeadRule[] }).rules;
 }
 
 // ── Custom tools (Settings → Advanced → Custom tools) ───────────────────────
@@ -7533,4 +8532,30 @@ export async function runWatchJobNow(id: string): Promise<string | null> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   const detail = (body.detail && typeof body.detail === "object" ? body.detail : {}) as Record<string, unknown>;
   return typeof detail.code === "string" ? detail.code : "";
+}
+
+// ── Offers to do a repeated ask on a schedule (workflows/repeat_asks.py) ─────
+
+/** The signed-in person's own open offers, newest first. Empty on an older backend. */
+export async function listRepeatOffers(signal?: AbortSignal): Promise<RepeatOffer[]> {
+  try {
+    const res = await fetch(`${API_BASE}/workflow-offers`, { signal });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { offers?: RepeatOffer[] };
+    return body.offers ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** Set it up (`accept`) or Not now. Best-effort: false when it didn't go through. */
+export async function answerRepeatOffer(id: number, accept: boolean): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/workflow-offers/${id}/${accept ? "accept" : "dismiss"}`, {
+      method: "POST",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }

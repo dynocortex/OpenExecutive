@@ -25,9 +25,9 @@ test("the main menu is seven places, team is the default", () => {
   assert.deepEqual(links(buildDestinations()), [
     "Home → /",
     "Conversations → /chats",
-    "Work → /jobs",
+    "Work → /tasks",
     "Company → /people",
-    "Delegate → /delegate/act-as-me",
+    "Delegate → /delegate",
     "Knowledge → /knowledge",
     "Memory → /memories",
   ]);
@@ -37,13 +37,13 @@ test("the main menu is seven places, team is the default", () => {
 test("solo swaps Company for You, which opens on Goals", () => {
   const solo = links(buildDestinations({ mode: "solo", roleKind: "owner" }));
   assert.equal(solo[3], "You → /goals");
-  assert.equal(solo[4], "Delegate → /delegate/act-as-me");
+  assert.equal(solo[4], "Delegate → /delegate");
   assert.equal(solo.length, 7);
 });
 
 test("team hubs: Work and Company tabs", () => {
   const [work, company] = buildHubs();
-  assert.deepEqual(links(work.tabs), ["Workflows → /jobs", "Documents → /artifacts", "Watch list → /watchlist"]);
+  assert.deepEqual(links(work.tabs), ["Tasks → /tasks", "Workflows → /jobs", "Documents → /artifacts", "Watch list → /watchlist"]);
   assert.deepEqual(links(company.tabs), [
     "People → /people",
     "Goals → /goals",
@@ -58,19 +58,11 @@ test("team hubs: Work and Company tabs", () => {
   );
 });
 
-test("Delegate opens on Act as me, then Handle it for me and Take the lead, each a named feature", () => {
+test("Delegate is one page, not a hub of tab pages", () => {
   for (const opts of [{}, { mode: "solo", roleKind: "owner" }]) {
-    const delegate = buildHubs(opts).find((h) => h.key === "delegate");
-    assert.deepEqual(links(delegate.tabs), [
-      "Act as me → /delegate/act-as-me",
-      "Handle it for me → /delegate/handle-it",
-      "Take the lead → /delegate/take-the-lead",
-    ]);
-    assert.deepEqual(
-      delegate.tabs.map((t) => t.feature),
-      ["act_as_me", "handle_it", "take_the_lead"],
-    );
-    assert.equal(hubForPath("/delegate/handle-it", opts)?.key, "delegate");
+    assert.equal(buildHubs(opts).find((h) => h.key === "delegate"), undefined);
+    const delegate = buildDestinations(opts).find((d) => d.key === "delegate");
+    assert.equal(delegate.href, "/delegate");
   }
 });
 
@@ -163,8 +155,8 @@ test("the review badge rides on Knowledge in both modes", () => {
 });
 
 test("phone bar: five, with New Conversation in the middle", () => {
-  assert.deepEqual(buildMobilePrimary().map((i) => i.href), ["/", "/chats", "/chats/new", "/jobs", "/people"]);
-  assert.deepEqual(buildMobilePrimary({ mode: "solo" }).map((i) => i.href), ["/", "/chats", "/chats/new", "/jobs", "/goals"]);
+  assert.deepEqual(buildMobilePrimary().map((i) => i.href), ["/", "/chats", "/chats/new", "/tasks", "/people"]);
+  assert.deepEqual(buildMobilePrimary({ mode: "solo" }).map((i) => i.href), ["/", "/chats", "/chats/new", "/tasks", "/goals"]);
 });
 
 test("every destination and tab explains itself", () => {
@@ -241,8 +233,8 @@ test("old /settings#anchors land on the matching page", () => {
   assert.equal(to("#on-its-own"), "/settings/executive");
   assert.equal(to("#workspace"), "/settings/workspace");
   assert.equal(to("act-as-me"), null);
-  // Act as me moved out of Settings: its old anchor goes to its Delegate tab.
-  assert.equal(settingsHrefForHash("#act-as-me"), "/delegate/act-as-me");
+  // Act as me moved out of Settings: its old anchor opens its Delegate tab.
+  assert.equal(settingsHrefForHash("#act-as-me"), "/delegate#act-as-me");
   assert.equal(settingsHrefForHash("#workspace"), "/settings/workspace");
   assert.equal(settingsHrefForHash("#nope"), null);
   assert.equal(to("#memory"), "/settings/memory");
@@ -277,4 +269,24 @@ test("a Settings group with no page left is dropped", () => {
     groupSettingsPages(pages).map(({ group }) => group.id),
     ["you", "more"],
   );
+});
+
+test("Work's Promises tab shows only for a viewer the page answers", () => {
+  const work = (opts) => links(buildHubs(opts)[0].tabs);
+  assert.ok(!work().includes("Promises → /promises"));
+  assert.deepEqual(work({ promisesOn: true }), [
+    "Tasks → /tasks",
+    "Workflows → /jobs",
+    "Documents → /artifacts",
+    "Watch list → /watchlist",
+    "Promises → /promises",
+  ]);
+  // Solo too, and the main menu lights Work on it.
+  assert.ok(work({ mode: "solo", promisesOn: true }).includes("Promises → /promises"));
+  const workEntry = buildDestinations({ promisesOn: true }).find((d) => d.key === "work");
+  assert.ok(isDestinationActive(workEntry, "/promises"));
+  // The page itself keeps its tab, and no other page shows it.
+  assert.equal(hubForPath("/promises")?.key, "work");
+  assert.ok(hubForPath("/promises")?.tabs.some((t) => t.href === "/promises"));
+  assert.ok(!hubForPath("/jobs")?.tabs.some((t) => t.href === "/promises"));
 });

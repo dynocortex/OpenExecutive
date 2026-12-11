@@ -1,8 +1,40 @@
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# A model's way of saying there is nothing to do ("none", "N/A", "-"):
+# read as no action, so no card shows the word as if it were one.
+_NO_ACTION_RE = re.compile(
+    r"(?:none|null|nil|n/?a|no action(?: needed| required| to take)?|no further action|nothing(?: to do)?|"
+    r"not applicable|-+|\u2013|\u2014)",
+    re.IGNORECASE,
+)
+
+
+def no_action_to_empty(value: str | None) -> str:
+    """``value``, or empty when it only says there is nothing to do."""
+    text = value or ""
+    core = text.strip().strip(".!").strip()
+    return "" if not core or _NO_ACTION_RE.fullmatch(core) else text
+
+
+
+# The sources whose body code builds around an untrusted block (a watch
+# notice's rows), which people see unwrapped (content_trust.for_people).
+UNWRAPPED_SOURCES = frozenset({"watch"})
+
+
+def body_for_people(alert: Alert, *, markdown: bool = True) -> str:
+    """The alert's body as a person reads it: a watch notice's rows without
+    the block the model reads them in; any other body as stored."""
+    if alert.source not in UNWRAPPED_SOURCES:
+        return alert.body or ""
+    from openexecutive.orchestrator.content_trust import for_people
+
+    return for_people(alert.body or "", markdown=markdown)
 
 # Topic tag on an alert only the principal may see: one raised on a turn
 # about mail from one of their contacts or mail they forwarded, or a meeting
@@ -41,8 +73,11 @@ def is_private_alert(alert: object) -> bool:
 # route and a push to their own private chat let them in. The pipeline
 # strips any such tag the triage model writes; only the event's own list sets one.
 NAMED_TAG_PREFIX = "named:"
-# The sources whose events may name people. Nothing else's tags count.
-NAMED_SOURCES = frozenset({"erpnext"})
+# The sources whose alerts may name people. Nothing else's tags count.
+# "watch": only a reader's own notice of a watch job with readers, which the
+# job's runner alone writes (``watch.runner``; ``create_alert`` may use
+# neither source, ``alert_tools.RESERVED_SOURCES``).
+NAMED_SOURCES = frozenset({"erpnext", "watch"})
 
 
 def named_people(alert: object) -> frozenset[int]:
@@ -61,6 +96,32 @@ def named_people(alert: object) -> frozenset[int]:
 def named_for(alert: object, person_id: int | None) -> bool:
     """Whether a private alert names ``person_id`` as one it is for."""
     return isinstance(person_id, int) and person_id in named_people(alert)
+
+
+# Topic tag on a reader group's own copy of an ERPNext alert (
+# oe_connector's alert-readers plan): oe_connector checked, as each reader,
+# which of the alert's rows they may read, and sent each group of readers
+# with the same rows an event of its own (``readers_only``). It is never the
+# principal's: the principal's own event carries everything and is their one
+# card for the situation. Such a copy is left out of every shared read
+# (``lifecycle.list_live_alerts``), so it never reaches the principal's Home,
+# the brief, the review or a digest, and reaches only the readers it names,
+# each acting on their own copy (``alerts.readers.reader_copies``). Only
+# code writes it, as ``NAMED_TAG_PREFIX``.
+READERS_ONLY_TAG = "readers_only:erpnext"
+
+
+def is_readers_only(alert: object) -> bool:
+    """Whether ``alert`` is a reader group's own copy (``READERS_ONLY_TAG``),
+    whatever its source: such a tag always keeps it off shared reads."""
+    tags = getattr(alert, "topic_tags", None) or []
+    return any(str(t).lower() == READERS_ONLY_TAG for t in tags)
+
+
+def reader_copy_for(alert: object, person_id: int | None) -> bool:
+    """Whether ``alert`` is a reader group's copy that names ``person_id``:
+    private, from a named source, and naming them."""
+    return is_readers_only(alert) and named_for(alert, person_id)
 
 
 # Source of a document the Executive published (`draft_artifact`). Each one
@@ -193,6 +254,10 @@ class AlertEvent(BaseModel):
     # still drops it, matched on the card's own tags. Set only by the
     # ERPNext event route.
     card: CodeCard | None = None
+    # With ``private`` and ``named_person_ids``: a reader group's own copy
+    # (``READERS_ONLY_TAG``), never routed to the principal. Without a named
+    # reader it is dropped, never given to the principal instead.
+    readers_only: bool = False
     # Set only by the create_alert tool on a team member's chat turn: who
     # raised it, for its "Raised by <name>" label. Such an alert keeps a
     # source and id the server picked (``TEAM_RAISED_SOURCE``), whatever the
@@ -225,6 +290,11 @@ class TriageDecision(BaseModel):
     topic_tags: list[str] = Field(default_factory=list)
     dedup_key: str = ""
     reason_if_suppressed: str = ""
+
+    @field_validator("suggested_action", mode="before")
+    @classmethod
+    def _no_action(cls, value: str | None) -> str:
+        return no_action_to_empty(value)
     # Shift 3 broadcast routing. Set when `channels` contains
     # DEPARTMENT_CHANNEL or COMPANY_BROADCAST so the dispatcher knows
     # WHERE to post. Empty strings when the alert is per-person or
@@ -237,6 +307,12 @@ class Alert(BaseModel):
     """A persisted alert row."""
 
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("suggested_action", "recommended_move", mode="before")
+    @classmethod
+    def _no_action(cls, value: str | None) -> str:
+        # Rows stored before the triage step read "none" as empty too.
+        return no_action_to_empty(value)
 
     id: int | None = None
     external_id: str = ""

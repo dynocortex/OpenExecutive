@@ -793,6 +793,8 @@ class _FakeStore:
 
     def delete_attachment_docs(self) -> None: ...
 
+    def delete_record_docs(self) -> None: ...
+
 
 def test_fixture_load_and_unload_responses_carry_no_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _isolated: Path

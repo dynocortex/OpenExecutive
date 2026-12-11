@@ -152,6 +152,25 @@ def _now_and_reader(now: datetime) -> tuple[str, Reader | None]:
     return label, principal_reader()
 
 
+def _card_reader() -> tuple[int | None, bool]:
+    """Who the cards a brief names are named for, as ``name_cards_for``'s
+    ``(person_id, principal)``: the principal on the scheduler's delivery,
+    else whoever started the run (no one, outside a chat). A teammate's run names no card that only
+    the principal may see (the principal's own drafted documents)."""
+    if PRINCIPAL_DELIVERY.get():
+        return None, True
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+    except Exception:
+        logger.exception("morning_brief: session lookup failed — cards named for no one")
+        return None, False
+    if session is None:
+        return None, False  # not known to be the principal's: name no card's headline
+    return getattr(session, "caller_person_id", None), False
+
+
 class MorningBriefWorkflow(Workflow):
     name = "morning_brief"
     title = "Morning Brief"
@@ -276,6 +295,16 @@ class MorningBriefWorkflow(Workflow):
         # The reflection's notes are written from what everyone may see (it
         # reads the board without private rows), so any run may carry them.
         reflection_flags = brief_state.reflection_flags_since(since)
+        # A card number in the notes ("card 220") became one in the brief,
+        # which tells the reader nothing: the brief model reads the card's
+        # headline instead (alerts.card_refs).
+        if reflection_flags:
+            from openexecutive.alerts.card_refs import name_cards_for
+
+            flag_reader, for_principal = _card_reader()
+            reflection_flags = await asyncio.to_thread(
+                name_cards_for, reflection_flags, flag_reader, principal=for_principal, fmt="plain",
+            )
         # Corrections teammates made since the last brief: the principal's
         # FYI (memory.facts). What waits for their approval is theirs alone
         # (GET /memories/facts hides it from other teammates), so a brief any
@@ -306,8 +335,8 @@ class MorningBriefWorkflow(Workflow):
         # principal alone (ERPNEXT_BRIEF_COMPANY turns it on). Never raises.
         erp_numbers = ""
         # The answer check's turn: the four reports' results, which the
-        # narrative's figures are held to before it goes (decided Nov 4, 2026,
-        # orchestrator.answer_check). Bound around the await alone.
+        # narrative's figures are held to before it goes
+        # (orchestrator.answer_check). Bound around the await alone.
         from openexecutive.orchestrator import answer_check
 
         erp_check = answer_check.AnswerCheckTurn(brief=True)
@@ -468,6 +497,8 @@ class MorningBriefWorkflow(Workflow):
                     live=live, live_window="since the last brief",
                     reflection_flags=reflection_flags, rendered_context=rendered,
                     reader=reader,
+                    # Their lessons only in a brief that is theirs alone.
+                    owner_lessons=private_ok,
                 )
         except Exception as exc:
             logger.exception("morning_brief: synthesis failed")
@@ -496,11 +527,24 @@ class MorningBriefWorkflow(Workflow):
                 surface="morning brief",
             )
         held = len(grounding.held) if grounding and grounding.mode == "enforce" else 0
+        # Any card still named by its number is named by its headline, linked
+        # to it on Home (delivery rewrites the link for Slack).
+        from openexecutive.alerts.card_refs import name_cards_for
+
+        card_reader, for_principal = _card_reader()
+        artifact_text = await asyncio.to_thread(
+            name_cards_for, artifact_text, card_reader,
+            principal=for_principal, include_private=private_used,
+        )
         # Read on Home and sent on, in the product's words on an install with
         # a name, as a chat reply is (connected_systems.in_product_reply).
         from openexecutive.prompts.connected_systems import in_product_reply
 
         artifact_text = in_product_reply(artifact_text)
+        from openexecutive.alerts.card_refs import keep_app_links
+
+
+        artifact_text = keep_app_links(artifact_text)
 
         yield WorkflowEvent(
             type="step_done",

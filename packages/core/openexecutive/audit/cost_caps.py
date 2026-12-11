@@ -440,7 +440,7 @@ def _person_id(session: Any) -> int | None:
         getattr(session, "email_authenticated", False) is True
         or getattr(session, "email_sender_authenticated", False) is True
     )
-    for attr in ("run_for_person_id", "caller_person_id", "gate_sender_person_id"):
+    for attr in ("run_for_person_id", "caller_person_id"):
         value = getattr(session, attr, None)
         if not isinstance(value, int) or isinstance(value, bool):
             continue
