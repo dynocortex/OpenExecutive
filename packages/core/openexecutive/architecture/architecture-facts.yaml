@@ -11773,8 +11773,37 @@ integrations:
     a bare domain's dots as U+2024, <url|text>, "](" and mentions broken),
     CREDIT_ACTION,
     severity high (hold) / medium (warning), tags the kind, credit and
-    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute of its tags.
-    erpnext_events.KINDS lists all thirteen;
+    finance (most specific first: "Mute this topic" takes the first); pipeline._code_card_decision drops it only on a mute equal to that kind tag, ignoring case (preferences.matches_kind_mute): a generic mute such as "finance" or "credit", matched as a substring over other cards' tags, never hides a code card. A triaged card loses any tag equal to a code card's kind (models.CODE_CARD_TAGS), so no model-written tag offers "Mute this topic" on a kind.
+    unusual_journal: a manual journal matching one of oe_connector's
+    six fixed review rules, the principal's alone (PRINCIPAL_ONLY_KINDS:
+    named_kinds() never lists it, whatever ERPNEXT_NAMED_KINDS says), no
+    suggestion, its
+    rules and lines as evidence. A journal card is keyed by the journal's
+    name (no colon) and titled exactly "Journal <that name> matches 1
+    review rule" or "... matches <2-6> review rules"; past ten a company a
+    run, one "more" card keyed more:<real YYYY-MM-DD>:<24 hex> (a hash of
+    the company) and titled exactly "1 more manual journal matched review
+    rules in <company>" or "<n> more manual journals ...", the company with
+    no spaces at its edges (_journal_shape; EXACT_TITLE_KINDS, so a title
+    over 200 is dropped, not cut). Control, format and direction
+    characters are taken out of its title and text first (_unhidden, the
+    text before its cap), never a reason to drop it; a journal card whose
+    title isn't shown as sent is dropped (_journal_plain: _inert or NFKC
+    would change the name Open opens). It is needs fyi, so Approve and Edit & approve
+    never start a turn on it, and its tag is code's alone
+    (models.CODE_CARD_TAGS: the pipeline drops it from a triaged card's
+    tags). Its card is code's too
+    (erpnext_events._journal_card): title and text made inert,
+    JOURNAL_ACTION (who decides; a rule matching is a reason to look, not a
+    finding), severity medium, tags unusual_journal, journals, finance.
+    RECORD_DOCTYPES opens a journal card's Journal Entry; a "more" card
+    opens nothing. Ask why on it asks home_rules.JOURNAL_QUESTION (which
+    rules matched and what the records show), never "Why did this happen?",
+    with or without its evidence; the title goes in as quoted data
+    (<card>; NFKC-normalised, then _inert again, its closing tag
+    neutralised), and the seed tells the model not
+    to call the journal suspicious or guess who posted it or why.
+    erpnext_events.KINDS lists all fourteen;
     oe_connector
     holds a kind back until it is listed there, because a kind OpenExecutive
     does not know is skipped yet the request is still accepted, so the event
