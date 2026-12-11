@@ -524,6 +524,8 @@ def check_fields(operation: str, doctype: str, fields: Mapping[str, Any], name: 
 JOB: WatchJob = WatchJob(
     id=JOB_ID,
     title="Payment checks",
+    # A supplier invoice submitted: check it before it is paid.
+    wakes=frozenset({("Purchase Invoice", "submit")}),
     reads=(
         WatchRead("list_records", DUE_SHAPE, _due, "the supplier invoices due"),
         WatchRead("list_records", HISTORY_SHAPE, _history, "the suppliers' recent invoices"),

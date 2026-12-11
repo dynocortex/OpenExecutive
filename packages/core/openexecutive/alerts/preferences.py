@@ -184,3 +184,15 @@ def matches_mute(topic_tags: list[str], mute_patterns: list[str]) -> bool:
         if any(p in t for t in tags_lc):
             return True
     return False
+
+
+def matches_kind_mute(topic_tags: list[str], mute_patterns: list[str]) -> bool:
+    """A card written by code (``AlertEvent.card``) is muted only by its
+    kind's own tag, its first: a pattern equal to it, ignoring case. A
+    generic mute such as "finance" or "credit" never hides it, since a
+    substring match over every tag would silence a card no model decided
+    about with a word aimed at something else."""
+    if not topic_tags or not mute_patterns:
+        return False
+    kind = topic_tags[0].strip().lower()
+    return bool(kind) and any(pat.strip().lower() == kind for pat in mute_patterns)

@@ -20,6 +20,7 @@ from openexecutive.api import caller as api_caller
 from openexecutive.api.routes import (
     agents,
     alerts,
+    approvals,
     architecture,
     artifacts,
     audit,
@@ -34,6 +35,7 @@ from openexecutive.api.routes import (
     departments,
     documents,
     episodic,
+    erp_files,
     erpnext_drafts,
     evals,
     executive,
@@ -42,6 +44,7 @@ from openexecutive.api.routes import (
     health,
     history,
     knowledge,
+    knowledge_questions,
     may_do,
     memory_changes,
     notifications,
@@ -49,6 +52,7 @@ from openexecutive.api.routes import (
     party_links,
     people,
     personas,
+    promises,
     python_jobs,
     reflection,
     review,
@@ -64,6 +68,7 @@ from openexecutive.api.routes import (
     watchlist,
     worked_out,
     workflow_designer,
+    workflow_offers,
     workflows,
     workspace,
 )
@@ -71,8 +76,12 @@ from openexecutive.api.routes import (
     auth as auth_route,
 )
 from openexecutive.integrations.erpnext_a2a import router as erpnext_a2a_router
+from openexecutive.integrations.erpnext_change_notices import (
+    router as erpnext_change_notices_router,
+)
 from openexecutive.integrations.erpnext_demo_people import router as erpnext_demo_people_router
 from openexecutive.integrations.erpnext_events import router as erpnext_events_router
+from openexecutive.integrations.erpnext_keep_up import router as erpnext_keep_up_router
 from openexecutive.integrations.erpnext_panel import router as erpnext_panel_router
 from openexecutive.integrations.google_chat import router as google_chat_router
 from openexecutive.integrations.slack_events import router as slack_events_router
@@ -181,6 +190,8 @@ _UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
         "/webhook/slack",
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
+        "/webhook/erpnext/changes",
+        "/webhook/erpnext/alert-updates",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
         "/a2a/suppliers",
@@ -317,6 +328,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
 
     settings = get_settings()
+    # One fixed line with the share-link switch's state (SHARE_LINKS_ENABLED)
+    # and nothing else, for an operator's run sheet, whatever LOG_LEVEL is.
+    from openexecutive.orchestrator.artifact_shares import log_state
+
+    log_state()
 
     # Held shared from here to the end of shutdown: `openexecutive demo-reset`
     # takes it exclusively, so it refuses while the API starts, runs or stops,
@@ -396,6 +412,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logging.getLogger("openexecutive").exception("company_docs reconcile failed")
 
+        # Documents tagged to an ERP record: a tag or untag whose move a
+        # restart cut short is finished, and a tagged document missing from
+        # its own collection is indexed there, never into the company's.
+        try:
+            from openexecutive.knowledge import record_docs
+
+            moved, tagged_indexed = await record_docs.reconcile(
+                store, settings.company_profile_path.parent / "docs"
+            )
+            if moved or tagged_indexed:
+                logging.getLogger("openexecutive").info(
+                    "record_docs reconcile: moved %d chunk(s), indexed %d tagged document(s)",
+                    moved,
+                    tagged_indexed,
+                )
+        except Exception:
+            logging.getLogger("openexecutive").exception("record_docs reconcile failed")
+
     _reconcile_task = asyncio.create_task(_reconcile_company_docs())
     app.state.reconcile_task = _reconcile_task
 
@@ -436,6 +470,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from openexecutive.integrations.roster_intake import bind_loop
     bind_loop()
 
+    # Once: Take the lead cards still waiting on someone other than the
+    # principal go to the principal (cards routed before holds named their
+    # kind). Needs People (above) and the decision and alert tables.
+    from openexecutive.orchestrator.take_the_lead import move_waiting_holds_to_principal
+
+    try:
+        move_waiting_holds_to_principal()
+    except Exception:
+        logging.getLogger("openexecutive").exception(
+            "take_the_lead: couldn't move waiting cards to the principal; it runs on the next start"
+        )
     # One-shot cleanup of reminders the removed talent / staff-onboarding
     # workflows left pending on the principal's DM channel (see the function's
     # docstring for the removal schedule). Runs after `initialize_db()` so the
@@ -912,11 +957,14 @@ def _webhook_verifies_its_caller(path: str) -> bool:
     if path in (
         "/webhook/erpnext/chat",
         "/webhook/erpnext/events",
+        "/webhook/erpnext/changes",
+        "/webhook/erpnext/alert-updates",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
     ):
         # Every request needs oe_connector's Ed25519 signature over its body
         # (integrations/erpnext_panel.py, erpnext_events.py,
+        # erpnext_change_notices.py, erpnext_keep_up.py,
         # erpnext_demo_people.py); without the keys they answer 503.
         return True
     if path in ("/a2a/suppliers", "/.well-known/agent-card.json"):
@@ -950,7 +998,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Open Executive API",
         description="AI-powered virtual executive team",
-        version="0.6.9",  # x-release-please-version
+        version="0.7.3",  # x-release-please-version
         lifespan=lifespan,
     )
 
@@ -1065,7 +1113,9 @@ def create_app() -> FastAPI:
     app.include_router(workflow_designer.router, tags=["workflows"])
     app.include_router(workflows.router, tags=["workflows"])
     app.include_router(saved_tools.router, tags=["workflows"])
+    app.include_router(workflow_offers.router, tags=["workflows"])
     app.include_router(python_jobs.router, tags=["workflows"])
+    app.include_router(erp_files.router, tags=["artifacts"])
     app.include_router(evals.router, tags=["evals"])
     app.include_router(episodic.router, tags=["memories"])
     app.include_router(review.router, tags=["review"])
@@ -1074,9 +1124,11 @@ def create_app() -> FastAPI:
     app.include_router(decisions.router, tags=["decisions"])
     app.include_router(delegation.router, tags=["delegation"])
     app.include_router(take_the_lead.router, tags=["take-the-lead"])
+    app.include_router(approvals.router, tags=["delegation"])
     app.include_router(may_do.router, tags=["delegation"])
     app.include_router(history.router, tags=["memories"])
     app.include_router(reflection.router, tags=["memories"])
+    app.include_router(knowledge_questions.router, tags=["knowledge"])
     app.include_router(worked_out.router, tags=["memories"])
     app.include_router(memory_changes.router, tags=["memories"])
     app.include_router(audit.router, tags=["audit"])
@@ -1097,9 +1149,12 @@ def create_app() -> FastAPI:
     app.include_router(slack_events_router, tags=["slack"])
     app.include_router(erpnext_panel_router, tags=["erpnext"])
     app.include_router(erpnext_events_router, tags=["erpnext"])
+    app.include_router(erpnext_change_notices_router, tags=["erpnext"])
+    app.include_router(erpnext_keep_up_router, tags=["erpnext"])
     app.include_router(erpnext_demo_people_router, tags=["erpnext"])
     app.include_router(erpnext_a2a_router, tags=["erpnext"])
     app.include_router(erpnext_drafts.router, tags=["erpnext"])
+    app.include_router(promises.router, tags=["erpnext"])
     app.include_router(watch_jobs.router, tags=["erpnext"])
     app.include_router(architecture.router, tags=["architecture"])
     app.include_router(guide.router, tags=["guide"])

@@ -1,14 +1,16 @@
 // The paths src/middleware.ts lets through without a session: Auth.js's own
 // routes, exactly `/signin`, exactly `/signin/sso`, where a host's page
-// sends someone with no session to get one (app/signin/sso), and exactly
-// `/signout/sso`, its way out whether or not a session is left (app/signout/sso), each with an
-// optional trailing slash. Auth.js's routes end at a segment boundary and the
-// sign-in pages are exact matches, so a future `/api/authorizations`,
-// `/signin-help` or `/signin/return` stays gated
-// (scripts/middleware-matcher.test.mjs).
+// sends someone with no session to get one (app/signin/sso), exactly
+// `/signout/sso`, its way out whether or not a session is left (app/signout/sso),
+// each with an optional trailing slash, and a document's share link,
+// `/shared/<key>` with a key of exactly the shape the API mints
+// (orchestrator/artifact_shares.py KEY_PATTERN: 32 URL-safe characters).
+// Auth.js's routes end at a segment boundary and the others are exact
+// matches, so a future `/api/authorizations`, `/signin-help`, `/signin/return`
+// or `/shared` listing stays gated (scripts/middleware-matcher.test.mjs).
 //
 // No imports, so `npm test` can exercise it.
-export const SESSION_FREE_PATH = /^\/(?:api\/auth(?:\/|$)|signin(?:\/sso)?\/?$|signout\/sso\/?$)/;
+export const SESSION_FREE_PATH = /^\/(?:api\/auth(?:\/|$)|signin(?:\/sso)?\/?$|signout\/sso\/?$|shared\/[A-Za-z0-9_-]{32}\/?$)/;
 
 // The tab icon's own spelling. The matcher skips exactly this path, and
 // next.config.ts gives exactly this path its policy (default-src 'none',

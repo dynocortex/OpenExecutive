@@ -80,7 +80,7 @@ async def _client(person: Any, gmail: Any) -> Any:
     return client
 
 
-def _shown(row: Any, draft: Any) -> dict[str, Any]:
+def _shown(row: Any, draft: Any, files: list[str] | None = None) -> dict[str, Any]:
     message = draft.message
     if message.id != row.message_id:
         return {"status": CHANGED}
@@ -90,7 +90,25 @@ def _shown(row: Any, draft: Any) -> dict[str, Any]:
         "cc": list(message.cc),
         "subject": message.subject,
         "body": message.text,
+        # The names of the files attached to it, so the card shows them.
+        "files": list(files or []),
     }
+
+
+async def _file_names(client: Any, message: Any) -> list[str]:
+    """The names of the files attached to the draft: Gmail lists them with
+    the message, Outlook only when asked. [] when they can't be read: the
+    card still shows the draft."""
+    from openexecutive.delegation.ghostwriter import one_line
+
+    try:
+        attached = list(message.attachments)
+        if not attached and message.has_attachments:
+            attached = list(await client.list_attachments(message.id))
+        return [one_line(a.name, 120) or "attachment" for a in attached]
+    except Exception:
+        logger.warning("chat draft card: couldn't list the draft's files", exc_info=True)
+        return []
 
 
 async def _read(row: Any, client: Any, now: datetime) -> dict[str, Any]:
@@ -106,7 +124,9 @@ async def _read(row: Any, client: Any, now: datetime) -> dict[str, Any]:
         drafts.mark_gone(row.id, now)
         fresh = drafts.get_row(row.id)
         return {"status": REPLACED if fresh is not None and fresh.replaced_by else GONE}
-    return _shown(row, draft)
+    if draft.message.id != row.message_id:
+        return _shown(row, draft)
+    return _shown(row, draft, await _file_names(client, draft.message))
 
 
 async def state(
@@ -172,6 +192,10 @@ async def _save(
             if current["status"] != OPEN:
                 raise SendRefused(409, "draft_gone", "That draft isn't in your Drafts any more.", state=current)
             written, note = await words_for(person, current)
+            if written == str(current.get("body") or ""):
+                # Nothing to change (a question, answered in the note): the
+                # draft in their mailbox stays as it is.
+                return {**current}, note
             words = _check_words(written)
             try:
                 version = await client.update_draft_text(row.draft_id, row.message_id, words)
@@ -190,6 +214,12 @@ async def _save(
                 raise SendRefused(
                     502, "gmail_error", "Couldn't save the change in your mailbox. Try again in a moment.",
                 ) from exc
+            if version == row.message_id:
+                # The mailbox answered with the version it already had: the
+                # edit didn't land, and Send would send the old words.
+                raise SendRefused(
+                    502, "gmail_error", "Couldn't save the change in your mailbox. Try again in a moment.",
+                )
             if not drafts.set_version(row.id, row.message_id, version):
                 raise SendRefused(409, "draft_gone", "That draft was sent or changed meanwhile. Look at it again.")
             _audit("delegation_chat_draft_edited", f"Person {person.id} changed a chat draft on its card", {
@@ -220,7 +250,13 @@ async def change(
     (``text``: "drop Lisa's name", or a tone pill's "Make it shorter"), on
     their tap. Returns its state, the sentences that are new, and a short
     line on what changed. Raises ``SendRefused``. Sends nothing."""
-    from openexecutive.delegation.answers import CONVERSATION_KEY, changed_sentences, rewrite
+    from openexecutive.delegation.answers import (
+        CONVERSATION_KEY,
+        NeedsWork,
+        changed_sentences,
+        rewrite,
+    )
+    from openexecutive.delegation.reply_send import SendRefused
 
     new: list[str] = []
 
@@ -234,5 +270,81 @@ async def change(
         note = str(last.get("text") or "") if isinstance(last, dict) and last.get("kind") == "note" else ""
         return words, note or "I changed the email."
 
-    saved, note = await _save(person, row_id, caller=caller, gmail=gmail, now=now, words_for=rewritten)
+    try:
+        saved, note = await _save(person, row_id, caller=caller, gmail=gmail, now=now, words_for=rewritten)
+    except NeedsWork as work:
+        # Looking things up takes the Executive's tools, which this card
+        # doesn't have: the draft stays as it is.
+        what = "answer that" if work.question else "do that"
+        raise SendRefused(
+            409, "needs_work", f"I need to look things up to {what}. Ask me in the chat, and the draft stays as it is.",
+        ) from None
     return saved, new, note
+
+
+async def discard(
+    person: Any, row_id: int, *, caller: Any, gmail: Any = None, now: datetime | None = None,
+) -> dict[str, Any]:
+    """Delete the draft ``row_id`` from the person's Drafts, on their tap.
+    It is read first, and one changed in their mailbox since the row's
+    version is theirs to delete there. Outlook also checks the version as
+    it deletes; Gmail has no such check, so an edit made in the instant
+    between that read and the delete is not caught there. Returns its state
+    (``GONE`` once deleted, or the state it already had); raises
+    ``SendRefused``. Sends nothing."""
+    from openexecutive.audit import rows_for_person
+    from openexecutive.delegation import drafts
+    from openexecutive.delegation.gmail import GmailError, normalize_email
+    from openexecutive.delegation.inbox import _audit
+    from openexecutive.delegation.reply_send import _CHAT_SENDING, SendRefused, _check_caller
+    from openexecutive.delegation.settings import is_enabled
+
+    now = now or datetime.now(UTC)
+    row = _row(person, row_id)
+    with rows_for_person(person.id):
+        _check_caller(caller, normalize_email(person.email))
+        closed = _closed(row)
+        if closed is not None:
+            return closed
+        if not is_enabled(person.id):
+            raise SendRefused(409, "act_as_me_off", "Turn on Act as me to delete it here, or delete it in your Drafts.")
+        if row.id in _CHANGING or row.id in _CHAT_SENDING:
+            raise SendRefused(409, "busy", "This draft is being changed or sent right now. Try again in a moment.")
+        _CHANGING.add(row.id)
+        try:
+            client = await _client(person, gmail)
+            current = await _read(row, client, now)
+            if current["status"] == CHANGED:
+                raise SendRefused(
+                    409, "draft_changed", "This draft was changed in your mailbox, so delete it there.", state=current,
+                )
+            if current["status"] != OPEN:
+                return current
+            try:
+                deleted = await client.delete_draft(row.draft_id)
+            except GmailError as exc:
+                raise SendRefused(
+                    502, "gmail_error", "Couldn't delete it in your mailbox. Try again in a moment.",
+                ) from exc
+            if not deleted:
+                # Already gone, or (Outlook) left alone because it changed or
+                # stopped being a draft meanwhile: say what it is now, and
+                # never call it deleted.
+                after = await _read(row, client, now)
+                if after["status"] == CHANGED:
+                    raise SendRefused(
+                        409, "draft_changed", "This draft was changed in your mailbox, so delete it there.",
+                        state=after,
+                    )
+                if after["status"] == OPEN:
+                    raise SendRefused(
+                        502, "gmail_error", "Couldn't delete it in your mailbox. Try again in a moment.",
+                    )
+                return after
+            drafts.mark_gone(row.id, now)
+            _audit("delegation_chat_draft_deleted", f"Person {person.id} deleted a chat draft on its card", {
+                "person_id": person.id, "draft_row": row.id,
+            })
+            return {"status": GONE}
+        finally:
+            _CHANGING.discard(row.id)

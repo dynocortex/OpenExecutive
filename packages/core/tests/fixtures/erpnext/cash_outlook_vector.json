@@ -1,0 +1,609 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive: the Cash Outlook report as run_report serves its weeks view, the brief's line from it, the cash_low_point alert, and confirm_figure's cash_low_point measure. Both repos' tests read this file; a change here changes both. Figures are one fixed outlook, consistent throughout: each close is its opening plus in less out, chained.",
+	"report": {
+		"name": "Cash Outlook",
+		"weeks_columns": [
+			{
+				"fieldname": "week",
+				"label": "Week",
+				"fieldtype": "Int"
+			},
+			{
+				"fieldname": "week_start",
+				"label": "From",
+				"fieldtype": "Date"
+			},
+			{
+				"fieldname": "week_end",
+				"label": "To",
+				"fieldtype": "Date"
+			},
+			{
+				"fieldname": "opening",
+				"label": "Opening",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "cash_in",
+				"label": "In",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "cash_out",
+				"label": "Out",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "customers_in",
+				"label": "From customers",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "suppliers_out",
+				"label": "To suppliers",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "recurring_in",
+				"label": "Recurring in",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "recurring_out",
+				"label": "Recurring out",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "one_off",
+				"label": "One-off",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "closing",
+				"label": "Close",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "orders_in",
+				"label": "Open sales orders",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "orders_out",
+				"label": "Open purchase orders",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "below_floor",
+				"label": "Under the floor",
+				"fieldtype": "Check"
+			}
+		],
+		"_columns_note": "run_report leaves out a column with no value in any row (None or empty; 0 stays) unless the caller names it in `columns`: one_off is None without a stated one-off, and below_floor is None without a floor. The brief names its columns (brief.columns), so they are always served.",
+		"unattended_filters": {
+			"company": "Aurora Components (Demo)",
+			"show": "Weeks",
+			"from_date": "2026-12-01"
+		},
+		"_filters_note": "An unattended (service) run passes these only. `floor` is left out, so the company's own floor (oe_connector_alerts.cash_floor) applies and below_floor is set; `from_date` may only be today, and another date is refused, naming today. `week`, `floor` and every what-if (move_customer, move_days, habits, one_off_amount, one_off_week) are refused for a service or watch caller, and so is show=\"Lines\".",
+		"run_report_weeks": {
+			"report_name": "Cash Outlook",
+			"company": "Aurora Components (Demo)",
+			"currency": "USD",
+			"period": {
+				"from_date": "2026-12-01"
+			},
+			"rows": [
+				{
+					"week": 1,
+					"week_start": "2026-12-01",
+					"week_end": "2026-12-07",
+					"opening": 41300.0,
+					"cash_in": 18200.0,
+					"cash_out": 21400.0,
+					"customers_in": 18200.0,
+					"suppliers_out": 8560.0,
+					"recurring_in": 0.0,
+					"recurring_out": 12840.0,
+					"one_off": null,
+					"closing": 38100.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 2,
+					"week_start": "2026-12-08",
+					"week_end": "2026-12-14",
+					"opening": 38100.0,
+					"cash_in": 9600.0,
+					"cash_out": 14300.0,
+					"customers_in": 9600.0,
+					"suppliers_out": 5720.0,
+					"recurring_in": 0.0,
+					"recurring_out": 8580.0,
+					"one_off": null,
+					"closing": 33400.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 3,
+					"week_start": "2026-12-15",
+					"week_end": "2026-12-21",
+					"opening": 33400.0,
+					"cash_in": 7400.0,
+					"cash_out": 9800.0,
+					"customers_in": 7400.0,
+					"suppliers_out": 3920.0,
+					"recurring_in": 0.0,
+					"recurring_out": 5880.0,
+					"one_off": null,
+					"closing": 31000.0,
+					"orders_in": 2400.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 4,
+					"week_start": "2026-12-22",
+					"week_end": "2026-12-28",
+					"opening": 31000.0,
+					"cash_in": 5200.0,
+					"cash_out": 11900.0,
+					"customers_in": 5200.0,
+					"suppliers_out": 4760.0,
+					"recurring_in": 0.0,
+					"recurring_out": 7140.0,
+					"one_off": null,
+					"closing": 24300.0,
+					"orders_in": 0.0,
+					"orders_out": 1800.0,
+					"below_floor": 0
+				},
+				{
+					"week": 5,
+					"week_start": "2026-12-29",
+					"week_end": "2027-01-04",
+					"opening": 24300.0,
+					"cash_in": 6100.0,
+					"cash_out": 3400.0,
+					"customers_in": 6100.0,
+					"suppliers_out": 1360.0,
+					"recurring_in": 0.0,
+					"recurring_out": 2040.0,
+					"one_off": null,
+					"closing": 27000.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 6,
+					"week_start": "2027-01-05",
+					"week_end": "2027-01-11",
+					"opening": 27000.0,
+					"cash_in": 4300.0,
+					"cash_out": 24600.0,
+					"customers_in": 4300.0,
+					"suppliers_out": 9840.0,
+					"recurring_in": 0.0,
+					"recurring_out": 14760.0,
+					"one_off": null,
+					"closing": 6700.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 1
+				},
+				{
+					"week": 7,
+					"week_start": "2027-01-12",
+					"week_end": "2027-01-18",
+					"opening": 6700.0,
+					"cash_in": 21500.0,
+					"cash_out": 8900.0,
+					"customers_in": 21500.0,
+					"suppliers_out": 3560.0,
+					"recurring_in": 0.0,
+					"recurring_out": 5340.0,
+					"one_off": null,
+					"closing": 19300.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 1
+				},
+				{
+					"week": 8,
+					"week_start": "2027-01-19",
+					"week_end": "2027-01-25",
+					"opening": 19300.0,
+					"cash_in": 12600.0,
+					"cash_out": 9400.0,
+					"customers_in": 12600.0,
+					"suppliers_out": 3760.0,
+					"recurring_in": 0.0,
+					"recurring_out": 5640.0,
+					"one_off": null,
+					"closing": 22500.0,
+					"orders_in": 2400.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 9,
+					"week_start": "2027-01-26",
+					"week_end": "2027-02-01",
+					"opening": 22500.0,
+					"cash_in": 8800.0,
+					"cash_out": 13100.0,
+					"customers_in": 8800.0,
+					"suppliers_out": 5240.0,
+					"recurring_in": 0.0,
+					"recurring_out": 7860.0,
+					"one_off": null,
+					"closing": 18200.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 1
+				},
+				{
+					"week": 10,
+					"week_start": "2027-02-02",
+					"week_end": "2027-02-08",
+					"opening": 18200.0,
+					"cash_in": 16400.0,
+					"cash_out": 9700.0,
+					"customers_in": 16400.0,
+					"suppliers_out": 3880.0,
+					"recurring_in": 0.0,
+					"recurring_out": 5820.0,
+					"one_off": null,
+					"closing": 24900.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 11,
+					"week_start": "2027-02-09",
+					"week_end": "2027-02-15",
+					"opening": 24900.0,
+					"cash_in": 7900.0,
+					"cash_out": 12200.0,
+					"customers_in": 7900.0,
+					"suppliers_out": 4880.0,
+					"recurring_in": 0.0,
+					"recurring_out": 7320.0,
+					"one_off": null,
+					"closing": 20600.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 12,
+					"week_start": "2027-02-16",
+					"week_end": "2027-02-22",
+					"opening": 20600.0,
+					"cash_in": 11300.0,
+					"cash_out": 8800.0,
+					"customers_in": 11300.0,
+					"suppliers_out": 3520.0,
+					"recurring_in": 0.0,
+					"recurring_out": 5280.0,
+					"one_off": null,
+					"closing": 23100.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 0
+				},
+				{
+					"week": 13,
+					"week_start": "2027-02-23",
+					"week_end": "2027-03-01",
+					"opening": 23100.0,
+					"cash_in": 9900.0,
+					"cash_out": 23700.0,
+					"customers_in": 9900.0,
+					"suppliers_out": 9480.0,
+					"recurring_in": 0.0,
+					"recurring_out": 14220.0,
+					"one_off": null,
+					"closing": 9300.0,
+					"orders_in": 0.0,
+					"orders_out": 0.0,
+					"below_floor": 1
+				}
+			],
+			"row_count": 13,
+			"truncated": false,
+			"summary": [
+				{
+					"label": "Book balance today",
+					"value": 41300.0,
+					"currency": "USD"
+				},
+				{
+					"label": "Lowest close",
+					"value": 6700.0,
+					"currency": "USD"
+				},
+				{
+					"label": "Lowest week",
+					"value": 6
+				},
+				{
+					"label": "Cash in over 13 weeks",
+					"value": 139200.0,
+					"currency": "USD"
+				},
+				{
+					"label": "Cash out over 13 weeks",
+					"value": 171200.0,
+					"currency": "USD"
+				},
+				{
+					"label": "Close at week 13",
+					"value": 9300.0,
+					"currency": "USD"
+				},
+				{
+					"label": "Weeks under the floor",
+					"value": 4
+				}
+			],
+			"_summary_note": "Labels may be translated by a site: read the rows by fieldname, never a summary label."
+		}
+	},
+	"brief": {
+		"columns": [
+			"week",
+			"week_start",
+			"closing",
+			"opening",
+			"below_floor"
+		],
+		"limit": 13,
+		"line": "Cash outlook from today's records: lowest in week 6, from 2027-01-05, at 6,700.00 USD; 41,300.00 USD in the books today; 4 weeks under the floor set in ERPNext.",
+		"_line_note": "The book balance today is week 1's opening. The lowest week is the lowest closing, the earlier on a tie. Weeks under the floor counts below_floor == 1; with no floor set (below_floor None in every row) the clause is left out. One week reads \"1 week under the floor\". Amounts have two decimals and thousands commas, then the currency code."
+	},
+	"alert": {
+		"kind": "cash_low_point",
+		"key": "Aurora Components (Demo):2026-W49",
+		"_key_note": "{company}:{ISO year}-W{ISO week, two digits} of the run's date, as weekly_margin_drops keys it.",
+		"title": "Cash outlook: week 6 is under your floor (Aurora Components (Demo))",
+		"_title_note": "Exact: \"Cash outlook: week {n} is under your floor ({company})\".",
+		"text": "Lowest point $ 6,700.00 in week 6 (from Jan 5), under your floor of $ 20,000.00, in an outlook from today's records that starts from $ 41,300.00 in the books today (Aurora Components (Demo)). Its largest movements up to that week are below.",
+		"evidence": [
+			{
+				"heading": "The weeks under your floor, lowest first",
+				"currency": "USD",
+				"columns": [
+					{
+						"key": "week",
+						"label": "Week",
+						"type": "number"
+					},
+					{
+						"key": "from",
+						"label": "From",
+						"type": "date"
+					},
+					{
+						"key": "opening",
+						"label": "Opening",
+						"type": "money"
+					},
+					{
+						"key": "in",
+						"label": "In",
+						"type": "money"
+					},
+					{
+						"key": "out",
+						"label": "Out",
+						"type": "money"
+					},
+					{
+						"key": "close",
+						"label": "Close",
+						"type": "money"
+					}
+				],
+				"rows": [
+					{
+						"week": 6,
+						"from": "2027-01-05",
+						"opening": 27000.0,
+						"in": 4300.0,
+						"out": 24600.0,
+						"close": 6700.0
+					},
+					{
+						"week": 13,
+						"from": "2027-02-23",
+						"opening": 23100.0,
+						"in": 9900.0,
+						"out": 23700.0,
+						"close": 9300.0
+					},
+					{
+						"week": 9,
+						"from": "2027-01-26",
+						"opening": 22500.0,
+						"in": 8800.0,
+						"out": 13100.0,
+						"close": 18200.0
+					},
+					{
+						"week": 7,
+						"from": "2027-01-12",
+						"opening": 6700.0,
+						"in": 21500.0,
+						"out": 8900.0,
+						"close": 19300.0
+					}
+				]
+			},
+			{
+				"heading": "Largest movements up to the lowest week",
+				"currency": "USD",
+				"columns": [
+					{
+						"key": "date",
+						"label": "Date",
+						"type": "date"
+					},
+					{
+						"key": "document",
+						"label": "Document",
+						"type": "doc"
+					},
+					{
+						"key": "what",
+						"label": "What",
+						"type": "text"
+					},
+					{
+						"key": "amount",
+						"label": "Amount",
+						"type": "money"
+					}
+				],
+				"rows": [
+					{
+						"date": "2026-12-31",
+						"document": {
+							"doctype": "Journal Entry",
+							"name": "ACC-JV-2026-00311"
+						},
+						"what": "Recurring: Salaries and Wages, Payroll Taxes, on the last working day",
+						"amount": -14760.0
+					},
+					{
+						"date": "2026-12-01",
+						"document": {
+							"doctype": "Sales Invoice",
+							"name": "ACC-SINV-2026-00398"
+						},
+						"what": "Due Oct 28; Metro Transit Works usually pays 52 days after due, over 9 settled invoices",
+						"amount": 12400.0
+					},
+					{
+						"date": "2027-01-04",
+						"document": {
+							"doctype": "Journal Entry",
+							"name": "ACC-JV-2026-00287"
+						},
+						"what": "Recurring: Rent, on the first working day on or after day 1",
+						"amount": -6500.0
+					}
+				]
+			},
+			{
+				"heading": "What the outlook assumes",
+				"currency": null,
+				"columns": [
+					{
+						"key": "assumption",
+						"label": "Assumption",
+						"type": "text"
+					}
+				],
+				"rows": [
+					{
+						"assumption": "An outlook from today's records, 2026-12-01, for Aurora Components (Demo), in USD."
+					},
+					{
+						"assumption": "Cash is the book balance of 4 bank and cash accounts, not the bank's statement."
+					},
+					{
+						"assumption": "Metro Transit Works: 52 days after due, over 9 settled invoices."
+					}
+				]
+			}
+		],
+		"_evidence_note": "At most 10 rows a table; each assumption within 140 characters; no suggest. oe_connector's alert_evidence_vector.json gets this same object as its `cash_low_point` case.",
+		"_text_note": "Money as ERPNext's fmt_money writes it for the company's currency, as every alert's text: \"$ 6,700.00\" for USD."
+	},
+	"confirm_figure": {
+		"arguments": {
+			"measure": "cash_low_point",
+			"company": "Aurora Components (Demo)",
+			"to_date": "2026-12-01"
+		},
+		"_arguments_note": "confirm_figure's schema requires to_date, so send it, as today's date (YYYY-MM-DD). Any other to_date is refused, and so is a from_date. No what-if is passed or accepted. Only a person's caller, as for every measure.",
+		"result": {
+			"measure": "cash_low_point",
+			"total": 6700.0,
+			"currency": "USD",
+			"company": "Aurora Components (Demo)",
+			"from_date": null,
+			"to_date": "2026-12-01",
+			"report": "Cash Outlook",
+			"filters": {
+				"company": "Aurora Components (Demo)",
+				"show": "Weeks",
+				"from_date": "2026-12-01"
+			},
+			"truncated": false,
+			"week": 6,
+			"week_start": "2027-01-05"
+		},
+		"_result_note": "confirm_figure's usual keys, plus week and week_start of the lowest close (the earlier week on a tie).",
+		"_who_note": "Run as the asking person: confirm_figure is a person's caller's alone (caller.PERSON_CODE_TOOLS), and Cash Outlook reads every DocType through frappe.get_list as that person (Account, GL Entry, Payment Ledger Entry, the invoices' payment terms, Journal Entry, Sales and Purchase Order), except the company's Holiday List dates. A narrower person gets an outlook over what they may read, or a refusal; never the service user's wider view.",
+		"refused": [
+			{
+				"case": "a service, watch or supplier caller",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "confirm_figure confirms a figure as the person asking; it runs for no one else."
+						}
+					],
+					"isError": true
+				}
+			},
+			{
+				"case": "a person who may not read a DocType the outlook reads (Payment Ledger Entry, say)",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "Permission denied: No permission for Payment Ledger Entry"
+						}
+					],
+					"isError": true
+				},
+				"_note": "The text after \"Permission denied: \" is ERPNext's own and may vary; read isError."
+			},
+			{
+				"case": "Cash Outlook off on the site (oe_connector_cash_outlook 0), or the measure not yet registered",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "Cash Outlook is off on this site (oe_connector_cash_outlook)."
+						}
+					],
+					"isError": true
+				},
+				"_note": "Before confirm_figure's enum names it (its own pin pair), the measure is refused with \"measure must be one of: ...\"."
+			},
+			{
+				"case": "an input read past its cap",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "Too many open receivable items to work out a complete outlook (20,000 at most), so no weeks are given."
+						}
+					],
+					"isError": true
+				}
+			}
+		]
+	}
+}

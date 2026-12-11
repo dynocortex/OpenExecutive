@@ -1,5 +1,5 @@
-"""The principal's record of what the answer check changed (the owner, Nov 8,
-2026): only the sentences it changed, before and after, with each figure and
+"""The principal's record of what the answer check changed: only
+the sentences it changed, before and after, with each figure and
 why; private to the principal; their text kept 30 days. Made-up figures."""
 from __future__ import annotations
 

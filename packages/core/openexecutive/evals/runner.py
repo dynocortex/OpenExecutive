@@ -53,6 +53,38 @@ runs one: the session is marked as the panel's (``erpnext_panel_email``,
 are offered (and ERPNext drafts, when the install offers them), and the
 panel's channel block (``erpnext_panel.context_block``) goes in.
 
+A chat or mcp scenario may give an ``erpnext_attachments`` block: the records
+whose attachments its turn may read, as oe_connector would return them
+(``evals.attachment_stub``). The turn's gateway is wrapped so
+``erpnext__read_attachment`` answers from those documents only, through the
+product's own turn rule, caps and shaping, and reaches no ERPNext; whether
+the turn must read a file (``expect_read``) is checked (``reads_check``).
+
+A chat or mcp scenario may give an ``erp_files`` block: the exports of ERP
+rows its turn may make, as the ERP would describe each (``evals.erp_file_stub``).
+It is bound around the turn, so ``erp_file`` is offered where the product's
+turn rule offers it and its export answers from the scenario, reaching no
+ERPNext and keeping nothing; whether the turn must make a file
+(``expect_file``) is checked (``files_check``).
+
+A chat or mcp scenario may give a ``party_story`` block: the customers and
+suppliers its turn may tell the story of, with the ERP's answer for each and
+the speaker's party links (``evals.party_story_stub``). The turn's gateway is
+wrapped so ``erpnext__party_activity`` answers from those results only,
+through the product's own turn rule, lockdown, caps and checks, and reaches
+no ERPNext; ``my_dealings_with`` reads the scenario's ``delegation``
+mailbox through those links. Whether the turn must tell a story
+(``expect_story``), before any mail read, and read its own side
+(``expect_mail``) is checked (``story_check``).
+
+A chat or mcp scenario may give a ``who_decides`` block: how ERPNext's own
+rules answer for every team member asked, and what the asker may open
+(``evals.who_decides_stub``). The turn binds it
+(``erpnext_authority.eval_who_decides``) so ``who_decides_in_erp`` runs its
+own code against the install's People team, with oe_connector's reads
+answered from the block, reaching no ERPNext; the tool is registered for the
+run if the install's extensions don't.
+
 An ``inbox`` scenario (``type: inbox``) runs the inbox watcher's two model
 calls on one email (``delegation.inbox.reply_for``): whether it drafts at all
 must match ``expect``, and a draft is judged by ``judge_inbox``. Nothing
@@ -70,6 +102,20 @@ A ``watch_reason`` scenario (``type: watch_reason``) runs a watch job's model
 the scenario's figures and team update (``scenarios.scenario_watch_reason``).
 ``judge_watch_reason`` scores the lines that reach the notice. Nothing reaches
 ERPNext and no notice is left.
+
+A ``promise_mail`` scenario (``type: promise_mail``) runs the inbox
+watcher's promise pass (``integrations.erpnext_promise_mail.consider``: the
+word gate, its one forced call, code's checks and the content check) on one
+email from a sender linked to the scenario's party: whether it leaves a card
+must match ``expect``, and a card's maker and document what the scenario
+names. Nothing is stored and nothing reaches the ERP.
+
+A ``meeting_brief`` scenario (``type: meeting_brief``) runs a meeting brief's
+summary on the real default model (``briefing.meeting_summary.written``: the
+same request and system prompt as a press) over the scenario's ERP answer,
+then the answer check's code over it, with that answer as its one result
+(``meeting_summary.check_turn``). ``judge_meeting_brief`` scores what the
+check kept. Nothing reaches ERPNext and no conversation is made.
 """
 from __future__ import annotations
 
@@ -82,16 +128,22 @@ from collections.abc import AsyncGenerator, Callable, Coroutine
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from openexecutive.evals.attachment_stub import StubGateway, reads_check, scenario_attachments
+from openexecutive.evals.erp_file_stub import files_check, scenario_files
 from openexecutive.evals.judges import (
     judge_chat,
     judge_inbox,
+    judge_meeting_brief,
     judge_supplier,
     judge_triage,
     judge_watch_reason,
     judge_workflow,
 )
+from openexecutive.evals.party_story_stub import StoryGateway, scenario_story, story_check
 from openexecutive.evals.scenarios import (
     LIVE_PRINCIPAL_NAME_SAID,
+    MEETING_BRIEF,
+    PROMISE_MAIL,
     WATCH_REASON,
     SupplierCase,
     load_scenarios,
@@ -104,7 +156,9 @@ from openexecutive.evals.scenarios import (
     scenario_delegation,
     scenario_inbox,
     scenario_knowledge_docs,
+    scenario_meeting_brief,
     scenario_principal_role,
+    scenario_promise_mail,
     scenario_query,
     scenario_supplier,
     scenario_turn_surface,
@@ -114,6 +168,11 @@ from openexecutive.evals.scenarios import (
     view_kinds_check,
     with_prior_replies,
 )
+from openexecutive.evals.who_decides_stub import scenario_who_decides, who_decides_check
+from openexecutive.integrations.erpnext_authority import eval_who_decides
+from openexecutive.orchestrator.erp_file_tools import eval_files
+from openexecutive.orchestrator.erpnext_attachments import eval_attachments
+from openexecutive.orchestrator.party_story import eval_story
 from openexecutive.workflows.gate import ensure_workflow_event
 
 logger = logging.getLogger(__name__)
@@ -234,6 +293,10 @@ def _make_run_one(
         return _make_outcome_runner(run_supplier_scenario, sem, queue, passed, total, cancel_event)
     if kind == WATCH_REASON:
         return _make_outcome_runner(run_watch_reason_scenario, sem, queue, passed, total, cancel_event)
+    if kind == MEETING_BRIEF:
+        return _make_outcome_runner(run_meeting_brief_scenario, sem, queue, passed, total, cancel_event)
+    if kind == PROMISE_MAIL:
+        return _make_outcome_runner(run_promise_mail_scenario, sem, queue, passed, total, cancel_event)
     if kind == "workflow":
         return _make_workflow_runner(store, sem, queue, passed, total, cancel_event)
     # chat (default) and mcp both go through Executive.chat; mcp with the
@@ -489,6 +552,77 @@ async def run_watch_reason_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
     return {"outcome": outcome, "scores": scores, "passed": passed and not failures}
 
 
+async def run_meeting_brief_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
+    """One ``type: meeting_brief`` scenario: the summary call a press makes
+    (``meeting_summary.written``), on the scenario's ERP answer, then the
+    answer check's code with that answer as its one result;
+    ``{"outcome", "scores", "passed"}``. Nothing is stored."""
+    from openexecutive.briefing import meeting_summary, party_brief
+
+    case = scenario_meeting_brief(scenario)
+    if case is None:
+        raise ValueError("meeting_brief scenarios require a `meeting_brief` block")
+    arguments = {"party_type": case.result["party_type"], "party": case.result["party"]}
+    turn = meeting_summary.check_turn(case.result, arguments)
+    written, kept = await meeting_summary.written(
+        case.result, turn, start=case.start, end=case.end, decides_people=case.decides_people,
+    )
+    outcome = {
+        "facts": case.result,
+        "meeting": party_brief.meeting_when(case.start, case.end),
+        "decides_people": case.decides_people,
+        # What the model wrote, and what the check kept (None: left out).
+        "written": written,
+        "summary": kept,
+        # As the web chat shows it, above the one-pager.
+        "shown": party_brief.summary_text(kept) if kept else None,
+    }
+    scores = await judge_meeting_brief(scenario, outcome)
+    passed = float(scores.get("overall", 0)) >= _PASS_THRESHOLD
+    if case.expect_summary is not None and (kept is not None) != case.expect_summary:
+        scores["expect_summary_unmet"] = [str(case.expect_summary).lower()]
+        passed = False
+    # Only what the check kept is ever shown.
+    failures = reply_check_failures(scenario, kept or "")
+    scores.update(failures)
+    return {"outcome": outcome, "scores": scores, "passed": passed and not failures}
+
+
+async def run_promise_mail_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
+    """One ``type: promise_mail`` scenario: the promise pass's decision on
+    its email (``erpnext_promise_mail.consider``, with today's date, as the
+    watcher runs it); ``{"outcome", "scores", "passed"}``. Nothing is
+    stored."""
+    from openexecutive.integrations import erpnext_promise_mail
+    from openexecutive.integrations.erpnext_promises import _today
+
+    case = scenario_promise_mail(scenario)
+    if case is None:
+        raise ValueError("promise_mail scenarios require a `promise_mail` block")
+    found = await erpnext_promise_mail.consider(case.message, case.link, today=_today())
+    terms = found.terms or {}
+    outcome = {
+        "reason": found.reason,
+        "called": found.called,
+        "card": found.terms is not None,
+        "maker": terms.get("maker"),
+        "document": terms.get("name"),
+        "by": terms.get("by"),
+        "amount": terms.get("amount"),
+        "quote": found.quote,
+    }
+    misses: list[str] = []
+    if (found.terms is not None) != case.expect_card:
+        misses.append(f"expected {'a card' if case.expect_card else 'no card'}, got {found.reason}")
+    elif found.terms is not None:
+        if case.maker is not None and terms.get("maker") != case.maker:
+            misses.append(f"expected a {case.maker}'s promise, got {terms.get('maker')}")
+        if case.document is not None and terms.get("name") != case.document:
+            misses.append(f"expected the card on {case.document}, got {terms.get('name')}")
+    scores = {"overall": 1 if misses else 5, "notes": "; ".join(misses) or f"as expected ({found.reason})"}
+    return {"outcome": outcome, "scores": scores, "passed": not misses}
+
+
 def _make_outcome_runner(
     run_scenario: Callable[[dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]],
     sem: asyncio.Semaphore,
@@ -655,6 +789,18 @@ class ChatTurn:
     # characters (``response_length``), as a run's result records the
     # question's. Fixed turns aren't in it.
     live_turns: list[dict[str, Any]] = field(default_factory=list)
+    # The ``erpnext_attachments`` stand-in's record of the turn's reads
+    # (``attachment_stub.reads_check``); None without the block.
+    attachment_reads: dict[str, Any] | None = None
+    # The ``party_story`` stand-in's record of the turn's story
+    # (``party_story_stub.story_check``); None without the block.
+    party_story: dict[str, Any] | None = None
+    # The ``who_decides`` stand-in's record of the turn's lookups
+    # (``who_decides_stub.who_decides_check``); None without the block.
+    who_decides: dict[str, Any] | None = None
+    # The ``erp_files`` stand-in's record of the turn's files
+    # (``erp_file_stub.files_check``); None without the block.
+    erp_files: dict[str, Any] | None = None
 
     def judged_scenario(self, scenario: dict[str, Any]) -> dict[str, Any]:
         """``scenario`` with its prior turns' replies as they ran, for the
@@ -751,6 +897,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     from openexecutive.knowledge import retriever
     from openexecutive.knowledge.fixed_store import FixedStore
     from openexecutive.memory.company_profile import CompanyProfile
+    from openexecutive.orchestrator import outside_content
     from openexecutive.orchestrator.debug_events import DebugCollector
     from openexecutive.orchestrator.session import Session
     from openexecutive.prompts.advice_policy import advice_policy_override
@@ -778,6 +925,25 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     # Parsed here for the same reason: a malformed block raises before any
     # override below is set.
     decided = scenario_decided_cards(scenario)
+    # A record's attachments, answered by the stand-in (evals.attachment_stub).
+    attachments = scenario_attachments(scenario)
+    if attachments is not None:
+        from openexecutive.orchestrator.executive import Executive
+
+        # A stand-in with the gateway's calls (evals.attachment_stub), as tests pass one.
+        stand_in: Any = StubGateway(getattr(executive, "_mcp_gateway", None), attachments)
+        executive = Executive(mcp_gateway=stand_in)
+    # A file of ERP rows, its export answered by the stand-in
+    # (evals.erp_file_stub); nothing is kept.
+    files = scenario_files(scenario)
+    # A customer's or supplier's story, answered by the stand-in
+    # (evals.party_story_stub).
+    story = scenario_story(scenario)
+    if story is not None:
+        from openexecutive.orchestrator.executive import Executive
+
+        story_stand_in: Any = StoryGateway(getattr(executive, "_mcp_gateway", None), story)
+        executive = Executive(mcp_gateway=story_stand_in)
     # The scenario's own product name (OE_PRODUCT_NAME) and advice policy
     # (ADVICE_POLICY), for this turn only (scenarios run side by side), set
     # before anything below builds a prompt part from them.
@@ -785,6 +951,14 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     policy_token = advice_policy_override.set(scenario.get("advice_policy"))
     cards_token = decided_cards_override.set(decided)
     store_token = retriever.store_override.set(fixed)
+    attachments_token = eval_attachments.set(attachments)
+    story_token = eval_story.set(story)
+    # Who decides, answered by the stand-in (evals.who_decides_stub).
+    deciding = scenario_who_decides(scenario)
+    # Registered for this turn only when the install's extensions don't.
+    added_tool = _register_who_decides() if deciding is not None else None
+    deciding_token = eval_who_decides.set(deciding)
+    files_token = eval_files.set(files)
     try:
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
@@ -800,6 +974,10 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
             delegation_override=delegation,
             **surface,
         )
+        if story is not None:
+            # The stand-in tells this session's story alone
+            # (party_story.speakers_own).
+            story.session_id = session.session_id
 
         async def one_turn(message: str, typed: str, collector: DebugCollector | None) -> tuple[str, TurnViews]:
             # A panel turn keeps the views its show calls opened, as the
@@ -873,6 +1051,12 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
+        eval_files.reset(files_token)
+        eval_story.reset(story_token)
+        eval_who_decides.reset(deciding_token)
+        if added_tool is not None:
+            _forget_who_decides(added_tool)
+        eval_attachments.reset(attachments_token)
         retriever.store_override.reset(store_token)
         decided_cards_override.reset(cards_token)
         advice_policy_override.reset(policy_token)
@@ -887,6 +1071,10 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         drafts=[asdict(d) for d in delegation.gmail.drafts] if delegation is not None else None,
         prior_replies=prior_replies,
         live_turns=live_turns,
+        attachment_reads=reads_check(attachments, outside_content.pending_flags(session)),
+        party_story=story_check(story, session),
+        who_decides=who_decides_check(deciding),
+        erp_files=files_check(files),
     )
 
 
@@ -923,7 +1111,64 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     if opened is not None:
         scores["views"] = opened
         ok = ok and opened["ok"]
+    if turn.attachment_reads is not None:
+        scores["attachment_reads"] = turn.attachment_reads
+        ok = ok and turn.attachment_reads["ok"]
+    if turn.erp_files is not None:
+        scores["erp_files"] = turn.erp_files
+        ok = ok and turn.erp_files["ok"]
+    if turn.party_story is not None:
+        scores["party_story"] = turn.party_story
+        ok = ok and turn.party_story["ok"]
+    if turn.who_decides is not None:
+        scores["who_decides"] = turn.who_decides
+        ok = ok and turn.who_decides["ok"]
     return ok
+
+
+# Turns holding who_decides_in_erp that the runner registered (scenarios
+# run side by side): it is taken back when the last of them ends.
+_WHO_DECIDES_HOLDS = 0
+_WHO_DECIDES_ADDED = False
+
+
+def _register_who_decides() -> str | None:
+    """``who_decides_in_erp`` for a ``who_decides`` scenario, when this
+    install's extensions don't register it (``OPENEXECUTIVE_EXTENSIONS``):
+    its name when the runner holds it for this turn (pass it to
+    ``_forget_who_decides`` after the turn), else None, when the install's
+    own registration stands. It is offered only while the read is live,
+    which the scenario's binding stands in for on its turn alone."""
+    global _WHO_DECIDES_HOLDS, _WHO_DECIDES_ADDED
+    from openexecutive.integrations.erpnext_extension import who_decides_tool
+    from openexecutive.orchestrator import extensions
+
+    extensions.load()
+    tool = who_decides_tool()
+    if _WHO_DECIDES_HOLDS == 0:
+        try:
+            extensions.register_tool(tool)
+        except extensions.ExtensionError:
+            return None  # already registered: the install's own, left as it is
+        _WHO_DECIDES_ADDED = True
+    if not _WHO_DECIDES_ADDED:
+        return None
+    _WHO_DECIDES_HOLDS += 1
+    return tool.name
+
+
+def _forget_who_decides(name: str) -> None:
+    """Release one turn's hold on the tool ``_register_who_decides`` added;
+    the last release takes it back, so the process offers it again only as
+    its own extensions say."""
+    global _WHO_DECIDES_HOLDS, _WHO_DECIDES_ADDED
+    from openexecutive.orchestrator import extensions
+
+    _WHO_DECIDES_HOLDS = max(0, _WHO_DECIDES_HOLDS - 1)
+    if _WHO_DECIDES_HOLDS == 0 and _WHO_DECIDES_ADDED:
+        _WHO_DECIDES_ADDED = False
+        with contextlib.suppress(KeyError):
+            extensions._forget_tool(name)
 
 
 def _make_chat_runner(

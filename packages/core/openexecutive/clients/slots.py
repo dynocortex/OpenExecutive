@@ -53,7 +53,10 @@ from openexecutive.cli.fixture_loader import (
     PER_CLIENT_CACHE_TABLES as _PER_CLIENT_CACHE_TABLES,
 )
 from openexecutive.delegation.schema import TABLES as DELEGATION_TABLES
+from openexecutive.integrations.erpnext_promises import TABLES as PROMISE_TABLES
+from openexecutive.knowledge.record_docs import TABLES as RECORD_DOC_TABLES
 from openexecutive.memory.history_schema import TABLES as HISTORY_TABLES
+from openexecutive.orchestrator.erp_files import TABLES as ERP_FILE_TABLES
 from openexecutive.orchestrator.take_the_lead import TABLES as TAKE_THE_LEAD_TABLES
 
 logger = logging.getLogger(__name__)
@@ -153,6 +156,15 @@ _BLANK_WIPE_TABLES = (
     # Take the lead (orchestrator/take_the_lead.py): its switches, rules and
     # log, per company.
     *TAKE_THE_LEAD_TABLES,
+    # Promises from this company's customers and suppliers, and what was
+    # proposed (integrations/erpnext_promises.py).
+    *PROMISE_TABLES,
+    # Who uploaded each company document and the ERP record it is tagged to
+    # (knowledge/record_docs.py): this company's records.
+    *RECORD_DOC_TABLES,
+    # Each person's files of ERP rows (orchestrator/erp_files.py): deleted
+    # at every switch anyway, with their bytes (_restore_slot_state).
+    *ERP_FILE_TABLES,
     # Legacy talent / staff-onboarding tables. Both features are gone and
     # nothing writes these any more, but the rows may still exist on upgraded
     # installs and they carry candidate PII (names, employers, screening
@@ -190,8 +202,18 @@ _BLANK_WIPE_TABLES = (
     "party_links",
     "person_authority_scope",
     "person_availability",
+    # Rows of watch notices a person dismissed (watch.dismissals), keyed by
+    # their People id: this company's people's own choices.
+    "watch_row_dismissals",
+    # Each reader's watch notice's rows and run stamp (keyed by the notice,
+    # with its reader's People id) and the chat lines readers got a day.
+    "watch_notice_runs",
+    "watch_reader_pushes",
     "people",
     "department_goals",
+    # Each department's own notes (memory.department_notes): decisions,
+    # updates and check-ins of this company.
+    "department_notes",
     "departments",
     "departments_meta",
 )
@@ -387,6 +409,18 @@ def _save_slot_state(settings: Any, slot: Path) -> dict[str, Any]:
             db_saved = True
         finally:
             conn.close()
+        # Files of ERP rows never go into a slot: the saved copy keeps no
+        # row of them, so no label outlives its file (orchestrator/erp_files.py).
+        saved = sqlite3.connect(str(state_dst))
+        try:
+            if saved.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (ERP_FILE_TABLES[0],)
+            ).fetchone():
+                saved.execute(f"DELETE FROM {ERP_FILE_TABLES[0]}")
+                saved.commit()
+                saved.execute("VACUUM")
+        finally:
+            saved.close()
 
     _write_meta(slot, saved_at=datetime.now(UTC).isoformat())
     return {"docs_saved": docs_copied, "db_saved": db_saved}
@@ -441,6 +475,12 @@ async def _restore_slot_state(
         _restore_db_from_file(slot / "state.db")
     _ensure_schemas()
     _restore_global_tables(preserved)
+    # Files of ERP rows never cross a switch, either way: the outgoing
+    # client's are deleted with their bytes, and rows a saved slot carried
+    # in name files that are gone (orchestrator/erp_files.py).
+    from openexecutive.orchestrator.erp_files import delete_all as delete_erp_files
+
+    delete_erp_files("erp-file-slot-switch")
     seeded: dict[str, Any] = {}
     if is_blank:
         # Generated (seed) slots carry people.yaml / departments.yaml /
@@ -747,7 +787,7 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
     Returns the number of company-doc chunks indexed. Isolated here so tests
     can stub the vector layer without touching the file/DB round-trip logic.
     """
-    from openexecutive.knowledge.loader import ingest_file
+    from openexecutive.knowledge import record_docs
     from openexecutive.knowledge.skills_index import (
         SKILLS_COLLECTION,
         index_skill,
@@ -758,6 +798,9 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
 
     store = ChromaDBStore(persist_directory=settings.vector_store_path)
     store.delete_company_docs()
+    # Documents tagged to an ERP record are per-company too: indexed again
+    # below from the restored company's own tags (record_docs.index_document).
+    store.delete_record_docs()
     # Per-company research artifacts never carry across companies.
     store.delete_documents(
         collection=ChromaDBStore.RESEARCH_COLLECTION,
@@ -802,11 +845,17 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
         # own. A doc that fails to index is a degraded search index; losing the
         # sentinel is data attribution loss. Mirrors the skills loop below.
         try:
-            docs_indexed += await ingest_file(
-                path=doc, store=store, collection=ChromaDBStore.COMPANY_COLLECTION
-            )
+            # Where its tag puts it: a tagged document into its own
+            # collection, never the company's (knowledge/record_docs.py).
+            docs_indexed += await record_docs.index_document(doc, store)
         except Exception:
             logger.exception("client-slots: reindex company doc failed: %s", doc.name)
+    # The restored company's tagged documents of every type, into their own
+    # collection.
+    try:
+        await record_docs.reconcile(store, company_docs_dir)
+    except Exception:
+        logger.exception("client-slots: reindex of tagged documents failed")
 
     # Company-authored skills: drop the old client's rows, index the restored set.
     store.delete_documents(collection=SKILLS_COLLECTION, where={"source": "company"})

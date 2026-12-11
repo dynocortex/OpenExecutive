@@ -256,8 +256,8 @@ SECTIONS: list[SectionSpec] = [
     # architecture-facts.yaml.
     SectionSpec(
         id="delegation",
-        title="Act as Me (Delegation)",
-        sub="The one place the Executive writes as a person instead of itself: drafts in the principal's own Gmail, in their voice, offered only on their own verified turn, and sent only when they tap Send on a reply card.",
+        title="Act as me (Delegation)",
+        sub="The one place the Executive writes as a person instead of itself: drafts in that person's own mailbox, in their voice, from their own verified turn or the inbox watcher; sent when they tap Send, or, once they turn on Handle it for me, some inbox replies on their own within its checks and their approval level.",
         kb_query="act as me delegation ghostwrite draft own gmail voice profile how I write principal verified turn",
         wants_mermaid=True,
         diagram_kind="flowchart",

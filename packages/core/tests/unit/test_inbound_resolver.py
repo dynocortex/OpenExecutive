@@ -660,3 +660,53 @@ def test_a_dm_scoped_gate_is_not_answerable_from_a_public_channel() -> None:
             session_ids=["slack:dm:U123"],
         )
     assert in_dm is not None
+
+
+def test_a_run_waiting_for_something_is_never_an_answer(tmp_path: Path) -> None:
+    db = episodic.DB_PATH
+    wf_persistence.create_run("run-w", "test_wf", "Test", {}, db_path=db)
+    state = json.dumps({
+        "on_timeout": "auto_proceed", "channel": "slack", "channel_ref": "U123",
+        "outbound_message_id": "m-1", "expected_reply_shape": "free_text", "delivery": "sent",
+        "question": "It is waiting for your browser.", "waiting_for": "browser:7",
+    })
+    wf_persistence.save_checkpoint("run-w", state, 7, datetime.now(UTC) + timedelta(hours=24), db_path=db)
+    for in_reply_to in ("m-1", ""):
+        result = _run_resolver(
+            channel="slack", channel_ref="U123", from_person_id=7, text="what's on today?",
+            in_reply_to=in_reply_to,
+        )
+        assert result is None
+
+
+@pytest.mark.parametrize("channel", ["slack", "telegram", "discord"])
+def test_an_answer_that_cant_be_recorded_is_said_not_passed_on(
+    channel: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slack, Telegram and Discord answer a waiting run through
+    resolve_and_acknowledge (Google Chat and email don't call it): when the
+    run's record can't be written, the person is told to try again and the
+    message is handled, not passed on to an ordinary chat turn."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from openexecutive.workflows import inbound_resolver, persistence, resumer
+
+    async def resolve(**_kw: object) -> object:
+        return SimpleNamespace(run_id="r1")
+
+    async def apply(run_id: str, resolution: object, db_path: object = None) -> bool:
+        raise persistence.RunInputNotRecorded("the answer couldn't be recorded")
+
+    monkeypatch.setattr(inbound_resolver, "resolve_inbound_message", resolve)
+    monkeypatch.setattr(resumer, "apply_resolution", apply)
+    sent: list[str] = []
+
+    async def send(text: str) -> None:
+        sent.append(text)
+
+    handled = asyncio.run(inbound_resolver.resolve_and_acknowledge(
+        channel=channel, channel_ref="ref", person_id=7, text="approve", send=send,
+    ))
+    assert handled is True
+    assert sent == [inbound_resolver._NOT_RECORDED]

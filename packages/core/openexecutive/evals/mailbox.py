@@ -47,6 +47,10 @@ class ScenarioMailbox:
                 subject=last.subject if last else "",
                 sender=(f"{last.from_name} <{last.from_addr}>" if last else ""),
                 date=last.date if last else "",
+                # As the mail service authenticated the newest message's
+                # sender (a scenario message's ``verified``, default true).
+                sender_authenticated=last.sender_authenticated is True if last else False,
+                participants=[*last.to, *last.cc] if last else [],
             ))
         return out
 

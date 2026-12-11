@@ -33,9 +33,20 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     people_registry.invalidate()
 
 
-@pytest.mark.parametrize("reason", sorted(levels.REASONS - {levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED}))
+@pytest.mark.parametrize("reason", sorted(
+    levels.REASONS - {
+        levels.STRANGER, levels.NOT_OWNER, levels.SHARED, levels.AI_APP, levels.UNATTENDED, levels.URL_FETCH,
+        levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.PRIVATE,
+    }
+))
 def test_hands_off_runs_every_noticed_step(reason: str) -> None:
     assert levels.decide(reason, mode=outside_mode.TRUST) == levels.RUN
+
+
+def test_a_server_side_fetch_is_never_run_on_hands_off() -> None:
+    """A hard rule (orchestrator.hard_rules, server_side_fetch): the gateway
+    refuses it at every level; asked anyway, the level answers a card."""
+    assert levels.decide(levels.URL_FETCH, mode=outside_mode.TRUST) == levels.CARD
 
 
 @pytest.mark.parametrize("mode", [outside_mode.ASK, outside_mode.OUTSIDERS])
@@ -97,15 +108,14 @@ def test_hands_off_is_hands_off_where_the_surface_proves_the_owner(
 @pytest.mark.parametrize("session", [
     Session(from_web_chat=True, web_caller_signed_in=True),
     Session(origin_channel="email", email_from="ceo@example.com"),
-    Session(origin_channel="google_chat", gate_sender_person_id=1),
+    Session(origin_channel="google_chat"),
     Session(origin_channel="slack"),
-    Session(gate_sender_person_id=99),
 ])
 def test_a_channel_turn_the_surface_didnt_prove_runs_balanced(
     monkeypatch: pytest.MonkeyPatch, session: Session
 ) -> None:
-    """Mail Gmail's DMARC check didn't tie to the owner, Google Chat (whose
-    sender is unverified) and any channel turn without a verified principal
+    """Mail Gmail's DMARC check didn't tie to the owner, a Google Chat
+    sender off People, and any channel turn without a verified principal
     are never Hands-off (the security review of the Nov 2026 sync)."""
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     assert outside_mode.for_turn(session) == outside_mode.OUTSIDERS
@@ -157,6 +167,8 @@ def test_a_message_only_to_the_owner_waits_on_someone_elses_turn() -> None:
         Session(from_mcp_client=True),
         Session(from_host=True),
         Session(unattended=True, run_for_person_id=teammate),
+        # Work on an email's reply card, even the owner's own: the email's words.
+        Session(unattended=True, caller_person_id=owner, reply_card_work=7),
     ):
         with set_session(other):
             assert not levels.only_to_owner("call_tool", to_owner), other
@@ -224,3 +236,70 @@ def test_card_or_while_a_card_is_carried_out_keeps_the_error() -> None:
 
 def test_a_skill_that_runs_more_steps_is_not_relaxed_by_its_tap() -> None:
     assert {"run_workflow", "run_executive_research"} <= levels.NOT_RELAXED_SKILLS
+
+
+def test_the_owners_own_ai_app_follows_their_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another AI app the owner is signed in to and allowed to act is them:
+    Hands-off runs what it asks, like the web app. Any other stays a card."""
+    from openexecutive.orchestrator import people_tools
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    monkeypatch.setattr(people_tools, "is_principal_on_verified_surface", lambda _s: True)
+    own = Session(from_mcp_client=True, mcp_client_may_act=True, caller_person_id=1)
+    # Open mode proves nothing about who sent a request naming no one.
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
+    assert outside_mode.for_turn(own) == outside_mode.OUTSIDERS
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    assert outside_mode.for_turn(own) == outside_mode.TRUST
+    token = current_session.set(own)
+    try:
+        assert levels.decide(levels.AI_APP, mode=outside_mode.TRUST) == levels.RUN
+        assert levels.decide(levels.AI_APP, mode=outside_mode.OUTSIDERS) == levels.CARD
+    finally:
+        current_session.reset(token)
+    read_only = Session(from_mcp_client=True, caller_person_id=1)
+    assert outside_mode.for_turn(read_only) == outside_mode.OUTSIDERS
+    monkeypatch.setattr(people_tools, "is_principal_on_verified_surface", lambda _s: False)
+    assert outside_mode.for_turn(own) == outside_mode.OUTSIDERS
+
+
+@pytest.mark.parametrize("reason", [levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.PRIVATE])
+def test_mail_read_and_private_turn_steps_are_a_card_on_hands_off_too(reason: str) -> None:
+    """A hard rule (orchestrator.hard_rules, mail_read_and_private_turns):
+    after the owner's mail is read, the posts to everyone and roster changes,
+    and a private turn's reach past the principal, are a card at every level,
+    for the owner to approve, never run on Hands-off alone."""
+    assert levels.decide(reason, mode=outside_mode.TRUST) == levels.CARD
+
+
+
+def test_hold_many_is_one_card_for_them_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import department_gate
+
+    seen: dict[str, Any] = {}
+
+    def fake_hold(requester: Any, tool: str, tool_input: dict[str, Any], verdict: Any, **kw: Any) -> int:
+        seen.update(input=tool_input, more=kw.get("more"))
+        return 7
+
+    monkeypatch.setattr(department_gate, "hold", fake_hold)
+    steps = [{"file_id": f"f{n}"} for n in range(3)]
+    with set_session(Session(from_web_chat=True)):
+        result = json.loads(levels.hold_many("google_workspace__update_drive_file", steps, mcp=True,
+                                             reason=levels.OWN_MAIL))
+    assert result["decision_instance_id"] == 7 and "one tap does them all" in result["message"]
+    assert seen == {"input": steps[0], "more": steps[1:]}
+
+
+def test_the_card_says_when_a_mail_read_was_flagged() -> None:
+    from openexecutive.orchestrator import outside_content
+
+    state = outside_content.begin_turn(Session(), user_message="redo the draft")
+    try:
+        assert levels.mail_reason() == levels.OWN_MAIL
+        state.flags.append((outside_content.MAIL, ("forward_or_share",), ""))
+        assert levels.mail_reason() == levels.MAIL_FLAGGED
+        assert "instructions" in levels._WHY[levels.MAIL_FLAGGED]
+    finally:
+        outside_content.end_turn(state)

@@ -78,6 +78,9 @@ _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 # The readers a named alert's dedup_key ends with (alerts.pipeline).
 _NAMED_SUFFIX_RE = re.compile(r":named:[0-9,]+\Z")
+# A reader group's own copy (alerts.models.READERS_ONLY_TAG): its key and
+# its external id both end with the group.
+_READERS_SUFFIX_RE = re.compile(r":readers:[0-9,]+\Z")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS erpnext_alert_suggestions (
@@ -189,12 +192,16 @@ def event_ref(alert: Any, kinds: Iterable[str]) -> tuple[str, str, str] | None:
     # the external id, which the pipeline never changes, decides which
     # reading is the event's.
     unnamed = _NAMED_SUFFIX_RE.sub("", dedup_key, count=1)
-    for candidate in dict.fromkeys((unnamed, dedup_key)):
+    group = _READERS_SUFFIX_RE.search(dedup_key)
+    ungrouped = _READERS_SUFFIX_RE.sub("", dedup_key, count=1)
+    for candidate in dict.fromkeys((unnamed, ungrouped, dedup_key)):
         for kind in kinds:
             prefix = f"private:erpnext:{kind}:"
             if candidate.startswith(prefix) and len(candidate) > len(prefix):
                 ref = candidate[len("private:"):]
-                if re.fullmatch(re.escape(ref) + r":\d{4}-\d{2}", external_id):
+                # A group's copy: the same group ends its external id.
+                tail = re.escape(group.group(0)) if group is not None and candidate == ungrouped else ""
+                if re.fullmatch(re.escape(ref) + r":\d{4}-\d{2}" + tail, external_id):
                     return ref, kind, candidate[len(prefix):]
     return None
 
@@ -280,6 +287,12 @@ async def prepare(alert: Any, *, caller: Any) -> tuple[int, bool]:
     except _Waiting as waiting_card:
         return waiting_card.decision_id, False
     doctype, raw_fields, why = draft_for(suggestion, email)
+    from openexecutive.integrations import erpnext_sod_all
+
+    if erpnext_sod_all.routes(doctype, "create"):
+        # Separation of duties `all`: a person's own draft goes to someone
+        # else, which only the chat routes; a tap leaves none.
+        raise refused(409, "routed_only", erpnext_sod_all.ASKED_THERE)
     fields = drafts.check_fields(doctype, raw_fields)
     if isinstance(fields, str):
         raise refused(409, "not_offered", f"ERP {doctype} drafts aren't offered here: {fields}")
@@ -432,7 +445,8 @@ def open_suggestions(*, limit: int = 200, viewer: Any = None) -> list[tuple[int,
     credit hold's raise on an alert that names them, while raises are on
     (``erpnext_credit.credit_on``)."""
     from openexecutive.alerts import store
-    from openexecutive.alerts.models import named_for
+    from openexecutive.alerts.models import is_readers_only, named_for
+    from openexecutive.alerts.readers import is_reader
     from openexecutive.integrations.erpnext_credit import credit_on
     from openexecutive.people.store import find_principal_person
 
@@ -445,6 +459,10 @@ def open_suggestions(*, limit: int = 200, viewer: Any = None) -> list[tuple[int,
     out: list[tuple[int, str]] = []
     for alert in store.list_alerts(limit=limit):
         if alert.id is None or alert.source != "erpnext" or alert.status not in ("unread", "read") or alert.id in taken:
+            continue
+        if is_readers_only(alert) and (principal or not is_reader(alert, person.id)):
+            # A reader group's copy: its readers' alone. The principal
+            # prepares from their own card for the situation.
             continue
         suggestion = suggestion_for(alert)
         if suggestion is None:

@@ -777,7 +777,7 @@ def mode() -> str:
 
 
 def live() -> bool:
-    """Links are on here and the tool is pinned (until the pin pair, it is not)."""
+    """Links are on here and the tool is pinned."""
     from openexecutive.orchestrator import erpnext_tool_pin
 
     return mode() != "off" and TOOL in erpnext_tool_pin.TOOL_DIGESTS
