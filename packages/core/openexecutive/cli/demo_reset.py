@@ -7,7 +7,7 @@ fixtures' format (oe_connector's ``docs/demo/openexecutive-demo-data-plan.md``):
 ``docs/*.md`` and a ``bundle.json`` naming the format, the company, when it was
 made and ERPNext's site. This applies it.
 
-What it does (decided by the owner, Oct 27, 2026):
+What it does:
 
 - **Replaces the company:** the profile, ``company/docs/`` and their
   collection, departments and goals, decisions, initiatives, advice, briefing
@@ -22,6 +22,12 @@ What it does (decided by the owner, Oct 27, 2026):
 - **Closes the watch jobs' waiting cards** for this company (``close_job_cards``):
   a kept reviewer's cards name ERPNext records the reset remade, so they could
   only fail. Closed, not deleted; a card being carried out is left and counted.
+- **Closes the waiting dispute, credit-note and return cards** for this
+  company (``close_dispute_cards``): each names an invoice or a delivery the
+  reset remade. Closed as the jobs' cards are, by the company the card
+  records.
+- **Closes every open promise** in this company (``erpnext_promises.close_for_company``),
+  closed as gone rather than deleted: the documents they were kept to were remade.
 - **Keeps the last research run** when the install already holds this same
   company and one of that run's alerts is still live: its alerts, its watch
   rows (re-baselined) and its run row (``monitoring/research/carry.py``), so
@@ -665,6 +671,58 @@ def close_job_cards(company: str, db_path: Path) -> dict[str, int]:
     return counts
 
 
+def close_dispute_cards(company: str, db_path: Path) -> dict[str, int]:
+    """Close the waiting cards of the dispute kinds (an OE Dispute, a credit
+    note, a return delivery; ``erpnext_drafts.DISPUTE_KINDS``) that record
+    ``company`` as theirs (the ERP's company, which every such card keeps at
+    the top level), whoever's they are and wherever they were asked: each
+    names an invoice or a delivery the reset remade under a new name, so
+    approving it could only fail or hit the wrong document. As
+    ``close_job_cards``: ``close_externally(proposed_only=True)``, kept not
+    deleted, and a card being carried out left alone and counted. A card
+    recording another company, or none, stays."""
+    from openexecutive.integrations.erpnext_drafts import DECISION_CLASS, DISPUTE_KINDS
+    from openexecutive.memory.decision_ledger import (
+        STATUS_EXECUTING,
+        STATUS_PROPOSED,
+        close_externally,
+    )
+
+    counts = {"closed": 0, "executing_kept": 0}
+    wanted = company.strip()
+    if not wanted or not db_path.exists():
+        return counts
+    conn = sqlite3.connect(str(db_path))
+    try:
+        if not {"id", "status", "proposed_payload_json"} <= _tables(conn).get("decision_instances", set()):
+            return counts
+        rows = conn.execute(
+            "SELECT id, status, proposed_payload_json FROM decision_instances"
+            " WHERE decision_class = ? AND status IN (?, ?) ORDER BY id",
+            (DECISION_CLASS, STATUS_PROPOSED, STATUS_EXECUTING),
+        ).fetchall()
+    finally:
+        conn.close()
+    for instance_id, status, raw in rows:
+        try:
+            payload = json.loads(raw or "{}")
+        except ValueError:
+            continue
+        if (
+            not isinstance(payload, dict) or payload.get("doctype") not in DISPUTE_KINDS
+            or payload.get("operation", "create") != "create"
+            or not isinstance(payload.get("company"), str) or payload["company"].strip() != wanted
+        ):
+            continue
+        if status == STATUS_EXECUTING:
+            counts["executing_kept"] += 1
+        elif close_externally(instance_id, reason="demo_reset", proposed_only=True, db_path=db_path):
+            counts["closed"] += 1
+        else:
+            counts["executing_kept"] += 1
+    return counts
+
+
 def _drop_orphan_alert_rows(db_path: Path) -> None:
     """The replaced alerts' approvals and held actions."""
     conn = sqlite3.connect(str(db_path))
@@ -798,6 +856,23 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
                     logger.exception("demo_reset: could not close the watch jobs' cards")
                     job_cards = {"closed": 0, "executing_kept": 0}
                     job_cards_error = type(failure).__name__
+                # Dispute, credit-note and return cards name the same remade
+                # records; never failing the reset either.
+                dispute_cards_error: str | None = None
+                try:
+                    dispute_cards = close_dispute_cards(settings.demo_reset_company, DB_PATH)
+                except Exception as failure:
+                    logger.exception("demo_reset: could not close the dispute cards")
+                    dispute_cards = {"closed": 0, "executing_kept": 0}
+                    dispute_cards_error = type(failure).__name__
+                # Promises are kept to the same remade records.
+                promises_closed = 0
+                try:
+                    from openexecutive.integrations.erpnext_promises import close_for_company
+
+                    promises_closed = close_for_company(settings.demo_reset_company, DB_PATH)
+                except Exception:
+                    logger.exception("demo_reset: could not close the demo company's promises")
             except Exception as error:
                 log_event(
                     "demo_reset_failed",
@@ -819,6 +894,10 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "job_cards_closed": job_cards["closed"],
             "job_cards_executing_kept": job_cards["executing_kept"],
             "job_cards_error": job_cards_error,
+            "dispute_cards_closed": dispute_cards["closed"],
+            "dispute_cards_executing_kept": dispute_cards["executing_kept"],
+            "dispute_cards_error": dispute_cards_error,
+            "promises_closed": promises_closed,
             "seconds": seconds,
         }
     )
@@ -835,6 +914,10 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
             "job_cards_closed": job_cards["closed"],
             "job_cards_executing_kept": job_cards["executing_kept"],
             "job_cards_error": job_cards_error,
+            "dispute_cards_closed": dispute_cards["closed"],
+            "dispute_cards_executing_kept": dispute_cards["executing_kept"],
+            "dispute_cards_error": dispute_cards_error,
+            "promises_closed": promises_closed,
             "seconds": seconds,
         },
     )

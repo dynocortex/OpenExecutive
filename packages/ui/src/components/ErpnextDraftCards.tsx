@@ -2,7 +2,10 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 
+import { DecidedHead, Proposal, useDecided } from "@/components/cards/Decided";
 import { useEmbed, useErpNamed } from "@/components/embed/EmbedProvider";
+import { RecordPromise, YourPromise } from "@/components/PromiseCards";
+import WhatMoved from "@/components/briefing/WhatMoved";
 import Button from "@/components/ui/Button";
 import {
   approveErpnextDraft,
@@ -24,8 +27,10 @@ import {
   draftsTip,
   jobCardKind,
   openDraftLabel,
+  shownNotes,
   whyNowLine,
 } from "@/lib/erpnextDraftWords";
+import type { Decided } from "@/lib/cardDecided";
 import { lineTable } from "@/lib/draftLines";
 import { erpnextLink } from "@/lib/erpnextLinks";
 import { formatRelativeTime } from "@/lib/relativeTime";
@@ -204,11 +209,15 @@ export function useErpnextDraftsTip(): string {
 export function ErpnextDraftCardItem({
   card,
   onGone,
+  onDecided,
   emphasized = false,
 }: {
   card: ErpnextDraftCard;
   emphasized?: boolean;
   onGone: (id: number) => void;
+  // On the card's own page: told once the card is decided, and goes back to
+  // the list itself (components/cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
 }) {
   const s = useSyncExternalStore(subscribe, read, readOnServer);
   const { hostOrigin } = useEmbed();
@@ -220,6 +229,25 @@ export function ErpnextDraftCardItem({
   const closed = !done && id in s.closed;
   const error = s.errors[id] ?? (card.last_error && !done ? `Last try: ${card.last_error}` : null);
   const when = formatRelativeTime(card.created_at);
+  const decided: Decided | null = done ? "approved" : closed ? "failed" : null;
+  useDecided(decided, onDecided, () => onGone(id));
+  const decline = async () => {
+    await dismissCard(id);
+    if (dismissed.has(id)) onDecided?.("declined");
+  };
+  const madeLine = !done
+    ? null
+    : card.operation === "credit"
+      ? creditMadeLine(
+          created?.name ?? "",
+          created?.credit?.company ?? "",
+          created?.credit?.limit ?? "",
+          created?.already_created ?? false,
+        )
+      : card.operation === "update" || card.operation === "comment" || card.operation === "block"
+          || card.operation === "match" || card.operation === "fill"
+        ? changeMadeLine(card.operation, card.doctype, created?.name ?? "", created?.already_created ?? false)
+        : draftMadeLine(card.doctype, created?.name ?? null, created?.already_created ?? false, named);
 
   const link = created?.url && /^https?:\/\//.test(created.url) ? created.url : null;
   // In a host's frame, a document on the host's own origin opens in its desk.
@@ -241,15 +269,22 @@ export function ErpnextDraftCardItem({
         emphasized ? "border-accent/60 ring-1 ring-accent/25 shadow-sm" : "border-line"
       }`}
     >
+      {decided && <DecidedHead decided={decided} line={decided === "approved" ? madeLine : error} />}
       <div className="mb-2 flex items-center gap-2">
-        <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
-          To approve
-        </span>
+        {!decided && (
+          <span className="inline-flex items-center rounded-lg bg-surface-overlay px-2 py-0.5 text-[13px] font-medium text-fg-muted">
+            To approve
+          </span>
+        )}
         <span className="text-[12px] font-medium text-fg-muted">
           {card.job_title ? jobCardKind(card.doctype, card.operation, card.job_title) : cardKind(card.doctype, card.operation, named)}
         </span>
         {when && <span className="text-sm text-fg-subtle tabular-nums">{when}</span>}
       </div>
+      {card.why && decided && (
+        <div className="text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">{card.why}</div>
+      )}
+      <Proposal decided={decided}>
       {(card.asked_in === "erpnext_panel" || card.asked_in === "erpnext_desk") && (
         // Asked outside this app's own chat: ERPNext's word named you (the
         // panel), or another app's page sent the words (the desk). Said
@@ -258,13 +293,17 @@ export function ErpnextDraftCardItem({
           {askedInNote(card.asked_in, named)}
         </div>
       )}
-      {card.why && (
+      {card.why && !decided && (
         <div className="text-base sm:text-[17px] font-semibold leading-snug text-fg break-words">{card.why}</div>
       )}
       {card.job_title && card.why_now && (
         // A watch job's reason line: a model's words, never a figure, shown
         // as plain text under the code-built headline.
         <div className="mt-1 text-sm text-fg-muted break-words">{whyNowLine(card.why_now)}</div>
+      )}
+      {card.promise && (
+        // Your own promise on this card's invoice or order: display only.
+        <YourPromise promise={card.promise} onPrepared={() => void load()} />
       )}
       {card.changed && !done && (
         <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-sm text-amber-800 dark:text-amber-200">
@@ -314,26 +353,28 @@ export function ErpnextDraftCardItem({
             </table>
           </div>
         )}
-        {card.notes.map((note, i) => (
+        {shownNotes(card.notes, card.asked_in).map((note, i) => (
           <p key={i} className="mt-2 text-sm text-fg-muted break-words">{note}</p>
         ))}
       </div>
+      {card.evidence && card.evidence.length > 0 && (
+        // A dispute card's records, as the ERP's check read them: plain text.
+        <WhatMoved tables={card.evidence} title="The records" />
+      )}
+      {card.erp_notes && card.erp_notes.length > 0 && (
+        // The ERP's own lines about those records: its text, never the
+        // app's, so labelled and kept apart from the card's notes.
+        <div className="mt-3">
+          <div className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">The ERP says</div>
+          {card.erp_notes.map((line, i) => (
+            <p key={i} className="mt-1 text-sm text-fg-muted break-words">{line}</p>
+          ))}
+        </div>
+      )}
+      </Proposal>
 
       {done ? (
         <div className="mt-4 space-y-2">
-          <p className="text-sm text-emerald-700 dark:text-emerald-300">
-            {card.operation === "credit"
-              ? creditMadeLine(
-                  created?.name ?? "",
-                  created?.credit?.company ?? "",
-                  created?.credit?.limit ?? "",
-                  created?.already_created ?? false,
-                )
-              : card.operation === "update" || card.operation === "comment" || card.operation === "block"
-                  || card.operation === "match" || card.operation === "fill"
-                ? changeMadeLine(card.operation, card.doctype, created?.name ?? "", created?.already_created ?? false)
-                : draftMadeLine(card.doctype, created?.name ?? null, created?.already_created ?? false, named)}
-          </p>
           <div className="flex flex-wrap items-center gap-2">
             {link && (
               <a
@@ -346,28 +387,36 @@ export function ErpnextDraftCardItem({
                 {openDraftLabel(card.doctype, named)}
               </a>
             )}
-            <Button variant="secondary" onClick={() => onGone(card.decision_id)}>
-              Close
-            </Button>
+            {/* On its own page the page offers the way back; elsewhere it leaves on its own. */}
+            {!onDecided && (
+              <Button variant="secondary" onClick={() => onGone(card.decision_id)}>
+                Close
+              </Button>
+            )}
           </div>
         </div>
       ) : closed ? (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => onGone(id)}>
-            Close
-          </Button>
-        </div>
+        !onDecided && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => onGone(id)}>
+              Close
+            </Button>
+          </div>
+        )
       ) : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={() => void approveCard(id)} disabled={busy !== null}>
             {busy ?? (card.last_error || s.errors[id] ? "Try again" : "Approve")}
           </Button>
-          <Button variant="ghost" className="ml-auto" onClick={() => void dismissCard(id)} disabled={busy !== null}>
+          <Button variant="ghost" className="ml-auto" onClick={() => void decline()} disabled={busy !== null}>
             Dismiss
           </Button>
         </div>
       )}
-      {error && <p className="mt-2 text-sm text-red-500 break-words">{error}</p>}
+      {error && !decided && <p className="mt-2 text-sm text-red-500 break-words">{error}</p>}
+      {/* Record what the customer or supplier promised on this card's
+          document: shown only on your own cards that GET /promises/recordable lists. */}
+      {!done && !closed && <RecordPromise decisionId={id} />}
     </article>
   );
 }

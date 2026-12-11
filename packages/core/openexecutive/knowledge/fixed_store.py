@@ -136,12 +136,18 @@ class FixedStore(KnowledgeStore):
         collection: str,
         domain_filter: list[str] | None = None,
         n_results: int = 5,
+        where: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         if collection not in FIXED_COLLECTIONS:
+            if where:
+                return self._install().query(query_text, collection, domain_filter, n_results, where=where)
             return self._install().query(query_text, collection, domain_filter, n_results)
         rows = self._rows.get(collection, [])
         if domain_filter:
             rows = [r for r in rows if r["metadata"]["domain"] in domain_filter]
+        if where:
+            # Exact matches only: an eval's documents carry no other keys.
+            rows = [r for r in rows if all(r["metadata"].get(k) == v for k, v in where.items())]
         return [dict(r, metadata=dict(r["metadata"])) for r in rows[: max(n_results, 0)]]
 
     def add_documents(

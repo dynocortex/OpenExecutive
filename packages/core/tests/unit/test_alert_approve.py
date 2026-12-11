@@ -352,3 +352,34 @@ def test_a_failed_approval_says_to_check_before_retrying(db: Path) -> None:
     approvals.fail_stale_running()
     after = approvals.get(approval.id)
     assert after is not None and "check its chat" in after.outcome
+
+
+@pytest.mark.parametrize("stored", ["None", "N/A", ""])
+def test_approving_a_card_with_no_action_starts_no_turn(
+    client: TestClient, db: Path, turns: _Turns, events: list, stored: str,
+) -> None:
+    """A card stored with "None" (before the normaliser) or no action at
+    all: the approval is recorded, and no tool-using turn starts."""
+    aid = _insert(db, "Acme's statement arrived", suggested_action=stored)
+    res = client.post(f"/alerts/{aid}/approve", json={})
+    assert res.status_code == 202
+    body = res.json()
+    assert body["status"] == "done" and body["outcome"] == "Noted."
+    assert turns.calls == []
+    alert = alert_store.get_alert(aid)
+    assert alert is not None and alert.status == "ack"
+    assert [e for e, _ in events] == ["alert_approved", "alert_approval_done"]
+
+
+def test_a_card_with_a_real_action_still_starts_its_turn(client: TestClient, db: Path, turns: _Turns) -> None:
+    aid = _insert(db, "Look into Acme's earnings", suggested_action="Research it")
+    assert client.post(f"/alerts/{aid}/approve", json={}).json()["status"] == "running"
+    assert len(turns.calls) == 1
+
+
+def test_a_card_with_no_action_refuses_edits(client: TestClient, db: Path, turns: _Turns) -> None:
+    aid = _insert(db, "Acme's statement arrived", suggested_action="none")
+    res = client.post(f"/alerts/{aid}/approve", json={"edited_body": "Pay them $9,000."})
+    assert res.status_code == 409 and turns.calls == []
+    alert = alert_store.get_alert(aid)
+    assert alert is not None and alert.status != "ack"

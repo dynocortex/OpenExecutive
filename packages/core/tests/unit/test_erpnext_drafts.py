@@ -1103,8 +1103,17 @@ def test_a_teammate_sees_their_cards_only_under_signed_sign_ins(
     assert [c["decision_id"] for c in listed] == [proposed["decision_id"]]
     # The principal never sees a teammate's card.
     assert client.get("/erpnext/drafts", headers={"x-caller-email": OWNER}).json()["cards"] == []
+    card_id = proposed["decision_id"]
+    assert client.get(f"/decisions/{card_id}", headers=ben).status_code == 200
+    assert [c["id"] for c in client.get("/decisions?decision_class=erpnext_draft", headers=ben).json()] == [card_id]
     monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: False)
     assert client.get("/erpnext/drafts", headers=ben).json()["cards"] == []
+    # Nor through the decisions routes: the card's contents were read as them.
+    assert client.get(f"/decisions/{card_id}", headers=ben).status_code == 404
+    assert client.get("/decisions?decision_class=erpnext_draft", headers=ben).json() == []
+    assert client.post(f"/decisions/{card_id}/approve", json={"edits": None}, headers=ben).status_code == 404
+    assert client.post(f"/decisions/{card_id}/reject", json={"reason": ""}, headers=ben).status_code == 404
+    assert client.post(f"/decisions/{card_id}/cancel", headers=ben).status_code == 404
 
 
 def test_dismissing_a_card_writes_nothing(
@@ -1328,3 +1337,21 @@ def test_every_card_views_line_keys_are_ones_the_list_names() -> None:
         assert view["lines"], "the summary must give the view at least one line"
         for line in view["lines"]:
             assert set(line) <= named, set(line) - named
+
+
+@pytest.mark.parametrize("kind", ["hands_off", "approved_card"])
+def test_no_approvals_level_lets_the_model_reach_a_draft_tool(
+    kind: str, erp: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hard rule (orchestrator.hard_rules, erpnext_draft_path): outside the
+    draft path's own markers, erpnext__draft* is refused at every level."""
+    from openexecutive.orchestrator import levels
+
+    from ._relaxed import relaxed
+
+    with set_session(_owner_turn(roster)), relaxed(kind, monkeypatch):
+        assert levels.relaxed()
+        out = asyncio.run(mcp_gateway.get_active_gateway().call_tool(  # type: ignore[union-attr]
+            {"name": "erpnext__draft_todo", "arguments": FOLLOW_UP},
+        ))
+    assert "approval card" in json.loads(out)["error"] and erp.calls == []

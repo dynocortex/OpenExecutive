@@ -88,7 +88,22 @@ def _docs_dir() -> Path:
 
 def standing_rules(docs_dir: Path | None = None) -> list[tuple[str, str]]:
     """The standing rules, ``(filename, text)`` in filename order, within
-    ``MAX_CHARS``. Never raises: an unreadable folder or file is left out."""
+    ``MAX_CHARS``. Never raises: an unreadable folder or file is left out.
+
+    A document tagged to an ERP record (``knowledge.record_docs``) is never
+    one: it reaches only people who may read that record, and a standing
+    rule reaches every turn. When the tags can't be read, there are none."""
+    try:
+        from openexecutive.knowledge.record_docs import tagged_names
+
+        tagged = tagged_names()
+    except Exception:
+        logger.warning("standing_rules: the document tags couldn't be read; leaving every rule out", exc_info=True)
+        return []
+    return [(name, body) for name, body in _all_standing(docs_dir) if name not in tagged]
+
+
+def _all_standing(docs_dir: Path | None = None) -> list[tuple[str, str]]:
     global _cache
     folder = docs_dir or _docs_dir()
     try:

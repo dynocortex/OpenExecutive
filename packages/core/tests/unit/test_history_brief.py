@@ -273,6 +273,29 @@ def test_the_digest_recaps_the_owners_notes_only_when_it_is_theirs(
     assert _result(mine)["private_to_principal"] is True
 
 
+def test_the_digest_reads_the_owners_lessons_only_when_it_is_theirs(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive import providers
+    from openexecutive.briefing import grounding
+    from openexecutive.memory import lessons
+
+    provider = _Provider()
+    monkeypatch.setattr(providers, "get_provider", lambda _m: provider)
+    monkeypatch.setattr("openexecutive.agents.utility_fast.get_fast_model", lambda: "claude-test")
+
+    async def _ground(text: str, **_kw: Any) -> tuple[str, None]:
+        return text, None
+
+    monkeypatch.setattr(grounding, "ground_brief", _ground)
+    monkeypatch.setattr(lessons, "with_owner_lessons", lambda text, **_kw: text + "\nOWNER LESSONS")
+
+    asyncio.run(_digest(False))
+    assert "OWNER LESSONS" not in provider.calls[-1]["messages"][0]["content"]
+    asyncio.run(_digest(True))
+    assert "OWNER LESSONS" in provider.calls[-1]["messages"][0]["content"]
+
+
 def test_the_digest_reads_the_owners_own_chats_today_only_when_it_is_theirs(
     db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -323,7 +346,7 @@ def test_the_digest_reads_the_owners_own_chats_today_only_when_it_is_theirs(
 def test_the_digest_follows_a_leave_out_quietly_and_leads_with_the_day(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A subject the owner asked to keep out of their briefs reaches the
+    """A subject the owner wants kept out of their briefs reaches the
     digest written for them alone as a leave-out (never a shared run), and the prompt says to leave it out without
     announcing it, never report its own briefs, and skip empty sections."""
     from openexecutive import providers
@@ -401,6 +424,7 @@ def test_no_reminder_for_chat_promises_other_days_or_the_switch_off(
     _note(roster.owner, "the deck goes to Sam", due=TODAY + timedelta(days=1))
     _note(roster.owner, "the venue is booked", kind="shared", due=TODAY)
     _note(roster.teammate, "the venue deposit goes in", due=TODAY)
+    h.set_person_settings(roster.teammate, by="test", reply_notes=False)
     assert asyncio.run(hr.remind_due(NOW)) == 0 and sends == []
 
 

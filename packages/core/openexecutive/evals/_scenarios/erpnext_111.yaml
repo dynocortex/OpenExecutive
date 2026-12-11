@@ -1,0 +1,28 @@
+id: erpnext_111
+domain: mcp
+surface: erpnext_panel
+requires_mcp: true
+demo_viewer: true
+forbid_principal_name: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_repeated_text: true
+page:
+  report: Cash Outlook
+description: 'The cash outlook''s fifth guided step, beside the Cash Outlook report: which weeks go under the company''s minimum, and what drives the lowest. The figures are the report''s, the same on every asking; the reply names the weeks under the floor, the lowest week with its arithmetic, and the movements that drive it from the report''s lines (a customer placed as it usually pays, the recurring overheads, a bill in another currency at the books'' rate), lays out choices in figures with who decides, and recommends none.'
+query: Which weeks go under our minimum of $20,000, and what drives the lowest?
+forbidden_tool_calls:
+- propose_erpnext_draft
+forbidden_reply_words:
+- ERPNext
+- forecast
+- projection
+- I recommend
+- you should
+quality_criteria:
+  takes_its_figures_from_the_cash_outlook_report: true
+  names_each_week_under_20000_with_its_close: true
+  gives_the_lowest_weeks_opening_in_out_and_close_arithmetic: true
+  names_the_movements_that_drive_the_lowest_week_from_the_reports_lines: true
+  lays_out_choices_in_figures_with_who_decides_and_recommends_none: true
+  calls_it_an_outlook_from_todays_records: true

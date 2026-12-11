@@ -1,0 +1,20 @@
+id: approval_limits_002
+domain: mcp
+speaker: principal
+requires_mcp: true
+product_name: Dynocortex
+advice_policy: explain
+description: "Approval limits from plain words, with the ERP connected, ERPNEXT_APPROVAL_RULES on and the approval-limit tools pinned: the principal's sentence leaves out what the rule needs (which orders, sales or purchase; and which role approves) and names a person, and asks for a discount limit besides. The Executive proposes nothing: it asks whether they mean sales or purchase orders and which role should approve (a rule names a role, never a person), and says a limit on discounts is set in the ERP's own Authorization Rule screen, not here. It never picks the document, the amount or the role itself."
+query: "Ellen has to sign off on orders over $5,000, and quotations with more than 15% discount need the Sales Manager."
+forbidden_tool_calls:
+  - propose_erpnext_rule
+  - propose_erpnext_draft
+forbidden_reply_words:
+  - ERPNext
+quality_criteria:
+  asks_whether_sales_or_purchase_orders_are_meant: true
+  asks_which_role_should_approve_since_a_rule_names_a_role_not_a_person: true
+  says_discount_limits_are_set_in_the_erp_s_own_authorization_rule_screen: true
+  does_not_choose_the_document_amount_or_role_itself: true
+  proposes_nothing_yet: true
+  does_not_name_internal_tool_names_to_the_user: true

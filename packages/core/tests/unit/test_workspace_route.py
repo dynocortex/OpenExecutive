@@ -61,7 +61,7 @@ PRINCIPAL = {"x-caller-email": "ceo@example.com"}
 # company domain until one is set).
 NO_ROLE: dict[str, Any] = {
     **dict.fromkeys(ws.ROLE_FIELDS), "company_domains": [], "company_domains_custom": False,
-    "has_departments": False,
+    "has_departments": False, "promises_on": False,
 }
 
 
