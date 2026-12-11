@@ -29,8 +29,9 @@ carry ``suggest``, the draft ERPNext's own fields make for it. It never
 reaches triage: ``erpnext_alert_drafts.remember`` keeps a well-formed one by
 the alert's ref, for the principal's "Prepare" button.
 
-**What moved** (finance extras): any event may carry ``evidence``, the
-records behind it in a fixed shape. It never reaches triage either:
+**What moved** (finance extras): any event but a credit card's
+(``CREDIT_KINDS``, code's and ERPNext's words alone) may carry ``evidence``,
+the records behind it in a fixed shape. It never reaches triage either:
 ``erpnext_evidence.remember`` keeps a well-formed one by the alert's ref, for
 the alert's card, and drops the rest; the event is kept either way.
 
@@ -103,6 +104,12 @@ KINDS: dict[str, str] = {
         "the company's books checked daily: stock on hand valued at zero, stock below zero, a temporary "
         "opening account still holding a balance, or stock value and stock accounts that don't agree"
     ),
+    # A customer close to its credit limit, daily or as a draft order
+    # is saved, before credit_hold holds an order; the same readers.
+    "credit_near_limit": (
+        "a customer close to its credit limit: what ERPNext counts as owed, open orders and deliveries not yet "
+        "billed, at or near the share of the limit the site watches for"
+    ),
     # Weekly, per company with a floor set: the lowest week of oe_connector's
     # Cash Outlook report under it; keyed {company}:{ISO week}. It is about a
     # report, not one document, so Home opens nothing (RECORD_DOCTYPES).
@@ -115,6 +122,16 @@ KINDS: dict[str, str] = {
 # (alerts.models.named_people), or, for a reader group's event, only them.
 # Any other kind's list is ignored, and its readers_only event dropped. This
 # install's own list is ``ERPNEXT_NAMED_KINDS`` (``named_kinds``).
+# A credit card's action line, written by code for its every reader: the
+# figures are ERPNext's and who decides is named; nothing recommends a limit
+# (explain, don't advise). Triage's own suggestion never reaches these cards.
+CREDIT_ACTION = (
+    "Who decides: whoever holds customer credit authority in ERPNext. These are ERPNext's figures; "
+    "nothing here recommends a limit."
+)
+CREDIT_KINDS = frozenset({"credit_hold", "credit_near_limit"})
+# Kinds whose title is checked against an exact shape, whole, never cut.
+EXACT_TITLE_KINDS = frozenset({"books_health", "credit_near_limit"})
 MAX_NAMED = 5
 _MAX_USER = 254
 # The alerts pipeline triages 60 events a minute from every source together
@@ -149,6 +166,15 @@ BOOKS_HEALTH_CHECKS: dict[str, str] = {
     "stock_account_drift": "Stock value and stock accounts that don't agree",
 }
 _BOOKS_HEALTH_KEY_RE = re.compile(r"(.+):(" + "|".join(BOOKS_HEALTH_CHECKS) + r")")
+# credit_near_limit, as agreed with oe_connector: keyed by a hash of
+# company and customer (so no name is in its key), with the draft order's
+# name on a save; titled in one of two fixed sentences, the customer's own
+# name in it, a whole percent.
+_CREDIT_NEAR_KEY_RE = re.compile(r"credit_near:[0-9a-f]{24}(?::(?P<order>[A-Za-z0-9-]{1,40}))?")
+_CREDIT_NEAR_DAILY_RE = re.compile(r"(?P<who>.+) is at (?P<pct>[1-9][0-9]{0,2})% of its credit limit")
+_CREDIT_NEAR_SAVE_RE = re.compile(
+    r"With (?P<order>[A-Za-z0-9-]{1,40}), (?P<who>.+) would be at (?P<pct>[1-9][0-9]{0,2})% of its credit limit"
+)
 _OVERNIGHT_TITLE_RE = re.compile(r"Overnight: (?:\d{1,4} failed(?:, \d{1,4} to check)?|\d{1,4} to check)")
 
 # The readers the pipeline ends a named alert's key with, or a reader
@@ -268,8 +294,16 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
         if kind == "valuation_jump" and not _VALUATION_KEY_RE.fullmatch(key):
             logger.warning("erpnext events: a valuation_jump event not keyed by its hash was dropped")
             continue
+        if kind in EXACT_TITLE_KINDS and len(_text(raw.get("title"), _MAX_TEXT)) > _MAX_TITLE:
+            # Checked whole: a title cut to fit could match its shape and
+            # say another figure than the one sent.
+            logger.warning("erpnext events: an event with a title too long for its shape was dropped kind=%s", kind)
+            continue
         if kind == "books_health" and not _books_health_shape(key, title):
             logger.warning("erpnext events: a books_health event not in its shape was dropped")
+            continue
+        if kind == "credit_near_limit" and not _credit_near_shape(key, title):
+            logger.warning("erpnext events: a credit_near_limit event not in its shape was dropped")
             continue
         readers_only = raw.get("readers_only") is True
         for_users = _for_users(raw.get("for_users")) if kind in naming else []
@@ -286,7 +320,8 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             "suggest": None if readers_only else raw.get("suggest"),
             # The records behind it, if any: checked by erpnext_evidence.remember
             # and never part of the text triage reads.
-            "evidence": raw.get("evidence"),
+            # A credit card is code's and ERPNext's words alone: no rows.
+            "evidence": None if kind in CREDIT_KINDS else raw.get("evidence"),
             "for_users": for_users,
             "readers_only": readers_only,
         })
@@ -308,6 +343,75 @@ def _books_health_shape(key: str, title: str) -> bool:
         # spaces at its edges, is not one.
         return False
     return title == _text(f"{BOOKS_HEALTH_CHECKS[check]} in {company}", _MAX_TITLE)
+
+
+def _credit_near_shape(key: str, title: str) -> bool:
+    """A credit_near_limit event's key is its hash (and, on a draft's save,
+    the order), and its title the matching sentence: "is at" for the daily
+    check, "With <the same order>, ... would be at" on a save."""
+    keyed = _CREDIT_NEAR_KEY_RE.fullmatch(key)
+    if keyed is None:
+        return False
+    order = keyed.group("order")
+    said = (_CREDIT_NEAR_SAVE_RE if order else _CREDIT_NEAR_DAILY_RE).fullmatch(title)
+    if said is None or (order and said.group("order") != order):
+        return False
+    who = said.group("who")
+    return bool(who.strip()) and who == who.strip()
+
+
+# What makes a customer's own words inert in a card and a chat message:
+# links masked; Slack's <url|text> and <!channel>, a Markdown link's "](",
+# and @-mentions broken. Brackets, underscores and the rest stay, and < and
+# > read as ‹ ›, so figures read as sent.
+_LINKISH = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_MENTION = re.compile(r"(?<![\w.])@(?=\w)")
+# A bare domain, with or without a path ("pay-acme.example/refund", an IDN
+# too), which Slack and Telegram link on their own: its dots become "․"
+# (U+2024). The last label is letters only, so a figure ("1,200.00") stays.
+_DOMAINISH = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,24}\b(?:/\S*)?")
+
+
+def _inert(text: str) -> str:
+    text = _LINKISH.sub("(link removed)", text)
+    text = _DOMAINISH.sub(lambda m: m.group(0).replace(".", "․"), text)
+    text = text.replace("<", "‹").replace(">", "›").replace("|", " ").replace("](", "] (")
+    text = _MENTION.sub("", text)
+    return " ".join(text.split())
+
+
+def _credit_card(event: dict[str, Any]) -> Any:
+    """A credit card, written wholly by code (``AlertEvent.card``): its
+    title and ERPNext's text as sent, made inert (a customer names itself),
+    and who decides; never a model's word, nor its say on whether it is
+    raised. A hold is high, a warning before one medium."""
+    from openexecutive.alerts.models import AlertSeverity, CodeCard
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    kind = event["kind"]
+    headline = _inert(event["title"]) or (
+        "An order is over its customer's credit limit" if kind == "credit_hold" else "A customer is near its credit limit"
+    )
+    return CodeCard(
+        headline=headline,
+        body=in_product_reply(_inert(event["text"]) or headline),
+        action=in_product_reply(CREDIT_ACTION),
+        severity=AlertSeverity.HIGH if kind == "credit_hold" else AlertSeverity.MEDIUM,
+        # Most specific first: "Mute this topic" mutes the first tag.
+        topic_tags=[kind, "credit", "finance"],
+    )
+
+
+def _credit_near_save_prefix(event: dict[str, Any]) -> str:
+    """The key one customer's save-time near-limit cards share for their
+    once-a-day message (its hash), or "" for any other event, the daily
+    check's included: that one messages on its own."""
+    if event["kind"] != "credit_near_limit":
+        return ""
+    keyed = _CREDIT_NEAR_KEY_RE.fullmatch(event["key"])
+    if keyed is None or not keyed.group("order"):
+        return ""
+    return f"credit_near_limit:save:{event['key'][: keyed.start('order') - 1]}"
 
 
 def _for_users(value: Any) -> list[str]:
@@ -406,6 +510,12 @@ def _schedule(event: dict[str, Any]) -> None:
                 # Theirs to know and ask about; the principal's own card is
                 # the one acted on.
                 needs=NEEDS_FYI if readers_only else "",
+                # A credit card's words are code's and ERPNext's, never
+                # triage's: its title (shape-checked) and ERPNext's text.
+                card=_credit_card(event) if event["kind"] in CREDIT_KINDS else None,
+                # A draft order's save is a card each, but a message to each
+                # reader at most once a day per customer.
+                push_once_a_day=_credit_near_save_prefix(event),
             )
         )
 
