@@ -234,9 +234,12 @@ def _audit_write(
         from openexecutive.audit import log_event as audit_log
 
         principal = caller_is_the_principal(request)
-        route = request.scope.get("route")
+        # A route called as a function in a chat turn (app_control's do_in_app)
+        # has no HTTP method or matched route: it is named for that tool.
+        route = getattr(request, "scope", {}).get("route")
+        method = getattr(request, "method", "")
         details: dict[str, object] = {
-            "route": f"{request.method} {getattr(route, 'path', '')}",
+            "route": f"{method} {getattr(route, 'path', '')}" if method else "do_in_app",
             "person_id": _resolve_caller_person_id(request),
             "fields": sorted(str(f) for f in fields),
         }
