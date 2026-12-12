@@ -5234,6 +5234,8 @@ export async function getAuditUsage(
     if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
   }
   const res = await fetch(`${API_BASE}/audit/usage?${qs.toString()}`);
+  // Anyone but the owner: the API's own plain words (audit.USAGE_OWNER_ONLY).
+  if (res.status === 403) throw new Error(await errorDetail(res, "Only the owner sees what the AI has cost."));
   if (!res.ok) throw new Error("Failed to load token usage");
   return res.json();
 }

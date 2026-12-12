@@ -183,7 +183,7 @@ test("every Settings tool is in exactly one group, and no group is empty", () =>
 });
 
 test("the Settings tools are grouped by what you'd use them for", () => {
-  const grouped = advancedItemsByGroup().map((g) => ({
+  const grouped = advancedItemsByGroup(true).map((g) => ({
     key: g.key,
     label: g.label,
     items: g.items.map((i) => `${i.label} → ${i.href}`),
@@ -203,6 +203,14 @@ test("the Settings tools are grouped by what you'd use them for", () => {
   ]);
   // Grouping reorders nothing and drops nothing.
   assert.equal(grouped.flatMap((g) => g.items).length, ADVANCED_ITEMS.length);
+});
+
+test("Token usage is listed to the principal only, as GET /audit/usage answers", () => {
+  const hrefs = (isPrincipal) => advancedItemsByGroup(isPrincipal).flatMap((g) => g.items.map((i) => i.href));
+  assert.ok(hrefs(true).includes("/audit/usage"));
+  assert.ok(!hrefs(false).includes("/audit/usage"));
+  assert.ok(!hrefs(undefined).includes("/audit/usage"));
+  assert.deepEqual(ADVANCED_ITEMS.filter((i) => i.principalOnly).map((i) => i.href), ["/audit/usage"]);
 });
 
 test("the Settings hub: one tile per page, each with its own route", () => {

@@ -1097,10 +1097,15 @@ def _sees_private(client: TestClient, headers: dict[str, str], seeded: SimpleNam
     # Every route agrees with the list.
     one = client.get(f"/audit/logs/{seeded.private_ids[0]}", headers=headers)
     session = client.get("/audit/sessions/email:t1", headers=headers)
-    usage = client.get("/audit/usage", headers=headers).json()
+    usage = client.get("/audit/usage", headers=headers)
     assert (one.status_code == 200) is sees
     assert (session.status_code == 200) is sees
-    assert (usage["totals"]["input_tokens"] == 7100) is sees
+    # The totals are the principal's alone once there is one: anyone else is
+    # refused them. Before, everyone reads those of the rows private to no one.
+    claimed = people_store.find_principal_person() is not None
+    assert usage.status_code == (200 if sees or not claimed else 403)
+    if usage.status_code == 200:
+        assert (usage.json()["totals"]["input_tokens"] == 7100) is sees
     return sees
 
 
@@ -1952,3 +1957,17 @@ def test_sent_by_principal_on_an_adapter_verified_channel(roster: SimpleNamespac
     owner = people_store.get_person(roster.principal)
     assert sent_by_principal("otherchat", "x", owner) is False
     assert sent_by_principal("otherchat", "x", owner, speaker_verified=True) is True
+
+
+@pytest.mark.parametrize("params", [{}, {"erpnext": 1}])
+def test_the_usage_totals_are_the_principals_alone(
+    roster: SimpleNamespace, seeded: SimpleNamespace, params: dict[str, int]
+) -> None:
+    """Once a principal is on the roster, a teammate gets no company-wide
+    token or cost totals, with or without the ERPNext figures."""
+    client = _audit_client()
+    refused = client.get("/audit/usage", params=params, headers=_as(TEAM_EMAIL))
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": "Only the owner sees what the AI has cost."}
+    for headers in (_as(OWNER_EMAIL), _as(None)):
+        assert client.get("/audit/usage", params=params, headers=headers).status_code == 200

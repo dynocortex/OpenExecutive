@@ -15,6 +15,7 @@ import Icon from "@/components/Icon";
 import OversightExport from "@/components/audit/OversightExport";
 import { buttonClass } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 const PAGE_SIZE = 100;
 
@@ -174,6 +175,8 @@ export default function AuditPage() {
 
 function AuditPageInner() {
   const searchParams = useSearchParams();
+  // Token usage is the owner's alone (GET /audit/usage).
+  const isPrincipal = useIsPrincipal() === true;
   const [items, setItems] = useState<AuditEvent[]>([]);
   const [total, setTotal] = useState(0);
   const [eventTypes, setEventTypes] = useState<string[]>([]);
@@ -464,9 +467,11 @@ function AuditPageInner() {
                 Each chat, each question passed to an expert, each tool used and each thing it did on a schedule, newest first.
               </p>
             </div>
-            <Link href="/audit/usage" className={buttonClass("secondary", "sm")}>
-              Token usage
-            </Link>
+            {isPrincipal && (
+              <Link href="/audit/usage" className={buttonClass("secondary", "sm")}>
+                Token usage
+              </Link>
+            )}
           </div>
           <OversightExport />
           <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-4">
