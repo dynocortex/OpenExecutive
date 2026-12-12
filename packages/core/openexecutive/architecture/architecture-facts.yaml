@@ -15445,7 +15445,9 @@ route_gates:
     (/goals/{id}, /departments/{slug}/goals/{id}, .../okrs/{id}), which takes
     member_only and lets anyone but the principal send only `current` and
     `status` (never "done", never on a done goal), as update_department_goal
-    does in chat. Each change writes a private audit row
+    does in chat; their `current` is at most TEAM_PROGRESS_MAX_CHARS (64,
+    departments.models), refused (422 / a refused tool result) rather than
+    cut, since goal text is read into later turns. The principal is uncapped. Each change writes a private audit row
     (department_created/_updated/_deleted, goal_created/_updated/_deleted:
     actor principal|teammate, person_id, route, ids, field names, no values).
     The UI shows them read-only to others (useIsPrincipal), with Update

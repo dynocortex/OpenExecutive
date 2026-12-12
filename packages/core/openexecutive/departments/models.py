@@ -25,6 +25,16 @@ class AuthorityLevel(StrEnum):
 # "done" is a person's call (the goals page, or telling the Executive in
 # chat): the weekly reviews neither grade a done goal nor move it back.
 GoalStatus = Literal["on_track", "at_risk", "off_track", "done"]
+
+# Where a goal stands, as anyone but the principal may write it (the API's
+# goal PATCH and the chat tool update_department_goal): short, since goal
+# text is read into later turns. Longer is refused, never cut. The principal
+# writes up to the field's own limit.
+TEAM_PROGRESS_MAX_CHARS = 64
+TEAM_PROGRESS_TOO_LONG = (
+    f"Keep where it stands to {TEAM_PROGRESS_MAX_CHARS} characters or fewer, "
+    "like \"40 of 50 deals\" or \"70%\". The owner can write more."
+)
 PeriodType = Literal["week", "month", "quarter", "year", "ongoing"]
 
 
