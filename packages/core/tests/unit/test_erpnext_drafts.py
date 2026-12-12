@@ -464,7 +464,14 @@ def test_a_failed_draft_waits_again_and_a_retry_sends_the_same_key(
     ("you cannot create Material Request in ERPNext.", drafts.CLOSED_NOT_ALLOWED),
     ("you cannot change Quotation QTN-1.", drafts.CLOSED_NOT_ALLOWED),
     ("a stock transfer needs to read Bin, to check the stock free to move; you can't.", drafts.CLOSED_NOT_ALLOWED),
-    ("Separation of duties: you asked for this card, so someone else approves it.", drafts.CLOSED_SOMEONE_ELSE),
+    ("Separation of duties: you asked for this credit-limit raise, so someone else approves it.",
+     drafts.CLOSED_SOMEONE_ELSE),
+    ("Separation of duties: you set up the job that proposed this draft, so someone else approves it.",
+     drafts.CLOSED_SOMEONE_ELSE),
+    # The site's own setting, under the same prefix: nobody could approve it.
+    ("Separation of duties: oe_connector_draft_sod is 'all', but oe_connector_role_reads is off, so ERPNext "
+     "makes no draft.", drafts.CLOSED_ERP_SETTINGS),
+    ("Separation of duties: oe_connector_draft_sod is 'agnet', so ERPNext makes no draft.", drafts.CLOSED_ERP_SETTINGS),
     # The MCP layer may put its own words first.
     ("Tool error: drafts of 'ToDo' are not enabled on this site.", drafts.CLOSED_NOT_ENABLED),
 ])

@@ -1456,6 +1456,7 @@ CLOSED_OVER_CAP = "over_cap"
 CLOSED_NOT_ENABLED = "not_enabled"
 CLOSED_NOT_ALLOWED = "not_allowed"
 CLOSED_SOMEONE_ELSE = "someone_else"
+CLOSED_ERP_SETTINGS = "erp_settings"
 _NOT_ENABLED_TEXT = (
     "The ERP isn't set up to take this kind of draft from here, so nothing was made and the card is closed."
 )
@@ -1476,10 +1477,18 @@ _REPEATING_REFUSALS: tuple[tuple[str, str, str], ...] = (
     ("you cannot create ", CLOSED_NOT_ALLOWED, _NOT_ALLOWED_TEXT),
     ("you cannot change ", CLOSED_NOT_ALLOWED, _NOT_ALLOWED_TEXT),
     ("to check the stock free to move; you can't", CLOSED_NOT_ALLOWED, _NOT_ALLOWED_TEXT),
-    # Separation of duties (SOD_REFUSED): this approver never may; a card has
-    # one approver, so it closes saying someone else must approve.
-    (SOD_REFUSED, CLOSED_SOMEONE_ELSE,
+    # Separation of duties against this approver (they asked for it, or set
+    # up the job): a card has one approver, so it closes saying someone else
+    # must approve. Checked before the prefix alone, below.
+    ("you asked for this", CLOSED_SOMEONE_ELSE,
      "The ERP needs someone other than you to approve this, so nothing was made and the card is closed."),
+    ("you set up the job", CLOSED_SOMEONE_ELSE,
+     "The ERP needs someone other than you to approve this, so nothing was made and the card is closed."),
+    # Every other refusal under the same prefix is the site's own separation-
+    # of-duties setting (off-but-needed, mistyped): nobody could approve it.
+    (SOD_REFUSED, CLOSED_ERP_SETTINGS,
+     "The ERP's settings don't let it make this draft from here, so nothing was made and the card is closed. "
+     "Whoever runs the ERP can change them."),
 )
 # How far back, and how many, the turn's note looks: a card's own lifetime.
 DECIDED_WINDOW = CARD_TTL
@@ -1521,6 +1530,10 @@ _CLOSED_SAYS: dict[str, str] = {
     ),
     CLOSED_SOMEONE_ELSE: (
         "closed when they approved it: the ERP needs someone other than them to approve it, so nothing was made"
+    ),
+    CLOSED_ERP_SETTINGS: (
+        "closed when they approved it: the ERP's settings don't let it make this draft from here, "
+        "so nothing was made; whoever runs the ERP can change them"
     ),
 }
 
