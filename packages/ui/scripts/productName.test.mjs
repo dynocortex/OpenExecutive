@@ -72,3 +72,10 @@ test("erpWords follows the API's rule for a named install", async () => {
     assert.equal(erpWords(name), "ERPNext", name);
   }
 });
+
+test("erpWords keeps the API's bounds: a quoted or backticked ERPNext is not a part", async () => {
+  const { erpWords } = await import("../src/lib/productName.ts");
+  assert.equal(erpWords("Acme `ERPNext` Desk"), "the ERP");
+  assert.equal(erpWords("Acme 'ERPNext Desk"), "the ERP");
+  assert.equal(erpWords("ERPNext.io"), "the ERP");
+});
