@@ -432,7 +432,7 @@ export const ADVANCED_ITEMS: AdvancedItem[] = [
   },
   {
     href: "/settings/tools",
-    label: "Custom tools",
+    label: "Tools I built",
     icon: "bolt",
     group: "configure",
     description:

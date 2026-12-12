@@ -77,14 +77,14 @@ ROUTE_LINES: dict[str, str] = {
         "The ERP didn't run every read as the job's own user, so no {noun} were prepared. They go only "
         "to a named reviewer of a job the ERP runs as its own user."
     ),
-    "no_reviewer": "Name a reviewer in Settings → Watch jobs to get the {noun}.",
+    "no_reviewer": "Name a reviewer in the job's settings (whoever runs the app changes them) to get the {noun}.",
     "reviewer_unavailable": (
         "The job's reviewer can't receive them (no longer active on the team, or without an email), so "
-        "no {noun} were prepared. Name another in Settings → Watch jobs."
+        "no {noun} were prepared. Name another in the job's settings (whoever runs the app changes them)."
     ),
     "reviewer_is_configurer": (
         "The job's reviewer also set it up, and can't approve its cards, so no {noun} were prepared. "
-        "Name another reviewer in Settings → Watch jobs."
+        "Name another reviewer in the job's settings (whoever runs the app changes them)."
     ),
     "teammates_off": "Teammates' drafts are off on this server, so no {noun} were prepared for the reviewer.",
     "signing_off": "Signed sign-ins are off on this server, so no {noun} were prepared for the reviewer.",

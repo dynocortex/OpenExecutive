@@ -8113,8 +8113,8 @@ workflows:
     Act as me. The cached persona gets the constant TOOL_BUILDING_ADDENDUM
     (mcp_enabled and CHAT_SCRIPTS): build a tool rather than say there is
     none, check list_saved_tools first, keep what recurs, and never say
-    "script"/"code" to people. People see saved tools as "Custom tools"
-    (Settings -> Advanced -> Custom tools, guide section custom_tools) and
+    "script"/"code" to people. People see saved tools as "Tools I built"
+    (Settings -> Advanced -> Tools I built, guide section custom_tools) and
     the usage summary as "Done in one go".
     A turn's chat scripts share CHAT_SCRIPT_MAX_CALLS (default 200) calls,
     counted in Executive._stream_agent_loop's script_counts, plus per-turn

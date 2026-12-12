@@ -109,11 +109,12 @@ def test_a_chip_names_the_product_for_its_own_parts(monkeypatch: pytest.MonkeyPa
     assert labels_for("google_workspace__frobnicate_things")[0].endswith("· Google")
 
 
-def test_the_panels_refusals_name_the_product(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_panels_refusals_name_no_product(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Named or not, the panel's refusals name no product, so an install that
+    never set OE_PRODUCT_NAME can't show a name the person doesn't know."""
     from openexecutive.integrations import erpnext_panel
 
-    _named(monkeypatch, None)
-    assert "OpenExecutive" in erpnext_panel._not_set_up() and "OpenExecutive" in erpnext_panel._not_on_roster()
-    _named(monkeypatch, "Dynocortex")
-    for text in (erpnext_panel._not_set_up(), erpnext_panel._not_on_roster()):
-        assert "Dynocortex" in text and "OpenExecutive" not in text and "ERPNext" not in text
+    for name in (None, "Dynocortex"):
+        _named(monkeypatch, name)
+        for text in (erpnext_panel._not_set_up(), erpnext_panel._not_on_roster()):
+            assert not any(n in text for n in ("Dynocortex", "OpenExecutive", "Open Executive", "ERPNext")), text

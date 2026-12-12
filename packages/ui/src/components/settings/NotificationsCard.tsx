@@ -133,8 +133,11 @@ export default function NotificationsCard() {
         {current.quiet_hours.enabled && (
           <div className="space-y-4">
             <p className="text-[15px] text-fg-muted leading-relaxed">
-              What <ProductName /> would send you on its own (nudges, check-ins on your work, alerts) waits
-              until your quiet hours end. Replies when you message it still come straight away.
+              Nudges and check-ins on your work wait until your quiet hours end, by email too. Other
+              messages <ProductName /> would send you on its own in a chat app wait too, and come when quiet
+              hours end or with your next brief. A high alert isn&apos;t sent to your chat app then; it stays on Home (an urgent one comes through
+              when Let urgent things through is on). Replies when you message it, reminders you set and
+              your briefs still come straight away.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="flex flex-col gap-1.5 text-sm font-medium text-fg">
