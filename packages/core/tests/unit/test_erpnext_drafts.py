@@ -441,17 +441,56 @@ def test_a_failed_draft_waits_again_and_a_retry_sends_the_same_key(
     erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
 ) -> None:
     card = _restock_card(erp, roster)
-    erp.replies.append(json.dumps({"error": "you have reached today's limit of 20 drafts from OpenExecutive."}))
+    erp.replies.append(json.dumps({"error": "the site took too long to answer."}))
     with pytest.raises(drafts.ApproveRefused) as failed:
         _approve(card)
-    assert failed.value.status == 502 and "today's limit" in failed.value.message
+    assert failed.value.status == 502 and "too long" in failed.value.message
     waiting = get_decision_instance(card.id)
     assert waiting is not None and waiting.status == STATUS_PROPOSED
-    assert "today's limit" in drafts.cards(people_store.get_person(roster.principal))[0].last_error
+    assert "too long" in drafts.cards(people_store.get_person(roster.principal))[0].last_error
     erp.replies.append(json.dumps({**CREATED, "already_created": True}))
     assert _approve(waiting)["already_created"] is True
     first_key, second_key = (c[1]["idempotency_key"] for c in erp.calls[1:])
     assert first_key == second_key == card.idempotency_key
+
+
+@pytest.mark.parametrize(("error", "code"), [
+    ("you have reached today's limit of 20 drafts from OpenExecutive.", drafts.CLOSED_DAILY_LIMIT),
+    ("you have reached today's limit of 20 drafts from Acme.", drafts.CLOSED_DAILY_LIMIT),
+    ("this draft's grand total (9,000.00) is over the site's cap (5,000.00).", drafts.CLOSED_OVER_CAP),
+    ("the raise (500.00) is over the site's cap of 400.00 per raise.", drafts.CLOSED_OVER_CAP),
+    ("drafts of 'Material Request' are not enabled on this site.", drafts.CLOSED_NOT_ENABLED),
+    ("credit-limit raises are off on this site (oe_connector_credit_raise_max isn't set).", drafts.CLOSED_NOT_ENABLED),
+    ("you cannot create Material Request in ERPNext.", drafts.CLOSED_NOT_ALLOWED),
+    ("you cannot change Quotation QTN-1.", drafts.CLOSED_NOT_ALLOWED),
+    ("a stock transfer needs to read Bin, to check the stock free to move; you can't.", drafts.CLOSED_NOT_ALLOWED),
+    ("Separation of duties: you asked for this card, so someone else approves it.", drafts.CLOSED_SOMEONE_ELSE),
+    # The MCP layer may put its own words first.
+    ("Tool error: drafts of 'ToDo' are not enabled on this site.", drafts.CLOSED_NOT_ENABLED),
+])
+def test_a_refusal_that_would_only_repeat_closes_the_card_for_good(
+    error: str, code: str, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    """Approving again would only be refused again (and use up a try), so
+    the card closes at once, saying why in our own words, never the ERP's."""
+    card = _restock_card(erp, roster)
+    erp.replies.append(json.dumps({"error": error}))
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert (refused.value.status, refused.value.code) == (409, code)
+    assert "card is closed" in refused.value.message and "approve it again" not in refused.value.message
+    assert error not in refused.value.message
+    closed = get_decision_instance(card.id)
+    assert closed is not None and closed.status == STATUS_FAILED
+    final = json.loads(closed.final_payload_json or "{}")
+    assert final["closed_code"] == code and not final.get("attempts")  # no try counted
+    # A later turn of the conversation hears why, in our words.
+    assert code in drafts._CLOSED_SAYS
+
+
+def test_every_closed_code_has_words_for_the_conversation() -> None:
+    codes = {v for k, v in vars(drafts).items() if k.startswith("CLOSED_") and isinstance(v, str)}
+    assert codes <= set(drafts._CLOSED_SAYS)
 
 
 def test_a_card_tried_too_often_is_closed(
