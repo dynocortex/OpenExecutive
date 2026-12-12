@@ -8,6 +8,12 @@
 // `null` while it loads or when it can't be read. Callers treat that as "not
 // the principal" for what they offer, so a control never flashes on and off;
 // the API decides either way.
+//
+// Before anyone is the principal, /people/me says false for everyone, though
+// PUT /workspace still takes a save from whoever may claim the install. That
+// is on purpose: a local caller with no sign-in counts as the principal, and a
+// signed-in one is sent through setup first (useFirstRunRedirect). One who
+// skips it with "later" sees Workspace locked until someone claims it.
 
 import { useEffect, useState } from "react";
 

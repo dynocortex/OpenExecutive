@@ -63,6 +63,7 @@ import {
   PracticeClientsPanelBody,
 } from "./briefing/AwarenessPanels";
 import DoneForYou, { DONE_FOR_YOU_ID } from "./briefing/DoneForYou";
+import WatchingNext from "./briefing/WatchingNext";
 import { anyWorking } from "@/lib/doneForYou";
 import FirstWeekCard from "./briefing/FirstWeekCard";
 import PromisesBlock from "./briefing/PromisesBlock";
@@ -1229,6 +1230,8 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 onReopen={(row) => void handleReopenKeptUp(row)}
                 onOpenChat={onOpenChat}
               />
+
+              <WatchingNext items={today?.watching ?? []} />
 
               {/* Everything else, one quiet line: each opens its panel or page. */}
               {tiles.length > 0 && (

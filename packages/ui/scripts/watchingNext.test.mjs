@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { nextLabel, watchingLine } from "../src/lib/watchingNext.ts";
@@ -19,4 +20,13 @@ test("the line joins what it does with when", () => {
   const at = new Date(2026, 10, 11, 9, 0).toISOString();
   assert.equal(watchingLine({ detail: "I follow up with Priya Nair", at }, now), "I follow up with Priya Nair tomorrow at 9 am");
   assert.equal(watchingLine({ detail: "Standing job", at: null }, now), "Standing job");
+});
+
+test("Home shows Watching next under Done for you", () => {
+  // The guide's Today page describes it there, with Stop on each line.
+  const home = readFileSync(new URL("../src/components/Briefing.tsx", import.meta.url), "utf8");
+  assert.match(home, /import WatchingNext from "\.\/briefing\/WatchingNext";/);
+  const done = home.indexOf("<DoneForYou");
+  const watching = home.indexOf("<WatchingNext items={today?.watching ?? []} />");
+  assert.ok(done > 0 && watching > done, "Watching next comes right after Done for you");
 });
