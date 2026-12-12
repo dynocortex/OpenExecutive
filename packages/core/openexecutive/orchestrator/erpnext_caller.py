@@ -847,7 +847,8 @@ class WatchRefused(Exception):
 
 def other_marker_bound() -> bool:
     """Whether any marker but a watch read's is set: the brief's, the
-    oversight export's, the answer check's, a supplier's, a draft's, a
+    oversight export's, a who-decides read's (``authority_run``), the
+    answer check's, a supplier's, a draft's, a
     job's proposal, Home's read, a promise check's, a record check's, a
     person's export (``export_run``) or an approval limit's
     (``rule_check_run``, ``rule_card_run``)."""
