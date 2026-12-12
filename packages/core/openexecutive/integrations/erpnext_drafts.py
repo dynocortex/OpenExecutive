@@ -1973,14 +1973,16 @@ JOB_HEADROOM = 5
 JOB_RESERVE = 2
 SOD_JOB_TEXT = "You set up this job, so someone else approves its cards. Nothing was made."
 # The job's configurer missing from People, inactive or with no email: no one
-# is left whom separation of duties can tell apart from the approver.
+# is left whom separation of duties can tell apart from the approver. One line
+# for all three, true of each, so it doesn't say which. "Changed": a job's
+# card may make, match, fill or block.
 SOD_CONFIGURER_GONE_TEXT = (
-    "The person who set up this job is no longer on the team, so its cards can't be approved. "
-    "Nothing was made."
+    "The person who set up this job is no longer an active team member with an email, so its "
+    "cards can't be approved. Nothing was changed."
 )
 # ERPNext's own separation of duties, which may have refused for its data
 # (who imported or made a record), not only the job's configurer.
-SOD_ERP_TEXT = "The ERP's separation of duties needs someone else to approve this card. Nothing was made."
+SOD_ERP_TEXT = "The ERP's separation of duties needs someone else to approve this card. Nothing was changed."
 # What a refusal says, by _sod_refused's reason; erp_data callers give their own.
 _SOD_TEXTS = {
     "configurer_approves": SOD_JOB_TEXT,
