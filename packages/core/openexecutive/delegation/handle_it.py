@@ -169,6 +169,9 @@ REASONS: dict[str, str] = {
     # In training (delegation.training): only people they allowed.
     "training": "In training: you haven't let it send to them on its own yet.",
     "off": "Sending on its own is off.",
+    # Pause everything (scheduler.pause): nothing goes on its own as you,
+    # whatever started it, a Check now included.
+    "paused": "Everything is paused, so it waits for you.",
     "signing_off": "Sending on its own needs signed sign-ins on this server.",
     "sender_unverified": "Your mail service couldn't confirm who sent it.",
     "unsure": "It wasn't sure enough this needs only a simple reply.",

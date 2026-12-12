@@ -420,6 +420,38 @@ def test_turning_it_off_before_the_send_leaves_the_card(
     assert err.value.code == "handle_it_off" and mailbox.sent == []
 
 
+def test_a_pause_before_the_send_leaves_the_card(
+    owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.scheduler import pause
+
+    _careful(monkeypatch)
+    mailbox, _ = _scan_one(owner)
+    card = _only_card(owner)
+    with sqlite3.connect(_inbox_tests.episodic.DB_PATH) as conn:
+        conn.execute("UPDATE decision_instances SET gate_mode = 'auto_execute' WHERE id = ?", (card.id,))
+    _on(owner)
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    with pytest.raises(SendRefused) as err:
+        asyncio.run(send_on_its_own(ledger.get_decision_instance(card.id), gmail=mailbox, now=NOW))
+    assert err.value.code == "paused" and mailbox.sent == []
+
+
+def test_a_scan_while_paused_makes_no_card_and_sends_nothing(
+    owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Check now while paused (outside the scheduler's gate) only settles
+    sends already started: with none, it does nothing at all."""
+    from openexecutive.scheduler import pause
+
+    _on(owner)
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    mailbox, result = _scan_one(owner)
+    assert result.status == "paused" and result.drafted == 0 and result.handled == 0
+    assert mailbox.sent == [] and ledger.list_instances("delegation_reply", limit=50) == []
+    assert inbox.STATUS_MESSAGES["paused"]
+
+
 def test_a_card_made_to_ask_is_never_sent_on_its_own(
     owner: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
