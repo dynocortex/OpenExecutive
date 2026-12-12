@@ -135,7 +135,7 @@ export default function NotificationsCard() {
             <p className="text-[15px] text-fg-muted leading-relaxed">
               Nudges and check-ins on your work wait until your quiet hours end, by email too. Other
               messages <ProductName /> would send you on its own in a chat app wait too, and come when quiet
-              hours end or with your next brief. A high alert stays on Home (an urgent one comes through
+              hours end or with your next brief. A high alert isn&apos;t sent to your chat app then; it stays on Home (an urgent one comes through
               when Let urgent things through is on). Replies when you message it, reminders you set and
               your briefs still come straight away.
             </p>

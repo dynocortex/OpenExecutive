@@ -133,8 +133,8 @@ export default function TokenUsagePage() {
           <p className="mt-1 text-sm text-fg-muted">
             What the AI has cost across every conversation, added up from the
             audit log. Days are UTC. Cost is what each call was charged where the
-            model's provider reported it, and otherwise an estimate from its tokens
-            at today's prices.
+            provider reported it, otherwise priced from its tokens when it was
+            made. Calls from before cost tracking are estimated at today&apos;s prices.
           </p>
 
           {/* Date-range filter */}
