@@ -12,6 +12,8 @@ import {
   listDocumentsWithTags,
   listSyncSources,
   listSyncedDocuments,
+  listUnansweredQuestions,
+  markQuestionDocumented,
   releaseHiddenLinks,
   searchRecords,
   syncSourceNow,
@@ -22,6 +24,7 @@ import {
   type SyncedDoc,
   type SyncedSourceId,
   type CompanyDoc,
+  type UnansweredQuestion,
 } from "@/lib/api";
 import {
   SOURCE_LABELS,
@@ -40,6 +43,7 @@ import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu, { type OverflowItem } from "@/components/ui/OverflowMenu";
 import SidePanel from "@/components/ui/SidePanel";
 import { Spinner } from "@/components/ui/Spinner";
+import UnansweredQuestions from "./UnansweredQuestions";
 
 interface CompanyPanelProps {
   /** Reports how many documents are listed, for the tab's count. */
@@ -101,6 +105,23 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
   const [uploadRecord, setUploadRecord] = useState<PickedRecord | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // What people asked that no document covered (GET /knowledge/questions:
+  // the principal's list; empty for anyone else). Adding a document for one
+  // marks it covered once the upload lands.
+  const [questions, setQuestions] = useState<UnansweredQuestion[]>([]);
+  const [addingFor, setAddingFor] = useState<number | null>(null);
+  const addingForRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    listUnansweredQuestions()
+      .then((page) => setQuestions(page.questions))
+      .catch(() => {});
+  }, []);
+
+  function addDocumentFor(id: number) {
+    addingForRef.current = id;
+    fileInputRef.current?.click();
+  }
 
   const loadUploads = useCallback(async () => {
     const list = await listDocumentsWithTags();
@@ -169,8 +190,11 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
   }, [syncingKey, loadSynced]);
 
   async function handleFiles(files: File[]) {
+    const forQuestion = addingForRef.current;
+    addingForRef.current = null;
     if (!files.length) return;
     setError(null);
+    setAddingFor(forQuestion);
     const failed: string[] = [];
     for (const [i, file] of files.entries()) {
       setUploadProgress(
@@ -185,6 +209,14 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     setUploadProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (failed.length) setError(failed.join(" · "));
+    if (forQuestion !== null && failed.length < files.length) {
+      try {
+        setQuestions((await markQuestionDocumented(forQuestion)).questions);
+      } catch {
+        // The document is in; the question stays listed and can be dismissed.
+      }
+    }
+    setAddingFor(null);
     try {
       await loadUploads();
     } catch {
@@ -292,11 +324,22 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
 
   return (
     <div className="space-y-6 max-w-4xl">
+      <UnansweredQuestions
+        questions={questions}
+        onChange={(page) => setQuestions(page.questions)}
+        onAddDocument={addDocumentFor}
+        addingFor={addingFor}
+      />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <p className="text-[15px] text-fg-muted max-w-xl">
           Your own files, plus anything synced from a connected source.
         </p>
         <label
+          // Adding documents from here is not for a listed question.
+          // (A click forwarded to the input bubbles here too: keep that one.)
+          onClick={(e) => {
+            if (e.target !== fileInputRef.current) addingForRef.current = null;
+          }}
           className={buttonClass(
             "primary",
             "md",
@@ -377,6 +420,7 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
+          addingForRef.current = null; // a drop is never for a listed question
           handleFiles(Array.from(e.dataTransfer.files));
         }}
         className={`rounded-2xl border-2 border-dashed transition-colors text-center ${

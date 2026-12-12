@@ -530,7 +530,6 @@ function DraftCard({
     ["Watching", draft.watching],
     ["Tells you when", draft.tell_you_when],
     ["How often", draft.how_often],
-    ["How loud", draft.how_loud],
   ];
   return (
     <div className="mt-4 rounded-2xl border border-accent/40 bg-surface p-4 sm:p-5">

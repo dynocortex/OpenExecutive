@@ -4,8 +4,10 @@ you?"): how much a read of someone else's text holds a turn
 attempts to steer the Executive (``orchestrator.content_scan``) at every
 level; the level decides what a read, and a flag, then hold.
 
-Three levels, one per company, each channel able to differ (``CHANNELS``,
-stored beside it; a channel not set follows the company's level):
+Three levels, one per company, the same on every channel
+(``orchestrator.levels``). Levels an older version stored per channel
+(``CHANNELS``, beside it) are no longer read; setting the level clears them,
+and ``PUT /executive/outside-content`` refuses a channel value:
 
 - ``ask`` (Careful): any read of a connected app, an attachment, a web
   page, a synced folder or a vendor app holds the turn's writes.

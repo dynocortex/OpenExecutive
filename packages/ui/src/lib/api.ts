@@ -7434,7 +7434,6 @@ export interface WatchDraft {
   watching: string;
   tell_you_when: string;
   how_often: string;
-  how_loud: string;
   /** The add form's starting values for "Change something". */
   form_initial?: {
     slug: string;
