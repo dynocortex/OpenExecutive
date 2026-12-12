@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { goalCounts } from "@/lib/goalGroups";
 import { PageSpinner } from "@/components/ui/Spinner";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // The Approvals level each department's work runs at.
 const AUTHORITY_LABELS: Record<string, string> = {
@@ -107,6 +108,8 @@ function AddDepartmentModal({ onCreated, onCancel }: AddDepartmentModalProps) {
 }
 
 export default function DepartmentsPage() {
+  // Only the principal adds a department (POST /departments).
+  const owner = useIsPrincipal() === true;
   const [depts, setDepts] = useState<DepartmentState[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -131,9 +134,11 @@ export default function DepartmentsPage() {
                 Each department wraps a specialist agent with persistent Goals, authority level, and cadences.
               </p>
             </div>
-            <Button variant="primary" onClick={() => setAddingDept(true)} className="flex-shrink-0 self-start">
-              Add department
-            </Button>
+            {owner && (
+              <Button variant="primary" onClick={() => setAddingDept(true)} className="flex-shrink-0 self-start">
+                Add department
+              </Button>
+            )}
           </div>
 
           {loading && <PageSpinner />}

@@ -67,7 +67,20 @@ def test_a_demo_persons_write_to_the_company_is_refused() -> None:
 
 
 def test_the_team_still_writes() -> None:
-    assert _client().post("/departments", json={"title": "Skunkworks"}, headers=TEAM).status_code == 201
+    """The demo gate lets the team's writes through to the route, whose own
+    gate decides: a department is the principal's to add, a goal's progress
+    the team's to report (api/routes/departments.py)."""
+    from openexecutive.api.routes import departments
+
+    client = _client()
+    owner = {"x-caller-email": "olivia@example.com"}
+    assert client.post("/departments", json={"title": "Skunkworks"}, headers=owner).status_code == 201
+    refused = client.post("/departments", json={"title": "Moonshots"}, headers=TEAM)
+    assert refused.status_code == 403 and refused.json()["detail"] == departments.PRINCIPAL_ONLY_DETAIL
+    goal_id = dept_store.insert_goal(
+        "skunkworks", period_type="quarter", period_value="2026-Q4", key_result="Ship it", target="1",
+    )
+    assert client.patch(f"/goals/{goal_id}", json={"current": "0.5"}, headers=TEAM).status_code == 200
 
 
 @pytest.mark.parametrize(
