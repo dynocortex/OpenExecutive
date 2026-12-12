@@ -15433,6 +15433,18 @@ route_gates:
     entry read them; an email on no entry, a service call, a suspended or
     archived entry and an unreadable roster get 403. The same
     caller_is_member rule gates GET /memories/decisions and /initiatives.
+    Their writes are the principal's: every non-GET route in
+    api/routes/departments.py takes refuse_demo_reader and principal_only
+    (adding, editing, moving, deleting a department or goal, and the
+    deprecated /departments/{slug}/okrs aliases), except a goal's PATCH
+    (/goals/{id}, /departments/{slug}/goals/{id}, .../okrs/{id}), which takes
+    member_only and lets anyone but the principal send only `current` and
+    `status` (never "done", never on a done goal), as update_department_goal
+    does in chat. Each change writes a private audit row
+    (department_created/_updated/_deleted, goal_created/_updated/_deleted:
+    actor principal|teammate, person_id, route, ids, field names, no values).
+    The UI shows them read-only to others (useIsPrincipal), with Update
+    progress on a goal's row.
     GET /decisions/{id} (and approve, reject, cancel) shows a card to the
     principal, else only to its approver, the person its companion alert was
     routed to, or the owner of the conversation it came from

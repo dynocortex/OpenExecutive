@@ -433,7 +433,22 @@ def test_create_alert_does_not_route_to_a_contact(roster: SimpleNamespace) -> No
     assert alert_tools._routable_person(99999) is True  # unknown ids route as before
 
 
-@pytest.mark.parametrize("caller", [TEAM_EMAIL, OWNER_EMAIL])
+def test_a_teammate_cannot_set_a_head_and_hears_nothing_about_a_contact(roster: SimpleNamespace) -> None:
+    """Setting a head is the principal's: a teammate's PATCH is refused the
+    same way whoever they name (api/routes/departments.py)."""
+    from openexecutive.api.routes import departments as departments_route
+
+    dept_store.seed_default_departments()
+    app = FastAPI()
+    app.include_router(departments_route.router)
+    client = TestClient(app)
+    headers = {"x-caller-email": TEAM_EMAIL}
+    for head in (roster.contact, roster.teammate, 99999):
+        r = client.patch("/departments/finance", json={"head_person_id": head}, headers=headers)
+        assert r.status_code == 403 and r.json()["detail"] == departments_route.PRINCIPAL_ONLY_DETAIL
+
+
+@pytest.mark.parametrize("caller", [OWNER_EMAIL])
 def test_department_head_cannot_be_a_contact_and_says_nothing_about_one(
     roster: SimpleNamespace, caller: str
 ) -> None:

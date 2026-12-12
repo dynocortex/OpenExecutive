@@ -583,14 +583,14 @@ async def _find_departments(request: Any) -> list[Item]:
 async def _add_department(request: Any, item_id: str, value: str) -> str:
     from openexecutive.api.routes import departments
 
-    made = await _call(departments.create_department, departments.DepartmentCreate(title=value))
+    made = await _call(departments.create_department, departments.DepartmentCreate(title=value), request)
     return f"Added the department {_q(made.config.title)}"
 
 
 async def _rename_department(request: Any, slug: str, value: str) -> str:
     from openexecutive.api.routes import departments
 
-    await _call(departments.patch_department, slug, departments.DepartmentPatch(title=value))
+    await _call(departments.patch_department, slug, departments.DepartmentPatch(title=value), request)
     return f"Renamed the department {_q(value)}"
 
 
@@ -598,7 +598,7 @@ async def _delete_department(request: Any, slug: str, value: str) -> str:
     from openexecutive.api.routes import departments
 
     title = (await _call(departments.get_department, slug)).config.title
-    await _call(departments.delete_department, slug)
+    await _call(departments.delete_department, slug, request)
     return f"Deleted the department {_q(title)}"
 
 
