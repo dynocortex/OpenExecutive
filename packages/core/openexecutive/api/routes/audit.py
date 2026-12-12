@@ -864,6 +864,21 @@ def list_audit_logs(
     )
 
 
+def _has_principal() -> bool:
+    """Whether anyone is the principal yet; a roster that can't be read
+    counts as yes (fails closed)."""
+    try:
+        from openexecutive.people.store import find_principal_person
+
+        return find_principal_person() is not None
+    except Exception:  # noqa: BLE001 - fail closed
+        return True
+
+
+# GET /audit/usage's refusal to anyone but the principal.
+USAGE_OWNER_ONLY = "Only the owner sees what the AI has cost."
+
+
 @router.get("/audit/usage", response_model=UsageSummary)
 def get_audit_usage(
     request: Request,
@@ -878,24 +893,26 @@ def get_audit_usage(
 
     Totals plus per-day and per-model breakdowns, summed from `cache_event`
     rows. Unlike `/audit/sessions/{id}` (one session), this spans the whole log
-    so an operator can see overall token spend and where it goes. With
-    `erpnext`, also the cost of each kind of ERPNext work (`ErpnextUsage`),
-    for the principal only: it is the pilot report's figure, and its counts
-    say how often ERPNext was asked, drafted from and alerted on, which a
-    teammate's own view has no need of (403 for anyone else).
-    """
-    audit = _resolve_logger(request)
-    include_private = _sees_private_rows(request)
-    if erpnext and not include_private:
-        from openexecutive.prompts.connected_systems import in_product_reply
+    so the owner can see overall token spend and where it goes. With
+    `erpnext`, also the cost of each kind of ERPNext work (`ErpnextUsage`):
+    the pilot report's figure.
 
-        raise HTTPException(status_code=403, detail=in_product_reply("Only the owner sees what ERPNext work cost"))
+    The principal's alone (``_sees_private_rows``), 403 for anyone else once
+    a principal is on the roster: it sums everyone's turns into the company's
+    spend and its rhythm, by day, model and what ran (an operator's and
+    billing view). A teammate sees their own conversation's cost on
+    `/audit/sessions/{id}`. Before anyone is the principal, everyone reads
+    the totals of the rows not private to one, as ``/audit/logs`` lets them
+    (``_view``); the ERPNext figures still need the principal.
+    """
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    include_private = _sees_private_rows(request)
+    if not include_private and (erpnext or _has_principal()):
+        raise HTTPException(status_code=403, detail=in_product_reply(USAGE_OWNER_ONLY))
+    audit = _resolve_logger(request)
     data = audit.usage_summary(since=since, until=until, include_private=include_private)
-    erp = (
-        audit.erpnext_usage(since=since, until=until, include_private=include_private)
-        if erpnext
-        else None
-    )
+    erp = audit.erpnext_usage(since=since, until=until, include_private=include_private) if erpnext else None
     return UsageSummary(
         since=since,
         until=until,

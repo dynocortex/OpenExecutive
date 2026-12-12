@@ -7,6 +7,7 @@ import Icon from "@/components/Icon";
 import SettingsSubpage from "@/components/settings/SettingsSubpage";
 import { advancedItemsByGroup } from "@/components/shell/navConfig";
 import { getFixtureStatus } from "@/lib/api";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 const SIMULATOR = "/demo";
 
@@ -16,6 +17,8 @@ export default function AdvancedSettingsPage() {
   // The Company Simulator's routes are there only where the server turns it
   // on (OE_FIXTURES_ENABLED, never a public deployment): listed only then.
   const [simulator, setSimulator] = useState(false);
+  // Token usage is the owner's alone (GET /audit/usage).
+  const isPrincipal = useIsPrincipal() === true;
   useEffect(() => {
     let live = true;
     getFixtureStatus()
@@ -30,7 +33,7 @@ export default function AdvancedSettingsPage() {
       title="Advanced"
       description="Diagnostics, configuration and reference pages. Each opens its own screen."
     >
-      {advancedItemsByGroup().map((group) => (
+      {advancedItemsByGroup(isPrincipal).map((group) => (
         <section key={group.key} aria-labelledby={`tools-${group.key}`}>
           <h2
             id={`tools-${group.key}`}

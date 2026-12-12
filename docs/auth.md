@@ -983,6 +983,7 @@ curl -sv -H "x-api-key: $SHARED" https://api.example.com/sessions           # 20
 - Missing-secret deploys silently exposing the API (the `OE_PUBLIC_DEPLOYMENT` fail-closed guard)
 - Other pages on the same site — to a browser, every `localhost` port is one site — posting to the UI proxy with your cookie (it refuses writes whose `Sec-Fetch-Site` isn't `same-origin`)
 - Other sites framing the UI's buttons (clickjacking) and injected scripts running in its pages (the pages' `Content-Security-Policy`: `frame-ancestors` and a nonce per response)
+- A team member or demo person reading what the whole company's AI work cost, and when and by which part it ran (`GET /audit/usage` is the principal's alone once there is one: 403 for anyone else, and the Token usage page isn't listed for them; a teammate sees one of their own conversations' cost in the Audit log)
 - A host origin's scripts (`OE_HOST_ORIGINS`) approving cards, sending mail, changing settings or People, or acting through a chat turn (the host list; the `host` surface's read-only chat, which a conversation keeps once a host's page wrote in it; changes in a frame confirmed inside it only once the browser reports the question seen, or on this app's own page where it can't)
 
 **Does not mitigate:**

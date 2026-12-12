@@ -372,6 +372,8 @@ export type AdvancedGroupKey = "diagnose" | "configure" | "learn";
 
 export interface AdvancedItem extends NavItem {
   group: AdvancedGroupKey;
+  /** Listed to the principal only: the API refuses anyone else (403). */
+  principalOnly?: boolean;
 }
 
 export const ADVANCED_GROUPS: { key: AdvancedGroupKey; label: string }[] = [
@@ -412,6 +414,8 @@ export const ADVANCED_ITEMS: AdvancedItem[] = [
     label: "Token usage",
     icon: "activity",
     group: "diagnose",
+    // GET /audit/usage is the principal's alone.
+    principalOnly: true,
     description:
       "What the AI has cost: the total, each day, and for each model.",
   },
@@ -457,15 +461,16 @@ export const ADVANCED_ITEMS: AdvancedItem[] = [
 ];
 
 // The tools as Settings → Advanced lists them: by group, in ADVANCED_GROUPS
-// order, each keeping its ADVANCED_ITEMS order within the group.
-export function advancedItemsByGroup(): {
+// order, each keeping its ADVANCED_ITEMS order within the group. The
+// principal-only ones only for the principal (`isPrincipal`).
+export function advancedItemsByGroup(isPrincipal = false): {
   key: AdvancedGroupKey;
   label: string;
   items: AdvancedItem[];
 }[] {
   return ADVANCED_GROUPS.map((group) => ({
     ...group,
-    items: ADVANCED_ITEMS.filter((item) => item.group === group.key),
+    items: ADVANCED_ITEMS.filter((item) => item.group === group.key && (isPrincipal || !item.principalOnly)),
   }));
 }
 
