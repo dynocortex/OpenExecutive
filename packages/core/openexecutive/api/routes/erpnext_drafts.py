@@ -627,7 +627,7 @@ async def get_erpnext_draft_oversight(
         return Response(
             content=erpnext_oversight.to_csv(rows),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="erpnext-draft-oversight-{stamp}.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="draft-oversight-{stamp}.csv"'},
         )
     out: dict[str, Any] = {"generated_at": now.isoformat(), "erpnext_state": erpnext}
     if erpnext:

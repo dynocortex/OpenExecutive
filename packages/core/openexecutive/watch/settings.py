@@ -832,28 +832,28 @@ ASSIGN_TO_SAVE: dict[str, str] = {
 ASSIGN_TO_LINES: dict[str, str] = {
     "configurer": (
         "The job's assign_to names the person who set it up, who never takes its tasks, so no tasks were "
-        "prepared. Name someone else in Settings → Watch jobs."
+        "prepared. Name someone else in the job's settings (whoever runs the app changes them)."
     ),
-    "demo": "The job's assign_to names a demo account, so no tasks were prepared. Name someone else in Settings → Watch jobs.",
+    "demo": "The job's assign_to names a demo account, so no tasks were prepared. Name someone else in the job's settings (whoever runs the app changes them).",
     "not_ascii": (
         "The job's assign_to isn't a plain email address (ASCII letters only), so no tasks were prepared. "
-        "Correct it in Settings → Watch jobs."
+        "Correct it in the job's settings (whoever runs the app changes them)."
     ),
     # A job whose reviewer takes the tasks no setting names an owner for
     # (month-end's items): the same rules, said of the reviewer.
     "reviewer_configurer": (
         "The job's reviewer, who takes the tasks of items with no owner set, is the person who set it up, who "
         "never takes its tasks, so no tasks were prepared for those items. Name an owner for each item, or "
-        "another reviewer, in Settings → Watch jobs."
+        "another reviewer, in the job's settings (whoever runs the app changes them)."
     ),
     "reviewer_demo": (
         "The job's reviewer, who takes the tasks of items with no owner set, is a demo account, so no tasks were "
-        "prepared for those items. Name an owner for each item, or another reviewer, in Settings → Watch jobs."
+        "prepared for those items. Name an owner for each item, or another reviewer, in the job's settings (whoever runs the app changes them)."
     ),
     "reviewer_not_ascii": (
         "The job's reviewer's address, which takes the tasks of items with no owner set, isn't a plain email "
         "address (ASCII letters only), so no tasks were prepared for those items. Name an owner for each item, "
-        "or another reviewer, in Settings → Watch jobs."
+        "or another reviewer, in the job's settings (whoever runs the app changes them)."
     ),
 }
 

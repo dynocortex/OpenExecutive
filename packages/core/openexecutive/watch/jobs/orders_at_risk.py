@@ -206,7 +206,7 @@ PLANNER_LINE = (
 # the principal hears it once a run, with the count (code's words only).
 NO_ASSIGNEE_LINE = (
     "{n} {what} got no task: {setting} is empty and the job's reviewer can't take them ({why}). Name someone "
-    "in {setting}, or another reviewer, in Settings → Watch jobs."
+    "in {setting}, or another reviewer, in the job's settings (whoever runs the app changes them)."
 )
 REVIEWER_WHY = {
     "no_reviewer": "the job has no reviewer",

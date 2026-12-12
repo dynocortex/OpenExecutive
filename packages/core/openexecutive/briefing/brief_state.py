@@ -165,7 +165,7 @@ DELIVERY_PROBLEMS: dict[str, tuple[str, str]] = {
     "gateway_down": (
         "the mail connection wasn't running",
         "It keeps retrying on its own; if the Gmail light on the Setup status page stays red, "
-        "the API log says why.",
+        "whoever runs the app can see why in its log.",
     ),
     "send_failed": (
         "every way of sending it failed",

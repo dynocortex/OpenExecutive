@@ -132,9 +132,9 @@ export default function TokenUsagePage() {
           </div>
           <p className="mt-1 text-sm text-fg-muted">
             What the AI has cost across every conversation, added up from the
-            audit log. Days are UTC. Cost is the actual OpenRouter charge captured
-            per call — it accrues from when cost tracking went live, so calls
-            logged before then count tokens but $0.
+            audit log. Days are UTC. Cost is what each call was charged where the
+            model's provider reported it, and otherwise an estimate from its tokens
+            at today's prices.
           </p>
 
           {/* Date-range filter */}

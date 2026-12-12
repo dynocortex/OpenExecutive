@@ -5150,7 +5150,7 @@ export async function getAuditSession(
 
 // Cross-session token-usage aggregate used by /audit/usage. Totals plus by-day,
 // by-model and by-source breakdowns, summed from cache_event rows. `cost_usd` is
-// the actual OpenRouter charge captured per call (0 for rows that predate
+// what each call was charged, or an estimate from its tokens (rows that predate
 // capture); `web_search_requests` counts server-side searches the calls made.
 
 export interface UsageTotals {
@@ -8342,7 +8342,7 @@ export async function approveLeadCard(
   return res.json();
 }
 
-// ── Custom tools (Settings → Advanced → Custom tools) ───────────────────────
+// ── Tools I built (Settings → Advanced → Tools I built) ───────────────────────
 // Scripts the Executive kept to run again by name. The owner's alone.
 
 export interface SavedTool {

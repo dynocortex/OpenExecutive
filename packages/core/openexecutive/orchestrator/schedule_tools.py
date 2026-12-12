@@ -2326,13 +2326,11 @@ def host_refusal() -> str:
     """What a host origin's turn says it can't do (``Session.from_host``),
     naming the product the person uses (``utils.product_name``), never one of
     its parts. It can still look records up as them (``host_allows_erpnext_read``)."""
-    from openexecutive.utils.product_name import product_name
-
     return (
         "This conversation was written in, at least in part, from a page another "
         "app shows, so in it you can look things up for the person and advise, but "
         "can't send, post, book or change anything. Tell the person to start a new "
-        f"chat in {product_name()} itself and ask there."
+        "conversation in the app itself and ask there."
     )
 
 MCP_CLIENT_ACTING_REFUSAL = (

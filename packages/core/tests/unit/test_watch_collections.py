@@ -690,7 +690,7 @@ def test_without_a_reviewer_the_principal_gets_notices_and_the_line(
     assert (outcome.routed_principal, outcome.draft_cards) == ("no_reviewer", 0)
     [notice] = _alerts()
     assert notice.routed_to_person_id == team.principal
-    assert "Name a reviewer in Settings → Watch jobs to get the reminder drafts." in notice.body
+    assert "Name a reviewer in the job's settings (whoever runs the app changes them) to get the reminder drafts." in notice.body
     assert json.loads(_run_detail())["routed_principal"] == "no_reviewer"
 
 

@@ -703,7 +703,7 @@ def test_a_run_for_the_principal_tells_the_duplicate_draft_as_a_notice(
     [notice] = _alerts()
     assert notice.routed_to_person_id == team.principal
     assert "Possible duplicate draft invoice: PI-D1" in notice.body
-    assert "Name a reviewer in Settings → Watch jobs to get the hold cards." in notice.body
+    assert "Name a reviewer in the job's settings (whoever runs the app changes them) to get the hold cards." in notice.body
 
 
 def test_bank_checks_off_in_erpnext_stop_the_run_with_one_notice(

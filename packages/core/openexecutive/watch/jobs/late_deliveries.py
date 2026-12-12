@@ -174,12 +174,12 @@ HELD_LINE = (
 # the principal hears it once a day, with the count (code's words only).
 NO_ASSIGNEE_LINE = (
     "{n} late order{s} got no chase task: assign_to is empty and the job's reviewer can't take them ({why}). "
-    "Name someone in assign_to, or another reviewer, in Settings → Watch jobs."
+    "Name someone in assign_to, or another reviewer, in the job's settings (whoever runs the app changes them)."
 )
 # The same, when the job has no reviewer at all.
 NO_ONE_LINE = (
     "{n} late order{s} got no chase task: assign_to is empty and the job has no reviewer. "
-    "Name someone in assign_to, or a reviewer, in Settings → Watch jobs."
+    "Name someone in assign_to, or a reviewer, in the job's settings (whoever runs the app changes them)."
 )
 REVIEWER_WHY = {
     "no_reviewer": "the job has no reviewer",

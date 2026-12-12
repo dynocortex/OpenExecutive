@@ -313,7 +313,7 @@ def as_the_executive(*, is_principal: bool) -> Section:
     if not is_principal:
         return Section(
             SECTION_EXECUTIVE, title, available=False,
-            unavailable=f"Only the account owner sees what {product} does on its own.",
+            unavailable="Only the account owner sees what it does on its own.",
         )
     # Nobody watches what it starts on its own: each step waits on an
     # Approve card at every level, Hands-off too (levels.decide, UNATTENDED).
