@@ -151,6 +151,11 @@ def test_the_marker_is_service_alone_and_runs_inside_no_other_marker(
         assert not erpnext_caller.authority_call_for(authority.TOOL, {**args, "person": "x@co.example"})
         assert not erpnext_caller.authority_call_for("erpnext__run_report", args)
         assert erpnext_caller.other_marker_bound()
+        # Every "besides X" check counts it too: none of them is X.
+        assert erpnext_caller.bound_besides_promise_read()
+        assert erpnext_caller.bound_besides_record_check()
+        assert erpnext_caller.bound_besides_export()
+        assert erpnext_caller.bound_besides_rule_call()
     assert not erpnext_caller.in_authority_run()
     with erpnext_caller.oversight_run(), pytest.raises(ValueError), erpnext_caller.authority_run(args):
         pass

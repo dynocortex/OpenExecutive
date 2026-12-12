@@ -873,6 +873,7 @@ def bound_besides_promise_read() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -891,6 +892,7 @@ def bound_besides_record_check() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -909,6 +911,7 @@ def bound_besides_export() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -927,6 +930,7 @@ def bound_besides_rule_call() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
