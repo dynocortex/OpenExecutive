@@ -71,8 +71,10 @@ def _raise_for(exc: Exception) -> None:
     raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/clients")
+@router.get("/clients", dependencies=[Depends(_principal_only)])
 async def list_clients() -> dict:
+    """Every client slot with its engagement fields (fees, contacts, notes):
+    the principal's alone, like the slot writes."""
     from openexecutive.cli.fixture_loader import get_fixture_status
     from openexecutive.clients.rotation import rotation_in_progress
     from openexecutive.clients.slots import get_active_client, list_client_slots

@@ -261,6 +261,20 @@ def test_on_hands_off_it_accepts_from_anyone(person: Any, models: dict[str, Any]
     assert _scan(person, mailbox).handled == 1 and mailbox.answers == [("ev1", True)]
 
 
+def test_while_paused_it_accepts_nothing_on_its_own(
+    person: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.scheduler import pause
+
+    _on(person)
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    assert invites.refusal(
+        person.id, sender="dana@co.example", relation="contact", title="Pilot review", thread_id="t1",
+        clash=[], can_answer=True, now=NOW,
+    ) == "paused"
+    assert handle_it.REASONS["paused"]
+
+
 def test_on_careful_it_waits(person: Any, models: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     _on(person, monkeypatch, level="ask")
     mailbox = _mailbox()

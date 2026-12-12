@@ -999,9 +999,13 @@ def _audit_resolution(request: RosterRequest, status: str, person_id: int | None
 def resolves_now(request: RosterRequest) -> Any:
     """The Person this request's sender would now match, or None."""
     from openexecutive.people import store
-    from openexecutive.people.identity import resolve_email_sender
+    from openexecutive.people.identity import resolve_email_sender, unowned_demo_address
 
     if request.channel == "email":
+        # As the email poller judges it: a demo correspondent's address is
+        # no one's, so a request from it stays a stranger's.
+        if unowned_demo_address(request.channel_ref):
+            return None
         return resolve_email_sender(request.channel_ref, include_contacts=True)
     finder = {
         "slack": store.find_person_by_slack_id,

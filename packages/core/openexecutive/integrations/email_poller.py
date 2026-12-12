@@ -856,14 +856,25 @@ async def _handle_mail(
         return outcome
 
 
+def _contact_of(from_addr: str | None) -> Any:
+    """The principal's contact ``from_addr`` belongs to, or None. On a demo
+    install (``DEMO_RESET_COMPANY`` set), never for a ``.example`` address:
+    the demo's fictional correspondents have them, they belong to no one, so
+    anyone can write one in From, and its mail is a stranger's on every
+    path."""
+    from openexecutive.people.identity import resolve_email_sender, unowned_demo_address
+
+    if unowned_demo_address(from_addr):
+        return None
+    return resolve_email_sender(from_addr, include_contacts=True)
+
+
 def _is_contact(from_addr: str) -> bool:
     """Whether ``from_addr`` is one of the principal's contacts (not on the
     team). False when it can't be told, which holds the mail rather than
     answering it."""
-    from openexecutive.people.identity import resolve_email_sender
-
     try:
-        return resolve_email_sender(from_addr, include_contacts=True) is not None
+        return _contact_of(from_addr) is not None
     except Exception:  # noqa: BLE001 - unknown reads as a stranger.
         logger.warning("contact lookup failed; the mail is treated as a stranger's", exc_info=True)
         return False
@@ -1081,7 +1092,7 @@ def _private_to_principal_mail(from_addr: str, raw_email: str) -> bool:
 
     person = resolve_email_sender(from_addr)
     if person is None:
-        return resolve_email_sender(from_addr, include_contacts=True) is not None
+        return _contact_of(from_addr) is not None
     return person.is_principal is True and _forwarded(raw_email)
 
 
@@ -1255,7 +1266,7 @@ async def _run_executive(
         person = resolve_email_sender(from_addr)
         person_id = person.id if person else None
         if person is None:
-            contact = resolve_email_sender(from_addr, include_contacts=True)
+            contact = _contact_of(from_addr)
     # Mail from someone not in People (a contact or a stranger) is outside
     # text from its first word: the whole turn is held as one that read
     # outside content (orchestrator.outside_content.SENDER).

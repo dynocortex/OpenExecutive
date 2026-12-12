@@ -166,6 +166,13 @@ and the SQLite database is created on demand. The company profile stays empty
 until you run the onboarding wizard against the deployed URL — the wizard failing
 with "no company profile" on a fresh volume is expected, not a fault.
 
+> **Set the owner before anyone else can sign in.** Until the install has a
+> principal, the first person signed in can claim it. Before you add anyone
+> beyond the owner to `ALLOWED_EMAILS`, or turn on directory sync, set the
+> owner: either the owner completes setup (the onboarding wizard) first, or run
+> `openexecutive principal --email <their sign-in address> --name "<full name>"`
+> in the API container (below).
+
 An install that takes its company from elsewhere instead of onboarding (a demo
 installation loads it with `openexecutive demo-reset --bundle <dir>`) names its
 principal from the API's container:

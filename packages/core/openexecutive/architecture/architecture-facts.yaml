@@ -13075,7 +13075,11 @@ integrations:
     ASK_WANT, with a principal-only row (ids, reason away, no date); only
     when the install has a principal and the asker isn't them
     (_leave_set_by_another), since the principal sets leave. Nobody left
-    but people on leave -> AWAY_ONLY, no card. Nobody ->
+    but people on leave -> AWAY_ONLY, no card.
+    The routing rows (and erpnext_credit_approver_checked) are written with
+    audit log_event(principal_only_always=True): the principal's alone in
+    any scope, even a turn that read the asker's mail, where a plain
+    principal_only row goes to the turn's owner. Nobody ->
     NOBODY, the rules unread -> RULES_UNREAD, no figures -> NO_FIGURES; no
     card in each. The card is the approver's (scope asked:<asker id>), its
     view and fingerprint from their check, its title code's (title(): the
@@ -13204,6 +13208,40 @@ integrations:
     (navConfig peopleBadge). Audit events party_list_read,
     party_link_answered, party_links_forgotten (EVENT_TYPES). The routes'
     404 is a fresh HTTPException each time.
+  demo_bundle_format2: |
+    cli/demo_reset.py reads format_version 1 or 2 (BUNDLE_FORMAT_VERSIONS;
+    BUNDLE_FORMAT_VERSION = 2 is the newest). Version 2 requires
+    correspondents.yaml (CORRESPONDENTS_FILE, staged only when present,
+    links refused): check_correspondents per the shared vector
+    (tests/fixtures/demo_bundle_format2_vector.json, blob 66a251b1):
+    top-level {correspondents: [...]}, at most 40; keys full_name, email,
+    last_emailed_at, last_heard_at, last_met_at, next_meeting_at,
+    emailed_count (0-500), met_count (0-100) only; full_name one visible
+    line of 2 to 80, never a kept Person's; email lowercase on a .example
+    domain of two labels or more (local part only a-z 0-9 . _ % + -),
+    each once; ISO dates, past ones on or
+    before made_at's UTC date, the next meeting from it to 60 days on; at
+    least one date. A version 1 bundle with the file is refused.
+    seed_correspondents after clear_people_state: upsert_person(kind
+    contact, email) and contact_notes.put_activity (no title, no note);
+    one whose address a kept Person holds (email or alias) is skipped and
+    counted (correspondents_skipped), so no second Person has it; so is one
+    whose domain is, or is under, the domain of any address a kept Person
+    holds, so none can pass for staff.
+    FICTIONAL_PEOPLE now also takes a contact whose email is lowercase on
+    a .example domain (no handle, alias or directory link), so they are
+    replaced nightly (one plain address only: no other character, no
+    second @); seed_demo_people deletes the replaced ids' contact_notes
+    (never a demo directory person's) and party_links rows keyed
+    contact:<replaced id>. Dates YYYY-MM-DD exactly; an overflowing made_at refuses.
+    On a demo install (DEMO_RESET_COMPANY set) identity.unowned_demo_address
+    says a .example address stands for no one: email_poller._contact_of
+    (every path: _is_contact, _private_to_principal_mail, _run_executive)
+    and roster_requests.resolves_now never take it as a contact.
+    Names: NFKC, Latin letters only (Basic, Latin-1, Ext-A, Ext Additional,
+    never the dotless i or the kra, no combining mark) and space . ' - and ,;
+    at least one letter, no space at either end; made_at at most a day
+    past the clock.
   own_gmail: |
     Act as me (delegation) connects a second, separate Gmail — the
     principal's own — read and drafted into by delegation.gmail.DelegateGmail
