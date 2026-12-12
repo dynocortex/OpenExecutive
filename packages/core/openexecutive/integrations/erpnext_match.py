@@ -100,6 +100,12 @@ FINAL: tuple[tuple[str, str, str], ...] = (
         "closed.",
     ),
 )
+# The approver imported the statement or made a voucher the match uses
+# (names_person): separation of duties, whoever set up the job.
+SOD_MATCH_TEXT = (
+    "You imported this bank statement or made a payment it matches, so someone else approves this "
+    "match. Nothing was matched."
+)
 CHANGED_TEXT = (
     "The bank line or a voucher changed in the ERP since the card was left, so nothing was matched and the "
     "card is closed. The next run reads it as it is now."
@@ -524,7 +530,7 @@ async def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) 
     if kept is None or kept["line"]["name"] != payload.get("name") or slice_refusal(kept, payload.get("fields")):
         raise _malformed()
     if names_person(kept, normalize_email(person.email or "")):
-        raise _sod_refused(instance, payload, person, "erp_data")
+        raise _sod_refused(instance, payload, person, "erp_data", SOD_MATCH_TEXT)
 
 
 def slice_of_stored(stored: Any) -> dict[str, Any] | None:

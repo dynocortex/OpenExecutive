@@ -13971,14 +13971,19 @@ watch:
     whatever ERPNEXT_DRAFT_SOD says: the approver equal to the stored or the
     row's current configurer, or a configurer row missing, inactive or
     without email, closes the card sod_refused (close_externally), audits
-    erpnext_draft_sod_refused and refuses 409 separation_of_duties
-    (SOD_JOB_TEXT). Then job_off (master switch or row), 403 principal /
+    erpnext_draft_sod_refused and refuses 409 separation_of_duties, in
+    words for its reason (_SOD_TEXTS): SOD_JOB_TEXT when the approver set
+    the job up, SOD_CONFIGURER_GONE_TEXT when the configurer is missing,
+    inactive or without email. The match and fill cards' own check (the
+    ERP's data names the approver as importer or creator) says why too:
+    erpnext_match.SOD_MATCH_TEXT, erpnext_fill.SOD_FILL_TEXT. Then job_off (master switch or row), 403 principal /
     demo, not_yours (stored approver and asker), not_reviewer (row's current
     reviewer), malformed (check_fields again, a Dunning's posting_date, the
     fingerprint). _carry_out(wire=) gives the write tool asked_by
     "job:<id>" and configured_by the configurer's current People email;
     draft_check never gets either. oe_connector's own "Separation of
-    duties" refusal on a job card finishes it failed, 409.
+    duties" refusal on a job card finishes it failed, 409, saying
+    SOD_ERP_TEXT (its check may be about the ERP's own records).
   block_card: |
     integrations.erpnext_block: the payment-checks job's block card,
     oe_connector's draft_block_invoice (ladislav-urban/oe_connector#530;
@@ -14009,7 +14014,7 @@ watch:
     closing the card failed: CHANGED_SINCE_PROPOSED (CHANGED_TEXT), "Blocking
     limit", "unblocked by a person", "a block comes only from the
     payment-checks job's card" (FINAL) and oe_connector's separation of
-    duties (SOD_JOB_TEXT). Any other refusal leaves it waiting.
+    duties (SOD_ERP_TEXT). Any other refusal leaves it waiting.
   match_card: |
     integrations.erpnext_match: the bank-matching job's match card,
     oe_connector's draft_match_bank_line (ladislav-urban/oe_connector#540;
