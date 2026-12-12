@@ -33,6 +33,7 @@ import {
   type Weekday,
 } from "@/lib/checkInCadence";
 import { PageSpinner } from "@/components/ui/Spinner";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // Auto-refresh cadence for the detail page. The `dept_cadence` scheduler
 // fires at most once per department per cadence (default weekly), so any
@@ -231,6 +232,9 @@ export default function DepartmentDetailPage() {
 
   // Delete state
   const [deleting, setDeleting] = useState(false);
+  // The department's settings, its goals and deleting it are the principal's;
+  // anyone else reads them and reports a goal's progress on its row.
+  const owner = useIsPrincipal() === true;
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
 
   // Goal state
@@ -434,6 +438,7 @@ export default function DepartmentDetailPage() {
                     )}
                   </div>
                 </div>
+                {owner && (
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <Button onClick={openSettings}>Edit settings</Button>
                   <OverflowMenu
@@ -448,6 +453,7 @@ export default function DepartmentDetailPage() {
                     ]}
                   />
                 </div>
+                )}
               </div>
               {deleteErr && (
                 <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-[15px] mb-4">
@@ -542,7 +548,7 @@ export default function DepartmentDetailPage() {
                   <h2 className="text-lg font-semibold text-fg">
                     Goals <span className="font-normal text-fg-subtle">{goals.length}</span>
                   </h2>
-                  {!addingGoal && (
+                  {owner && !addingGoal && (
                     <Button variant="primary" onClick={() => setAddingGoal(true)}>
                       Add goal
                     </Button>
@@ -562,7 +568,7 @@ export default function DepartmentDetailPage() {
                   )}
                   {goals.length === 0 && !addingGoal ? (
                     <p className="py-8 text-[15px] text-fg-muted text-center">
-                      No Goals yet. Add the first one with Add goal.
+                      {owner ? "No Goals yet. Add the first one with Add goal." : "No Goals yet. The owner adds them."}
                     </p>
                   ) : (
                     goals.map((goal) => (

@@ -26,6 +26,7 @@ import {
 } from "@/lib/api";
 import { STATUS_ORDER, goalCounts, groupGoals, type GoalGrouping } from "@/lib/goalGroups";
 import { PageSpinner } from "@/components/ui/Spinner";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // Every goal in one place (GET /goals). A goal has an owner and, optionally,
 // a department ("area" in solo), so the page groups by owner, department or
@@ -58,6 +59,8 @@ export default function GoalsPage() {
   const [viewerId, setViewerId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // Adding a goal is the principal's; anyone else reports progress on a row.
+  const owner = useIsPrincipal() === true;
   const [grouping, setGrouping] = useState<GoalGrouping>("owner");
   // What was done for each goal this week, by goal id; null while loading.
   // A failed read shows every goal as "Nothing this week." rather than an error.
@@ -139,7 +142,7 @@ export default function GoalsPage() {
                 going in chat and it updates the goal for you.
               </p>
             </div>
-            {goals && total > 0 && !adding && (
+            {owner && goals && total > 0 && !adding && (
               <Button variant="primary" onClick={() => setAdding(true)} className="flex-shrink-0 self-start">
                 Add goal
               </Button>
@@ -155,7 +158,10 @@ export default function GoalsPage() {
 
           {goals && (
             <div className="space-y-8">
-              {(adding || total === 0) && (
+              {!owner && total === 0 && (
+                <p className="py-8 text-[15px] text-fg-muted text-center">No goals yet. The owner adds them.</p>
+              )}
+              {owner && (adding || total === 0) && (
                 <div className="rounded-2xl border border-line bg-surface-elevated px-5">
                   <AddGoalForm
                     slug={null}
