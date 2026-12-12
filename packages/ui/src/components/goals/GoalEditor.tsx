@@ -18,6 +18,9 @@ import {
 } from "@/lib/api";
 import { shownStatus } from "@/lib/goalGroups";
 import { useIsPrincipal } from "@/lib/useIsPrincipal";
+
+// Mirrors departments.models.TEAM_PROGRESS_MAX_CHARS.
+const TEAM_PROGRESS_MAX_CHARS = 64;
 import { formatRelativeTime } from "@/lib/relativeTime";
 
 // Goal rows (view / edit / delete) and the add-goal form, shared by a
@@ -423,6 +426,9 @@ export function GoalRow({
           onKeyDown={onKeyDown}
           className={INPUT_CLS}
           placeholder={CURRENT_PLACEHOLDER}
+          // A teammate reports it in a few words (the API refuses more:
+          // departments.models.TEAM_PROGRESS_MAX_CHARS).
+          maxLength={progressOnly ? TEAM_PROGRESS_MAX_CHARS : undefined}
         />
       </label>
       {err && <p className="text-sm text-rose-500">{err}</p>}

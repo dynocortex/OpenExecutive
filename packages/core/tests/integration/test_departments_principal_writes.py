@@ -185,3 +185,22 @@ def test_each_change_leaves_a_private_audit_row(
     assert rows[1][1]["actor"] == "principal"
     assert rows[1][1]["details"]["department_slug"] == "support"
     assert rows[2][1]["details"]["route"] == "DELETE /goals/{goal_id}"
+
+
+@pytest.mark.parametrize("path", ["/goals/{g}", "/departments/sales/goals/{g}", "/departments/sales/okrs/{g}"])
+def test_a_teammates_progress_is_refused_past_the_cap(
+    world: dict[str, int], monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    from openexecutive.departments import store as dept_store
+    from openexecutive.departments.models import TEAM_PROGRESS_MAX_CHARS, TEAM_PROGRESS_TOO_LONG
+
+    client = app_client(monkeypatch, signed=True)
+    url = path.format(g=world["goal"])
+    long = "9" * (TEAM_PROGRESS_MAX_CHARS + 1)
+    r = call(client, True, "teammate", "PATCH", url, {"current": long})
+    assert r.status_code == 422 and r.json()["detail"] == TEAM_PROGRESS_TOO_LONG
+    assert dept_store.get_goal(world["goal"]).current == "10"  # type: ignore[union-attr]
+    # At the cap it goes through, and the principal is not capped.
+    assert call(client, True, "teammate", "PATCH", url, {"current": "9" * TEAM_PROGRESS_MAX_CHARS}).status_code == 200
+    assert call(client, True, "principal", "PATCH", url, {"current": long}).status_code == 200
+    assert dept_store.get_goal(world["goal"]).current == long  # type: ignore[union-attr]
