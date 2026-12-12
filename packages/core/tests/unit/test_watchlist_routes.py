@@ -15,6 +15,18 @@ from openexecutive.memory import episodic
 from openexecutive.monitoring import store as ms
 
 
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'jordan@acme.example,sam@acme.example')
+
+
 @pytest.fixture()
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     db_path = tmp_path / "watchlist.db"

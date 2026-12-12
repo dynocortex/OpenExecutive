@@ -15,6 +15,18 @@ from openexecutive.people import store as people_store
 from openexecutive.people.models import AuthorityScope
 
 
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'alex@example.com,m@evil.example,s@co.com')
+
+
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     path = tmp_path / "people.db"
@@ -304,9 +316,16 @@ def test_a_refused_caller_cannot_probe_ids(client: TestClient, team: dict[str, i
     assert client.patch("/people/9999", json={"role": "X"}, headers=OWNER).status_code == 404
 
 
-def test_before_there_is_a_principal_anyone_signed_in_can_set_up(client: TestClient) -> None:
-    # A first setup from the People page: no owner yet, so any signed-in user
-    # may add people, including themselves as principal.
+def test_before_there_is_a_principal_anyone_on_allowed_emails_can_set_up(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A first setup from the People page: no owner yet, so anyone signed in
+    # with an address on the API's ALLOWED_EMAILS may add people, including
+    # themselves as principal; nobody else may (chat._may_claim).
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    refused = client.post("/people", json={"full_name": "Tom", "email": "tom@acme.io"}, headers=STRANGER)
+    assert refused.status_code == 403
+    monkeypatch.setenv("ALLOWED_EMAILS", "sam@acme.io,tom@acme.io")
     tom = client.post("/people", json={"full_name": "Tom", "email": "tom@acme.io"}, headers=STRANGER)
     assert tom.status_code == 201
     tom_id = tom.json()["id"]
