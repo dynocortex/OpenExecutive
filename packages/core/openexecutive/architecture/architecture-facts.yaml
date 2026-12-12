@@ -15,7 +15,7 @@ system:
   one_liner: A multi-agent AI system acting as a virtual corporate executive team.
   stack:
     backend: Python 3.11+ · FastAPI · Anthropic Claude SDK · ChromaDB · SQLite
-    frontend: Next.js 15 · React 19 · TailwindCSS · Mermaid.js
+    frontend: Next.js 16 · React 19 · TailwindCSS · Mermaid.js
   observability: |
     Opt-in request tracing via Pydantic Logfire (openexecutive.observability).
     Off unless LOGFIRE_TOKEN is set; then create_app() calls
