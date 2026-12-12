@@ -70,7 +70,7 @@ never a demo person), the fields as the job's ``check_fields`` builds them,
 a fingerprint, and **separation of duties** whatever ``ERPNEXT_DRAFT_SOD``
 says: whoever set the job up (``configured_by_person_id``) never approves its
 cards, and a card whose configurer is gone is refused too
-(``SOD_JOB_TEXT``, closed as ``sod_refused``). The write tool then gets
+(``SOD_JOB_TEXT`` / ``SOD_CONFIGURER_GONE_TEXT``, closed as ``sod_refused``). The write tool then gets
 ``asked_by: "job:<id>"`` and ``configured_by``, the configurer's current
 email, so oe_connector applies its own rule as well. A job's card may change
 an existing document (the payment-checks job's hold on a draft invoice,
@@ -1972,6 +1972,21 @@ JOB_OPEN_MAX = 10
 JOB_HEADROOM = 5
 JOB_RESERVE = 2
 SOD_JOB_TEXT = "You set up this job, so someone else approves its cards. Nothing was made."
+# The job's configurer missing from People, inactive or with no email: no one
+# is left whom separation of duties can tell apart from the approver.
+SOD_CONFIGURER_GONE_TEXT = (
+    "The person who set up this job is no longer on the team, so its cards can't be approved. "
+    "Nothing was made."
+)
+# ERPNext's own separation of duties, which may have refused for its data
+# (who imported or made a record), not only the job's configurer.
+SOD_ERP_TEXT = "The ERP's separation of duties needs someone else to approve this card. Nothing was made."
+# What a refusal says, by _sod_refused's reason; erp_data callers give their own.
+_SOD_TEXTS = {
+    "configurer_approves": SOD_JOB_TEXT,
+    "configurer_missing": SOD_CONFIGURER_GONE_TEXT,
+    "configurer_unavailable": SOD_CONFIGURER_GONE_TEXT,
+}
 # ERPNext checks a job card's signed configured_by against the configurer the
 # site records for the job (oe_connector_watch_jobs[job].configured_by,
 # ladislav-urban/oe_connector#552), and refuses a card naming someone else,
@@ -2229,9 +2244,12 @@ def leave_job_card(
     return decision_id, new
 
 
-def _sod_refused(instance: Any, payload: dict[str, Any], person: Any, why: str) -> ApproveRefused:
+def _sod_refused(
+    instance: Any, payload: dict[str, Any], person: Any, why: str, text: str | None = None,
+) -> ApproveRefused:
     """Close a job's card its configurer tried to approve (or whose configurer
-    is gone), audit it, and the refusal to raise."""
+    is gone, or whom the ERP's data names), audit it, and the refusal to
+    raise: ``text``, else the line for ``why`` (``_SOD_TEXTS``)."""
     from openexecutive.memory.decision_ledger import close_externally
 
     close_externally(instance.id, reason="sod_refused")
@@ -2240,7 +2258,7 @@ def _sod_refused(instance: Any, payload: dict[str, Any], person: Any, why: str) 
         "job": payload.get("job"), "configured_by_person_id": payload.get("configured_by_person_id"),
         "reason": why,
     })
-    return ApproveRefused(409, "separation_of_duties", SOD_JOB_TEXT)
+    return ApproveRefused(409, "separation_of_duties", text or _SOD_TEXTS.get(why, SOD_JOB_TEXT))
 
 
 def _job_approval(instance: Any, payload: dict[str, Any], person: Any) -> dict[str, str]:
@@ -3365,7 +3383,7 @@ async def _carry_out(
             "person_id": person.id, "decision_id": instance.id, "doctype": doctype, "job": payload.get("job"),
             "configured_by_person_id": payload.get("configured_by_person_id"), "reason": "erpnext",
         })
-        raise ApproveRefused(409, "separation_of_duties", SOD_JOB_TEXT)
+        raise ApproveRefused(409, "separation_of_duties", SOD_ERP_TEXT)
     repeating = repeating_refusal(reason)
     if repeating is not None:
         # The day's limit, the site's cap or a kind of draft the site doesn't
