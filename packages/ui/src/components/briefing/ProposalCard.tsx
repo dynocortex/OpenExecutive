@@ -13,6 +13,7 @@ import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu, { type OverflowItem } from "@/components/ui/OverflowMenu";
 import type { HomeCardAction, PersonBriefItem, ProposalItem } from "@/lib/api";
 import { ageLabel, daysUntil, proposalStatusChip } from "@/lib/briefingSummary";
+import { askerName } from "@/lib/needsYou";
 
 import CardAsk from "./CardAsk";
 import HeldActionCard from "./HeldActionCard";
@@ -197,7 +198,7 @@ export default function ProposalCard({
     return <HeldActionCard proposal={proposal} emphasized={emphasized} onResolved={() => onDismiss?.(proposal)} />;
   }
   function startEditing() {
-    setEditedBody(proposal.body || proposal.headline);
+    setEditedBody(proposal.body_plain || proposal.body || proposal.headline);
     setEditing(true);
   }
   function cancelEditing() {
@@ -227,7 +228,7 @@ export default function ProposalCard({
   // opened, and artifacts show the document.
   const description = (() => {
     if (isMonitoring || isArtifact) return "";
-    const body = proposal.body.trim();
+    const body = (proposal.body_plain || proposal.body).trim();
     const headline = proposal.headline.trim();
     if (!body || body === headline) return "";
     if (headline && body.startsWith(headline)) {
@@ -353,8 +354,10 @@ export default function ProposalCard({
   const surfacedNote = proposal.surfaced_reason ? (
     <p className="text-sm text-fg-muted leading-snug">{proposal.surfaced_reason}</p>
   ) : null;
+  // Shown as plain text: the unwrapped, unescaped body.
+  const plainBody = proposal.body_plain || proposal.body;
   const radarBody =
-    isMonitoring && proposal.body && proposal.body !== proposal.headline ? proposal.body : null;
+    isMonitoring && plainBody && plainBody !== proposal.headline ? plainBody : null;
   const hasDetails = Boolean(
     reviewLine ||
       lifecycleRow ||
@@ -370,9 +373,11 @@ export default function ProposalCard({
   const needsChip = NEEDS_CHIP[needs];
   const header = (
     <>
-      {needsChip && !isArtifact && (
-        <div className="mb-1.5">
-          <Chip tone={needsChip.tone}>{needsChip.label}</Chip>
+      {((needsChip && !isArtifact) || proposal.waiting_on) && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          {needsChip && !isArtifact && <Chip tone={needsChip.tone}>{needsChip.label}</Chip>}
+          {/* A teammate's ask held for your OK: they are waiting on it. */}
+          {proposal.waiting_on && <Chip tone="amber">{`${askerName(proposal.waiting_on)} asked`}</Chip>}
         </div>
       )}
       {isArtifact && (
@@ -432,6 +437,14 @@ export default function ProposalCard({
         </button>
       ) : (
         <div>{header}</div>
+      )}
+
+      {/* Why an Approve card waited for you, when its text doesn't say it
+          (a gated booking, GET /today `waiting_because`). */}
+      {offered.some((a) => a.key === "approve") && proposal.waiting_because && (
+        <p className="mt-2 text-sm leading-snug text-fg-muted break-words">
+          <span className="font-semibold text-fg">Waiting because:</span> {proposal.waiting_because}
+        </p>
       )}
 
       {/* An ERPNext alert's suggested draft (a restock, a follow-up); renders

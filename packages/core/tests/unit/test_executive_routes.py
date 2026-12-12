@@ -14,6 +14,18 @@ from openexecutive.memory import episodic
 from openexecutive.people import store as people_store
 
 
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'ceo@example.com,nobody@example.com,tia@example.com')
+
+
 @pytest.fixture()
 def audit_events(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     db = tmp_path / "episodic.db"
@@ -49,6 +61,7 @@ def test_status_defaults_to_running(client: TestClient, monkeypatch: pytest.Monk
         # No principal on the roster yet: resume stays open.
         "can_resume": True,
         "name": "Open Executive",
+        "banner": "",
     }
 
 
@@ -150,3 +163,59 @@ def test_headerless_api_caller_resolves_to_the_principal(client: TestClient) -> 
     resp = client.post("/executive/resume")
     assert resp.status_code == 200
     assert resp.json()["paused"] is False
+
+
+def _host_client() -> TestClient:
+    """The status as a host origin's page reads it (``api.caller.from_host``)."""
+    from openexecutive.api.caller import HOST_SURFACE, Caller
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def _as_host(request: Any, call_next: Any) -> Any:
+        request.state.caller = Caller("user", "ceo@example.com", HOST_SURFACE)
+        return await call_next(request)
+
+    app.include_router(executive_route.router)
+    return TestClient(app)
+
+
+def test_the_banner_is_the_strips_words_with_the_products_name(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    assert client.post("/executive/pause", json={"reason": "quarter close"}).status_code == 200
+    body = client.get("/executive/status").json()
+    assert body["banner"] == (
+        "Dynocortex paused — briefs, nudges, monitoring, inbox and workflow timers are on hold. "
+        "Chat still works."
+    )
+    assert body["reason"] == "quarter close" and body["paused_at"]
+    client.post("/executive/resume")
+    assert client.get("/executive/status").json()["banner"] == ""
+
+
+def test_a_host_page_reads_the_strip_but_not_who_paused_it_or_why(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    monkeypatch.delenv("EXEC_DISPLAY_NAME", raising=False)
+    episodic.insert_scheduled_action(
+        run_at=(datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+        channel="telegram",
+        channel_ref="42",
+        intent_text="say hi",
+    )
+    client.post("/executive/pause", json={"reason": "a private reason"})
+    body = _host_client().get("/executive/status").json()
+    assert body == {
+        "paused": True,
+        "paused_at": None,
+        "paused_by": None,
+        "reason": None,
+        "held_actions": 1,
+        "can_resume": False,
+        "name": "Open Executive",
+        "banner": "Dynocortex paused — briefs, nudges, monitoring, inbox and workflow timers are on hold. "
+        "Chat still works.",
+    }

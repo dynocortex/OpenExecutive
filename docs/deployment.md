@@ -166,6 +166,14 @@ and the SQLite database is created on demand. The company profile stays empty
 until you run the onboarding wizard against the deployed URL — the wizard failing
 with "no company profile" on a fresh volume is expected, not a fault.
 
+> **Set the owner before anyone else can sign in.** Until the install has a
+> principal, anyone signed in with an address in the API's `ALLOWED_EMAILS`
+> can claim it. Before you add anyone beyond the owner to `ALLOWED_EMAILS`, or
+> turn on directory sync, set the owner: either the owner completes setup (the
+> onboarding wizard) first, or run
+> `openexecutive principal --email <their sign-in address> --name "<full name>"`
+> in the API container (below).
+
 An install that takes its company from elsewhere instead of onboarding (a demo
 installation loads it with `openexecutive demo-reset --bundle <dir>`) names its
 principal from the API's container:
@@ -173,7 +181,7 @@ principal from the API's container:
 It adds them, or makes the team member with that address the principal, with
 the authority onboarding gives, and changes nothing while someone else is the
 principal. Run it before anyone else can sign in: until there is a principal,
-anyone signed in may edit People. For the same reason it refuses a row that
+anyone signed in with an address in the API's `ALLOWED_EMAILS` may edit People. For the same reason it refuses a row that
 also carries chat ids, other addresses or approval scopes, or another name than
 `--name`: remove what isn't theirs on the People page, then run it again.
 Run it before the first `demo-reset` too: claiming the install strips every
@@ -199,13 +207,13 @@ scan runs about once a week on a demo instead of after every reset.
 | `BACKEND_SHARED_SECRET` | Gates every API route via `x-api-key`. Generate with `openssl rand -hex 32`; the UI needs the same value. |
 | `CALLER_ASSERTION_PUBLIC_KEYS` (API), `CALLER_ASSERTION_PRIVATE_KEY` (UI) | Signed callers: the UI signs who is signed in and the API checks it, so the shared secret alone can't act as the owner. Recommended. Make the pair with `scripts/make-caller-keys.py`; see [auth.md](auth.md#signed-callers). |
 | `OE_PUBLIC_DEPLOYMENT=1` | **Set this on every internet-reachable instance.** See below. |
-| `OE_FIXTURES_ENABLED` | Leave unset on a server. Serves the `/fixtures` routes (the Demo page's load, unload, snapshot, reset and generate; a reset wipes the whole install) to the principal only. Off by default and never served with `OE_PUBLIC_DEPLOYMENT` set; `make dev` turns it on. The `openexecutive demo-reset` CLI does not need it. |
+| `OE_FIXTURES_ENABLED` | Leave unset on a server. Serves the `/fixtures` routes (the Demo page's load, unload, snapshot, reset and generate; a reset wipes the whole install) to the principal only. Off by default, `make dev` included, and never served with `OE_PUBLIC_DEPLOYMENT` set. The `openexecutive demo-reset` CLI does not need it. |
 | `BACKEND_ALLOWED_ORIGINS` | Comma-separated UI origins allowed through CORS, e.g. `https://exec.example.com`. With `OE_PUBLIC_DEPLOYMENT` set these are the only ones: the `localhost:3000` origins `make dev` uses are dropped. |
 | `OE_PRODUCT_NAME` (UI and API) | Optional. What the app calls itself: on the UI's own pages (the browser tab, `/signin`, a card's page opened from a host's frame), and on the API in what the Executive tells someone to do "in <product> itself", e.g. the host product's name when Open Executive runs inside it. Set it on both. Unset: Open Executive. |
 | `OE_BRAND_ICON_PATH` (UI) | Optional. The absolute path of an SVG, mounted read-only into the UI container, used as the tab icon (`/icon.svg`) and as the mark beside the name in the header and on `/signin`. Plain drawing only: a short list of SVG shapes and their attributes, references only to ids in the same file; no script, event handler, style, link, image, external or data URL, DOCTYPE or entity; at most 64 KB (`packages/ui/src/lib/brandIcon.ts`). It's read and checked once when the UI starts, and a file that can't be read or fails the check stops the UI, with the reason in its log. `/icon.svg` is served to signed-out visitors too, with `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`. Unset: Open Executive's own mark, shown in the header only under its own name. |
 | `OE_HOST_ORIGINS` (UI) | Optional. Origins of other apps that may frame the UI and call its short host list from their pages, e.g. `https://erp.example.com`. Unset, only the UI frames itself. See [below](#showing-open-executive-inside-another-app-oe_host_origins). |
 | `OE_DESK_BASE` (UI) | Optional, needs `OE_HOST_ORIGINS`. The host's desk route that frames the UI's pages, e.g. `https://erp.example.com/desk/<page>`: a direct visit to a page then opens the same screen there. Unset, nothing is redirected. See [below](#sending-direct-visits-to-the-desk-oe_desk_base). |
-| `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET`, `AUTH_URL`, `ALLOWED_EMAILS` | UI sign-in (Google and/or SSO). See [auth.md](auth.md). With SSO, register at the provider the back-channel logout URL `<UI origin>/api/auth/backchannel-logout` (session required on) and the post-logout redirect `<UI origin>/signin`, and let the provider reach the UI origin: signing out at the provider then signs out here too (auth.md, "Signing out (SSO)"). |
+| `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_OIDC_ISSUER`, `AUTH_OIDC_ID`, `AUTH_OIDC_SECRET`, `AUTH_URL`, `ALLOWED_EMAILS` | UI sign-in (Google and/or SSO). Give the API the same `ALLOWED_EMAILS`, exact addresses (the compose file's `api` service reads the same `.env`): until the install has an owner, only someone signed in with one of those addresses may set it up, and with none on the API nobody signed in may (run `openexecutive principal` instead, below). The API says which at startup while nobody owns it. See [auth.md](auth.md). With SSO, register at the provider the back-channel logout URL `<UI origin>/api/auth/backchannel-logout` (session required on) and the post-logout redirect `<UI origin>/signin`, and let the provider reach the UI origin: signing out at the provider then signs out here too (auth.md, "Signing out (SSO)"). |
 
 Integrations (Slack, Discord, email, Google Workspace, Microsoft 365) are all
 optional and off unless their variables are set. [.env.example](../.env.example) is the full list.
@@ -542,6 +550,21 @@ host's Docker. Upgrade from the host instead.
 
 To go back, see **Rollback** under [Operations](#operations).
 
+### One-time data changes
+
+The API makes these itself the first time it starts on a release that has
+them, once per database (each is recorded by name in `delegation_upgrades`):
+
+- `handle_it_opt_in`: everyone with Act as me or the inbox watcher set up who
+  had never turned Handle it for me on is put In training.
+- `handle_it_kept_on`: everyone who had Handle it for me on keeps it acting at
+  their own level. The re-confirmation (the **Keep it on** notice) is skipped
+  for these existing users. It writes one audit event,
+  `delegation_handle_it_kept_on`, with the count (`kept_on`) and no names,
+  when it keeps any on. Right after the upgrade (before anyone sets their
+  switch again), this counts how many it kept on:
+  `SELECT COUNT(*) FROM delegation_handle_it WHERE chosen_at = (SELECT done_at FROM delegation_upgrades WHERE name = 'handle_it_kept_on');`
+
 ---
 
 ## Microsoft 365 credentials
@@ -649,6 +672,74 @@ Executive's own calendar (delegated permissions cannot read attendees'
 free/busy), so it is advisory in a narrower sense than Google's.
 
 ---
+
+## Outside URL tool servers
+
+Any server in `company/mcp_servers.json` with a `url` and no `command`
+(streamable HTTP or SSE) other than `erpnext` is behind a read-only gate
+(`orchestrator/url_gate.py`). Its tools are refused unless its entry says
+otherwise, in one of two keys:
+
+```json
+"issues": {
+  "url": "https://issues.example.com/mcp",
+  "read_only_tools": ["get_issue", "list_issues", "search_issues"]
+}
+```
+
+- **`read_only_tools`**: the exact tool names the server lists, without the
+  `issues__` prefix; no globs and no prefixes. Only those are offered by
+  search and callable; every other tool of the server is refused, at every
+  approval level and inside an approved card, and the refusal is audited as
+  `mcp_url_tool_not_allowed`. A tool the server adds later is refused until
+  you list it. A call goes out under the name as the server spells it in
+  search results, and a name seen in two spellings (after case and hyphens
+  are folded) is refused until the next restart.
+- **`"writes": "approvals"`**: the server is meant to act. Its tools run
+  under the safety level like any other tool, so on a level that lets the
+  Executive act on its own they run with no card, and nothing checks that
+  they only read. The boot log and the setup check (Settings → Advanced →
+  Setup status, "Connected tool servers") name it.
+- **Neither**: no tool of that server is offered or called.
+
+`erpnext` is governed by its pin instead (only the pinned tools, each held to
+its definition's digest), so either key on it is an error. The two keys can't
+both be set and apply to URL servers only. Every server's name, stdio ones
+included, must be letters and digits with single underscores or hyphens
+between them, and can't read the same as another's: every tool call is
+matched to exactly one configured server by that name, and a call that fits
+none, or more than one, is refused. An entry that breaks one of these rules
+has every tool refused, and the setup check and the boot log name it; the
+other servers and ERPNext keep working. If the file can't be read when the
+API restarts, the gate keeps what it read last (or, with nothing read,
+refuses every server's tools).
+
+**A server connected in a chat.** The principal can connect one by its
+HTTPS address in their own conversation (`load_mcp_server`, naming in
+`read_tools` the tools that only read). It has no entry in the file, so all
+its tools start refused, and nothing connects to it yet: the app leaves the
+principal a card showing the address and the names asked for. Only when
+they approve it, in this app's own page (never from another site's page or
+a chat app's buttons), does the app connect it, find the named tools as the
+server spells them, and let those run, only on the principal's own turns in
+that conversation, until the API restarts; nothing is written to
+`mcp_servers.json`. The approved card lists the tools found, each
+description shown as the server's own words; a server that can't be
+connected, or lists none of them, closes the card as failed. Its name must
+be plain and can't read as a configured server's, and its address is
+checked when the card is left and again on approval: it must resolve only
+to public addresses, none on this machine or a private network
+(extensible-mcp resolves it again to connect, and verifies the server's
+certificate). A card is tied to the registration it was left for: after a
+restart, connecting the server again needs a new card.
+
+Calls are refused exactly; search hides an unlisted tool's description on a
+best-effort basis, since its text is the server's own. A listed tool is trusted by its name alone: unlike ERPNext's, these servers'
+descriptions and schemas aren't pinned, so list only tools the server's own
+documentation says only read, and give its token the narrowest scope it
+offers. The keys are read by the gateway at each start; extensible-mcp, which
+reads the same file, ignores them. The top-level `filters` block keeps its
+meaning and runs first: the gate never lets through what a filter denies.
 
 ## ERPNext (oe_connector)
 
@@ -1032,9 +1123,9 @@ sends nothing: the letter reaches the customer only when someone prints or
 emails it.
 
 A customer's dispute, and a credit note or a return against it, are three
-more kinds, each off until listed on both sides **and** until this install
-pins their oe_connector tools (`draft_dispute`, `draft_credit_note`,
-`draft_return_delivery`): until that release, listing them changes nothing.
+more kinds, each off until listed on both sides. Their oe_connector tools
+(`draft_dispute`, `draft_credit_note`, `draft_return_delivery`) are pinned
+with this release; with a tool unpinned, listing its kind changes nothing.
 
 - **OE Dispute** records what a customer disputes on one submitted invoice:
   its rows, a reason from a fixed list and a short plain note: the person's
@@ -1406,6 +1497,32 @@ user sees several. Every `erpnext__*` call is in the audit log as a
 write some of ERPNext's text. The design is in the oe_connector app's
 own documentation.
 
+### Turning a watch job on
+
+Settings → Watch jobs shows each job's status and its last run, and lets the
+owner run one once now. It has no switch and no settings: a job is turned on
+in three places, all needed.
+
+1. **OpenExecutive's env:** `ERPNEXT_WATCH_JOBS_ENABLED=true` (needs
+   `ERPNEXT_CALLER_PRIVATE_KEY`). Off, no job runs, whatever its row says.
+2. **The ERPNext site:** the job's entry in `oe_connector_watch_jobs`, with
+   exactly the job's reads: its `listing()` where it has one (bank matching,
+   bank rules, invoice capture, month-end, stock cash), else the `reads` of its
+   `WatchJob` (`JOB`) in its module under `watch/jobs/`. Its `configured_by` is the email of
+   the owner who sets the job up in step 3, in lowercase as on People (also
+   their ERPNext user): each card from the job is signed with it, and ERPNext
+   refuses a card whose signer doesn't match. It is written with
+   `bench --site <site> set-config -p oe_connector_watch_jobs '<json>'`,
+   then `bench --site <site> clear-cache` and a restart of web and workers.
+   A missing or different entry refuses the job's reads and cards.
+3. **The job's row in OpenExecutive:** `PUT /watch/jobs/{job_id}` as the
+   owner, with `enabled`, `settings` and `reviewer_person_id`. It checks the
+   settings against the job, checks the reviewer, records the owner as who set
+   the job up, and writes a `watch_job_configured` audit row. Never write the
+   `watch_jobs` table directly: that skips the checks and the audit.
+
+Turning a job off is the same call with `"enabled": false`.
+
 ### Watch jobs with cards: cash tied up in stock
 
 The stock-cash job (`watch/jobs/stock_cash.py`): weekly, it reads oe_connector's Stock Cover report and leaves a notice of cash tied up in stock, a transfer card where one warehouse is short of what another has spare, and a ToDo on open purchase lines still bringing stock already over cover. Each step is an operator's, one per nightly reset:
@@ -1416,7 +1533,7 @@ The stock-cash job (`watch/jobs/stock_cash.py`): weekly, it reads oe_connector's
   - for transfers, Stock Entry in `oe_connector_draft_doctypes` with a cap in `oe_connector_draft_max_value["Stock Entry"]` (company currency). Without a cap, ERPNext drafts no transfer.
 - **On OpenExecutive:**
   - Stock Entry in `ERPNEXT_DRAFT_DOCTYPES`, for transfer cards;
-  - the job on in Settings → Watch jobs, with its company, `cover_months` (6), `slow_days` (90), `dead_days` (365), `min_value`, `assign_to` (the buyer, else the reviewer), `skip_warehouses`, `skip_items` and its reviewer, who needs create on Stock Entry and read on Bin, Item and Warehouse.
+  - the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with its company, `cover_months` (6), `slow_days` (90), `dead_days` (365), `min_value`, `assign_to` (the buyer, else the reviewer), `skip_warehouses`, `skip_items` and its reviewer, who needs create on Stock Entry and read on Bin, Item and Warehouse.
 - **Stopping it:** the job off stops the notice and cards; Stock Entry off `ERPNEXT_DRAFT_DOCTYPES` stops new transfer cards; Stock Entry off `oe_connector_draft_doctypes` stops any transfer draft.
 
 ### Watch jobs with cards: orders at risk
@@ -1425,9 +1542,9 @@ The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 i
 
 - **On the ERPNext site:**
   - `oe-connector-setup-reader` again, so "OE Reader" reads Stock Reservation Entry and runs Orders at Risk;
-  - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` exactly as `listing()` gives it, with `"as_job_user": true` and `"configured_by"`;
+  - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` with exactly the `reads` of the `JOB` in `watch/jobs/orders_at_risk.py`, with `"as_job_user": true` and `"configured_by"`;
   - ToDo in `oe_connector_draft_doctypes`, as late deliveries already needs.
-- **On OpenExecutive:** the job on in Settings → Watch jobs, with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
+- **On OpenExecutive:** the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
 - **Stopping it:** the job off stops the notices and cards; `ERPNEXT_WATCH_JOBS_ENABLED` off stops every job; its entry out of `oe_connector_watch_jobs` makes ERPNext refuse its reads.
 
 ### Watch jobs with cards: bank matching
@@ -1446,7 +1563,7 @@ A notice "Some of this job's reads aren't listed on ERPNext's side" means the si
 **On OpenExecutive:**
 
 - `ERPNEXT_CALLER_PRIVATE_KEY`, as for every ERPNext write.
-- `ERPNEXT_BANK_MATCH=true`, the pin as released, and the job on in Settings → Watch jobs, with:
+- `ERPNEXT_BANK_MATCH=true`, the pin as released, and the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with:
   - its company;
   - the same bank accounts;
   - `amount_cap_day` (50,000 by default, at most 1,000,000, the job's day across all approvers);
@@ -1470,7 +1587,7 @@ The fill card for a supplier's mailed invoice. It needs everything bank matching
 
 **On OpenExecutive:**
 
-- `ERPNEXT_INVOICE_FILL=true`, the pin as released, and the job on in Settings → Watch jobs, with:
+- `ERPNEXT_INVOICE_FILL=true`, the pin as released, and the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with:
   - its company;
   - `days_back` (14);
   - `amount_cap_day`;
@@ -1812,6 +1929,46 @@ Notices never start a job that is off, paused or already running, nor one
 inside `ERPNEXT_WATCH_QUIET_HOURS` or with `SCHEDULER_ENABLED=false`. A wake that is refused isn't queued: the
 job's next slot catches up.
 
+### Alerts that keep up with their documents (optional)
+
+With keep-up on, an ERPNext alert closes when its document moves: an overdue
+invoice once it's paid, a credit hold once the order is submitted or back
+within its limit, low stock once it's ordered. oe_connector runs the alert's
+own rule again for the one document that moved, as the service user that
+raised it, and posts the answer to `POST /webhook/erpnext/alert-updates`. An
+alert that still applies gets a note of what changed instead, and one this
+closed that applies again is reopened. A person's Reopen holds: a later
+"cleared" only adds a note.
+
+- **On OpenExecutive:** `ERPNEXT_KEEP_UP` lists the kinds, e.g.
+  `overdue_receivable,credit_hold,stock_below_reorder`, with
+  `ERPNEXT_PANEL_PUBLIC_KEYS` set (the answers are signed with the panel's
+  site key, for their own audience). Restart the API. Empty, the route
+  answers 503 and alerts end at their TTL, as before.
+- **On the ERPNext site:** `keep_up` in `oe_connector_alerts` lists the same
+  kinds (oe_connector's own documentation), with change notices on there. A
+  kind acts only while both list it.
+- **Checking it:** a closed alert shows in Home's activity with its reason
+  ("Paid on Dec 2"). The audit has one `integration_inbound` row (kind
+  `erpnext_alert_updates`) a batch, with counts only, and one
+  `erpnext_alert_kept_up` row for each alert closed, noted, updated or
+  reopened.
+
+Cards keep up with them. A card an alert suggested (a follow-up ToDo, a
+restock, a credit raise) closes with that alert, unless it is being
+approved. With `dunning` also in `ERPNEXT_KEEP_UP`, an answer for an overdue
+invoice flags its waiting Dunning card: when its approver next opens their
+cards, the page asks ERPNext to check it again, as them, and the card closes
+if nothing is outstanding any more or ERPNext now reads it differently.
+Closed cards show in Done for you and, in the oversight export, as "closed:
+no longer needed in ERPNext".
+
+No text crosses: kinds, keys, states, reason codes, a day, a document name,
+a sequence number and figures. Figures and the document that moved go only
+on the principal's own row; its named and reader group copies close and
+reopen with it, with a line that leaves them out. At most 100 alerts close an hour; past that,
+closing waits and the rest close on a later answer or at their TTL.
+
 ### Inside ERPNext's desk (the single UI)
 
 With oe_connector's single UI, ERPNext's desk shows Open Executive's pages in a
@@ -2001,6 +2158,8 @@ Each setting below is read at start, so restart the API after changing it.
 - **No Open Executive in the desk:** remove ERPNext's origin from
   `OE_HOST_ORIGINS` and restart the UI ([Inside ERPNext's desk](#inside-erpnexts-desk-the-single-ui),
   "Stopping it"). Both apps go on working on their own.
+- **No alert closed by ERPNext's answers:** leave `ERPNEXT_KEEP_UP` empty. The
+  route answers 503 and alerts end at their TTL.
 - **No ERPNext alert to anyone but the principal:** `ERPNEXT_NAMED_KINDS=none`.
   Every reader is dropped from new alerts, and a reader group's alert is
   dropped whole, never given to the principal instead. Copies already sent

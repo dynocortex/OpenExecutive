@@ -11,11 +11,21 @@ import { describeError } from "@/lib/signinError";
 import ProductMark from "@/components/ProductMark";
 import { brandIconUrl } from "@/lib/brandIcon.server";
 import EmbedSignIn, { EmbedProductName } from "@/components/embed/EmbedSignIn";
+import { firstParam } from "@/lib/searchParam";
 
-type SearchParams = Promise<{ callbackUrl?: string | string[]; error?: string; reason?: string }>;
+type SearchParams = Promise<{
+  callbackUrl?: string | string[];
+  error?: string | string[];
+  reason?: string | string[];
+}>;
 
 export default async function SignInPage({ searchParams }: { searchParams: SearchParams }) {
-  const { callbackUrl, error, reason } = await searchParams;
+  const query = await searchParams;
+  // A repeated callbackUrl is no destination: safeCallbackUrl sends an
+  // array home. The first value of the rest wins (firstParam).
+  const callbackUrl = query.callbackUrl;
+  const error = firstParam(query.error);
+  const reason = firstParam(query.reason);
   const safeDest = safeCallbackUrl(callbackUrl);
 
   // If already signed in, bounce straight to the destination — but only with a
@@ -110,7 +120,10 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
               <form
                 action={async () => {
                   "use server";
-                  await signIn("google", { redirectTo: safeDest });
+                  // Always Google's account picker: a browser already signed in
+                  // to one account would otherwise go straight through as it,
+                  // so another account could never be chosen.
+                  await signIn("google", { redirectTo: safeDest }, { prompt: "select_account" });
                 }}
                 className={OIDC ? "mt-3" : "mt-6"}
               >

@@ -112,11 +112,9 @@ def not_here(session: Any) -> tuple[str, str]:
             "Call it directly instead. Do not retry it from the script."
         )
     if host_turn(session) or erpnext_caller.route_turn_kind() == erpnext_caller.ROUTE_HOST:
-        from openexecutive.utils.product_name import product_name
-
         return "evidence-host-turn", (
             "attached documents can't be read in this chat. Say so in a sentence, without naming "
-            f"systems, and suggest asking in their own conversation in {product_name()} itself. Do not retry."
+            "systems, and suggest asking in their own conversation in the app itself. Do not retry."
         )
     return "evidence-not-own-turn", (
         "documents attached to the ERP's records are read only in a person's own private "

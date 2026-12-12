@@ -27,13 +27,16 @@ Routes:
                                     on and a calendar read that works (409
                                     calendar_not_granted when their sign-in
                                     lacks it, 503 when it can't be reached)
-  PUT    /delegation/reach        — {step}: How far it goes as you, one dial
-                                    over Act as me, the inbox watcher, Handle
-                                    it for me and its level, and Everything
-                                    (off, when_asked, inbox, careful,
-                                    balanced, bold, everything). Down turns
-                                    the higher switches off; up turns each on
-                                    through its own route and its checks
+  PUT    /delegation/reach        — {step}: What it writes as you, one dial
+                                    over Act as me, the inbox watcher and
+                                    Handle it for me (off, when_asked, inbox,
+                                    handle_it). Down turns the higher switches
+                                    off; up turns each on through its own
+                                    route and its checks, and picking
+                                    handle_it on a switch from before it was
+                                    the person's choice makes it theirs.
+                                    Which replies then go on their own is the
+                                    person's level (delegation.handle_it)
   PUT    /delegation/inbox        — {enabled?, mailbox_drafts?}: "Draft
                                     replies to my inbox"; turning it on needs
                                     Act as me on and Gmail connected (409),
@@ -41,7 +44,8 @@ Routes:
                                     save each reply in their Drafts (off by
                                     default: on its card alone)
   POST   /delegation/inbox/check  — check the inbox now (202; 409 when the
-                                    switch is off or a check is running)
+                                    switch is off, everything is paused or
+                                    a check is running)
   GET    /delegation/replies      — the reply cards waiting for the caller
                                     (from the database; no Gmail call)
   POST   /delegation/drafts/{id}/send — {thread_moved_on?}: send a draft
@@ -87,33 +91,12 @@ Routes:
                                     an answer (same checks and limit); the
                                     request and the Executive's line on what
                                     it changed join the card's conversation
-  PUT    /delegation/handle-it    — {enabled?, mode?}: Handle it for me,
-                                    the inbox watcher sending some replies on
-                                    its own, mode careful | balanced | bold
-                                    (delegation.handle_it). Needs a
-                                    caller the API knows is that person
-                                    (signed sign-ins, or local login: 403 /
-                                    409 ``caller_signing_required``), and
-                                    turning it on needs Draft replies to my
-                                    inbox on (409). Turning the inbox watcher
-                                    off turns it off too
-  PUT    /delegation/training     — {replies?, follow_ups?, actions?, drafts?,
-                                    actions_on?}: put Act as me's settings in
-                                    or out of training, or Suggested actions
-                                    On (delegation.training). Needs a
+  PUT    /delegation/training     — {drafts}: keep edited drafts as how
+                                    they write (delegation.training). Needs a
                                     caller the API knows is that person, but
-                                    for a change that only holds more back
-  DELETE /delegation/learned/{id} — forget one thing it learned in training
-                                    (the "on its own next time" tick on a
-                                    card, or an example). The caller's own only
-  PUT    /delegation/take-the-lead — {enabled}: Take the lead as you, the
-                                    owner's alone for now: Handle it for
-                                    me's setting gives way to the added rules
-                                    (orchestrator.take_the_lead); turning it
-                                    on turns Handle it for me on
-  GET|POST /delegation/take-the-lead/rules, DELETE …/rules/{id}
-                                  — the caller's own rules for it (removing
-                                    one needs the same provable caller)
+                                    for turning it off
+  DELETE /delegation/learned/{id} — forget one kept example. The caller's
+                                    own only
   GET    /delegation/invites      — the meeting invite cards waiting for the
                                     caller (delegation.invites; from the
                                     database, no calendar call). Accept and
@@ -274,7 +257,8 @@ class TeamOut(BaseModel):
 class LearnedOut(BaseModel):
     id: int
     label: str
-    # The setting it was learned under: replies, follow_ups, actions or drafts.
+    # The setting it was kept under: training (someone it may send to on
+    # its own) or drafts (how they write).
     setting: str
     # What they sent after changing a draft, kept as an example ("").
     example: str
@@ -283,71 +267,43 @@ class LearnedOut(BaseModel):
 
 
 class TrainingOut(BaseModel):
-    """Act as me in training, per setting, and what it learned there."""
+    """Act as me in training (delegation.training): the switch, Learn from my
+    edits, and what it learned."""
 
-    replies: bool
-    follow_ups: bool
-    actions: bool
+    # In training: nothing goes out as them on its own but to people they allowed.
+    training: bool = False
     drafts: bool
-    # Suggested actions On: carried out with no allow (false while in training).
-    actions_on: bool = False
-    # The caller's own, newest first.
+    # The caller's own, newest first: who it may send to on its own
+    # (setting "training") and how they write (setting "drafts").
     learned: list[LearnedOut] = []
 
 
 class TrainingUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    replies: bool | None = None
-    follow_ups: bool | None = None
-    actions: bool | None = None
+    training: bool | None = None
     drafts: bool | None = None
-    actions_on: bool | None = None
 
 
 class HandleItOut(BaseModel):
-    """Handle it for me: the switch and its setting (careful, balanced, bold)."""
+    """Handle it for me: on with Draft replies to my inbox (no switch of
+    its own, delegation.handle_it). Approvals decides what goes."""
 
     enabled: bool
-    mode: str
     # Whether this server can tie the switch to the person (signed sign-ins
     # or local login); without it nothing is sent on its own.
     available: bool
     sent_today: int = 0
-    # Take the lead as you: the setting's limits give way to the added rules
-    # (orchestrator.take_the_lead). Only the owner can have it in this build.
-    lead: bool = False
-    lead_available: bool = False
-
-
-class LeadUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    enabled: bool
-
-
-class LeadRuleIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: str
-    value: str
-
-
-class LeadRuleOut(BaseModel):
-    id: int
-    kind: str
-    value: str
-
-
-class LeadRulesOut(BaseModel):
-    rules: list[LeadRuleOut]
+    # On, but set before Approvals took over from the dial: everything it
+    # would send waits for the person until they set it again
+    # (handle_it.person_level).
+    needs_choice: bool = False
 
 
 class HandleItUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool | None = None
-    mode: str | None = None
+    enabled: bool
 
 
 class DisclosureOut(BaseModel):
@@ -483,9 +439,9 @@ class ReplyCardOut(BaseModel):
     waited_because: str = ""
     # "follow_up": the draft chases the caller's own unanswered email.
     source: str = ""
-    # In training: Send + allow is offered (delegation.training).
-    can_allow: bool = False
     # Drafts in training: "Do it like this next time" is offered.
+    # In training: "Send to them on its own next time" is offered (delegation.training).
+    can_allow: bool = False
     learns_style: bool = False
     # Also in the caller's mailbox's Drafts; False: on this card alone.
     in_mailbox: bool = True
@@ -510,6 +466,10 @@ class ReplyCardOut(BaseModel):
     # When it was last brought up to date with newer mail; Send passes it
     # back as edits.seen_caught_up_at.
     caught_up_at: str = ""
+    # The Executive is doing what the email asks right now: poll until false.
+    working: bool = False
+    # The files the reply carries, by name; attached when it is sent.
+    files: list[str] = Field(default_factory=list)
 
 
 class RepliesOut(BaseModel):
@@ -589,7 +549,7 @@ class InviteCardOut(BaseModel):
     # card says to connect again (connect_command) instead of offering Accept.
     can_answer: bool
     # In training: the "Accept from them on its own next time" tick.
-    can_allow: bool
+    can_allow: bool = False
     # Why Handle it for me left it for them, in words ("" when it was off).
     waited_because: str
     connect_command: str
@@ -605,7 +565,7 @@ class ActionCardOut(BaseModel):
     created_at: str
     why: str
     actions: list[CardActionOut]
-    # In training: Approve + allow is offered (delegation.training).
+    # In training: "Do this on its own next time" is offered.
     can_allow: bool = False
 
 
@@ -852,24 +812,16 @@ def _disclosure_out(person_id: int) -> DisclosureOut:
 def _handle_it_out(person_id: int) -> HandleItOut:
     from datetime import UTC, datetime
 
-    from openexecutive.delegation import handle_it, training
-    from openexecutive.people.store import get_person
+    from openexecutive.delegation import handle_it
 
     stored = handle_it.get(person_id)
-    trained = training.get(person_id).replies
     try:
         today = handle_it.sent_today(person_id, datetime.now(UTC))
     except Exception:
         today = 0
-    try:
-        found = get_person(person_id)
-        principal = bool(found is not None and found.is_principal)
-    except Exception:
-        principal = False
     return HandleItOut(
-        enabled=stored.enabled, mode=stored.mode, available=handle_it.signing_ok(), sent_today=today,
-        lead=principal and stored.enabled and not trained and handle_it.leading(person_id),
-        lead_available=principal,
+        enabled=stored.enabled, available=handle_it.signing_ok(), sent_today=today,
+        needs_choice=stored.switch and not stored.chosen,
     )
 
 
@@ -888,10 +840,7 @@ def _training_out(person_id: int) -> TrainingOut:
     except Exception:
         logger.warning("delegation: couldn't read what Act as me learned", exc_info=True)
         learned = []
-    return TrainingOut(
-        replies=switches.replies, follow_ups=switches.follow_ups, actions=switches.actions,
-        drafts=switches.drafts, actions_on=switches.actions_without_asking, learned=learned,
-    )
+    return TrainingOut(training=switches.training, drafts=switches.drafts, learned=learned)
 
 
 def _example_text(stored: str) -> str:
@@ -1002,9 +951,6 @@ async def update_delegation_team(request: Request, body: TeamUpdate) -> Delegati
 def _set_inbox(person_id: int, enabled: bool) -> None:
     from openexecutive.delegation import inbox
 
-    if not enabled:
-        # Handle it for me sends what the watcher drafts: it goes with it.
-        _set_handle_it(person_id, enabled=False, mode=None)
     before = inbox.get_watch(person_id).enabled
     if before == enabled:
         return
@@ -1028,6 +974,14 @@ async def update_delegation_inbox(request: Request, body: InboxUpdate) -> Delega
     if body.enabled is None and body.mailbox_drafts is None:
         raise _refuse(422, "nothing_to_change", "Say what to change.")
     if body.enabled:
+        from openexecutive.delegation.gmail import normalize_email
+        from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
+
+        # Its replies may go on their own under Approvals, so only the
+        # person turns it on (a server without signed sign-ins sends nothing
+        # on its own anyway: handle_it.signing_ok).
+        if caller_refusal(api_caller.caller(request), normalize_email(person.email or "")) == NOT_YOURS:
+            raise _refuse(403, "not_yours", "Only you can turn on replies to your inbox.")
         if not is_enabled(person_id):
             raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
         status = await gmail_status(person.email)
@@ -1065,7 +1019,13 @@ async def check_delegation_inbox(request: Request) -> InboxOut:
     person = _caller(request)
     person_id = _person_id(person)
     if not inbox.get_watch(person_id).enabled:
-        raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
+        raise _refuse(409, "inbox_off", "Turn on Draft replies to your inbox first.")
+    from openexecutive.scheduler.pause import is_paused
+
+    if is_paused():
+        # Paused, it checks nothing on its own, a Check now included
+        # (scan_person settles sends already started and nothing more).
+        raise _refuse(409, "paused", "Everything is paused. Resume it to check your inbox.")
     if inbox.scanning(person_id):
         raise _refuse(409, "in_progress", "It's checking your inbox already.")
     from openexecutive.audit import cost_caps
@@ -1356,6 +1316,21 @@ async def send_chat_draft(request: Request, row_id: int, body: ChatDraftSendIn) 
     return ChatDraftSentOut()
 
 
+@router.delete("/delegation/drafts/{row_id}", response_model=ChatDraftOut)
+async def delete_chat_draft(request: Request, row_id: int) -> ChatDraftOut:
+    """Delete a draft chat wrote as the caller from their Drafts, on their
+    tap (``delegation.chat_draft_card.discard``). Only the version its card
+    last saw; their own drafts only. Sends nothing."""
+    from openexecutive.delegation.chat_draft_card import discard
+    from openexecutive.delegation.reply_send import SendRefused
+
+    person = _caller(request)
+    try:
+        return ChatDraftOut(**await discard(person, row_id, caller=api_caller.caller(request)))
+    except SendRefused as refused:
+        raise _draft_refused(refused) from None
+
+
 @router.put("/delegation/replies/{decision_id}/recipients", response_model=ReplyCardOut)
 async def update_delegation_reply_recipients(
     request: Request, decision_id: int, body: ReplyRecipientsUpdate,
@@ -1445,10 +1420,20 @@ async def change_delegation_reply(request: Request, decision_id: int, body: Repl
     instance = get_decision_instance(decision_id)
     if instance is None or instance.decision_class != DECISION_CLASS or instance.approver_person_id != person_id:
         raise _refuse(404, "not_found", "That reply isn't waiting for you any more.")
+    changed: list[str] = []
     try:
         _, changed = await answers.change(
             instance, caller=api_caller.caller(request), resolver=person_id, text=body.text,
         )
+    except answers.NeedsWork:
+        # Work for the Executive's tools (reading her files, making a
+        # spreadsheet): it does it on the card, as when the email came in.
+        from openexecutive.delegation import card_work
+
+        if not card_work.start(person, decision_id, ask=body.text):
+            if card_work.running(decision_id):
+                raise _refuse(409, "busy", "I'm already working on this one.") from None
+            raise _refuse(404, "not_found", "That reply isn't waiting for you any more.") from None
     except SendRefused as refused:
         raise HTTPException(
             status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
@@ -1498,64 +1483,6 @@ def get_delegation_invites(request: Request) -> InviteCardsOut:
     return InviteCardsOut(cards=[InviteCardOut(**asdict(card)) for card in found])
 
 
-def _set_handle_it(person_id: int, *, enabled: bool | None, mode: str | None) -> None:
-    from openexecutive.delegation import handle_it
-
-    if enabled is False:
-        # Take the lead as you rides on Handle it; turning it back on later
-        # starts from the dial, not from the lead.
-        _lead_off(person_id)
-    before = handle_it.get(person_id)
-    if (enabled is None or enabled == before.enabled) and (mode is None or mode == before.mode):
-        return
-    after = handle_it.set_(person_id, enabled=enabled, mode=mode, updated_by=f"person:{person_id}")
-    if after.enabled == before.enabled and after.mode == before.mode:
-        return
-    _audit(
-        "delegation_handle_it_changed",
-        f"Handle it for me {'on' if after.enabled else 'off'} for person {person_id}",
-        {"person_id": person_id, "enabled": after.enabled, "mode": after.mode},
-    )
-
-
-def _lead_off(person_id: int) -> None:
-    from openexecutive.orchestrator import take_the_lead
-
-    scope = take_the_lead.person_scope(person_id)
-    if take_the_lead.get(scope).enabled:
-        take_the_lead.set_(scope, enabled=False, updated_by=f"person:{person_id}")
-
-
-@router.put("/delegation/handle-it", response_model=DelegationOut)
-async def update_delegation_handle_it(request: Request, body: HandleItUpdate) -> DelegationOut:
-    from openexecutive.delegation import handle_it, inbox
-    from openexecutive.delegation.gmail import normalize_email
-    from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
-
-    person = _caller(request)
-    person_id = _person_id(person)
-    refused = caller_refusal(api_caller.caller(request), normalize_email(person.email or ""))
-    if refused == NOT_YOURS:
-        raise _refuse(403, "not_yours", "Only you can change Handle it for me.")
-    # Turning it off only narrows what the watcher does, so it stays
-    # possible after the server loses signed sign-ins.
-    turning_off = body.enabled is False and body.mode is None
-    if refused is not None and not turning_off:
-        raise _refuse(
-            409, "caller_signing_required",
-            "Handle it for me needs signed sign-ins on this server, so that nobody else can turn it on for you.",
-        )
-    if body.mode is not None and body.mode not in handle_it.MODES:
-        raise _refuse(422, "bad_mode", f"Unknown setting: {body.mode}.")
-    if body.enabled:
-        if not is_enabled(person_id):
-            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
-        if not inbox.get_watch(person_id).enabled:
-            raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
-    _set_handle_it(person_id, enabled=body.enabled, mode=body.mode)
-    return await _state(person)
-
-
 def _set_calendar(person_id: int, enabled: bool) -> None:
     from openexecutive.delegation import calendar
 
@@ -1564,7 +1491,7 @@ def _set_calendar(person_id: int, enabled: bool) -> None:
     calendar.set_enabled(person_id, enabled, updated_by=f"person:{person_id}")
     _audit(
         "delegation_calendar_changed",
-        f"Read my calendar turned {'on' if enabled else 'off'} by person {person_id}",
+        f"Read your calendar turned {'on' if enabled else 'off'} by person {person_id}",
         {"person_id": person_id, "enabled": enabled},
     )
 
@@ -1624,34 +1551,18 @@ async def update_delegation_disclosure(request: Request, body: DisclosureUpdate)
 
 @router.put("/delegation/training", response_model=DelegationOut)
 async def update_delegation_training(request: Request, body: TrainingUpdate) -> DelegationOut:
-    """Put Act as me's settings in or out of training, or Suggested actions
-    On (``actions_on``: carried out with no allow). Putting Replies or
-    Follow-ups in only holds more back, and taking Suggested actions out of
-    training or On stops cards being carried out on their own, so those need
-    no signed sign-in; anything else does. Putting Replies or Follow-ups in turns Take
-    the lead as you off: in training only what the person allowed goes."""
+    """In training (holds everything sent as them but to people they
+    allowed) and Learn from my edits. Putting it in training, or keeping
+    less, needs no signed sign-in; leaving training or keeping more does."""
     from openexecutive.delegation import training
 
     changes = {k: v for k, v in body.model_dump().items() if v is not None}
-    # Suggested actions is one of Always ask, In training or On: picking one
-    # leaves the other.
-    if changes.get(training.ACTIONS_ON) is True:
-        changes[training.ACTIONS] = False
-    elif training.ACTIONS in changes:
-        # Out of training without asking for On is Always ask, never On.
-        changes[training.ACTIONS_ON] = False
-    narrowing = all(
-        (v is True and k in (training.REPLIES, training.FOLLOW_UPS))
-        or (v is False and k in (training.ACTIONS, training.ACTIONS_ON))
-        for k, v in changes.items()
-    )
+    narrowing = all(v is (k == training.TRAINING) for k, v in changes.items())
     person = _signed_caller(request, narrowing=narrowing)
     person_id = _person_id(person)
     before = training.get(person_id)
     changed = {k: v for k, v in changes.items() if before.on(k) != v}
     if changed:
-        if changed.get(training.REPLIES) or changed.get(training.FOLLOW_UPS):
-            _lead_off(person_id)
         training.set_(person_id, changed, updated_by=f"person:{person_id}")
         _audit(
             "delegation_training_changed", f"Act as me training changed for person {person_id}",
@@ -1662,8 +1573,8 @@ async def update_delegation_training(request: Request, body: TrainingUpdate) -> 
 
 @router.delete("/delegation/learned/{allowed_id}", response_model=DelegationOut)
 async def delete_delegation_learned(request: Request, allowed_id: int) -> DelegationOut:
-    """Forget one thing Act as me learned in training. Only the caller's
-    own; holding more back, so no signed sign-in needed."""
+    """Forget one example Act as me kept. Only the caller's own; keeping
+    less, so no signed sign-in needed."""
     from openexecutive.delegation import training
 
     person = _signed_caller(request, narrowing=True)
@@ -1695,67 +1606,31 @@ def _signed_caller(request: Request, *, narrowing: bool) -> Person:
     return person
 
 
-@router.put("/delegation/take-the-lead", response_model=DelegationOut)
-async def update_take_the_lead_as_you(request: Request, body: LeadUpdate) -> DelegationOut:
-    """Take the lead as you: the owner's own switch. Turning it on turns on
-    Handle it for me too; turning it off leaves Handle it as it was."""
-    from openexecutive.delegation import inbox, training
-    from openexecutive.orchestrator import take_the_lead
-
-    person = _signed_caller(request, narrowing=not body.enabled)
-    person_id = _person_id(person)
-    if not person.is_principal:
-        raise _refuse(403, "owner_only", "Only the account owner can use Take the lead for now.")
-    if body.enabled:
-        if not is_enabled(person_id):
-            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
-        if not inbox.get_watch(person_id).enabled:
-            raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
-        switches = training.get(person_id)
-        if switches.replies or switches.follow_ups:
-            raise _refuse(
-                409, "in_training", "Replies or Follow-ups are in training. Take them out of training first.",
-            )
-        _set_handle_it(person_id, enabled=True, mode=None)
-    scope = take_the_lead.person_scope(person_id)
-    before = take_the_lead.get(scope).enabled
-    take_the_lead.set_(scope, enabled=body.enabled, updated_by=f"person:{person_id}")
-    if before != body.enabled:
-        _audit(
-            "take_the_lead_changed",
-            f"Take the lead as you {'on' if body.enabled else 'off'} for person {person_id}",
-            {"person_id": person_id, "scope": "as_you", "enabled": body.enabled},
-        )
-    return await _state(person)
-
-
-# How far it goes as you: one dial over Write drafts as me, Draft replies to
-# my inbox, Handle it for me and its level, and Everything (Take the lead as
-# you). Each step adds to the one before it.
-REACH_STEPS: tuple[str, ...] = ("off", "when_asked", "inbox", "careful", "balanced", "bold", "everything")
-_SENDING_FROM = REACH_STEPS.index("careful")
+# What it writes as you: one dial over Write drafts as me, Draft replies to
+# my inbox and Handle it for me. Each step adds to the one before it. The web
+# app's picker shows the first three; its Handle it for me switch moves
+# between "inbox" and "handle_it", and the person's level then decides which
+# replies go on their own (delegation.handle_it).
+REACH_STEPS: tuple[str, ...] = ("off", "when_asked", "inbox", "handle_it")
 
 
 class ReachUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    step: Literal["off", "when_asked", "inbox", "careful", "balanced", "bold", "everything"]
+    step: Literal["off", "when_asked", "inbox", "handle_it"]
 
 
 def reach_of(person_id: int) -> str:
     """Where ``person_id`` is on the dial, from the switches it sets."""
-    from openexecutive.delegation import handle_it, inbox, training
+    from openexecutive.delegation import handle_it, inbox
 
     if not is_enabled(person_id):
         return "off"
     if not inbox.get_watch(person_id).enabled:
         return "when_asked"
-    stored = handle_it.get(person_id)
-    if not stored.enabled:
+    if not handle_it.get(person_id).enabled:
         return "inbox"
-    if not training.get(person_id).replies and handle_it.leading(person_id):
-        return "everything"
-    return stored.mode
+    return "handle_it"
 
 
 @router.put("/delegation/reach", response_model=DelegationOut)
@@ -1764,29 +1639,30 @@ async def update_delegation_reach(request: Request, body: ReachUpdate) -> Delega
     """Move the dial. Going down turns the higher switches off first, top
     down, and needs no signed sign-in. Going up turns each one on in order
     through its own route, so every check that switch makes still applies
-    (the mailbox connected, signed sign-ins, the owner alone for Everything,
-    not in training); the first one that refuses stops the move there, at a
-    step that is itself whole. Training is left as it is."""
-    from openexecutive.delegation import handle_it
-
+    (the mailbox connected, signed sign-ins); the first one that refuses
+    stops the move there, at a step that is itself whole."""
     person = _caller(request)
     person_id = _person_id(person)
     target = REACH_STEPS.index(body.step)
     current = REACH_STEPS.index(reach_of(person_id))
     if target == current:
+        from openexecutive.delegation import handle_it
+
+        if body.step == "handle_it" and not handle_it.get(person_id).chosen:
+            # A switch left on from before it was their own choice: picking
+            # it again is that choice (its own route's checks apply).
+            await update_delegation_handle_it(request, HandleItUpdate(enabled=True))
         return await _state(person)
 
     # Down: highest first, so nothing is ever on above a switch that's off.
-    if target < REACH_STEPS.index("everything"):
-        _lead_off(person_id)
-    if target < _SENDING_FROM:
-        _set_handle_it(person_id, enabled=False, mode=None)
+    if target < REACH_STEPS.index("handle_it"):
+        _set_handle_it(person_id, enabled=False)
     if target < REACH_STEPS.index("inbox"):
         _set_inbox(person_id, False)
     if target < REACH_STEPS.index("when_asked"):
         return await update_delegation(request, DelegationUpdate(enabled=False))
 
-    # Up, or across the sending steps: each switch through its own route.
+    # Up: each switch through its own route.
     if not is_enabled(person_id):
         await update_delegation(request, DelegationUpdate(enabled=True))
     if target >= REACH_STEPS.index("inbox"):
@@ -1794,60 +1670,9 @@ async def update_delegation_reach(request: Request, body: ReachUpdate) -> Delega
 
         if not inbox.get_watch(person_id).enabled:
             await update_delegation_inbox(request, InboxUpdate(enabled=True))
-    if target >= _SENDING_FROM:
-        mode = body.step if body.step in handle_it.MODES else None
-        stored = handle_it.get(person_id)
-        if stored.enabled and mode is not None and handle_it.MODES.index(mode) < handle_it.MODES.index(stored.mode):
-            # A lower level only holds more back: no signed sign-in needed.
-            _set_handle_it(person_id, enabled=None, mode=mode)
-        elif not stored.enabled or (mode is not None and mode != stored.mode):
-            await update_delegation_handle_it(request, HandleItUpdate(enabled=True, mode=mode))
-    if body.step == "everything":
-        await update_take_the_lead_as_you(request, LeadUpdate(enabled=True))
+    if target >= REACH_STEPS.index("handle_it"):
+        await update_delegation_handle_it(request, HandleItUpdate(enabled=True))
     return await _state(person)
-
-def _rules_out(person_id: int) -> LeadRulesOut:
-    from openexecutive.orchestrator import take_the_lead
-
-    try:
-        rules = take_the_lead.list_rules([take_the_lead.person_scope(person_id)])
-    except Exception as exc:
-        raise _refuse(503, "unavailable", "Couldn't read your rules.") from exc
-    return LeadRulesOut(rules=[LeadRuleOut(id=r.id, kind=r.kind, value=r.value) for r in rules])
-
-
-@router.get("/delegation/take-the-lead/rules", response_model=LeadRulesOut)
-def get_my_lead_rules(request: Request) -> LeadRulesOut:
-    """The caller's own rules for Take the lead as you."""
-    return _rules_out(_person_id(_caller(request)))
-
-
-@router.post("/delegation/take-the-lead/rules", response_model=LeadRulesOut)
-def add_my_lead_rule(request: Request, body: LeadRuleIn) -> LeadRulesOut:
-    from openexecutive.orchestrator import take_the_lead
-
-    # Adding a rule only holds more back, but it is still theirs alone.
-    person = _signed_caller(request, narrowing=True)
-    person_id = _person_id(person)
-    try:
-        take_the_lead.add_rule(
-            take_the_lead.person_scope(person_id), body.kind, body.value, created_by=f"person:{person_id}",
-        )
-    except take_the_lead.RuleError as exc:
-        raise _refuse(422, "bad_rule", str(exc)) from None
-    return _rules_out(person_id)
-
-
-@router.delete("/delegation/take-the-lead/rules/{rule_id}", response_model=LeadRulesOut)
-def delete_my_lead_rule(request: Request, rule_id: int) -> LeadRulesOut:
-    from openexecutive.orchestrator import take_the_lead
-
-    # Removing a rule lets more go, so it needs the request to be provably theirs.
-    person = _signed_caller(request, narrowing=False)
-    person_id = _person_id(person)
-    if not take_the_lead.delete_rule(rule_id, take_the_lead.person_scope(person_id)):
-        raise _refuse(404, "not_found", "That rule isn't there.")
-    return _rules_out(person_id)
 
 
 @router.get("/delegation/handled", response_model=HandledOut)
@@ -2021,3 +1846,45 @@ def reset_delegation_voice(request: Request) -> VoiceOut:
         {"op": "reset", "person_id": person_id},
     )
     return _voice_out(saved)
+
+
+def _set_handle_it(person_id: int, *, enabled: bool) -> None:
+    from openexecutive.delegation import handle_it
+
+    before = handle_it.get(person_id)
+    if enabled == before.switch and before.chosen:
+        return
+    after = handle_it.set_(person_id, enabled=enabled, updated_by=f"person:{person_id}")
+    _audit(
+        "delegation_handle_it_changed",
+        f"Handle it for me {'on' if after.enabled else 'off'} for person {person_id}",
+        {"person_id": person_id, "enabled": after.enabled},
+    )
+
+
+@router.put("/delegation/handle-it", response_model=DelegationOut)
+async def update_delegation_handle_it(request: Request, body: HandleItUpdate) -> DelegationOut:
+    from openexecutive.delegation import inbox
+    from openexecutive.delegation.gmail import normalize_email
+    from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
+
+    person = _caller(request)
+    person_id = _person_id(person)
+    refused = caller_refusal(api_caller.caller(request), normalize_email(person.email or ""))
+    if refused == NOT_YOURS:
+        raise _refuse(403, "not_yours", "Only you can change Handle it for me.")
+    # Turning it off only narrows what the watcher does, so it stays
+    # possible after the server loses signed sign-ins.
+    turning_off = body.enabled is False
+    if refused is not None and not turning_off:
+        raise _refuse(
+            409, "caller_signing_required",
+            "Handle it for me needs signed sign-ins on this server, so that nobody else can turn it on for you.",
+        )
+    if body.enabled:
+        if not is_enabled(person_id):
+            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+        if not inbox.get_watch(person_id).enabled:
+            raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
+    _set_handle_it(person_id, enabled=body.enabled)
+    return await _state(person)

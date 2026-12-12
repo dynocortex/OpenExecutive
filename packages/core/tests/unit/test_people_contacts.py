@@ -36,6 +36,18 @@ from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.people.models import AuthorityScope
 
+
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'ben@co.example,cara@co.example,dana@prospect.example,exec@example.com,jordan@acme.example,nobody@elsewhere.example,old@co.example,olivia@co.example,stranger@elsewhere.example,stranger@x.example')
+
 EXEC = "exec@example.com"
 OWNER_EMAIL = "olivia@co.example"
 TEAM_EMAIL = "ben@co.example"
@@ -421,7 +433,22 @@ def test_create_alert_does_not_route_to_a_contact(roster: SimpleNamespace) -> No
     assert alert_tools._routable_person(99999) is True  # unknown ids route as before
 
 
-@pytest.mark.parametrize("caller", [TEAM_EMAIL, OWNER_EMAIL])
+def test_a_teammate_cannot_set_a_head_and_hears_nothing_about_a_contact(roster: SimpleNamespace) -> None:
+    """Setting a head is the principal's: a teammate's PATCH is refused the
+    same way whoever they name (api/routes/departments.py)."""
+    from openexecutive.api.routes import departments as departments_route
+
+    dept_store.seed_default_departments()
+    app = FastAPI()
+    app.include_router(departments_route.router)
+    client = TestClient(app)
+    headers = {"x-caller-email": TEAM_EMAIL}
+    for head in (roster.contact, roster.teammate, 99999):
+        r = client.patch("/departments/finance", json={"head_person_id": head}, headers=headers)
+        assert r.status_code == 403 and r.json()["detail"] == departments_route.PRINCIPAL_ONLY_DETAIL
+
+
+@pytest.mark.parametrize("caller", [OWNER_EMAIL])
 def test_department_head_cannot_be_a_contact_and_says_nothing_about_one(
     roster: SimpleNamespace, caller: str
 ) -> None:
@@ -1629,19 +1656,30 @@ def test_solo_block_adds_contacts_only_on_the_principals_turn(roster: SimpleName
 
 
 @pytest.mark.parametrize("mode", ["solo", "team"])
-def test_unattended_passes_never_reach_a_contact(roster: SimpleNamespace, mode: str) -> None:
+def test_unattended_passes_never_reach_a_contact(
+    roster: SimpleNamespace, mode: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import outside_mode
     from openexecutive.orchestrator.schedule_tools import SCHEDULE_TOOL_HANDLERS, unattended_toolkit
 
+    # Even under Hands-off: nobody watches the pass, so a message waits on the
+    # principal's card at every level (levels.decide, UNATTENDED).
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
     tools = [{"name": "message_person"}, {"name": "lookup_person"}]
     _, handlers = unattended_toolkit(tools, dict(SCHEDULE_TOOL_HANDLERS), mode)
     # Reflection and research run on their own synthetic session: never the
-    # principal's verified turn, so contacts do not exist there.
+    # principal's verified turn, so contacts do not exist there. A contact's
+    # id reads exactly like an id no one has: the same card, never a name.
     with _turn(Session(seen_channel_refs=set())):
         out = json.loads(asyncio.run(handlers["message_person"](
             {"person_id": roster.contact, "text": "Checking in"}
         )))
+        nobody = json.loads(asyncio.run(handlers["message_person"](
+            {"person_id": 99_999, "text": "Checking in"}
+        )))
         found = json.loads(asyncio.run(handlers["lookup_person"]({"query": "Jordan"})))
-    assert "error" in out and "Jordan" not in out["error"]
+    assert out["status"] == nobody["status"] == "waiting_for_approval"
+    assert out["message"] == nobody["message"] and "Jordan" not in json.dumps(out)
     assert found["matches"] == []
 
 

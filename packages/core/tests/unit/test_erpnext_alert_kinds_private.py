@@ -89,6 +89,12 @@ PAYLOADS: dict[str, dict[str, Any]] = {
         "text": "Purchase invoice ACC-PINV-2026-00041 from Bolt Supply prices 1 item(s) at least 10% above "
                 "their average: DEMO-CBL-100 at $41.30 a unit against $35.00.",
     },
+    "credit_near_limit": {
+        "key": "credit_near:0123456789abcdef01234567",
+        "title": "Harbor Electric is at 91% of its credit limit",
+        "text": "Harbor Electric's credit limit is 50,000.00 EUR; it owes 45,500.00 EUR.",
+        "for_users": ["sara@example.com"],
+    },
     # The shared vector's alert (tests/fixtures/erpnext/cash_outlook_vector.json).
     "cash_low_point": {
         "key": "Aurora Components (Demo):2026-W49",
@@ -101,6 +107,20 @@ PAYLOADS: dict[str, dict[str, Any]] = {
         "key": "valuation_jump:0123456789abcdef01234567",
         "title": "DEMO-PNL-12 valuation rose 35% in Stores - AC",
         "text": "The valuation rate of DEMO-PNL-12 in Stores - AC moved from $112.00 to $151.20 on 2026-11-22.",
+    },
+    "books_health": {
+        "key": "Acme Ltd:negative_stock",
+        "title": "Stock below zero in Acme Ltd",
+        "text": "2 found in Acme Ltd on 2026-11-30. Find what took it below zero in the Stock Ledger.",
+        # Ignored: books_health names no readers (G9), so it stays the principal's.
+        "for_users": ["sara@example.com"],
+    },
+    "unusual_journal": {
+        "key": "ACC-JV-2026-00412",
+        "title": "Journal ACC-JV-2026-00412 matches 3 review rules",
+        "text": "Manual journal ACC-JV-2026-00412 in Acme Ltd, dated Saturday, Nov 28, 2026, for USD 25,000.00.",
+        # Ignored: unusual_journal names no readers.
+        "for_users": ["sara@example.com"],
     },
 }
 

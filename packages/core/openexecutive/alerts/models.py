@@ -1,8 +1,40 @@
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# A model's way of saying there is nothing to do ("none", "N/A", "-"):
+# read as no action, so no card shows the word as if it were one.
+_NO_ACTION_RE = re.compile(
+    r"(?:none|null|nil|n/?a|no action(?: needed| required| to take)?|no further action|nothing(?: to do)?|"
+    r"not applicable|-+|\u2013|\u2014)",
+    re.IGNORECASE,
+)
+
+
+def no_action_to_empty(value: str | None) -> str:
+    """``value``, or empty when it only says there is nothing to do."""
+    text = value or ""
+    core = text.strip().strip(".!").strip()
+    return "" if not core or _NO_ACTION_RE.fullmatch(core) else text
+
+
+
+# The sources whose body code builds around an untrusted block (a watch
+# notice's rows), which people see unwrapped (content_trust.for_people).
+UNWRAPPED_SOURCES = frozenset({"watch"})
+
+
+def body_for_people(alert: Alert, *, markdown: bool = True) -> str:
+    """The alert's body as a person reads it: a watch notice's rows without
+    the block the model reads them in; any other body as stored."""
+    if alert.source not in UNWRAPPED_SOURCES:
+        return alert.body or ""
+    from openexecutive.orchestrator.content_trust import for_people
+
+    return for_people(alert.body or "", markdown=markdown)
 
 # Topic tag on an alert only the principal may see: one raised on a turn
 # about mail from one of their contacts or mail they forwarded, or a meeting
@@ -163,6 +195,27 @@ CARD_NEEDS: frozenset[str] = frozenset({NEEDS_ANSWER, NEEDS_CHOICE, NEEDS_OK, NE
 MIN_CHOICES, MAX_CHOICES, MAX_CHOICE_CHARS = 2, 4, 60
 
 
+# Tags only a code-written card carries (``AlertEvent.card``), each a
+# kind's own tag, the one a mute must equal to drop it
+# (``preferences.matches_kind_mute``): a triaged card's are dropped, so no
+# model, steered by an email, can offer "Mute this topic" on a kind and so
+# silence every real card of it, or make its card read as one of these
+# (Ask why's own seed for an unusual journal keys on its tag).
+CODE_CARD_TAGS: frozenset[str] = frozenset({"credit_hold", "credit_near_limit", "unusual_journal"})
+
+
+class CodeCard(BaseModel):
+    """A card's words, severity and tags, written by code (``AlertEvent.card``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    headline: str
+    body: str
+    action: str
+    severity: AlertSeverity
+    topic_tags: list[str]
+
+
 class AlertEvent(BaseModel):
     """An external event that may or may not become an alert."""
 
@@ -200,6 +253,17 @@ class AlertEvent(BaseModel):
     # With ``private``: People ids the alert is also for (``NAMED_TAG_PREFIX``),
     # set only by the ERPNext event route from the event's own list.
     named_person_ids: list[int] = Field(default_factory=list)
+    # With ``named_person_ids``: a key under which each named person gets at
+    # most one message a day (UTC; ``store.claim_named_message``); later
+    # cards under it that day wait on their Home with no message. Set only by
+    # the ERPNext event route.
+    push_once_a_day: str = ""
+    # A card written wholly by code (``CodeCard``): triage never runs, so no
+    # model decides whether it is raised or writes a word of it; a mute
+    # still drops it, but only one equal to its kind's tag (its first), never
+    # a generic one like "finance" (``preferences.matches_kind_mute``). Set only by the
+    # ERPNext event route.
+    card: CodeCard | None = None
     # With ``private`` and ``named_person_ids``: a reader group's own copy
     # (``READERS_ONLY_TAG``), never routed to the principal. Without a named
     # reader it is dropped, never given to the principal instead.
@@ -236,6 +300,11 @@ class TriageDecision(BaseModel):
     topic_tags: list[str] = Field(default_factory=list)
     dedup_key: str = ""
     reason_if_suppressed: str = ""
+
+    @field_validator("suggested_action", mode="before")
+    @classmethod
+    def _no_action(cls, value: str | None) -> str:
+        return no_action_to_empty(value)
     # Shift 3 broadcast routing. Set when `channels` contains
     # DEPARTMENT_CHANNEL or COMPANY_BROADCAST so the dispatcher knows
     # WHERE to post. Empty strings when the alert is per-person or
@@ -248,6 +317,12 @@ class Alert(BaseModel):
     """A persisted alert row."""
 
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("suggested_action", "recommended_move", mode="before")
+    @classmethod
+    def _no_action(cls, value: str | None) -> str:
+        # Rows stored before the triage step read "none" as empty too.
+        return no_action_to_empty(value)
 
     id: int | None = None
     external_id: str = ""

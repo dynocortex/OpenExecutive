@@ -50,6 +50,8 @@ SIDE_EFFECTING_TOOLS: frozenset[str] = frozenset({
     # Attunement: closing an open loop stops the nudge engine chasing it;
     # assigning one starts it
     "close_open_loop",
+    "reopen_open_loop",
+    "update_open_loop",
     "assign_open_loop",
     # Corrections (orchestrator/correction_tools.py): a brief item left out,
     # a follow-up cancelled or moved, a chat draft marked sent
@@ -269,6 +271,10 @@ def summarize_action(
     if tool_name == "close_open_loop" and (parsed or {}).get("status") != "closed":
         # Refused, or the loop was no longer open — nothing changed.
         return None
+    if tool_name == "update_open_loop" and (parsed or {}).get("status") != "changed":
+        return None
+    if tool_name == "reopen_open_loop" and (parsed or {}).get("status") != "reopened":
+        return None
     if tool_name == "assign_open_loop" and (parsed or {}).get("status") != "assigned":
         # Refused, or not assigned (duplicate, at cap, …) — nothing changed.
         return None
@@ -285,7 +291,7 @@ def summarize_action(
     if (
         parsed is not None
         and parsed.get("status") == "waiting_for_approval"
-        and tool_name not in ("propose_actions", "do_in_app", "save_workflow")
+        and tool_name not in ("propose_actions", "do_in_app", "save_workflow", "load_mcp_server")
         and not extension
     ):
         # Held for someone's approval (a team member's send or change, the
@@ -451,8 +457,11 @@ def summarize_action(
     elif tool_name == "mark_draft_sent":
         payload["summary"] = "Marked your draft sent"
     elif tool_name == "close_open_loop":
-        loop_id = tool_input.get("loop_id")
-        payload["summary"] = f"Closed open loop #{loop_id}" if loop_id else "Closed an open loop"
+        payload["summary"] = "Closed a task"
+    elif tool_name == "update_open_loop":
+        payload["summary"] = "Updated a task"
+    elif tool_name == "reopen_open_loop":
+        payload["summary"] = "Reopened a task"
     elif tool_name == "assign_open_loop":
         owner = str((parsed or {}).get("owner") or "")
         task = " ".join(str(tool_input.get("task", "") or "").split())[:80]
@@ -573,9 +582,16 @@ def summarize_action(
         payload["target"] = str(tool_input.get("field") or "") or None
         payload["link"] = "/company-profile"
     elif tool_name == "create_alert":
-        headline = (tool_input.get("headline") or "")[:60]
-        payload["summary"] = f"Flagged alert: {headline}" if headline else "Flagged alert"
-        payload["target"] = headline or None
+        # Only an alert handed to review gets a chip: "ask_in_reply" and
+        # "sender_has_open_card" raised nothing. Review may still drop it, so
+        # the chip doesn't promise a card. The tool's title field is
+        # "subject" (alert_tools.CREATE_ALERT_TOOL); kept cards land on Home.
+        if parsed is not None and parsed.get("status") != "alert_scheduled":
+            return None
+        subject = " ".join(str(tool_input.get("subject") or "").split())[:80]
+        payload["summary"] = f"Flagged for review: {subject}" if subject else "Flagged for review"
+        payload["target"] = subject or None
+        payload["link"] = "/"
     elif tool_name == "draft_artifact":
         title = (tool_input.get("title") or "")[:60]
         payload["summary"] = f"Drafted artifact for review: {title}" if title else "Drafted artifact for review"
@@ -631,8 +647,14 @@ def summarize_action(
         payload["target"] = integration or None
     elif tool_name == "load_mcp_server":
         url = tool_input.get("url", "")
-        payload["summary"] = f"Connected MCP server: {url}" if url else "Connected MCP server"
+        decision_id = (parsed or {}).get("decision_id")
+        waiting = (parsed or {}).get("status") == "waiting_for_approval"
+        if not waiting or not isinstance(decision_id, int) or isinstance(decision_id, bool):
+            return None
+        # Not connected yet: its card waits on its own page.
+        payload["summary"] = f"Waiting for your OK: tools of {(parsed or {}).get('server') or 'a server'}"
         payload["target"] = url or None
+        payload["link"] = f"/cards/{decision_id}"
     elif tool_name == "do_in_app":
         status = (parsed or {}).get("status")
         if status == "done":

@@ -287,6 +287,10 @@ class DraftCard:
     # was left (erpnext_credit.recheck, GET /erpnext/drafts only): approving
     # it is refused.
     changed: bool = False
+    # A Dunning card ERPNext's answer for its invoice flagged
+    # (integrations.erpnext_card_keep_up, GET /erpnext/drafts only): the page
+    # asks for its check (POST /erpnext/drafts/{id}/recheck).
+    flagged: bool = False
     # A watch job's card: the job's title (code's), and the reason step's
     # line for it, a model's words shown as "Why now".
     job_title: str = ""
@@ -1447,6 +1451,49 @@ CLOSED_ALREADY_OPEN = "already_open"
 # A reminder the ERP refused because its invoice has an open dispute
 # (DISPUTED_CODE): nothing was made, and approving again would refuse again.
 CLOSED_DISPUTED = "disputed"
+# Refusals approving the same card again would only repeat (oe_connector's
+# drafts.py and draft_changes.py), matched by a phrase of the ERP's text
+# anywhere in it (the MCP layer may put its own words first). Closed for good
+# in our own words; the ERP's are kept in the record only.
+CLOSED_DAILY_LIMIT = "daily_limit"
+CLOSED_OVER_CAP = "over_cap"
+CLOSED_NOT_ENABLED = "not_enabled"
+CLOSED_NOT_ALLOWED = "not_allowed"
+CLOSED_SOMEONE_ELSE = "someone_else"
+CLOSED_ERP_SETTINGS = "erp_settings"
+_NOT_ENABLED_TEXT = (
+    "The ERP isn't set up to take this kind of draft from here, so nothing was made and the card is closed."
+)
+_NOT_ALLOWED_TEXT = (
+    "Your ERP access doesn't allow this, so nothing was made and the card is closed."
+)
+_REPEATING_REFUSALS: tuple[tuple[str, str, str], ...] = (
+    ("today's limit of", CLOSED_DAILY_LIMIT,
+     "Today's limit of drafts from here is reached in the ERP, so nothing was made and the card is closed. "
+     "Ask for it again tomorrow."),
+    # Every form of the site's cap, the per-raise one included.
+    ("over the site's cap", CLOSED_OVER_CAP,
+     "This draft is over the ERP's cap for drafts from here, so nothing was made and the card is closed."),
+    ("are not enabled on this site", CLOSED_NOT_ENABLED, _NOT_ENABLED_TEXT),
+    ("are off on this site", CLOSED_NOT_ENABLED, _NOT_ENABLED_TEXT),
+    # The approver's own ERP access ("… in ERPNext" may become the product's
+    # name, so only the start is matched).
+    ("you cannot create ", CLOSED_NOT_ALLOWED, _NOT_ALLOWED_TEXT),
+    ("you cannot change ", CLOSED_NOT_ALLOWED, _NOT_ALLOWED_TEXT),
+    ("to check the stock free to move; you can't", CLOSED_NOT_ALLOWED, _NOT_ALLOWED_TEXT),
+    # Separation of duties against this approver (they asked for it, or set
+    # up the job): a card has one approver, so it closes saying someone else
+    # must approve. Checked before the prefix alone, below.
+    ("you asked for this", CLOSED_SOMEONE_ELSE,
+     "The ERP needs someone other than you to approve this, so nothing was made and the card is closed."),
+    ("you set up the job", CLOSED_SOMEONE_ELSE,
+     "The ERP needs someone other than you to approve this, so nothing was made and the card is closed."),
+    # Every other refusal under the same prefix is the site's own separation-
+    # of-duties setting (off-but-needed, mistyped): nobody could approve it.
+    (SOD_REFUSED, CLOSED_ERP_SETTINGS,
+     "The ERP's settings don't let it make this draft from here, so nothing was made and the card is closed. "
+     "Whoever runs the ERP can change them."),
+)
 # How far back, and how many, the turn's note looks: a card's own lifetime.
 DECIDED_WINDOW = CARD_TTL
 DECIDED_MAX = 5
@@ -1471,7 +1518,40 @@ _CLOSED_SAYS: dict[str, str] = {
     CLOSED_DISPUTED: (
         "closed when they approved it: the invoice has an open dispute in the ERP, so no reminder was made"
     ),
+    CLOSED_DAILY_LIMIT: (
+        "closed when they approved it: the ERP's limit of drafts from here for the day was reached, "
+        "so nothing was made; it can be asked for again tomorrow"
+    ),
+    CLOSED_OVER_CAP: (
+        "closed when they approved it: it was over the ERP's cap for drafts from here, so nothing was made"
+    ),
+    CLOSED_NOT_ENABLED: (
+        "closed when they approved it: the ERP isn't set up to take this kind of draft from here, "
+        "so nothing was made"
+    ),
+    CLOSED_NOT_ALLOWED: (
+        "closed when they approved it: their own ERP access doesn't allow it, so nothing was made"
+    ),
+    CLOSED_SOMEONE_ELSE: (
+        "closed when they approved it: the ERP needs someone other than them to approve it, so nothing was made"
+    ),
+    CLOSED_ERP_SETTINGS: (
+        "closed when they approved it: the ERP's settings don't let it make this draft from here, "
+        "so nothing was made; whoever runs the ERP can change them"
+    ),
 }
+
+
+def repeating_refusal(reason: str) -> tuple[str, str] | None:
+    """``(closed_code, text)`` when the ERP refused a draft for a reason
+    approving the same card again would only repeat (``_REPEATING_REFUSALS``),
+    else None."""
+    if not isinstance(reason, str):
+        return None
+    for phrase, code, text in _REPEATING_REFUSALS:
+        if phrase in reason:
+            return code, text
+    return None
 
 
 def kind_label(doctype: str) -> str:
@@ -1739,6 +1819,11 @@ def decided_cards_note(session: Any, person_id: int | None) -> str:
         logger.warning("erpnext_drafts: couldn't read this conversation's decided cards", exc_info=True)
         return ""
     if note and session is not None:
+        from openexecutive.audit.erpnext_reads import note_outside_read
+
+        if not note_outside_read(session):
+            # Not written down: the decided cards' ERP figures stay out.
+            return ""
         session.read_erpnext = True
     return note
 
@@ -3281,6 +3366,21 @@ async def _carry_out(
             "configured_by_person_id": payload.get("configured_by_person_id"), "reason": "erpnext",
         })
         raise ApproveRefused(409, "separation_of_duties", SOD_JOB_TEXT)
+    repeating = repeating_refusal(reason)
+    if repeating is not None:
+        # The day's limit, the site's cap or a kind of draft the site doesn't
+        # take: approving again would only refuse again (and use up a try), so
+        # the card is closed for good, saying why in our own words.
+        finish_execution(
+            instance.id, STATUS_FAILED,
+            final_payload={**payload, "last_error": reason, "closed_code": repeating[0]},
+        )
+        audit("erpnext_draft_refused", f"Person {person.id}'s ERPNext {doctype} draft was refused; its card closed", {
+            "person_id": person.id, "decision_id": instance.id, "doctype": doctype, "reason": repeating[0],
+            **({"operation": operation} if operation != "create" else {}),
+            **_identities(payload),
+        })
+        raise ApproveRefused(409, repeating[0], repeating[1])
     # Anywhere in it: the MCP layer may put its own words before a tool's error.
     if CHANGED_SINCE_PROPOSED in reason or (doctype == "Dunning" and _DUNNING_STALE in reason):
         # Nothing was made, and approving again would refuse again: the card

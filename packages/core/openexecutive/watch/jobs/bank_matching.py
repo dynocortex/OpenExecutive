@@ -133,7 +133,7 @@ MONTH_LINE = (
 # For a match approved whose result ERPNext never confirmed (the call failed
 # or timed out, and the card wasn't approved again): it may have been made.
 UNKNOWN_OUTCOME = "Not confirmed: check in ERPNext whether it was made"
-NO_ACCOUNTS_LINE = "Name the bank accounts to match in Settings → Watch jobs; an ERPNext operator lists the same ones."
+NO_ACCOUNTS_LINE = "Name the bank accounts to match in the job's settings (whoever runs the app changes them); an ERPNext operator lists the same ones."
 CUT_LINE = "Not every bank line could be read this run, so some aren't shown."
 # Why a line needs a person, by code: code's words.
 WHY: dict[str, str] = {

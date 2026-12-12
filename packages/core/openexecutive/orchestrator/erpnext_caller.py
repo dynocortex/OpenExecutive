@@ -69,8 +69,10 @@ and the digest of its exact arguments:
   (``integrations.erpnext_promise_cards.follow_up``), ``draft_check`` only,
   asked as that person (an API request, with no session);
 - ``draft_recheck_as``: the card list reading a waiting credit-raise card
-  again for its approver (``integrations.erpnext_credit.recheck``, after
-  ``verified.caller_refusal`` proved the viewer is that approver),
+  again for its approver (``integrations.erpnext_credit.recheck``), or a
+  flagged Dunning card on its approver's own POST
+  (``integrations.erpnext_card_keep_up.recheck``), each after
+  ``verified.caller_refusal`` proved the viewer is that approver,
   ``draft_check`` only, asked as them (an API request, with no session);
 - ``draft_executor_run``: the card executor carrying out an approved card,
   asked as the approver it names (an API request, with no session);
@@ -643,10 +645,11 @@ def draft_check_for_approver(arguments: dict[str, Any], approver_email: str) -> 
 
 def draft_recheck_as(arguments: dict[str, Any], approver_email: str) -> Any:
     """Mark the one ``erpnext__draft_check`` call with exactly ``arguments``
-    that the card list makes to read a waiting credit-raise card again, as
-    its approver ``approver_email`` with no turn
-    (``integrations.erpnext_credit.recheck``, only after
-    ``verified.caller_refusal`` proved the viewer is that approver). It reads
+    that reads a waiting card again as its approver ``approver_email``, with
+    no turn: a credit raise on the card list
+    (``integrations.erpnext_credit.recheck``) or a flagged Dunning card on
+    its approver's POST (``integrations.erpnext_card_keep_up.recheck``), only
+    after ``verified.caller_refusal`` proved the viewer is that approver. It reads
     and never writes: draft_check saves nothing. Code only."""
     email = approver_email.strip().lower()
     if "@" not in email:
@@ -844,7 +847,8 @@ class WatchRefused(Exception):
 
 def other_marker_bound() -> bool:
     """Whether any marker but a watch read's is set: the brief's, the
-    oversight export's, the answer check's, a supplier's, a draft's, a
+    oversight export's, a who-decides read's (``authority_run``), the
+    answer check's, a supplier's, a draft's, a
     job's proposal, Home's read, a promise check's, a record check's, a
     person's export (``export_run``) or an approval limit's
     (``rule_check_run``, ``rule_card_run``)."""
@@ -870,6 +874,7 @@ def bound_besides_promise_read() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -888,6 +893,7 @@ def bound_besides_record_check() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -906,6 +912,7 @@ def bound_besides_export() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -924,6 +931,7 @@ def bound_besides_rule_call() -> bool:
     return bool(
         _brief_run.get()
         or _oversight_run.get()
+        or _authority_call.get() is not None
         or _answer_check_run.get()
         or _supplier_run.get()
         or _draft_call.get() is not None
@@ -2353,10 +2361,10 @@ def _rule_turn_refusal(email: str) -> str | None:
 
 def _rule_purpose_refusal(caller: ErpnextCaller, tool: str, arguments: dict[str, Any]) -> str | None:
     """``mint``'s own check before it signs ``purpose: "rule"``, whatever the
-    gateway decided: a ``user``, ``rule_check`` or ``propose_rule`` of the
-    Authorization Rule kind with the vector's arguments, never on a route
-    turn, in a script or a workflow, or beside another marker, with the
-    switch on and the pin pair landed, inside the rule marker for exactly
+    gateway decided: a ``user``, ``rule_check`` or ``propose_approval_rule``
+    with the vector's arguments, never on a route turn, in a script or a
+    workflow, or beside another marker, with the switch on and both tools
+    pinned, inside the rule marker for exactly
     this call and this caller, with the person read again from People; on
     the turn, the turn read again from the session and the stores; on the
     card, no turn at all."""

@@ -18,6 +18,7 @@ import {
 } from "@/lib/embed";
 import { alertIdFrom, approvedLine, offersApprove } from "@/lib/hostApprove";
 import { SeenGate, tracksVisibility, watchPanel, type Watch } from "@/lib/seen";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // The inline Approve a host places on its own screen for one of Home's cards
 // (lib/hostApprove.ts): a small frame of this app's own, showing the card's
@@ -145,6 +146,8 @@ export default function InlineApprove() {
   };
 
   const proposal = card?.proposal;
+  // A card that proposes no action: "Got it" closes it, nothing runs.
+  const gotIt = proposal != null && proposal.decision_instance_id == null && !proposal.suggested_action;
   const cardPage = proposal ? `/cards/alert/${proposal.alert_id}` : id !== null ? `/cards/alert/${id}` : "/";
   const canApprove = proposal ? host !== null && offersApprove(proposal.actions) : false;
 
@@ -170,7 +173,7 @@ export default function InlineApprove() {
           )}
         </div>
       ) : card === undefined || !proposal ? (
-        <p className="text-sm text-fg-muted">Loading the card…</p>
+        <PageSpinner label="Loading the card" />
       ) : done ? (
         <p className="text-sm text-fg" role="status">
           {done}
@@ -183,9 +186,6 @@ export default function InlineApprove() {
           )}
           {canApprove && supported ? (
             <>
-              {proposal.decision_instance_id == null && (
-                <p className="text-xs text-fg-subtle"><ProductName /> then does it as you, in a new chat.</p>
-              )}
               <div className="flex items-center justify-end gap-2">
                 <a href={cardPage} target="_top" rel="noopener" className="mr-auto text-xs text-accent hover:underline">
                   Open the card
@@ -200,7 +200,7 @@ export default function InlineApprove() {
                   onClick={(event) => void approve(event)}
                   disabled={!ready || busy}
                 >
-                  {busy ? "Approving…" : "Approve"}
+                  {gotIt ? (busy ? "Closing…" : "Got it") : busy ? "Approving…" : "Approve"}
                 </button>
               </div>
               {/* Hidden, not removed, while approving: the height the host is

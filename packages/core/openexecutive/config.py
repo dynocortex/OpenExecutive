@@ -188,6 +188,15 @@ class Settings(BaseSettings):
         None, ge=0.0, le=2.0, alias="KNOWLEDGE_BUILTIN_DISTANCE_THRESHOLD"
     )
     knowledge_builtin_n_results: int = Field(5, alias="KNOWLEDGE_BUILTIN_N_RESULTS")
+    # Whether the Executive's own chat turns (web chat, chat apps, email) get
+    # built-in playbook excerpts matched to the message. Off by
+    # default: on real turns most matches were unrelated (a procurement
+    # playbook for a pricing question, a board-meeting one for "when is the
+    # next daily meeting?"), and the good and bad matches score alike, so a
+    # stricter gate can't separate them. Company documents still come with
+    # every turn, and a specialist the Executive consults still reads its own
+    # domain's playbooks.
+    knowledge_chat_builtin: bool = Field(False, alias="KNOWLEDGE_CHAT_BUILTIN")
     knowledge_company_n_results: int = Field(3, alias="KNOWLEDGE_COMPANY_N_RESULTS")
     # Total characters of knowledge excerpts a chat turn carries (web chat,
     # Telegram, Discord, Google Chat). The closest matches are kept first.
@@ -272,6 +281,17 @@ class Settings(BaseSettings):
         if _blank_or_comment(v):
             return "off"
         return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("share_links_enabled", mode="before")
+    @classmethod
+    def _parse_share_links(cls, v: Any) -> bool:
+        """Fails closed: only a clear yes ("true", "1", "yes", "on") or the
+        default (unset, or empty: ignored like every empty value here) keeps
+        share links on. Set to anything else (a typo) they are off, and the
+        API still starts."""
+        if isinstance(v, bool):
+            return v
+        return isinstance(v, str) and v.strip().lower() in {"true", "1", "yes", "on"}
 
     @field_validator("erpnext_watch_quiet_hours", mode="before")
     @classmethod
@@ -1131,6 +1151,13 @@ class Settings(BaseSettings):
     # only. "all": verified teammates too, each for themselves. Needs
     # ERPNEXT_CALLER_PRIVATE_KEY and the ERP's oe_connector_export_rows.
     erpnext_files: Literal["off", "principal", "all"] = Field("off", alias="ERPNEXT_FILES")
+    # Share by link on the Documents page (orchestrator/artifact_shares.py):
+    # a read-only page anyone holding the link opens with no sign-in. On by
+    # default. Off ("false" or "0", and any set value that isn't a clear
+    # yes: it fails closed): no one can make a link, Share by link is
+    # not offered, and every link already made answers not found; the links
+    # are kept, so turning it on again brings them back.
+    share_links_enabled: bool = Field(True, alias="SHARE_LINKS_ENABLED")
     # Promises proposed from a person's own mail (integrations/
     # erpnext_promise_mail.py), on a card they tap, never recorded on their own.
     # Unset or "off": nothing is proposed from mail. "turn": in their own chat,
@@ -1155,6 +1182,13 @@ class Settings(BaseSettings):
     # route answers 503 and every job keeps its schedule. Needs
     # ERPNEXT_PANEL_PUBLIC_KEYS; off by default.
     erpnext_change_notices: bool = Field(False, alias="ERPNEXT_CHANGE_NOTICES")
+    # Alerts that keep up with their documents (integrations/erpnext_keep_up.py,
+    # POST /webhook/erpnext/alert-updates): the alert kinds, comma-separated,
+    # whose ERPNext answers close, update or reopen them (overdue_receivable,
+    # credit_hold, stock_below_reorder). A kind acts only while oe_connector's
+    # keep_up lists it too. Empty (the default): the route answers 503 and
+    # alerts end at their TTL. Needs ERPNEXT_PANEL_PUBLIC_KEYS.
+    erpnext_keep_up: Annotated[list[str], NoDecode] = Field(default_factory=list, alias="ERPNEXT_KEEP_UP")
     # Hours no scheduled watch job starts, "HH:MM-HH:MM" in the company's
     # time zone (the one the jobs' schedules use), end not included, within
     # one day and at most 4 hours (refused at boot otherwise). A slot that
@@ -1270,7 +1304,7 @@ class Settings(BaseSettings):
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
         "research_specialists", "workflow_file_dirs", "erpnext_draft_doctypes",
-        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_named_kinds",
+        "erpnext_draft_update_doctypes", "erpnext_draft_comment_doctypes", "erpnext_named_kinds", "erpnext_keep_up",
         mode="before",
     )
     @classmethod
@@ -1545,7 +1579,7 @@ class Settings(BaseSettings):
         20, alias="DELEGATION_WORKFLOW_MAX_SENDS_PER_DAY", ge=1, le=500
     )
     # Whether the owner may let team members use Act as me for themselves
-    # (Delegate → Act as me → "Let team members use it", off until they turn
+    # (Delegate → Advanced → "Let team members use it", off until they turn
     # it on). Off: the owner alone, as before (delegation.settings).
     delegation_team_members: bool = Field(False, alias="DELEGATION_TEAM_MEMBERS")
 

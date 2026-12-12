@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import TimeframePicker, { TimeframeChips, suggestPeriodValue } from "@/components/TimeframePicker";
 import Button from "@/components/ui/Button";
@@ -16,6 +16,11 @@ import {
   type GoalPatch,
   type PeriodType,
 } from "@/lib/api";
+import { shownStatus } from "@/lib/goalGroups";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
+
+// Mirrors departments.models.TEAM_PROGRESS_MAX_CHARS.
+const TEAM_PROGRESS_MAX_CHARS = 64;
 import { formatRelativeTime } from "@/lib/relativeTime";
 
 // Goal rows (view / edit / delete) and the add-goal form, shared by a
@@ -38,18 +43,22 @@ function isStaleReview(lastReviewedAt: string): boolean {
   return Date.now() - ts > STALE_REVIEW_MS;
 }
 
-export const GOAL_STATUS_OPTS = ["on_track", "at_risk", "off_track"] as const;
+export const GOAL_STATUS_OPTS = ["on_track", "at_risk", "off_track", "done"] as const;
 export type GoalStatus = (typeof GOAL_STATUS_OPTS)[number];
 
 // A goal's status as a dot and a word, the one status pill the goal screens
 // share (a goal row, an area's summary on /goals, a department card).
+// "not_checked" is a goal no review has looked at yet (lib/goalGroups.ts).
 const GOAL_STATUS_DOT: Record<string, string> = {
   on_track: "bg-emerald-500",
   at_risk: "bg-amber-500",
   off_track: "bg-rose-500",
+  not_checked: "bg-fg-subtle",
+  done: "bg-sky-500",
 };
 
 export function goalStatusLabel(status: string): string {
+  if (status === "not_checked") return "not checked yet";
   return status.replace("_", " ");
 }
 
@@ -125,6 +134,8 @@ interface GoalRowProps {
   // server snapshot replacing `goals` while a user is mid-edit would
   // flicker the view label and discard the form state.
   onEditingChange?: (editing: boolean) => void;
+  /** Shown under the goal's status line (on /goals: what was done for it). */
+  footer?: ReactNode;
 }
 
 export function formatGoalPeriod(g: Goal): string {
@@ -149,6 +160,7 @@ export function GoalRow({
   onSaved,
   onDeleted,
   onEditingChange,
+  footer,
 }: GoalRowProps) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -165,7 +177,12 @@ export function GoalRow({
   // Owner and department, editable on /goals only. "" = no department.
   const [owner, setOwner] = useState<number | null>(ownerId);
   const [dept, setDept] = useState(goal.department_slug ?? "");
-  const canMove = slug === null;
+  // What the goal is (its text, timeframe, target, owner, area), marking it
+  // done and deleting it are the principal's. Anyone else may report where it
+  // stands and whether it is on track, on a goal that isn't done (PATCH with
+  // current and status only; api/routes/departments.py).
+  const progressOnly = useIsPrincipal() !== true;
+  const canMove = slug === null && !progressOnly;
 
   // Centralise the editing transition so save/cancel/enter all notify
   // the parent — avoids forgetting the call in one branch.
@@ -193,6 +210,7 @@ export function GoalRow({
   }, []);
 
   const stale = isStaleReview(goal.last_reviewed_at);
+  const shown = shownStatus(goal);
 
   if (!editing) {
     const progress = formatGoalProgress(goal);
@@ -221,26 +239,42 @@ export function GoalRow({
           {progress && <div className="text-[15px] text-fg-muted mt-1">{progress}</div>}
           {meta && <div className="text-sm text-fg-muted mt-1">{meta}</div>}
           <div className="text-sm text-fg-subtle mt-2 flex items-center gap-x-2 gap-y-1.5 flex-wrap">
-            <GoalStatusPill status={goal.status} />
+            <GoalStatusPill status={shown} />
             <span>{formatGoalPeriod(goal)}</span>
-            <span aria-hidden="true">·</span>
             {goal.last_reviewed_at ? (
-              <span className={cls(stale && "text-amber-400")}>
-                Last reviewed {formatRelativeTime(goal.last_reviewed_at)}
-              </span>
+              <>
+                <span aria-hidden="true">·</span>
+                <span className={cls(stale && "text-amber-400")}>
+                  Last reviewed {formatRelativeTime(goal.last_reviewed_at)}
+                </span>
+              </>
             ) : (
-              <span className="italic">Never reviewed</span>
+              // The pill already says "not checked yet" for a goal left on
+              // its default; a status someone set still notes it was never checked.
+              shown !== "not_checked" && shown !== "done" && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="italic">Never reviewed</span>
+                </>
+              )
             )}
           </div>
+          {footer}
         </div>
         <div className="flex flex-col items-end gap-1 flex-shrink-0 -mr-2 -mt-1.5">
-          <OverflowMenu
-            label={`Actions for goal: ${goal.key_result}`}
-            items={[
-              { label: "Edit goal", onSelect: () => setEditingAndNotify(true) },
-              { label: deleting ? "Deleting…" : "Delete goal", danger: true, disabled: deleting, onSelect: () => void remove() },
-            ]}
-          />
+          {!(progressOnly && goal.status === "done") && (
+            <OverflowMenu
+              label={`Actions for goal: ${goal.key_result}`}
+              items={
+                progressOnly
+                  ? [{ label: "Update progress", onSelect: () => setEditingAndNotify(true) }]
+                  : [
+                      { label: "Edit goal", onSelect: () => setEditingAndNotify(true) },
+                      { label: deleting ? "Deleting…" : "Delete goal", danger: true, disabled: deleting, onSelect: () => void remove() },
+                    ]
+              }
+            />
+          )}
           {err && <span className="text-xs text-rose-500">{err}</span>}
         </div>
       </div>
@@ -269,13 +303,15 @@ export function GoalRow({
     setSaving(true);
     setErr(null);
     try {
-      const patch: GoalPatch = {
-        ...form,
-        key_result: form.key_result.trim(),
-        period_value: form.period_value.trim(),
-        target: form.target.trim(),
-        current: form.current.trim(),
-      };
+      const patch: GoalPatch = progressOnly
+        ? { current: form.current.trim(), status: form.status }
+        : {
+            ...form,
+            key_result: form.key_result.trim(),
+            period_value: form.period_value.trim(),
+            target: form.target.trim(),
+            current: form.current.trim(),
+          };
       let updated: Goal;
       if (slug === null) {
         // Only what changed, so an untouched owner keeps following its lead.
@@ -298,6 +334,16 @@ export function GoalRow({
 
   return (
     <div className="py-4 border-b border-line last:border-0 space-y-3">
+      {progressOnly ? (
+        <div>
+          <div className="text-base text-fg font-medium leading-snug">{goal.key_result}</div>
+          <p className="text-sm text-fg-muted mt-1">
+            {[formatGoalPeriod(goal), goal.target && `Target: ${goal.target}`].filter(Boolean).join(" · ")}.
+            Only the owner changes the goal itself or marks it done.
+          </p>
+        </div>
+      ) : (
+      <>
       <label className={LABEL_CLS}>
         Goal
         <input
@@ -314,6 +360,8 @@ export function GoalRow({
         onChange={(pt, pv) => setForm((f) => ({ ...f, period_type: pt, period_value: pv }))}
         size="compact"
       />
+      </>
+      )}
       {canMove && owners && owners.length > 1 && (
         <label className={LABEL_CLS}>
           Owner
@@ -351,23 +399,25 @@ export function GoalRow({
           onChange={(e) => setForm((f) => ({ ...f, status: e.target.value as GoalStatus }))}
           className={INPUT_CLS}
         >
-          {GOAL_STATUS_OPTS.map((s) => (
+          {GOAL_STATUS_OPTS.filter((s) => !progressOnly || s !== "done").map((s) => (
             <option key={s} value={s}>
               {s.replace("_", " ")}
             </option>
           ))}
         </select>
       </label>
-      <label className={LABEL_CLS}>
-        Target (optional)
-        <input
-          value={form.target}
-          onChange={(e) => setForm((f) => ({ ...f, target: e.target.value }))}
-          onKeyDown={onKeyDown}
-          className={INPUT_CLS}
-          placeholder={TARGET_PLACEHOLDER}
-        />
-      </label>
+      {!progressOnly && (
+        <label className={LABEL_CLS}>
+          Target (optional)
+          <input
+            value={form.target}
+            onChange={(e) => setForm((f) => ({ ...f, target: e.target.value }))}
+            onKeyDown={onKeyDown}
+            className={INPUT_CLS}
+            placeholder={TARGET_PLACEHOLDER}
+          />
+        </label>
+      )}
       <label className={LABEL_CLS}>
         Where it stands now (optional)
         <input
@@ -376,6 +426,9 @@ export function GoalRow({
           onKeyDown={onKeyDown}
           className={INPUT_CLS}
           placeholder={CURRENT_PLACEHOLDER}
+          // A teammate reports it in a few words (the API refuses more:
+          // departments.models.TEAM_PROGRESS_MAX_CHARS).
+          maxLength={progressOnly ? TEAM_PROGRESS_MAX_CHARS : undefined}
         />
       </label>
       {err && <p className="text-sm text-rose-500">{err}</p>}

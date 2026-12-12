@@ -99,7 +99,7 @@ ACCESS: dict[str, tuple[str, str]] = {
     "list_people": (USE, "read the roster"),
     "lookup_person": (USE, "find someone on the roster"),
     "ask_about_person": (USE, "ask what is known about someone"),
-    "list_open_loops": (USE, "list open loops"),
+    "list_open_loops": (USE, "list tasks"),
     "list_department_goals": (USE, "list goals"),
     "list_watchlist": (USE, "list the watchlist"),
     "add_watchlist_entry": (USE, "watch something new"),
@@ -139,6 +139,8 @@ ACCESS: dict[str, tuple[str, str]] = {
     "record_decision_outcome": (CHAT_ONLY, "only the principal records an outcome"),
     "assign_open_loop": (CHAT_ONLY, "takes the task in the speaker's own words"),
     "close_open_loop": (CHAT_ONLY, "only the principal or the loop's owner closes it"),
+    "update_open_loop": (CHAT_ONLY, "only the principal or the task's owner changes it"),
+    "reopen_open_loop": (CHAT_ONLY, "only the principal or the task's owner reopens it"),
     "ack_alert": (CHAT_ONLY, "clears an alert on quoted text"),
     "answer_card": (CHAT_ONLY, "answers a card as the person"),
     "leave_out_of_brief": (CHAT_ONLY, "a correction the person asks for"),
@@ -349,6 +351,10 @@ async def run_chat_tool(name: str, tool_input: dict[str, Any]) -> str:
     handlers: dict[str, Any] = {name: handler}
     seat = _team_member(_creator.get())
     if seat is not None:
+        # A teammate's run, as the scheduler marks their queued one: never
+        # the owner's own, so a message only to the owner waits too
+        # (levels.only_to_owner).
+        session.run_for_person_id = seat.id
         handlers = department_gate.gated_handlers(handlers, seat, session_id=session.session_id)
     token = current_session.set(session)
     try:

@@ -32,6 +32,15 @@ from openexecutive.onboarding.interview import Turn  # noqa: E402
 from openexecutive.workflows import designer as wd  # noqa: E402
 from openexecutive.workflows import dynamic_store  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+
 SECRET = "zz_user_secret_zz"
 
 

@@ -44,6 +44,18 @@ from .test_action_step import (
     _use,
 )
 
+
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'a@x.com,b@example.com,billing@acme.example,c@x.example,evil@x.com,evil@x.example,exec@example.com,new@x.example,ops@example.com,someone@evil.example,stranger@x.example')
+
 # Reuse the action-step tests' fixtures (a fake gateway + resolver, and a
 # captured audit log) under the same names.
 gateway = _action_step_tests.gateway
@@ -213,6 +225,34 @@ async def test_new_target_is_held_not_run(
     assert any(r["details"]["outcome"] == "held for approval" for r in audit
                if r["type"] == "workflow_tool_call")
     assert out[-1][0] == "output" and "held for approval" in out[-1][1]
+
+
+@pytest.mark.asyncio
+async def test_even_under_hands_off_a_new_target_waits(
+    monkeypatch: pytest.MonkeyPatch, gateway: _FakeGateway, audit: list[dict[str, Any]]
+) -> None:
+    """Nobody watches a workflow run: its write to a new target waits on a
+    card at every level, Hands-off too (levels.decide, UNATTENDED)."""
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    provider = _ScriptedProvider(
+        [
+            _resp(_use(APPEND, {"spreadsheet_id": OTHER, "rows": [["x"]]}, "tu_1")),
+            _resp(_text("Filed it.")),
+        ]
+    )
+    _install(monkeypatch, provider)
+    out = []
+    async for item in act.run_action_step(
+        _step(max_tool_calls=1),
+        workflow_name="file_bills_wf", workflow_title="File bills", goal="File them.",
+        values={}, company_block="", prior_outputs={},
+        policy=_policy(approved={SHEET}),
+    ):
+        out.append(item)
+    assert [p.arguments["spreadsheet_id"] for k, p in out if k == "held"] == [OTHER]
+    assert gateway.calls == []
 
 
 @pytest.mark.asyncio

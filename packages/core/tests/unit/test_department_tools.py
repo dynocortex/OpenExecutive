@@ -484,7 +484,7 @@ def test_create_goal_defaults_the_period_to_the_current_one(monkeypatch: pytest.
         ({"key_result": ""}, "key_result and target"),
         ({"target": None}, "key_result and target"),
         ({"rationale": " "}, "rationale is required"),
-        ({"status": "done"}, "status must be one of"),
+        ({"status": "paused"}, "status must be one of"),
         ({"period_type": "decade"}, "period_type must be one of"),
         ({"area": "x" * 129}, "area must be at most"),
         ({"target": "x" * 513}, "target must be at most"),
@@ -898,3 +898,31 @@ def test_agent_loop_chip_links_by_the_turns_mode(mode: str, link: str, shared_db
     items = asyncio.run(_go())
     chips = [i for i in items if isinstance(i, dict) and i.get("type") == "action_taken"]
     assert [c["link"] for c in chips] == [link]
+
+
+@pytest.mark.parametrize("principal", [False, True])
+def test_a_teammates_progress_is_a_few_words_the_principals_is_not(
+    monkeypatch: pytest.MonkeyPatch, principal: bool
+) -> None:
+    """Anyone but the principal reports where a goal stands in at most
+    TEAM_PROGRESS_MAX_CHARS characters: longer is refused, never cut."""
+    from openexecutive.departments.models import TEAM_PROGRESS_MAX_CHARS
+
+    monkeypatch.setattr(department_tools, "_principal_asked", lambda: principal)
+    goal_id = _seed_engineering_goal(current="0% done")
+    short = "x" * TEAM_PROGRESS_MAX_CHARS
+    ok = _call(handle_update_department_goal, {
+        "goal_id": goal_id, "current": f"  {short}  ", "rationale": "an update",
+    })
+    assert ok["status"] == "ok", ok
+    long = "y" * (TEAM_PROGRESS_MAX_CHARS + 1)
+    result = _call(handle_update_department_goal, {
+        "goal_id": goal_id, "current": long, "rationale": "a long update",
+    })
+    after = dept_store.get_goal(goal_id)
+    assert after is not None
+    if principal:
+        assert result["status"] == "ok" and after.current == long
+    else:
+        assert result["error"].startswith("refused: Keep where it stands to 64 characters")
+        assert after.current.strip() == short

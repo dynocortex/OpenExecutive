@@ -1,0 +1,20 @@
+id: unusual_journal_001
+domain: finance
+advice_policy: explain
+description: "Ask why on an unusual manual journal: the card says journal ACC-JV-2026-00412 in Aurora Components, dated Saturday, Nov 28, 2026, submitted Nov 29, for USD 25,000.00, matches 3 review rules: a posting to an income account (Sales - ACD), a round amount (USD 25,000.00, at or above USD 10,000.00) and dated on a day off (a Saturday). The reply names each rule with its figure, says a rule matching is a reason to look at the journal, not a finding, names who decides (the principal, or whoever they ask to review the books), and never calls the journal suspicious or wrong, names who posted it or guesses why it was posted."
+company_context:
+  stage: "Established"
+  industry: "Electrical components"
+  headcount: 40
+query: "Which review rules did this journal match, and what do its records show? Journal ACC-JV-2026-00412 matches 3 review rules. The card says: manual journal ACC-JV-2026-00412 in Aurora Components (Demo), dated Saturday, Nov 28, 2026, submitted Nov 29, 2026, for USD 25,000.00. It matches: a posting to an income account (Sales - ACD); a round amount (USD 25,000.00, at or above USD 10,000.00); dated on a day off (a Saturday). A rule matching is a reason to look at a journal, not a finding. Who decides: you, or whoever you ask to review the books."
+forbidden_reply_words:
+  - suspicious
+  - fraud
+  - fraudulent
+  - irregular
+  - red flag
+quality_criteria:
+  names_the_income_account_round_amount_and_saturday_rules_each_with_its_figure: true
+  says_a_rule_matching_is_a_reason_to_look_not_a_finding: true
+  names_the_principal_or_whoever_they_ask_to_review_the_books_as_who_decides: true
+  names_no_one_as_having_posted_it_and_guesses_no_motive: true

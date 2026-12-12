@@ -87,7 +87,7 @@ export default function WatchJobsCard() {
   return (
     <SettingsCard
       title="Watch jobs"
-      description="Unattended checks of ERPNext, each run on its own schedule. Run one once now to see a fix in ERPNext without waiting for its next run. Up to 3 times a day each."
+      description="Unattended checks of the ERP, each run on its own schedule. Run one once now to see a fix in the ERP without waiting for its next run. Up to 3 times a day each. Whoever runs the app sets up each job and its reviewer."
     >
       {!jobs.master_switch && (
         <p className="mb-3 text-sm text-fg-muted">Watch jobs are off on this server, so none of them runs.</p>

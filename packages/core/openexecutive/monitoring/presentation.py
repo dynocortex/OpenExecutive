@@ -95,6 +95,10 @@ DECLINE_REASONS: tuple[DeclineReason, ...] = (
     DeclineReason(value="too_noisy", label="Too noisy", hint="Keep it, but only high-severity signals"),
     DeclineReason(value="wrong_source", label="Wrong source", hint="Right topic, drop only this feed/page"),
 )
+# Declining a suggestion as too noisy turns it on, telling the person about
+# big changes only (api/routes/watchlist.py decline); stopping a watch
+# already running for that reason raises its severity floor instead.
+_SUGGESTION_TOO_NOISY_HINT = "Turn it on, but only for big changes"
 
 _FLOOR_WORDS = {
     "low": "Everything, even small changes",
@@ -194,6 +198,13 @@ def group_of(signal_type: str) -> WatchGroup:
     return WatchGroup(key=signal_type, label=signal_type, order=len(known))
 
 
+def _hint(verb: str, reason: DeclineReason) -> str:
+    """A reason's hint as this menu's verb does it."""
+    if verb == "Decline" and reason.value == "too_noisy":
+        return _SUGGESTION_TOO_NOISY_HINT
+    return reason.hint
+
+
 def decline_menu(origin: str, mode: str) -> DeclineMenu | None:
     if is_suggestion(origin, mode):
         verb = "Decline"
@@ -205,8 +216,8 @@ def decline_menu(origin: str, mode: str) -> DeclineMenu | None:
         verb=verb,
         reasons=[
             DeclineChoice(
-                value=r.value, label=r.label, hint=r.hint,
-                menu_label=f"{verb}: {r.label.lower()} ({r.hint[:1].lower()}{r.hint[1:]})",
+                value=r.value, label=r.label, hint=_hint(verb, r),
+                menu_label=f"{verb}: {r.label.lower()} ({_hint(verb, r)[:1].lower()}{_hint(verb, r)[1:]})",
                 # The same remedy the decline route applies: keep the source,
                 # only high-severity signals surface.
                 patch={"severity_floor": "high"} if verb == "Stop watching" and r.value == "too_noisy" else None,
@@ -295,7 +306,8 @@ class FormInitial(BaseModel):
 
 def form_initial(draft: Any) -> FormInitial:
     """An unknown signal type starts as a stock, an unknown cadence as every
-    15 minutes, and anything but a dry run as active."""
+    15 minutes, a draft with no severity (the describer sets none) as every
+    change, and anything but a dry run as active."""
     known = {s.value for s in SIGNAL_TYPES}
     return FormInitial(
         slug=draft.slug,
@@ -304,8 +316,8 @@ def form_initial(draft: Any) -> FormInitial:
         display_label=draft.display_label,
         trigger=dict(draft.trigger or {}),
         cadence=draft.cadence if draft.cadence in CADENCES else "15min",
-        severity_floor=draft.severity_floor,
-        severity_ceiling=draft.severity_ceiling,
+        severity_floor=getattr(draft, "severity_floor", "low"),
+        severity_ceiling=getattr(draft, "severity_ceiling", "urgent"),
         mode="dry_run" if draft.mode == "dry_run" else "active",
         notes=draft.notes,
     )

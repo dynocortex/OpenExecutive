@@ -155,7 +155,7 @@ MONTH_LINE = (
     "Check each of these fills against the supplier's invoice before it is submitted. Each is still a draft."
 )
 UNKNOWN_OUTCOME = "Not confirmed: check in the ERP whether it was filled"
-NO_COMPANY_LINE = "Name the company in Settings → Watch jobs; an ERP operator lists the job for it."
+NO_COMPANY_LINE = "Name the company in the job's settings (whoever runs the app changes them); an ERP operator lists the job for it."
 CUT_LINE = "Not every mailed invoice could be read this run, so some aren't shown."
 # Why a draft needs a person, by code: code's words.
 PERSON_LINE_HISTORY = (

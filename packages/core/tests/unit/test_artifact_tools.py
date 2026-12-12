@@ -343,10 +343,18 @@ async def test_supersedes_refuses_an_extension_collections_document(
 
 
 async def test_list_artifacts_filters_and_limits(
-    runs_db: Path, audit_calls: list[dict],
+    runs_db: Path, audit_calls: list[dict], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    await _draft(title="Pricing teardown", document="Acme vs Beta")
-    await _draft(title="Hiring plan", document="Two engineers")
+    from openexecutive.audit import erpnext_reads
+
+    # Drafted on the command line, in a conversation that read no ERPNext:
+    # their text is searchable (a document drafted from ERPNext reads shows
+    # no preview, so only its title is).
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    with _speaking(session_id="s-list", from_cli=True):
+        await _draft(title="Pricing teardown", document="Acme vs Beta")
+        await _draft(title="Hiring plan", document="Two engineers")
     wf_persistence.create_run("r1", "board_prep", "Q3 board deck", {}, db_path=runs_db)
     wf_persistence.complete_run("r1", "# Deck", db_path=runs_db)
 
@@ -362,8 +370,21 @@ async def test_list_artifacts_filters_and_limits(
     assert one["count"] == 1
 
 
+@pytest.fixture()
+def clean_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The command line's own turn, in a conversation that read no ERPNext:
+    what it drafts it can read back (a draft with no conversation is marked
+    and isn't read back)."""
+    from openexecutive.audit import erpnext_reads
+
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    with _speaking(session_id="s-cli", from_cli=True):
+        yield
+
+
 async def test_get_artifact_returns_display_content_truncated(
-    db: Path, audit_calls: list[dict],
+    db: Path, audit_calls: list[dict], clean_cli: None,
 ) -> None:
     sheet = await _draft(title="Model", format="xlsx", document="Summary",
                          sheets=[{"name": "S", "columns": ["k", "v"], "rows": [["a", 1]]}])
@@ -380,7 +401,7 @@ async def test_get_artifact_returns_display_content_truncated(
 
 
 async def test_get_artifact_html_returns_text_not_markup(
-    db: Path, audit_calls: list[dict],
+    db: Path, audit_calls: list[dict], clean_cli: None,
 ) -> None:
     page = await _draft(format="html", document="<h1>Hi</h1><p>Body text</p>")
     got = json.loads(await handle_get_artifact({"id": page["artifact_id"]}))
@@ -414,9 +435,16 @@ class _FakeStore:
 async def test_draft_indexes_artifact_into_research_collection(
     db: Path, audit_calls: list[dict], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from openexecutive.audit import erpnext_reads
+
     store = _FakeStore()
     monkeypatch.setattr(artifact_tools, "_knowledge_store", lambda: store)
-    result = await _draft(title="Churn memo", document="Churn is up in SMB.")
+    # A chat that read no ERPNext: a draft with no conversation to tell by is
+    # kept out of the index, as one drafted from ERPNext reads is.
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    with _speaking(session_id="s-memo", from_cli=True):
+        result = await _draft(title="Churn memo", document="Churn is up in SMB.")
 
     assert len(store.added) == 1
     added = store.added[0]
@@ -585,3 +613,177 @@ def test_audit_rows_quoting_documents_are_their_owners(db: Path) -> None:
             "private": True, "private_to_person": sam,
         }
         assert _recalled_documents_owner("[knowledge] finance basics") == {}
+
+
+
+# ── Share links: what ERP data a document was drafted from ──────────────────
+
+
+def _draft_alert_id(result: str) -> str:
+    out = json.loads(result)
+    assert out["ok"] is True, out
+    return f"alert:{out['alert_id']}"
+
+
+_ERP_DOC = {
+    "title": "Receivables summary",
+    "document": "## Summary\n\nWho owes what.",
+    "why_interesting": "Month-end review.",
+}
+
+
+@pytest.fixture()
+def erp_db(db: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """ERP files' marks (orchestrator.erp_files) in the test's database, and
+    no ERPNext read anywhere unless a test says so."""
+    from openexecutive.audit import erpnext_reads
+    from openexecutive.memory import episodic
+
+    monkeypatch.setattr(episodic, "DB_PATH", db)
+    monkeypatch.setattr(erpnext_reads, "session_read_erpnext", lambda _sid: False)
+    monkeypatch.setattr(erpnext_reads, "_left_a_draft_card", lambda _sid: False)
+    monkeypatch.setattr(artifact_tools, "_turn_ran_erp_job", lambda: False)
+    return db
+
+
+async def test_a_document_from_erp_files_is_never_shared(erp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import artifact_shares, erp_files
+
+    marked: list[tuple] = []
+    monkeypatch.setattr(artifact_tools, "_erp_handles", lambda _files: ["erpfile:h1"])
+    monkeypatch.setattr(erp_files, "mark_artifact", lambda *a, **k: marked.append((a, k)))
+    monkeypatch.setattr(erp_files, "made_from_erp", lambda artifact_id: any(m[0][0] == artifact_id for m in marked))
+    with _speaking(session_id="s-files", from_cli=True):
+        cid = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "files": ["erpfile:h1"]}))
+    assert artifact_shares.built_on_erp(cid)
+
+
+async def test_a_document_from_an_erp_job_is_never_shared(erp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import artifact_shares, erp_files
+
+    marked: list[str] = []
+    monkeypatch.setattr(artifact_tools, "_turn_ran_erp_job", lambda: True)
+    monkeypatch.setattr(erp_files, "mark_artifact", lambda artifact_id, *a, **k: marked.append(artifact_id))
+    monkeypatch.setattr(erp_files, "made_from_erp", lambda artifact_id: artifact_id in marked)
+    with _speaking(session_id="s-job", from_cli=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert artifact_shares.built_on_erp(cid)
+
+
+async def test_a_document_drafted_after_a_live_erpnext_read_is_never_shared(erp_db: Path) -> None:
+    """A turn that read ERPNext (Session.read_erpnext, set by the gateway on a
+    forwarded erpnext__* call) marks what it drafts, and so does a revision
+    of such a document in a later conversation."""
+    from openexecutive.orchestrator import artifact_shares
+
+    with _speaking(session_id="s-erp", from_cli=True, read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert artifact_shares.drafted_on_erp(cid) and artifact_shares.built_on_erp(cid)
+    with pytest.raises(artifact_shares.ShareRefused):
+        artifact_shares.share(cid, viewer=principal_viewer())
+    with _speaking(session_id="s-later", from_cli=True):
+        revised = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "supersedes": cid}))
+    assert artifact_shares.built_on_erp(revised)
+
+
+async def test_a_document_from_a_turn_with_no_erp_read_can_be_shared(erp_db: Path) -> None:
+    from openexecutive.orchestrator import artifact_shares
+
+    with _speaking(session_id="s-plain", from_cli=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert not artifact_shares.built_on_erp(cid)
+    assert artifact_shares.share(cid, viewer=principal_viewer())
+
+
+async def test_unreadable_erp_reads_keep_the_document_unshared(
+    erp_db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails closed twice: a read that can't be checked marks the document,
+    and a mark that can't be written keeps it from being kept at all."""
+    from openexecutive.audit import erpnext_reads
+    from openexecutive.orchestrator import artifact_shares
+
+    def broken(_session: object) -> bool:
+        raise RuntimeError("audit log gone")
+
+    monkeypatch.setattr(erpnext_reads, "conversation_read_erpnext", broken)
+    with _speaking(session_id="s-unknown", from_cli=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert artifact_shares.built_on_erp(cid)
+
+    def no_mark(_artifact_id: str) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(artifact_shares, "mark_drafted_on_erp", no_mark)
+    with _speaking(session_id="s-locked", from_cli=True, read_erpnext=True):
+        out = json.loads(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert "ok" not in out and "couldn't be kept" in out["error"]
+
+
+async def test_a_draft_with_no_conversation_to_tell_by_is_never_shared(erp_db: Path) -> None:
+    """A workflow step, the alert review, research, the scheduler or another
+    AI app's call: what it read isn't tied to the draft, so it counts as
+    drafted from ERPNext reads."""
+    from openexecutive.orchestrator import artifact_shares
+
+    cids = [_draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))]
+    # A session code builds for itself (the alert review, research,
+    # reflection) is nobody's own turn either.
+    for fields in ({"unattended": True}, {"from_mcp_client": True, "from_cli": True}, {}):
+        with _speaking(session_id="s-run", **fields):
+            cids.append(_draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC))))
+    assert all(artifact_shares.built_on_erp(c) for c in cids)
+
+
+async def test_reading_a_marked_document_carries_the_mark(erp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its text may restate ERPNext figures: the chat that reads it counts as
+    one that read ERPNext, lastingly, so a copy drafted there is marked too,
+    and a marked document is never indexed for retrieval."""
+    from openexecutive.audit import erpnext_reads
+    from openexecutive.orchestrator import artifact_shares
+
+    store = _FakeStore()
+    monkeypatch.setattr(artifact_tools, "_knowledge_store", lambda: store)
+    with _speaking(session_id="s-erp", from_cli=True, read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert store.added == []
+
+    carried: list[str | None] = []
+    monkeypatch.setattr(erpnext_reads, "mark_carried", lambda sid, _from: carried.append(sid) or True)
+    with _speaking(session_id="s-other", from_cli=True):
+        out = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+        assert "error" not in out
+        assert current_session.get().read_erpnext is True  # type: ignore[union-attr]
+        copy = _draft_alert_id(await handle_draft_artifact({**_ERP_DOC, "title": "Shorter copy"}))
+    assert carried == ["s-other"] and artifact_shares.built_on_erp(copy)
+
+    monkeypatch.setattr(erpnext_reads, "mark_carried", lambda _sid, _from: False)
+    with _speaking(session_id="s-third", from_cli=True):
+        refused = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+    assert "error" in refused
+
+
+async def test_a_marked_document_shows_no_preview_and_isnt_read_by_a_run(
+    erp_db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its opening lines would reach a chat or a workflow with no mark
+    carried: the list shows no preview, and a run nobody watches (whose
+    result may land in such a chat) doesn't read it."""
+    with _speaking(session_id="s-erp", from_cli=True, read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+        listed = json.loads(await artifact_tools.handle_list_artifacts({}))
+    [item] = [a for a in listed["artifacts"] if a["id"] == cid]
+    assert item.get("preview", "") == ""
+    with _speaking(session_id="s-step", unattended=True):
+        refused = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+    assert "error" in refused
+
+
+async def test_a_marked_document_isnt_read_with_no_conversation_to_carry_it(erp_db: Path) -> None:
+    """No session to record the read in: refused, as a document made from
+    ERP files is (the command line is someone's own turn, from_cli)."""
+    with _speaking(session_id="s-erp", from_cli=True, read_erpnext=True):
+        cid = _draft_alert_id(await handle_draft_artifact(dict(_ERP_DOC)))
+    assert current_session.get() is None
+    refused = json.loads(await artifact_tools.handle_get_artifact({"id": cid}))
+    assert "error" in refused

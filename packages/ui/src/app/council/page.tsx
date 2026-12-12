@@ -45,6 +45,8 @@ import {
   panelOpensAdvanced,
   shortModelName,
 } from "@/lib/councilCards";
+import { PageSpinner } from "@/components/ui/Spinner";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 interface DraftState {
   role: string;
@@ -187,6 +189,9 @@ function draftIsDirty(d: AgentDetail | null, draft: DraftState | null): boolean 
 
 export default function CouncilPage() {
   const product = useProductName();
+  // Every change here, and a test run, is the owner's alone (agents.py's
+  // principal check): anyone else reads the council as it is.
+  const owner = useIsPrincipal() === true;
   const [agents, setAgents] = useState<AgentMeta[]>([]);
   // Which fields each customized agent overrides (from its detail), so a
   // card can tell the owner's own instructions from a Quality preset's model.
@@ -556,15 +561,17 @@ export default function CouncilPage() {
     : undefined;
   const noInstructions = detail ? agentHasNoInstructions(detail.name) : false;
 
-  const saveButton = (
+  const saveButton = owner ? (
     <Button variant="primary" onClick={handleSave} disabled={saving || !dirty || !detail}>
       {saving ? "Saving…" : "Save"}
     </Button>
+  ) : (
+    <span className="text-sm text-fg-subtle">Only the owner changes agents.</span>
   );
 
   const panelFooter = (
     <div className="flex items-center gap-2">
-      {advanced && detail && (
+      {advanced && detail && owner && (
         <OverflowMenu
           label="More agent actions"
           placement="up"
@@ -633,7 +640,7 @@ export default function CouncilPage() {
                   <button
                     key={p.id}
                     onClick={() => handleApplyPreset(p.id)}
-                    disabled={!p.available || current || applyingPreset !== null}
+                    disabled={!owner || !p.available || current || applyingPreset !== null}
                     aria-pressed={current}
                     title={p.available ? undefined : "This install offers none of this preset's models"}
                     className={`flex flex-col items-start justify-start text-left rounded-2xl border-2 p-4 transition-colors disabled:cursor-not-allowed ${
@@ -754,7 +761,7 @@ export default function CouncilPage() {
           </div>
         )}
         {!detail || !draft || detail.name !== selected ? (
-          <p className="text-[15px] text-fg-muted">Loading…</p>
+          <PageSpinner />
         ) : !advanced ? (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface-elevated px-4 py-3">
@@ -1023,16 +1030,16 @@ export default function CouncilPage() {
                           Active persona
                         </label>
                         <select
-                          value={draft.voice_persona_slug ?? "default"}
+                          value={
+                            // A stored voice that no longer exists speaks as Direct.
+                            personas.some((p) => p.slug === draft.voice_persona_slug)
+                              ? (draft.voice_persona_slug as string)
+                              : "default"
+                          }
                           onChange={(e) => setDraft({ ...draft, voice_persona_slug: e.target.value === "default" ? null : e.target.value })}
                           className={`w-full ${FIELD} h-11 text-[15px]`}
                         >
-                          {personas.filter((p) => !p.is_legacy).map(personaOption)}
-                          {personas.some((p) => p.is_legacy) && (
-                            <optgroup label="Legacy voices">
-                              {personas.filter((p) => p.is_legacy).map(personaOption)}
-                            </optgroup>
-                          )}
+                          {personas.map(personaOption)}
                         </select>
                         <p className="text-[13px] text-fg-subtle mt-1">
                           Selection saves with Save at the bottom of this panel.
@@ -1085,7 +1092,7 @@ export default function CouncilPage() {
                                   setSavingPersona(false);
                                 }
                               }}
-                              disabled={savingPersona || !personaBodyDraft.trim()}
+                              disabled={!owner || savingPersona || !personaBodyDraft.trim()}
                             >
                               {savingPersona ? "Saving…" : "Save persona"}
                             </Button>
@@ -1188,7 +1195,7 @@ export default function CouncilPage() {
                                   setPersonaError(e instanceof Error ? e.message : "Create failed");
                                 }
                               }}
-                              disabled={!newPersonaName.trim() || !newPersonaBody.trim()}
+                              disabled={!owner || !newPersonaName.trim() || !newPersonaBody.trim()}
                             >
                               Create
                             </Button>
@@ -1292,7 +1299,7 @@ export default function CouncilPage() {
                     className={`w-full ${FIELD} py-2.5 text-[15px]`}
                   />
                   <div className="flex flex-wrap items-center gap-3">
-                    <Button variant="secondary" onClick={handleTest} disabled={testing || !testQuery.trim()}>
+                    <Button variant="secondary" onClick={handleTest} disabled={!owner || testing || !testQuery.trim()}>
                       {testing ? "Running…" : "Run test"}
                     </Button>
                     {testError && <span className="text-sm text-red-500">{testError}</span>}

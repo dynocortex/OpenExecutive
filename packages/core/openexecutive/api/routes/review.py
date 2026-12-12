@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from openexecutive.api.principal_gate import principal_only
 from openexecutive.knowledge.review_store import (
     BULK_MAX_IDS,
     Annotation,
@@ -14,6 +15,10 @@ from openexecutive.knowledge.review_store import (
     ReviewStatus,
     ReviewStore,
 )
+
+# Writes here change what every turn of the principal reads or runs on, so
+# they are the principal's alone; reads stay open.
+PRINCIPAL_ONLY_DETAIL = "Only the principal can review and curate the knowledge queue."
 
 router = APIRouter(prefix="/review")
 
@@ -137,7 +142,7 @@ async def get_review_stats() -> ReviewStats:
     )
 
 
-@router.patch("/items/{item_id}", response_model=ReviewItem)
+@router.patch("/items/{item_id}", response_model=ReviewItem, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def update_review_item(item_id: str, body: ReviewItemPatch) -> ReviewItem:
     store = _store()
     item = store.get_item(item_id)
@@ -157,7 +162,7 @@ async def update_review_item(item_id: str, body: ReviewItemPatch) -> ReviewItem:
     return item
 
 
-@router.post("/bulk-approve", response_model=BulkApproveResponse)
+@router.post("/bulk-approve", response_model=BulkApproveResponse, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def bulk_approve(body: BulkApproveRequest) -> BulkApproveResponse:
     if body.domain is None and body.item_ids is None and not body.all_pending:
         raise HTTPException(
@@ -182,7 +187,7 @@ async def bulk_approve(body: BulkApproveRequest) -> BulkApproveResponse:
     return BulkApproveResponse(approved_count=len(ids), item_ids=ids)
 
 
-@router.post("/curate", response_model=CurateResponse)
+@router.post("/curate", response_model=CurateResponse, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def curate_domain(body: CurateRequest) -> CurateResponse:
     """Opt one domain's shipped defaults into (or out of) the review queue.
 
@@ -239,7 +244,7 @@ async def list_item_annotations(item_id: str) -> list[Annotation]:
     return store.list_annotations(item_id=item_id, active_only=False)
 
 
-@router.post("/items/{item_id}/annotations", response_model=Annotation)
+@router.post("/items/{item_id}/annotations", response_model=Annotation, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def add_annotation(item_id: str, body: AnnotationCreate) -> Annotation:
     store = _store()
     item = store.get_item(item_id)
@@ -248,7 +253,7 @@ async def add_annotation(item_id: str, body: AnnotationCreate) -> Annotation:
     return store.add_annotation(item_id=item_id, domain=item.domain, correction=body.correction)
 
 
-@router.patch("/annotations/{annotation_id}", response_model=dict[str, Any])
+@router.patch("/annotations/{annotation_id}", response_model=dict[str, Any], dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def update_annotation(annotation_id: str, body: AnnotationPatch) -> dict[str, Any]:
     store = _store()
     if body.correction is not None:
@@ -258,7 +263,7 @@ async def update_annotation(annotation_id: str, body: AnnotationPatch) -> dict[s
     return {"updated": annotation_id}
 
 
-@router.delete("/annotations/{annotation_id}", response_model=dict[str, Any])
+@router.delete("/annotations/{annotation_id}", response_model=dict[str, Any], dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def delete_annotation(annotation_id: str) -> dict[str, Any]:
     _store().delete_annotation(annotation_id)
     return {"deleted": annotation_id}

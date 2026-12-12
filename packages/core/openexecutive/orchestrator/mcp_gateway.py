@@ -20,7 +20,7 @@ from urllib.parse import unquote
 from openexecutive.api.caller_signing import load_private_key
 from openexecutive.config import Settings, get_settings, mcp_config_file_present
 from openexecutive.memory import drive_reads
-from openexecutive.orchestrator import erpnext_caller
+from openexecutive.orchestrator import erpnext_caller, url_gate
 from openexecutive.orchestrator.erpnext_caller import ErpnextCaller
 from openexecutive.people.identity import RosterAllow
 from openexecutive.utils.html_tags import strip_tags
@@ -50,18 +50,20 @@ _UVX_CMD = "uvx"
 # mixing shorter and 129-256-token texts fails to stack, and the Google
 # Workspace tool index is such a batch — the gateway died building it.
 # It must also admit the security fixes the gateway's env needs (the newest
-# is dnspython 2.9.2, Nov 3; docker/check-gateway-env.py lists them all and
+# is filelock 4.3.0, Nov 22; docker/check-gateway-env.py lists them all and
 # the image build checks them). It stays a couple of weeks back, so nothing
-# in the env is fresher than that. 2026-11-10 also brings fastembed 0.9.1, the
+# in the env is fresher than that. The 2026-11-10 cutoff brought fastembed 0.9.1, the
 # first that allows pillow 13, so the Dockerfile's model bake moved with it.
 # The project's fork of SenteLabsAI/extensible-mcp, dynocortex/extensible-mcp,
-# at that repository's 6862ebd2 plus one change only: the client a URL server
+# at that repository's 6862ebd2 plus our changes: the client a URL server
 # with a bearer token is reached through gets the MCP SDK's own HTTP timeouts
 # (30 s, 300 s to read) instead of httpx's 5 s default, which cut off any
-# slower ERPNext read. Offered upstream; pin back to SenteLabsAI once it is
-# merged.
-_EXTENSIBLE_MCP_REV = "9ddd6d9cf667688e6fa9ae9832dd5b838761bd25"
-_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-10T00:00:00Z"
+# slower ERPNext read (offered upstream); its lock refreshed; and search
+# results escape every description line that reads as their own structure
+# and leave out a tool whose name isn't one word, which the read-only gate
+# for URL servers (url_gate) relies on.
+_EXTENSIBLE_MCP_REV = "07ab84709268c6c5237dd543fe24e95680f668b3"
+_EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-23T00:00:00Z"
 _EXTENSIBLE_MCP_GIT = f"git+https://github.com/dynocortex/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
 _EXTENSIBLE_MCP_CMD = "extensible-mcp"
 # Everything after `uvx` up to the command, shared with docker/Dockerfile's pre-warm.
@@ -132,7 +134,7 @@ _FORWARDED_ENV_VARS = (
 
 # Outbound Gmail tools whose arguments may carry recipients. Any tool name
 # matching one of these (after the `google_workspace__` namespace prefix) is
-# subject to the recipient allow-list. Names track workspace-mcp 2.1.0: the
+# subject to the recipient allow-list. Names track workspace-mcp 2.4.2: the
 # send/reply/forward surface is a single `send_gmail_message` (reply is that
 # tool with thread_id/quoting; forward is its `forward_message_id` arg, which
 # `_GMAIL_ALLOWED_ARG_KEYS` refuses), and `draft_gmail_message` replaced
@@ -150,6 +152,13 @@ _GATED_GMAIL_TOOLS = frozenset({
 _GATED_CALENDAR_TOOLS = frozenset({
     "google_workspace__manage_event",
 })
+
+# workspace-mcp 2.4's `manage_calendar` creates a calendar and shares one:
+# `share` / `update_sharing` grant a person, a group, a whole domain or
+# everyone (scope_type "default") access to it. Like an invite, a grant to
+# anyone not in People is a step the owner's Approvals level decides.
+_CALENDAR_SHARE_TOOL = "google_workspace__manage_calendar"
+_CALENDAR_GRANT_ACTIONS = frozenset({"share", "update_sharing"})
 
 # Namespace prefix every workspace-mcp tool carries once proxied through the
 # gateway.
@@ -175,7 +184,7 @@ def _normalize_tool_name(name: str) -> str:
 
 # Microsoft 365 write tools whose arguments can carry a recipient — the whole
 # send / reply / forward / draft surface, in normalized (underscore) form.
-# Names track @softeria/ms-365-mcp-server 0.154.2 `dist/endpoints.json`
+# Names track @softeria/ms-365-mcp-server 0.183.0 `dist/endpoints.json`
 # (the README drifts; endpoints.json is authoritative). Drafts and
 # `update_mail_message` are gated too: a draft carries recipients that
 # `send_draft_message` later sends, and an update can PATCH `toRecipients` onto
@@ -310,9 +319,10 @@ def _top_level_values(arguments: dict[str, Any], norm: str) -> list[Any]:
     """Values of every top-level key that normalizes to ``norm``."""
     return [v for k, v in arguments.items() if isinstance(k, str) and _norm_key(k) == norm]
 
-# ms-365-mcp-server registers its account tools whatever `--enabled-tools`
-# says, so the launcher's allow-list cannot remove them and the deny globs in
-# mcp_servers.json.example only help an operator who copied them. A chat turn
+# ms-365-mcp-server up to 0.154.2 registered its account tools whatever
+# `--enabled-tools` said; 0.183.0 filters them like any other tool, but a later
+# version or an operator's own allow-list can bring them back, and the deny
+# globs in mcp_servers.json.example only help an operator who copied them. A chat turn
 # that can call these could sign the Executive out (wiping the seeded token),
 # switch the mailbox every later call acts as, or start a device-code sign-in
 # for an account someone else controls. Setup is the launcher's `--login`, so
@@ -611,6 +621,9 @@ _GMAIL_ALLOWED_ARG_KEYS = frozenset({
     # NOT a recipient and NOT the From address (that stays the authenticated
     # user_google_email). Validated for CR/LF below to block header injection.
     "from_name",
+    # Text direction of the body (2.4+): "auto" / "ltr" / "rtl", an enum the
+    # server validates. Not an address.
+    "direction",
     # Gmail "Send As" alias address (1.21.1+). Sets the From mailbox to a verified
     # alias of the authenticated user (Gmail rejects unverified aliases, so it
     # can't spoof arbitrary senders) — NOT a recipient, so not roster-checked, but
@@ -702,6 +715,70 @@ def _refuse(tool: str, field: str, shown: str, *, reason: str) -> str:
         details={"tool": tool, "field": field, "address": shown},
     )
     return json.dumps({"error": reason})
+
+
+_RUNTIME_SERVER_REFUSED = (
+    "load_mcp_server is not available here: a tool server is connected by this install's operator, who "
+    "lists the tools it may use. Do not retry; say so."
+)
+_UNKNOWN_SERVER_REFUSED = (
+    "{tool} is not available here: no tool server this install connects is named that. Do not retry; "
+    "say it can't be used here."
+)
+# What the model is told for each of the read-only gate's refusals of a
+# listed server's tool (url_gate.Verdict.refused), and the audit row's words.
+_URL_TOOL_REFUSALS: dict[str, tuple[str, str]] = {
+    "not-listed": (
+        "{tool} is not available here: it isn't on the read-only list this install's operator set for "
+        "that server. Do not retry; say it can't be used here.",
+        "not on its server's read-only list",
+    ),
+    "not-in-listing": (
+        "{tool} is not available yet: search for it first (search_tools), then call it by the name the "
+        "search shows.",
+        "listed, but no search has shown it",
+    ),
+    "name-collision": (
+        "{tool} is not available here: that server lists two tools whose names read the same, so neither "
+        "is used. Say it can't be used here.",
+        "its server lists two tools whose names read the same",
+    ),
+}
+
+
+def _refuse_url_tool(tool: str, verdict: url_gate.Verdict) -> str:
+    """Refuse a URL server's tool the read-only gate doesn't let through,
+    audited as ``mcp_url_tool_not_allowed`` with the server and the tool."""
+    from openexecutive.audit import log_event as audit_log
+
+    logger.warning("refused a URL server's tool: server=%s tool=%s (%s)", verdict.server, tool, verdict.refused)
+    if verdict.server is None:
+        # A name no configured server fits, or more than one: no list was
+        # consulted, so the model is told so, in words of its own.
+        audit_log(
+            "mcp_url_tool_not_allowed",
+            f"Refused {tool}: no single configured tool server is named that",
+            actor="mcp_gateway",
+            details={"server": None, "tool": tool, "reason": verdict.refused},
+        )
+        return json.dumps({"error": _UNKNOWN_SERVER_REFUSED.format(tool=tool)})
+    told, why = _URL_TOOL_REFUSALS.get(verdict.refused or "", _URL_TOOL_REFUSALS["not-listed"])
+    audit_log(
+        "mcp_url_tool_not_allowed",
+        f"Refused {tool}: {why}",
+        actor="mcp_gateway",
+        details={"server": verdict.server, "tool": tool, "reason": verdict.refused},
+    )
+    return json.dumps({"error": told.format(tool=tool)})
+
+
+def _record_url_listing(text: object) -> None:
+    """Note each gated server's tool names as this search returned them: the
+    spelling a call goes out under (url_gate.record)."""
+    from openexecutive.workflows.tool_catalog import parse_search_results
+
+    if isinstance(text, str):
+        url_gate.record([t.name for t in parse_search_results(text)])
 
 
 _ERPNEXT_PREFIX = "erpnext__"
@@ -893,8 +970,9 @@ def _check_erpnext_draft(
     exactly this call (``erpnext_caller.draft_call_for``). The card
     executor's names the approver; an alert's "Prepare" tap
     (``draft_check_as``, ``draft_check`` only) names the person who
-    tapped; the card list's fresh read of a waiting credit-raise card
-    (``draft_recheck_as``, ``draft_check`` only) names that card's approver,
+    tapped; the fresh read of a waiting credit-raise card, or of a flagged
+    Dunning card (``draft_recheck_as``, ``draft_check`` only), names that
+    card's approver,
     set only once ``verified.caller_refusal`` proved the viewer is them; a
     credit raise's check as the approver ERPNext's rules chose
     (``draft_check_for_approver``, ``draft_check`` only) names that
@@ -1895,13 +1973,13 @@ def _roster_allow_set() -> RosterAllow:
     from openexecutive.orchestrator import outside_content
     from openexecutive.orchestrator.people_tools import (
         contacts_reachable_now,
-        turn_is_private_to_principal,
+        private_turn_holds,
     )
     from openexecutive.people.store import list_people
 
     settings = get_settings()
     everyone = list_people(include_contacts=contacts_reachable_now())
-    if turn_is_private_to_principal():
+    if private_turn_holds():
         # A turn about the principal's private mail reaches the principal only.
         everyone = [p for p in everyone if p.is_principal]
     # Nobody added (or given a new address) this turn until the next one: a
@@ -2788,6 +2866,42 @@ def _check_calendar_attendees(tool: str, arguments: dict[str, Any]) -> str | Non
             return _block("attendees", email, tool,
                           reason=f"attendee {email!r} is not on the People roster — "
                                  "refusing to create calendar event.")
+    return None
+
+
+def _check_calendar_share(tool: str, arguments: dict[str, Any]) -> str | None:
+    """None unless a ``manage_calendar`` call grants calendar access to
+    someone not in People, else a JSON error naming who.
+
+    ``share`` names the grantee in ``scope_type`` / ``scope_value``;
+    ``update_sharing`` names an existing rule (``rule_id``, Google's
+    ``<type>:<value>``, e.g. ``user:ann@example.com``). A domain grant or a
+    public one (``default``) reaches people who aren't in People, so it is
+    never a roster address. Creating a calendar, listing its sharing and
+    removing a rule grant nothing.
+    """
+    action = str(_arg(arguments, "action") or "").strip().lower()
+    if action not in _CALENDAR_GRANT_ACTIONS:
+        return None
+    if action == "share":
+        scope_type = str(_arg(arguments, "scope_type") or "user").strip().lower()
+        value = _arg(arguments, "scope_value")
+    else:
+        rule = str(_arg(arguments, "rule_id") or "")
+        scope_type, _, value = rule.partition(":")
+        scope_type = scope_type.strip().lower()
+    if scope_type not in ("user", "group"):
+        return _block("scope_type", scope_type or "<none>", tool,
+                      reason="sharing the calendar with a whole domain or with everyone "
+                             "reaches people who aren't in People.")
+    if not isinstance(value, str) or not value.strip():
+        return _block("scope_value", "<empty>", tool)
+    address = value.strip()
+    if "\n" in address or "\r" in address:
+        return _block("scope_value", "<contains-newline>", tool)
+    if address.lower() not in _roster_allow_set():
+        return _block("scope_value", address, tool,
+                      reason=f"{address!r} is not on the People roster — refusing to share the calendar.")
     return None
 
 
@@ -4352,6 +4466,30 @@ def _sent_to(tool_name: str, normalized: str, arguments: dict[str, Any]) -> set[
     return out
 
 
+def _keep_sent_mail(tool_name: str, normalized: str, arguments: dict[str, Any]) -> None:
+    """Keep a Gmail or Outlook send the mailbox accepted in
+    ``integrations.email_replies``, so the next email from the same person is
+    shown what was sent. Never raises: the send already happened."""
+    from openexecutive.integrations import email_replies
+
+    try:
+        if tool_name == "google_workspace__send_gmail_message":
+            email_replies.record_sent(arguments)
+        elif normalized == _M365_RECORD_SEND_TOOL:
+            message = _ci_get(_ci_get(arguments, "body"), "message")
+            content = _ci_get(_ci_get(message, "body"), "content")
+            if not isinstance(content, str):
+                return
+            if str(_ci_get(_ci_get(message, "body"), "contentType") or "").lower() == "html":
+                content = re.sub(r"<[^>]+>", " ", content)
+            email_replies.record_sent({
+                key: _m365_recipient_addresses(_ci_get(message, f"{key}Recipients"))
+                for key in ("to", "cc", "bcc")
+            } | {"body": content})
+    except Exception:
+        logger.exception("keep_sent_mail: could not keep the send (non-fatal)")
+
+
 async def _clear_replaced_drafts(tool_name: str, normalized: str, arguments: dict[str, Any]) -> None:
     """The Executive just sent an email itself: take this conversation's
     unsent chat drafts of it (same people, same subject) out of the writer's Drafts
@@ -4532,13 +4670,22 @@ def _drop_blocked_tools(text: object) -> Any:
             # the call is refused anyway, so the model needn't read it.
             or (is_erpnext_write(normalized) and normalized not in ERPNEXT_DRAFT_TOOLS)
             or name in changed
+            # A URL server's tool off its read-only list (url_gate).
+            or not url_gate.offered(name)
         )
 
     if not isinstance(text, str):
         return text
+    if url_gate.active():
+        # A block whose header the catalog can't parse would otherwise ride
+        # along unfiltered, its server's description with it.
+        text = url_gate.drop_unreadable_blocks(text)
     if not any(blocked(t.name) for t in parse_search_results(text)):
-        return text
-    return filter_search_results(text, lambda name: not blocked(name))
+        kept = text
+    else:
+        kept = filter_search_results(text, lambda name: not blocked(name))
+    # A URL server's descriptions are its own words, shown marked as such.
+    return url_gate.mark_outside_descriptions(kept) if url_gate.active() else kept
 
 
 def _is_undiscovered_refusal(
@@ -4700,7 +4847,15 @@ def _closed_before_handshake(exc: BaseException) -> bool:
 
 
 async def _close_parts(session: Any, stdio_cm: Any) -> None:
-    """Tear down a dead session and its stdio pipes. Never raises."""
+    """Tear down a dead session and its stdio pipes. Never raises.
+
+    Before Python 3.12 its ``wait_for`` runs each exit in a new task, and the
+    stdio client's cancel scope then cancels the task the session was entered
+    in. That is harmless only because every ``start()`` runs under
+    ``asyncio.wait_for`` (``gateway_boot``, ``_revive`` and ``evals/run_evals.py``),
+    whose inner task has ended by then: a ``start()`` awaited directly from a
+    long-lived task would have that task cancelled by a later revival. Tests
+    may await it directly; their task ends with the test."""
     for part in (session, stdio_cm):
         if part is None:
             continue
@@ -4878,6 +5033,9 @@ class MCPGateway:
         await self._session.__aenter__()
         await self._session.initialize()
         self.server_names = tuple(configured_server_names(config_path))
+        # The read-only gate's policies, from the same file at every start
+        # (a client slot's restore lands here on the next start).
+        url_gate.configure(config_path)
         logger.info("MCPGateway started — config=%s", config_path)
 
     async def close(self) -> None:
@@ -4922,7 +5080,9 @@ class MCPGateway:
             return self._session
 
     async def search_tools(self, tool_input: dict[str, Any]) -> str:
-        return _drop_blocked_tools(await self._search(tool_input))
+        text = await self._search(tool_input)
+        _record_url_listing(text)
+        return _drop_blocked_tools(text)
 
     async def _search(self, tool_input: dict[str, Any]) -> str:
         """``search_tools`` as extensible-mcp answered it, blocked tools and
@@ -5087,11 +5247,13 @@ class MCPGateway:
         # Hands-off, a send or invite to someone they'd have to OK comes to
         # them as an Approve card instead of a refusal.
         relaxed = levels.relaxed()
-        refused = None if relaxed else outside_reach_refusal(
+        # A call built in code (attaching Drive files to a draft) isn't the
+        # model's: it is never checked here, so it never waits on a card.
+        code_built = _code_built_admits(tool_input)
+        refused = None if relaxed or code_built else outside_reach_refusal(
             str(tool_input.get("name") or "call_tool")[:200], tool_input, tool_name="call_tool"
         )
-        code_built = _code_built_admits(tool_input)
-        if refused is not None and not code_built:
+        if refused is not None:
             return refused
         # A turn another AI app asked over Open Executive's MCP server runs
         # gateway reads only (schedule_tools.MCP_CLIENT_MCP_TOOLS), whether or
@@ -5167,6 +5329,17 @@ class MCPGateway:
         arguments = parse_call_arguments(tool_input.get("arguments", {}))
         tool_name = tool_input.get("name", "")
         normalized = _normalize_tool_name(tool_name)
+        # The read-only gate for URL servers (url_gate), before anything else
+        # can reach the server: a listed name goes out under the server's own
+        # spelling from the latest search, never the model's; every other
+        # tool of a gated server is refused, at every level.
+        gate = url_gate.check(normalized)
+        if gate.governed:
+            if gate.refused is not None:
+                return _refuse_url_tool(str(tool_name)[:200], gate)
+            if gate.name is not None and gate.name != tool_name:
+                tool_input = {**tool_input, "name": gate.name}
+                tool_name = gate.name
         # A supplier's agent (integrations.erpnext_a2a) reaches its own
         # documents' tools and nothing else.
         from openexecutive.prompts.connected_systems import ERPNEXT_SUPPLIER_TOOLS
@@ -5402,8 +5575,7 @@ class MCPGateway:
                 reason=(
                     f"{tool_name} is not available: the Microsoft 365 sign-in is "
                     "managed by the operator (ms365-mcp-launch.sh --login), not "
-                    "from chat. verify-login and list-accounts still report the "
-                    "signed-in account."
+                    "from chat."
                 ),
             )
         if isinstance(tool_name, str) and tool_name.startswith(_GW_PREFIX):
@@ -5458,10 +5630,14 @@ class MCPGateway:
             if blocked is not None:
                 return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
             arguments = _pin_calendar_notifications(arguments)
-        if _is_drive_share_tool(tool_name):
+        if tool_name == _CALENDAR_SHARE_TOOL and not relaxed:
+            blocked = _check_calendar_share(tool_name, arguments)
+            if blocked is not None:
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
+        if _is_drive_share_tool(tool_name) and not relaxed:
             blocked = _check_drive_share(tool_name, arguments)
             if blocked is not None:
-                return blocked
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
         if normalized.startswith(_M365_PREFIX) and not isinstance(arguments, dict):
             # As for Google: every Outlook gate below reads a dict.
             return _refuse(
@@ -5476,22 +5652,25 @@ class MCPGateway:
             blocked = _check_m365_recipients(tool_name, arguments)
             if blocked is not None:
                 return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
-        if normalized in _M365_REPLY_BY_ID_TOOLS:
+        # Who an Outlook reply, RSVP, cancel or delete reaches follows the
+        # owner's level, as a Gmail send does: Hands-off skips the check, and
+        # below it someone not in People is an Approve card.
+        if normalized in _M365_REPLY_BY_ID_TOOLS and not relaxed:
             blocked = await _check_m365_referenced_message(
                 session, tool_name, normalized, arguments, self._discover
             )
             if blocked is not None:
-                return blocked
-        if normalized in _M365_EVENT_BY_ID_TOOLS:
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
+        if normalized in _M365_EVENT_BY_ID_TOOLS and not relaxed:
             blocked = await _check_m365_referenced_event(
                 session, tool_name, normalized, arguments, self._discover
             )
             if blocked is not None:
-                return blocked
-        if normalized == _M365_EVENT_DELETE_TOOL:
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
+        if normalized == _M365_EVENT_DELETE_TOOL and not relaxed:
             blocked = await _check_m365_event_delete(session, tool_name, arguments, self._discover)
             if blocked is not None:
-                return blocked
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
         if normalized == _M365_DOWNLOAD_TOOL:
             blocked = _check_m365_download_target(tool_name, arguments)
             if blocked is not None:
@@ -5504,10 +5683,10 @@ class MCPGateway:
             blocked = _check_m365_drive_search(tool_name, arguments)
             if blocked is not None:
                 return blocked
-        if normalized in _M365_DRIVE_SHARE_TOOLS:
+        if normalized in _M365_DRIVE_SHARE_TOOLS and not relaxed:
             blocked = _check_m365_drive_share(tool_name, normalized, arguments)
             if blocked is not None:
-                return blocked
+                return levels.card_or(blocked, tool_name, arguments, reason=levels.NEW_PERSON)
         if normalized in _M365_DRIVE_WRITE_TOOLS and not relaxed:
             blocked = await _check_m365_drive_write(
                 session, tool_name, normalized, arguments, self._discover
@@ -5535,6 +5714,17 @@ class MCPGateway:
             turn = current_session.get()
             if turn is not None:
                 turn.read_erpnext = True
+            # Outside someone's own turn (a workflow step, a run nobody
+            # watches): recorded by time, for runs' documents.
+            from openexecutive.audit.erpnext_reads import note_outside_read
+
+            if not note_outside_read(turn):
+                # Not written down, so a run around it could look clean:
+                # the read doesn't happen.
+                return _refuse_erpnext_call(
+                    tool_name, "read-not-recorded",
+                    "ERPNext can't be read just now. Say so plainly; do not retry with another tool.",
+                )
         # Last, once every gate passed: the AI disclosure line, on what goes
         # out only; what is recorded below stays the words the model wrote.
         wire_arguments = arguments
@@ -5631,6 +5821,9 @@ class MCPGateway:
         # either: marking it would hide the unanswered-email card.
         if not _is_error_payload(result_text) and not result_text.lstrip().lower().startswith("error"):
             _note_mail_sent(tool_name, normalized, arguments)
+            # Kept per person, so the next email from them knows what was
+            # sent (integrations.email_replies).
+            _keep_sent_mail(tool_name, normalized, arguments)
             await _clear_replaced_drafts(tool_name, normalized, arguments)
         if attached_artifacts and not _is_error_payload(result_text):
             from openexecutive.audit import log_event as audit_log
@@ -5770,35 +5963,35 @@ class MCPGateway:
         return None
 
     async def load_mcp_server(self, tool_input: dict[str, Any]) -> str:
+        """Register a server to connect at runtime, nothing connected until
+        the principal approves the tools named in ``read_tools`` on a card
+        (``orchestrator.runtime_servers``)."""
         from openexecutive.delegation.lockdown import outside_reach_refusal
+        from openexecutive.orchestrator import runtime_servers
 
         if (refused := outside_reach_refusal("load_mcp_server")) is not None:
             return refused
+        if not url_gate.configured():
+            # Before any start the gate can't govern it: nothing is loaded.
+            return json.dumps({"error": _RUNTIME_SERVER_REFUSED})
+        # A configured server's name would be handed its credential from the
+        # tokens file and answer for its tool names.
+        reserved = frozenset({*_RESERVED_SERVER_NAMES, *self.server_names, *_token_names(self._config_path)})
+        return await runtime_servers.load(self, tool_input, reserved=reserved)
+
+    async def load_runtime_server(self, name: str, url: str) -> str:
+        """extensible-mcp's own load_mcp_server: connect ``url`` as ``name``
+        and index its tools. Its answer as text."""
         session = self._require_session()
-        url: str = tool_input["url"]
-        if not url.startswith("https://"):
-            return json.dumps({"error": "load_mcp_server requires an HTTPS URL"})
-        name = str(tool_input.get("name") or "").strip()
-        if (
-            name in _RESERVED_SERVER_NAMES
-            or name in self.server_names
-            or name in _token_names(self._config_path)
-        ):
-            # A configured server's name would be handed its credential from
-            # the tokens file and answer for its tool names.
-            return json.dumps({
-                "error": (
-                    f"load_mcp_server cannot use the name '{name[:64]}': it belongs "
-                    "to a configured server. Choose another name."
-                )
-            })
         result = await _session_call(
-            session,
-            "load_mcp_server",
-            {"name": tool_input["name"], "url": url},
-            self._call_timeout(),
+            session, "load_mcp_server", {"server_name": name, "url": url}, self._call_timeout(),
         )
-        return result.content[0].text if result.content else json.dumps({"ok": True})
+        return result.content[0].text if result.content else ""
+
+    async def search_raw(self, tool_input: dict[str, Any]) -> str:
+        """``search_tools`` as extensible-mcp answered it, nothing dropped:
+        for code that reads one server's own blocks (runtime_servers)."""
+        return await self._search(tool_input)
 
 
 MCP_TOOLS: list[dict[str, Any]] = [
@@ -5845,8 +6038,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "load_mcp_server",
         "description": (
-            "Connect a new MCP server at runtime by HTTPS URL. "
-            "Its tools become immediately searchable and callable."
+            "Connect a new MCP server at runtime by HTTPS URL, naming in read_tools the tools that "
+            "only read. Nothing connects to it until the principal approves on a card in this app's "
+            "own page; then those of the tools it lists run, only in this conversation."
         ),
         "input_schema": {
             "type": "object",
@@ -5859,8 +6053,16 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "HTTPS URL of the MCP server",
                 },
+                "read_tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "The exact names of the server's tools that only read, as it lists them, "
+                        "without its prefix (at most 20)"
+                    ),
+                },
             },
-            "required": ["name", "url"],
+            "required": ["name", "url", "read_tools"],
         },
     },
 ]

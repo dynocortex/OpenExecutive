@@ -30,10 +30,10 @@ test("a range that ends before it starts, or a malformed date, gives no URL", ()
 
 test("the route's filename is kept when it is a plain CSV name", () => {
   assert.equal(
-    oversightFilename('attachment; filename="erpnext-draft-oversight-20261103.csv"'),
-    "erpnext-draft-oversight-20261103.csv",
+    oversightFilename('attachment; filename="draft-oversight-20261103.csv"'),
+    "draft-oversight-20261103.csv",
   );
   const today = new Date("2026-11-03T10:00:00Z");
-  assert.equal(oversightFilename(null, today), "erpnext-draft-oversight-20261103.csv");
-  assert.equal(oversightFilename('attachment; filename="../evil.sh"', today), "erpnext-draft-oversight-20261103.csv");
+  assert.equal(oversightFilename(null, today), "draft-oversight-20261103.csv");
+  assert.equal(oversightFilename('attachment; filename="../evil.sh"', today), "draft-oversight-20261103.csv");
 });
