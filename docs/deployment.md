@@ -1497,6 +1497,27 @@ user sees several. Every `erpnext__*` call is in the audit log as a
 write some of ERPNext's text. The design is in the oe_connector app's
 own documentation.
 
+### Turning a watch job on
+
+Settings → Watch jobs shows each job's status and its last run, and lets the
+owner run one once now. It has no switch and no settings: a job is turned on
+in three places, all needed.
+
+1. **OpenExecutive's env:** `ERPNEXT_WATCH_JOBS_ENABLED=true` (needs
+   `ERPNEXT_CALLER_PRIVATE_KEY`). Off, no job runs, whatever its row says.
+2. **The ERPNext site:** the job's entry in `oe_connector_watch_jobs`, exactly
+   as the job's `listing()` gives it, with `configured_by`, written with
+   `bench --site <site> set-config -p oe_connector_watch_jobs '<json>'`,
+   then `bench --site <site> clear-cache` and a restart of web and workers.
+   A missing or different entry refuses the job's reads and cards.
+3. **The job's row in OpenExecutive:** `PUT /watch/jobs/{job_id}` as the
+   owner, with `enabled`, `settings` and `reviewer_person_id`. It checks the
+   settings against the job, checks the reviewer, records the owner as who set
+   the job up, and writes a `watch_job_configured` audit row. Never write the
+   `watch_jobs` table directly: that skips the checks and the audit.
+
+Turning a job off is the same call with `"enabled": false`.
+
 ### Watch jobs with cards: cash tied up in stock
 
 The stock-cash job (`watch/jobs/stock_cash.py`): weekly, it reads oe_connector's Stock Cover report and leaves a notice of cash tied up in stock, a transfer card where one warehouse is short of what another has spare, and a ToDo on open purchase lines still bringing stock already over cover. Each step is an operator's, one per nightly reset:
@@ -1507,7 +1528,7 @@ The stock-cash job (`watch/jobs/stock_cash.py`): weekly, it reads oe_connector's
   - for transfers, Stock Entry in `oe_connector_draft_doctypes` with a cap in `oe_connector_draft_max_value["Stock Entry"]` (company currency). Without a cap, ERPNext drafts no transfer.
 - **On OpenExecutive:**
   - Stock Entry in `ERPNEXT_DRAFT_DOCTYPES`, for transfer cards;
-  - the job on in Settings → Watch jobs, with its company, `cover_months` (6), `slow_days` (90), `dead_days` (365), `min_value`, `assign_to` (the buyer, else the reviewer), `skip_warehouses`, `skip_items` and its reviewer, who needs create on Stock Entry and read on Bin, Item and Warehouse.
+  - the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with its company, `cover_months` (6), `slow_days` (90), `dead_days` (365), `min_value`, `assign_to` (the buyer, else the reviewer), `skip_warehouses`, `skip_items` and its reviewer, who needs create on Stock Entry and read on Bin, Item and Warehouse.
 - **Stopping it:** the job off stops the notice and cards; Stock Entry off `ERPNEXT_DRAFT_DOCTYPES` stops new transfer cards; Stock Entry off `oe_connector_draft_doctypes` stops any transfer draft.
 
 ### Watch jobs with cards: orders at risk
@@ -1518,7 +1539,7 @@ The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 i
   - `oe-connector-setup-reader` again, so "OE Reader" reads Stock Reservation Entry and runs Orders at Risk;
   - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` exactly as `listing()` gives it, with `"as_job_user": true` and `"configured_by"`;
   - ToDo in `oe_connector_draft_doctypes`, as late deliveries already needs.
-- **On OpenExecutive:** the job on in Settings → Watch jobs, with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
+- **On OpenExecutive:** the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
 - **Stopping it:** the job off stops the notices and cards; `ERPNEXT_WATCH_JOBS_ENABLED` off stops every job; its entry out of `oe_connector_watch_jobs` makes ERPNext refuse its reads.
 
 ### Watch jobs with cards: bank matching
@@ -1537,7 +1558,7 @@ A notice "Some of this job's reads aren't listed on ERPNext's side" means the si
 **On OpenExecutive:**
 
 - `ERPNEXT_CALLER_PRIVATE_KEY`, as for every ERPNext write.
-- `ERPNEXT_BANK_MATCH=true`, the pin as released, and the job on in Settings → Watch jobs, with:
+- `ERPNEXT_BANK_MATCH=true`, the pin as released, and the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with:
   - its company;
   - the same bank accounts;
   - `amount_cap_day` (50,000 by default, at most 1,000,000, the job's day across all approvers);
@@ -1561,7 +1582,7 @@ The fill card for a supplier's mailed invoice. It needs everything bank matching
 
 **On OpenExecutive:**
 
-- `ERPNEXT_INVOICE_FILL=true`, the pin as released, and the job on in Settings → Watch jobs, with:
+- `ERPNEXT_INVOICE_FILL=true`, the pin as released, and the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with:
   - its company;
   - `days_back` (14);
   - `amount_cap_day`;
