@@ -19,6 +19,7 @@ import Button from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
 import { runIsStoppable, runStatusLabel, runStatusTextColor } from "@/lib/runStatus";
 import { Spinner } from "@/components/ui/Spinner";
+import { usePersonName } from "@/lib/usePersonName";
 
 // A paused run is resumed by a background worker, so this page has to notice
 // a change it did not cause. Poll quickly at first — an approval that just
@@ -390,12 +391,13 @@ function AwaitingPanel({ run }: { run: WorkflowRunDetail }) {
     ? new Date(run.awaiting_until).toLocaleString()
     : null;
   const done = run.resume_progress?.completed_step_ids.length ?? 0;
+  const signer = usePersonName(run.awaiting_person_id);
 
   return (
     <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-300 space-y-2">
       <div className="font-medium">
         Waiting for sign-off
-        {run.awaiting_person_id ? ` from person ${run.awaiting_person_id}` : ""}
+        {run.awaiting_person_id ? ` from ${signer}` : ""}
       </div>
       {gate?.question && (
         <div className="text-fg text-sm whitespace-pre-wrap break-words">
