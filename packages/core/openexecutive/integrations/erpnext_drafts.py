@@ -20,9 +20,13 @@ from a turn). What it returns fills in the card (``card_view``), as plain
 text labelled as ERPNext's. Offered only where ERPNext reads are, to the
 person speaking for themselves (``offer_refusal``, ``_proposer``): the
 principal, and with ``ERPNEXT_DRAFTS_TEAMMATES`` (4b) a verified teammate in
-a conversation nobody else reads; never on an unattended run, a turn private
-to the principal, an email turn, ERPNext's own panel or a turn that read
-their mail (``delegation.lockdown``).
+a conversation nobody else reads. In ERPNext's own panel, the team member
+whose People email is the ERPNext user oe_connector signed may have one
+proposed too, under the same rules; ERPNext's word is no proof of who is
+speaking, so that card is approved only in the OpenExecutive web app,
+signed in (``approve``). Never on an unattended run, a turn private to the
+principal, an email turn or a turn that read their mail
+(``delegation.lockdown``).
 
 **The card** is an ``erpnext_draft`` decision for that person, theirs alone
 (``approver_only``) and never an alert: ``CARDS_PER_TURN`` a turn,
