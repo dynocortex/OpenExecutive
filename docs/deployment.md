@@ -1507,8 +1507,8 @@ in three places, all needed.
    `ERPNEXT_CALLER_PRIVATE_KEY`). Off, no job runs, whatever its row says.
 2. **The ERPNext site:** the job's entry in `oe_connector_watch_jobs`, with
    exactly the job's reads: its `listing()` where it has one (bank matching,
-   bank rules, invoice capture, month-end, stock cash), else the reads at the
-   top of its module under `watch/jobs/`. Its `configured_by` is the email of
+   bank rules, invoice capture, month-end, stock cash), else the `reads` of its
+   `WatchJob` (`JOB`) in its module under `watch/jobs/`. Its `configured_by` is the email of
    the owner who sets the job up in step 3, in lowercase as on People (also
    their ERPNext user): each card from the job is signed with it, and ERPNext
    refuses a card whose signer doesn't match. It is written with
@@ -1542,7 +1542,7 @@ The orders-at-risk job (`watch/jobs/orders_at_risk.py`): each weekday at 07:45 i
 
 - **On the ERPNext site:**
   - `oe-connector-setup-reader` again, so "OE Reader" reads Stock Reservation Entry and runs Orders at Risk;
-  - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` with exactly the reads at the top of `watch/jobs/orders_at_risk.py`, with `"as_job_user": true` and `"configured_by"`;
+  - the job's user (`oe-connector-setup-watch --job orders-at-risk --company <company>`) and `oe_connector_watch_jobs["orders-at-risk"]` with exactly the `reads` of the `JOB` in `watch/jobs/orders_at_risk.py`, with `"as_job_user": true` and `"configured_by"`;
   - ToDo in `oe_connector_draft_doctypes`, as late deliveries already needs.
 - **On OpenExecutive:** the job on (see [Turning a watch job on](#turning-a-watch-job-on)), with its company, `horizon_days` (21), `assign_to` (the sales desk, else the reviewer), `assign_to_planner` (else the reviewer), `skip_customers` and its reviewer. ToDo is in `ERPNEXT_DRAFT_DOCTYPES` by default.
 - **Stopping it:** the job off stops the notices and cards; `ERPNEXT_WATCH_JOBS_ENABLED` off stops every job; its entry out of `oe_connector_watch_jobs` makes ERPNext refuse its reads.
