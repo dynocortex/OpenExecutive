@@ -24,6 +24,20 @@ export function productName(raw: string | null | undefined): string {
 // (withProduct, or useNamed in a component). Never "the Executive".
 export const PRODUCT = "{product}";
 
+// A name holding a part's name: the API treats it as unset
+// (utils.product_name._named_after_a_part, with connected_systems'
+// _ERPNEXT_WORD and _OE_WORD).
+// The two patterns as they are there, bounds included.
+const ERPNEXT_WORD = /(?<![\w.@/\-=#?&'"`])(?:[Tt]he[ \t]{1,3})?ERPNext(?![\w"`]|[.@/\-_=#?&][\w])/;
+const OE_WORD = /(?<![\w.@/\-=#?&])Open ?Executive(?![\w]|[.@/\-_=#?&][\w])/;
+
+/** What our own words call ERPNext, as the API's replies and notices do
+ * (connected_systems.in_product_reply): "the ERP" in an install with a name of
+ * its own, "ERPNext" in one without (unset, or a name holding a part's). */
+export function erpWords(product: string): string {
+  return product === DEFAULT_PRODUCT_NAME || ERPNEXT_WORD.test(product) || OE_WORD.test(product) ? "ERPNext" : "the ERP";
+}
+
 /** `text` with the product's name for each PRODUCT token. */
 export function withProduct(text: string, product: string): string {
   return text.split(PRODUCT).join(product);

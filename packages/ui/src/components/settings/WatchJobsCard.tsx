@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useProductName } from "@/components/embed/EmbedProvider";
 import SettingsCard from "@/components/settings/SettingsCard";
+import { erpWords } from "@/lib/productName";
 import { getWatchJobs, runWatchJobNow } from "@/lib/api";
 import {
   REREAD_DELAYS_MS,
@@ -20,6 +22,8 @@ import {
 // GET /watch/jobs refuses anyone else, and the card then shows nothing. The
 // server checks every run whatever this card offers.
 export default function WatchJobsCard() {
+  // ERPNext in our own words: "the ERP" in an install with its own name.
+  const erp = erpWords(useProductName());
   const [jobs, setJobs] = useState<WatchJobs | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -100,7 +104,7 @@ export default function WatchJobsCard() {
                 {job.title}{" "}
                 <span className="font-normal text-fg-muted">· {job.enabled ? `on, runs at ${job.runs_at}` : "off"}</span>
               </p>
-              <p className="mt-0.5 text-sm text-fg-muted">{lastRunLine(job.last_run)}</p>
+              <p className="mt-0.5 text-sm text-fg-muted">{lastRunLine(job.last_run, erp)}</p>
               {noteFor(job.id) && (
                 <p role="status" className="mt-1 text-sm text-fg">
                   {noteFor(job.id)}
