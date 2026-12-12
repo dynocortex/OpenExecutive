@@ -61,3 +61,14 @@ test("no screen says the Executive or Open Executive", () => {
   walk(src);
   assert.deepEqual(found, []);
 });
+
+test("erpWords follows the API's rule for a named install", async () => {
+  const { erpWords } = await import("../src/lib/productName.ts");
+  assert.equal(erpWords("Open Executive"), "ERPNext");
+  assert.equal(erpWords("Dynocortex"), "the ERP");
+  assert.equal(erpWords("ERP Cloud"), "the ERP");
+  // A name holding a part's name is treated as unset, as utils.product_name does.
+  for (const name of ["ERPNext", "Acme ERPNext Suite", "OpenExecutive Cloud", "Open Executive Plus"]) {
+    assert.equal(erpWords(name), "ERPNext", name);
+  }
+});

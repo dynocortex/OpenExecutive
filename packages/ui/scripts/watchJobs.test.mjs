@@ -82,3 +82,18 @@ test("the re-reads stop once a new finished run shows", () => {
 test("a missing slot reads as a once-a-day run, never a crash", () => {
   assert.equal(lastRunLine({ ...RUN, slot: null }), "Last run 2026-11-16: done, 2 notices.");
 });
+
+test("a failed run names ERPNext in the install's own words", () => {
+  const failed = { ...RUN, status: "failed", error: "read_refused" };
+  // A standalone install keeps the name, as the API's notices do.
+  assert.equal(lastRunLine(failed), "Last run 2026-11-16: didn't finish, ERPNext refused a read.");
+  assert.equal(
+    lastRunLine({ ...failed, error: "read_timeout" }, "the ERP"),
+    "Last run 2026-11-16: didn't finish, the ERP didn't answer in time.",
+  );
+  assert.equal(
+    lastRunLine({ ...failed, error: "erpnext_not_connected" }, "the ERP"),
+    "Last run 2026-11-16: didn't finish, the ERP isn't connected.",
+  );
+  assert.doesNotMatch(lastRunLine({ ...failed, error: "read_failed" }, "the ERP"), /\{erp\}/);
+});

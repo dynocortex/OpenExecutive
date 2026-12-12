@@ -58,10 +58,12 @@ export function runNowRefusal(code: unknown): string {
 }
 
 // Why a run failed, by its reason code; any other code reads "it failed".
+// ERP stands for what the install calls ERPNext (productName.erpWords).
+const ERP = "{erp}";
 const RUN_ERRORS: Record<string, string> = {
-  erpnext_not_connected: "ERPNext isn't connected",
-  read_refused: "ERPNext refused a read",
-  read_timeout: "ERPNext didn't answer in time",
+  erpnext_not_connected: `${ERP} isn't connected`,
+  read_refused: `${ERP} refused a read`,
+  read_timeout: `${ERP} didn't answer in time`,
   read_failed: "a read couldn't be made",
   run_stalled: "it stopped before it finished",
 };
@@ -97,13 +99,14 @@ function leftLine(run: WatchRun): string {
   ].filter(Boolean).join(", ");
 }
 
-/** The job's last run in one line, or that it hasn't run yet. */
-export function lastRunLine(run: WatchRun | null): string {
+/** The job's last run in one line, or that it hasn't run yet. `erp` is what
+ * the install calls ERPNext (productName.erpWords). */
+export function lastRunLine(run: WatchRun | null, erp = "ERPNext"): string {
   if (!run) return "Hasn't run yet.";
   const when = whenLine(run);
   if (run.status === "running") return `Running now (started ${when}).`;
   if (run.status === "failed") {
-    const why = Object.hasOwn(RUN_ERRORS, run.error) ? RUN_ERRORS[run.error] : "it failed";
+    const why = Object.hasOwn(RUN_ERRORS, run.error) ? RUN_ERRORS[run.error].split(ERP).join(erp) : "it failed";
     return `Last run ${when}: didn't finish, ${why}.`;
   }
   if (run.status === "capped") {
