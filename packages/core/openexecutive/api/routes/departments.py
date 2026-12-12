@@ -12,13 +12,14 @@ headers, same shape as Phase A's /morning-brief).
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from openexecutive.api.demo_gate import refuse_demo_reader
-from openexecutive.api.principal_gate import member_only
+from openexecutive.api.principal_gate import caller_is_the_principal, member_only, principal_only
 from openexecutive.departments import registry, store
 from openexecutive.departments.cadence import (
     CADENCE_FORMATS_HINT,
@@ -204,6 +205,53 @@ def _translate_legacy_body(body: dict) -> dict:
 # entry, a service call and a suspended entry get 403 (api.principal_gate).
 _MEMBER_ONLY = Depends(member_only("Only the principal and the team can see the departments and goals."))
 
+# What the departments and goals are is the principal's to change: adding,
+# renaming, retargeting, moving, closing and deleting (api.principal_gate).
+# A teammate may still report a goal's progress and whether it is on track
+# (PATCH with only `current` and `status`, never "done" and never on a goal
+# that is done), as they can in chat (update_department_goal).
+PRINCIPAL_ONLY_DETAIL = "Only the principal can change the departments and goals."
+_PRINCIPAL_ONLY = Depends(principal_only(PRINCIPAL_ONLY_DETAIL))
+_REFUSE_DEMO = Depends(refuse_demo_reader)
+PROGRESS_ONLY_DETAIL = (
+    "Only the principal can change a goal itself, mark it done or reopen it. "
+    "You can report its progress and whether it is on track."
+)
+_PROGRESS_FIELDS = frozenset({"current", "status"})
+
+
+def _audit_write(
+    request: Request, event: str, *, department: str | None = None,
+    goal_id: int | None = None, fields: Iterable[object] = (),
+) -> None:
+    """One audit row per department or goal change: who (principal or
+    teammate, and their People id), the route, the object's id and the names
+    of the fields sent. No values and no free text. Private, like the other
+    rows that name a person's change (a teammate reads it only as theirs)."""
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    try:
+        from openexecutive.audit import log_event as audit_log
+
+        principal = caller_is_the_principal(request)
+        route = request.scope.get("route")
+        details: dict[str, object] = {
+            "route": f"{request.method} {getattr(route, 'path', '')}",
+            "person_id": _resolve_caller_person_id(request),
+            "fields": sorted(str(f) for f in fields),
+        }
+        if department is not None:
+            details["department_slug"] = department
+        if goal_id is not None:
+            details["goal_id"] = goal_id
+        audit_log(
+            event, event.replace("_", " ").capitalize(),
+            actor="principal" if principal else "teammate",
+            details=details, department=department, private=True,
+        )
+    except Exception:  # noqa: BLE001 - the change already landed.
+        logger.warning("%s audit row failed", event, exc_info=True)
+
 @router.get(
     "/departments", response_model=list[DepartmentState],
     dependencies=[Depends(refuse_demo_reader), _MEMBER_ONLY],
@@ -230,29 +278,32 @@ def get_department(slug: str) -> DepartmentDetail:
 # Department mutation
 # --------------------------------------------------------------------------- #
 
-@router.post("/departments", response_model=DepartmentState, status_code=status.HTTP_201_CREATED)
-def create_department(body: DepartmentCreate) -> DepartmentState:
+@router.post("/departments", response_model=DepartmentState, status_code=status.HTTP_201_CREATED, dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY])
+def create_department(body: DepartmentCreate, request: Request) -> DepartmentState:
     """Create a new custom department. Slug is auto-derived from title."""
     try:
         state = store.create_department(body.title, mission=body.mission)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     registry.invalidate()
+    _audit_write(request, "department_created", department=state.config.slug,
+                 fields=body.model_fields_set)
     return state
 
 
-@router.delete("/departments/{slug}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_department(slug: str) -> Response:
+@router.delete("/departments/{slug}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY])
+def delete_department(slug: str, request: Request) -> Response:
     """Delete a department and all its Goals."""
     if store.get_department(slug) is None:
         raise HTTPException(status_code=404, detail="Unknown department")
     store.delete_department(slug)
     registry.invalidate()
+    _audit_write(request, "department_deleted", department=slug)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.patch("/departments/{slug}", response_model=DepartmentDetail)
-def patch_department(slug: str, patch: DepartmentPatch) -> DepartmentDetail:
+@router.patch("/departments/{slug}", response_model=DepartmentDetail, dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY])
+def patch_department(slug: str, patch: DepartmentPatch, request: Request) -> DepartmentDetail:
     before = store.get_department(slug)
     if before is None:
         raise HTTPException(status_code=404, detail="Unknown department")
@@ -308,6 +359,7 @@ def patch_department(slug: str, patch: DepartmentPatch) -> DepartmentDetail:
         watched_entities=patch.watched_entities,
     )
     registry.invalidate()
+    _audit_write(request, "department_updated", department=slug, fields=raw)
     # A changed check-in cadence takes effect now: the pending check-in on the
     # old schedule is cancelled and the next one on the new schedule queued
     # (none when it was switched off with an empty spec).
@@ -352,7 +404,7 @@ def _check_owner(person_id: int | None) -> None:
         raise HTTPException(status_code=422, detail="Unknown owner")
 
 
-def _create_goal(slug: str | None, body: GoalCreate) -> Goal:
+def _create_goal(slug: str | None, body: GoalCreate, request: Request) -> Goal:
     if slug is not None and store.get_department(slug) is None:
         raise HTTPException(status_code=404, detail="Unknown department")
     _check_owner(body.owner_person_id)
@@ -373,16 +425,22 @@ def _create_goal(slug: str | None, body: GoalCreate) -> Goal:
         # concurrent delete; surface as 500 so the UI can refresh.
         raise HTTPException(status_code=500, detail="Goal vanished after insert")
     registry.invalidate()
+    _audit_write(request, "goal_created", department=slug, goal_id=goal_id, fields=body.model_fields_set)
     return goal
 
 
-def _patch_goal(slug: str | None, goal_id: int, body: GoalPatch) -> Goal:
+def _patch_goal(slug: str | None, goal_id: int, body: GoalPatch, request: Request) -> Goal:
     """``slug`` None = the department-free ``/goals/{id}`` route, which may
-    reach any goal; a department route reaches only that department's."""
+    reach any goal; a department route reaches only that department's.
+    Anyone but the principal may send only progress (``_PROGRESS_FIELDS``)."""
     existing = store.get_goal(goal_id)
     if existing is None or (slug is not None and existing.department_slug != slug):
         raise HTTPException(status_code=404, detail="Unknown Goal for department")
     sent = body.model_fields_set
+    if not caller_is_the_principal(request) and (
+        not sent <= _PROGRESS_FIELDS or body.status == "done" or existing.status == "done"
+    ):
+        raise HTTPException(status_code=403, detail=PROGRESS_ONLY_DETAIL)
     moves: dict[str, object] = {}
     if "owner_person_id" in sent:
         _check_owner(body.owner_person_id)
@@ -411,24 +469,27 @@ def _patch_goal(slug: str | None, goal_id: int, body: GoalPatch) -> Goal:
     if updated is None:
         raise HTTPException(status_code=404, detail="Goal vanished mid-update")
     registry.invalidate()
+    _audit_write(request, "goal_updated", department=updated.department_slug, goal_id=goal_id, fields=sent)
     return updated
 
 
-def _delete_goal_impl(slug: str | None, goal_id: int) -> None:
+def _delete_goal_impl(slug: str | None, goal_id: int, request: Request) -> None:
     existing = store.get_goal(goal_id)
     if existing is None or (slug is not None and existing.department_slug != slug):
         raise HTTPException(status_code=404, detail="Unknown Goal for department")
     store.delete_goal(goal_id)
     registry.invalidate()
+    _audit_write(request, "goal_deleted", department=existing.department_slug, goal_id=goal_id)
 
 
 @router.post(
     "/departments/{slug}/goals",
     response_model=Goal,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY],
 )
-def create_goal(slug: str, body: GoalCreate) -> Goal:
-    return _create_goal(slug, body)
+def create_goal(slug: str, body: GoalCreate, request: Request) -> Goal:
+    return _create_goal(slug, body, request)
 
 
 # What the team works on is not a demo person's to read.
@@ -576,8 +637,8 @@ def _watching_by_goal() -> dict[int, list[str]]:
         return {}
 
 
-@router.post("/goals", response_model=Goal, status_code=status.HTTP_201_CREATED)
-def create_goal_in_area(body: GoalCreateInArea) -> Goal:
+@router.post("/goals", response_model=Goal, status_code=status.HTTP_201_CREATED, dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY])
+def create_goal_in_area(body: GoalCreateInArea, request: Request) -> Goal:
     """Add a goal. With ``area`` blank it has no department; a named area is
     matched to an existing department by slug or title, else created (like
     ``POST /departments``, with no specialist; its goals are then graded by
@@ -594,34 +655,42 @@ def create_goal_in_area(body: GoalCreateInArea) -> Goal:
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             registry.invalidate()
+            _audit_write(request, "department_created", department=match.slug, fields=("title",))
         slug = match.slug
-    return _create_goal(slug, GoalCreate.model_validate(body.model_dump(exclude={"area"})))
+    return _create_goal(slug, GoalCreate.model_validate(body.model_dump(exclude={"area"})), request)
 
 
-@router.patch("/goals/{goal_id}", response_model=Goal)
-def patch_any_goal(goal_id: int, body: GoalPatch) -> Goal:
+@router.patch(
+    "/goals/{goal_id}", response_model=Goal,
+    dependencies=[Depends(refuse_demo_reader), _MEMBER_ONLY],
+)
+def patch_any_goal(goal_id: int, body: GoalPatch, request: Request) -> Goal:
     """Edit a goal wherever it is, including moving it between departments
     (``department_slug``, null = none) or owners (``owner_person_id``)."""
-    return _patch_goal(None, goal_id, body)
+    return _patch_goal(None, goal_id, body, request)
 
 
-@router.delete("/goals/{goal_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_any_goal(goal_id: int) -> Response:
-    _delete_goal_impl(None, goal_id)
+@router.delete("/goals/{goal_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY])
+def delete_any_goal(goal_id: int, request: Request) -> Response:
+    _delete_goal_impl(None, goal_id, request)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.patch("/departments/{slug}/goals/{goal_id}", response_model=Goal)
-def patch_goal(slug: str, goal_id: int, body: GoalPatch) -> Goal:
-    return _patch_goal(slug, goal_id, body)
+@router.patch(
+    "/departments/{slug}/goals/{goal_id}", response_model=Goal,
+    dependencies=[Depends(refuse_demo_reader), _MEMBER_ONLY],
+)
+def patch_goal(slug: str, goal_id: int, body: GoalPatch, request: Request) -> Goal:
+    return _patch_goal(slug, goal_id, body, request)
 
 
 @router.delete(
     "/departments/{slug}/goals/{goal_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY],
 )
-def delete_goal(slug: str, goal_id: int) -> Response:
-    _delete_goal_impl(slug, goal_id)
+def delete_goal(slug: str, goal_id: int, request: Request) -> Response:
+    _delete_goal_impl(slug, goal_id, request)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -635,14 +704,15 @@ def delete_goal(slug: str, goal_id: int) -> Response:
     status_code=status.HTTP_201_CREATED,
     deprecated=True,
     summary="Deprecated alias for POST /departments/{slug}/goals",
+    dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY],
 )
-def create_okr_alias(slug: str, body: dict, response: Response) -> Goal:
+def create_okr_alias(slug: str, body: dict, response: Response, request: Request) -> Goal:
     _set_deprecated_headers(response, f"/departments/{slug}/goals")
     try:
         parsed = GoalCreate(**_translate_legacy_body(body))
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _create_goal(slug, parsed)
+    return _create_goal(slug, parsed, request)
 
 
 @router.patch(
@@ -650,14 +720,15 @@ def create_okr_alias(slug: str, body: dict, response: Response) -> Goal:
     response_model=Goal,
     deprecated=True,
     summary="Deprecated alias for PATCH /departments/{slug}/goals/{goal_id}",
+    dependencies=[Depends(refuse_demo_reader), _MEMBER_ONLY],
 )
-def patch_okr_alias(slug: str, okr_id: int, body: dict, response: Response) -> Goal:
+def patch_okr_alias(slug: str, okr_id: int, body: dict, response: Response, request: Request) -> Goal:
     _set_deprecated_headers(response, f"/departments/{slug}/goals/{okr_id}")
     try:
         parsed = GoalPatch(**_translate_legacy_body(body))
     except Exception as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _patch_goal(slug, okr_id, parsed)
+    return _patch_goal(slug, okr_id, parsed, request)
 
 
 @router.delete(
@@ -665,9 +736,10 @@ def patch_okr_alias(slug: str, okr_id: int, body: dict, response: Response) -> G
     status_code=status.HTTP_204_NO_CONTENT,
     deprecated=True,
     summary="Deprecated alias for DELETE /departments/{slug}/goals/{goal_id}",
+    dependencies=[_REFUSE_DEMO, _PRINCIPAL_ONLY],
 )
-def delete_okr_alias(slug: str, okr_id: int, response: Response) -> Response:
-    _delete_goal_impl(slug, okr_id)
+def delete_okr_alias(slug: str, okr_id: int, response: Response, request: Request) -> Response:
+    _delete_goal_impl(slug, okr_id, request)
     # Even with 204 the response body is empty; headers still ride along.
     response.status_code = status.HTTP_204_NO_CONTENT
     _set_deprecated_headers(response, f"/departments/{slug}/goals/{okr_id}")
