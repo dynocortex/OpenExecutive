@@ -11,6 +11,11 @@ principal's alone (``people.store.is_principal_or_self``, the same rule the
 people routes use). Until a principal is on the roster nobody could pass that
 check, so resume is then open rather than leaving a pause no one can lift.
 
+A host origin's page (``api.caller.from_host``; ``GET /executive/status`` is
+on the host list, for the host's own paused strip) reads only whether it is
+paused, the strip's words (``banner``), how many actions wait and the name:
+never when, by whom or why, and never a Resume.
+
 ``paused_by`` comes from the ``x-caller-email`` the UI proxy stamps from the
 signed-in session; direct API callers fall back to ``"api"``.
 
@@ -33,6 +38,13 @@ from openexecutive.utils.product_name import product_name
 
 logger = logging.getLogger(__name__)
 
+# The paused strip's words, the same on this app's pages and on a host's
+# (PausedBanner shows ``banner``). Plain text: product_name() is.
+PAUSED_BANNER = (
+    "{product} paused — briefs, nudges, monitoring, inbox and workflow timers "
+    "are on hold. Chat still works."
+)
+
 router = APIRouter()
 
 
@@ -48,6 +60,9 @@ class ExecutiveStatus(BaseModel):
     # What the Executive calls itself (EXEC_DISPLAY_NAME): the label over its
     # replies in the web chat.
     name: str = ""
+    # The paused strip's words with the product's name in (PAUSED_BANNER);
+    # "" while it runs.
+    banner: str = ""
 
 
 class PauseBody(BaseModel):
@@ -63,11 +78,18 @@ def _may_resume(request: Request) -> bool:
 
 def _status(request: Request) -> ExecutiveStatus:
     state = pause_store.get_pause_state()
+    banner = PAUSED_BANNER.format(product=product_name()) if state.paused else ""
+    held = pause_store.count_held_actions()
+    name = get_settings().exec_display_name.strip()
+    if api_caller.from_host(request):
+        # A host's page: the strip, never who paused it, when or why.
+        return ExecutiveStatus(paused=state.paused, held_actions=held, name=name, banner=banner)
     return ExecutiveStatus(
         **state.model_dump(),
-        held_actions=pause_store.count_held_actions(),
+        held_actions=held,
         can_resume=_may_resume(request),
-        name=get_settings().exec_display_name.strip(),
+        name=name,
+        banner=banner,
     )
 
 

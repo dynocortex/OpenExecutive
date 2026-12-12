@@ -2025,6 +2025,9 @@ export interface ExecutiveStatus {
   can_resume: boolean;
   // What the Executive calls itself (EXEC_DISPLAY_NAME).
   name?: string;
+  // The paused strip's words, product name in (executive.PAUSED_BANNER);
+  // "" while it runs. A host's own strip shows the same.
+  banner?: string;
 }
 
 export async function getExecutiveStatus(signal?: AbortSignal): Promise<ExecutiveStatus> {
