@@ -16,6 +16,7 @@ import {
   type WorkspaceMode,
 } from "@/lib/api";
 import { roleFormErrors, roleFormFrom, roleUpdate, type RoleForm } from "@/lib/principalRole";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // Settings → Workspace: who Open Executive is for (personal, or for your
 // team), your role when it's just you, and the time zone its briefs run in,
@@ -55,6 +56,8 @@ function allTimeZones(): string[] {
 export default function WorkspaceCard() {
   const product = useProductName();
   const { mode, timezone, effectiveTimezone, loading, refresh } = useWorkspace();
+  // Only the owner saves these (PUT /workspace); anyone else sees them as set.
+  const locked = useIsPrincipal() !== true;
   const [pendingMode, setPendingMode] = useState<WorkspaceMode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,7 +99,11 @@ export default function WorkspaceCard() {
       <SettingsCard
         title={`Using ${product}`}
         titleId="ws-mode-label"
-        description="Just for you, or for you and your team."
+        description={
+          locked
+            ? "Just for you, or for you and your team. Only the owner changes this and the time zone."
+            : "Just for you, or for you and your team."
+        }
       >
         <div
           role="radiogroup"
@@ -111,7 +118,7 @@ export default function WorkspaceCard() {
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                disabled={loading || busy}
+                disabled={loading || busy || locked}
                 onClick={() => {
                   setError(null);
                   setPendingMode(selected ? null : m);
@@ -168,7 +175,7 @@ export default function WorkspaceCard() {
         <select
           id="ws-timezone"
           value={timezone ?? ""}
-          disabled={loading || busy}
+          disabled={loading || busy || locked}
           onChange={(e) => void save({ timezone: e.target.value || null })}
           className={select}
         >
@@ -189,7 +196,7 @@ export default function WorkspaceCard() {
         {browserZone && timezone !== browserZone && (
           <button
             type="button"
-            disabled={loading || busy}
+            disabled={loading || busy || locked}
             onClick={() => void save({ timezone: browserZone })}
             className="mt-2 min-h-touch text-left text-[15px] font-medium text-accent hover:underline cursor-pointer disabled:opacity-50"
           >
@@ -290,6 +297,7 @@ function CompanyDomainsSection() {
 // Edits stay local until saved; Save sends only the fields that changed.
 function RoleSection() {
   const { role, loading, refresh } = useWorkspace();
+  const locked = useIsPrincipal() !== true;
   const [form, setForm] = useState<RoleForm>(() => roleFormFrom(role));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -332,7 +340,7 @@ function RoleSection() {
           setSaved(false);
           setForm(next);
         }}
-        disabled={loading || busy}
+        disabled={loading || busy || locked}
         idPrefix="ws-role"
       />
       {problems.map((p) => (
@@ -344,7 +352,7 @@ function RoleSection() {
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
-          disabled={!dirty || busy || problems.length > 0}
+          disabled={!dirty || busy || locked || problems.length > 0}
           onClick={() => void save()}
         >
           {busy ? "Saving…" : "Save role"}

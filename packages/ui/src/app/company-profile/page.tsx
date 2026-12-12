@@ -23,6 +23,7 @@ import {
   type CompanyProfile,
   type PageFormField,
 } from "@/lib/api";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // ── page ─────────────────────────────────────────────────────────────────────
 
@@ -32,6 +33,9 @@ export default function CompanyProfilePage() {
   const { mode, role } = useWorkspace();
   const wording = profileWording(mode, role.role_kind);
   const copy = PROFILE_COPY[wording];
+  // Only the owner's changes are kept (PATCH /company-profile, and setup once
+  // there is an owner): anyone else reads the profile.
+  const isOwner = useIsPrincipal() === true;
   const [profile, setProfile] = useState<CompanyProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -153,10 +157,12 @@ export default function CompanyProfilePage() {
                   <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-fg">{profile.name}</h1>
                   <p className="text-[15px] text-fg-muted mt-1.5">{[profile.industry, profile.stage].filter(Boolean).join(" · ")}</p>
                 </div>
-                <OverflowMenu
-                  label="More profile actions"
-                  items={[{ label: "Re-run setup", href: "/onboard" }]}
-                />
+                {isOwner && (
+                  <OverflowMenu
+                    label="More profile actions"
+                    items={[{ label: "Re-run setup", href: "/onboard" }]}
+                  />
+                )}
               </div>
 
               {copy.intro && (
@@ -182,6 +188,7 @@ export default function CompanyProfilePage() {
                 pending={pending}
                 wording={wording}
                 layout="columns"
+                readOnly={!isOwner}
               />
             </>
           )}
