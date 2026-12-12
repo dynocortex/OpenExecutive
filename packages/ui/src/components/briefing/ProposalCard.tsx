@@ -13,6 +13,7 @@ import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu, { type OverflowItem } from "@/components/ui/OverflowMenu";
 import type { HomeCardAction, PersonBriefItem, ProposalItem } from "@/lib/api";
 import { ageLabel, daysUntil, proposalStatusChip } from "@/lib/briefingSummary";
+import { askerName } from "@/lib/needsYou";
 
 import CardAsk from "./CardAsk";
 import HeldActionCard from "./HeldActionCard";
@@ -372,9 +373,11 @@ export default function ProposalCard({
   const needsChip = NEEDS_CHIP[needs];
   const header = (
     <>
-      {needsChip && !isArtifact && (
-        <div className="mb-1.5">
-          <Chip tone={needsChip.tone}>{needsChip.label}</Chip>
+      {((needsChip && !isArtifact) || proposal.waiting_on) && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          {needsChip && !isArtifact && <Chip tone={needsChip.tone}>{needsChip.label}</Chip>}
+          {/* A teammate's ask held for your OK: they are waiting on it. */}
+          {proposal.waiting_on && <Chip tone="amber">{`${askerName(proposal.waiting_on)} asked`}</Chip>}
         </div>
       )}
       {isArtifact && (
@@ -434,6 +437,14 @@ export default function ProposalCard({
         </button>
       ) : (
         <div>{header}</div>
+      )}
+
+      {/* Why an Approve card waited for you, when its text doesn't say it
+          (a gated booking, GET /today `waiting_because`). */}
+      {offered.some((a) => a.key === "approve") && proposal.waiting_because && (
+        <p className="mt-2 text-sm leading-snug text-fg-muted break-words">
+          <span className="font-semibold text-fg">Waiting because:</span> {proposal.waiting_because}
+        </p>
       )}
 
       {/* An ERPNext alert's suggested draft (a restock, a follow-up); renders

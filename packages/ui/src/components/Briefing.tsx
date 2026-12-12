@@ -45,6 +45,7 @@ import {
   groupByRequest,
   newestAnchor,
   splitOlder,
+  waitedOnFirst,
 } from "@/lib/needsYou";
 import { BRIEFING_REFRESH_INTERVAL_MS, shouldRefreshOnFocus } from "@/lib/narrativeFreshness";
 import { reviewRanLabel } from "@/lib/rhythmCards";
@@ -638,6 +639,8 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     at: string;
     // Never folds: a card answered only on itself, or one being sent.
     keep?: boolean;
+    // A teammate's ask held for your OK: someone is waiting, so it goes first.
+    waited?: boolean;
     // Closes it the way its own Skip would, and drops it from the page.
     clear: () => Promise<void>;
     render: (emphasized: boolean) => React.ReactNode;
@@ -655,7 +658,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     else await ackAlert(p.alert_id, "dismissed");
     hideAlerts([p.alert_id]);
   };
-  const queue: QueueItem[] = [
+  const queue: QueueItem[] = waitedOnFirst<QueueItem>([
     // What's waiting that has no card (mail it couldn't draft, unsent
     // drafts, chat asks): one row each, first, since it came in first.
     ...rightNowRows.map((row) => ({
@@ -745,6 +748,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
         return {
           key: `request-${group[0].group_key}`,
           at: newestAnchor(group),
+          waited: group.some((p) => Boolean(p.waiting_on)),
           clear: async () => {
             const results = await Promise.allSettled(group.map(clearProposal));
             if (results.some((r) => r.status === "rejected")) throw new Error("Some didn't clear");
@@ -765,6 +769,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       return {
         key: `alert-${p.alert_id}`,
         at: ageAnchor(p),
+        waited: Boolean(p.waiting_on),
         // A roster request is answered on its card, never swept.
         keep: Boolean(p.roster_request),
         clear: () => clearProposal(p),
@@ -796,7 +801,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
           ),
       };
     }),
-  ];
+  ]);
   const { current: currentQueue, older: olderQueue } = splitOlder(
     queue,
     (item) => item.at,
