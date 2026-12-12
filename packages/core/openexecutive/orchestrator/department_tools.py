@@ -417,6 +417,15 @@ async def handle_update_department_goal(tool_input: dict[str, Any]) -> str:
         except Exception:  # noqa: BLE001 - some objects raise from str()
             return _bad("`current` must be coercible to a string",
                         department_slug=slug, goal_id=goal_id)
+        # Anyone but the principal reports progress in a few words: goal text
+        # is read into later turns (departments.models.TEAM_PROGRESS_MAX_CHARS).
+        from openexecutive.departments.models import TEAM_PROGRESS_MAX_CHARS, TEAM_PROGRESS_TOO_LONG
+
+        if len(current_str.strip()) > TEAM_PROGRESS_MAX_CHARS and not _principal_asked():
+            return _bad(
+                f"refused: {TEAM_PROGRESS_TOO_LONG} Ask them for a shorter figure.",
+                department_slug=slug, goal_id=goal_id, refused=True,
+            )
 
     # ---- Cross-department id guard ----
     existing = dept_store.get_goal(goal_id)

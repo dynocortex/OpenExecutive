@@ -28,6 +28,8 @@ from openexecutive.departments.cadence import (
     reschedule_check_in,
 )
 from openexecutive.departments.models import (
+    TEAM_PROGRESS_MAX_CHARS,
+    TEAM_PROGRESS_TOO_LONG,
     DepartmentCharter,
     DepartmentState,
     Goal,
@@ -444,6 +446,11 @@ def _patch_goal(slug: str | None, goal_id: int, body: GoalPatch, request: Reques
         not sent <= _PROGRESS_FIELDS or body.status == "done" or existing.status == "done"
     ):
         raise HTTPException(status_code=403, detail=PROGRESS_ONLY_DETAIL)
+    if (
+        "current" in sent and len((body.current or "").strip()) > TEAM_PROGRESS_MAX_CHARS
+        and not caller_is_the_principal(request)
+    ):
+        raise HTTPException(status_code=422, detail=TEAM_PROGRESS_TOO_LONG)
     moves: dict[str, object] = {}
     if "owner_person_id" in sent:
         _check_owner(body.owner_person_id)
