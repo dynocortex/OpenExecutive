@@ -1151,7 +1151,8 @@ def log_claim_rule() -> None:
     emails = _claim_emails()
     logger.warning(
         "No owner yet: the install can be claimed only by %s, the CLI "
-        "(`openexecutive principal`) or a request that passed the shared secret",
+        "(`openexecutive principal`), the signed operator, local login or a "
+        "request that passed the shared secret",
         f"{len(emails)} address(es) in ALLOWED_EMAILS" if emails else "nobody signed in (ALLOWED_EMAILS is unset on the API)",
     )
 
