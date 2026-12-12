@@ -1,14 +1,30 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 
 import Icon from "@/components/Icon";
 import SettingsSubpage from "@/components/settings/SettingsSubpage";
 import { advancedItemsByGroup } from "@/components/shell/navConfig";
+import { getFixtureStatus } from "@/lib/api";
+
+const SIMULATOR = "/demo";
 
 // Settings → Advanced: the admin and power-user pages (ADVANCED_ITEMS),
 // grouped by what you'd use them for. Each opens its own screen.
 export default function AdvancedSettingsPage() {
+  // The Company Simulator's routes are there only where the server turns it
+  // on (OE_FIXTURES_ENABLED, never a public deployment): listed only then.
+  const [simulator, setSimulator] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getFixtureStatus()
+      .then(() => live && setSimulator(true))
+      .catch(() => live && setSimulator(false));
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <SettingsSubpage
       title="Advanced"
@@ -23,7 +39,7 @@ export default function AdvancedSettingsPage() {
             {group.label}
           </h2>
           <ul className="mt-2 overflow-hidden rounded-2xl border border-line bg-surface-elevated divide-y divide-line">
-            {group.items.map((item) => (
+            {group.items.filter((item) => item.href !== SIMULATOR || simulator).map((item) => (
               <li key={item.href}>
                 <Link
                   href={item.href}
