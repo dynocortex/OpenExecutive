@@ -8,9 +8,9 @@ import { useNamed } from "@/components/embed/EmbedProvider";
 import { useExecutiveStatus } from "@/components/executive/ExecutiveStatusContext";
 import Icon from "@/components/Icon";
 import { useSettingsShell } from "@/components/settings/SettingsShell";
+import { useAdvancedItems } from "@/components/settings/useAdvancedItems";
 import { MODE_LABEL } from "@/components/settings/WorkspaceCard";
 import {
-  ADVANCED_ITEMS,
   SETTINGS_PAGES,
   groupSettingsPages,
   settingsHrefForHash,
@@ -189,6 +189,7 @@ function useTileStatuses(): {
 } {
   const { status: run, unknown } = useExecutiveStatus();
   const { mode, effectiveTimezone, loading: workspaceLoading } = useWorkspace();
+  const advancedCount = useAdvancedItems().reduce((n, group) => n + group.items.length, 0);
   const [voice, setVoice] = useState<string | null>(null);
   const [version, setVersion] = useState<TileStatus | null>(null);
   const [history, setHistory] = useState<HistoryState | null | "error">(null);
@@ -260,7 +261,8 @@ function useTileStatuses(): {
     };
   }
 
-  byPage.advanced = { text: `${ADVANCED_ITEMS.length} tools for power users`, tone: "none" };
+  // As many as Advanced shows this viewer (useAdvancedItems).
+  byPage.advanced = { text: `${advancedCount} tools for power users`, tone: "none" };
   if (version) byPage.about = version;
 
   return { byPage, memoryOffered: history !== null, notificationsOffered: notifications !== null };
