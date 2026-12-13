@@ -952,6 +952,7 @@ async def check_your_gmail(snap: Snapshot) -> SetupCheck:
     from openexecutive.delegation.gmail import STATUS_MESSAGES, gmail_status
     from openexecutive.delegation.inbox import STATUS_MESSAGES as INBOX_STATUS_MESSAGES
     from openexecutive.delegation.inbox import get_watch
+    from openexecutive.delegation.reach_words import REACH_DIAL, REACH_INBOX, REACH_WHEN_ASKED
     from openexecutive.delegation.settings import is_enabled
 
     owner = snap.principal
@@ -976,7 +977,7 @@ async def check_your_gmail(snap: Snapshot) -> SetupCheck:
         summary = f"Connected to {owner.email}. " + (
             f"Act as me is on: {_product()} can draft replies as you, in your own mailbox."
             if on
-            else f"Turn Act as me on under Delegate to let {_product()} draft replies as you."
+            else f"Set {REACH_DIAL} under Delegate → Act as me to {REACH_WHEN_ASKED} or {REACH_INBOX} to let {_product()} draft replies as you."
         )
         watch = await asyncio.to_thread(get_watch, owner.id) if on and owner.id is not None else None
         if watch is not None and watch.enabled:
@@ -984,11 +985,11 @@ async def check_your_gmail(snap: Snapshot) -> SetupCheck:
                 return _result(
                     "your_gmail",
                     "warn",
-                    f"Connected to {owner.email}. Draft replies to your inbox: "
+                    f"Connected to {owner.email}. {REACH_DIAL}, {REACH_INBOX}: "
                     + INBOX_STATUS_MESSAGES[watch.status],
                     link="/settings",
                 )
-            summary += " Draft replies to your inbox is on."
+            summary += f" {REACH_DIAL} is set to {REACH_INBOX}."
         return _result("your_gmail", "ok", summary, link="/settings")
     if status == "not_configured":
         return _result(
