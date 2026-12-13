@@ -815,7 +815,8 @@ def test_separation_of_duties_by_person_id(
         name="BT-1", kept=kept,
     )
     left = get_decision_instance(decision_id)
-    assert _refusal(left).code == "separation_of_duties"
+    refused = _refusal(left)
+    assert (refused.code, refused.message) == ("separation_of_duties", drafts.SOD_JOB_TEXT)
     assert erp.calls == []
 
 
@@ -833,7 +834,10 @@ def test_an_approver_the_slice_names_as_a_creator_is_refused_and_the_card_closed
         name="BT-1", kept={**kept, "creators": [REVIEWER], "vouchers": [{**kept["vouchers"][0], "creator": REVIEWER}]},
     )
     left = get_decision_instance(decision_id)
-    assert _refusal(left).code == "separation_of_duties"
+    # Its own reason, not "you set up this job": the principal did.
+    refused = _refusal(left)
+    assert (refused.code, refused.message) == ("separation_of_duties", erpnext_match.SOD_MATCH_TEXT)
+
     closed = get_decision_instance(decision_id)
     assert closed is not None and closed.status != STATUS_PROPOSED
     assert erp.calls == []

@@ -197,6 +197,12 @@ FINAL: tuple[tuple[str, str, str], ...] = (
         "was filled and the card is closed. The next run reads them as they are now.",
     ),
 )
+# The approver made the order or receipt the bill is for (names_person):
+# separation of duties, whoever set up the job.
+SOD_FILL_TEXT = (
+    "You made the order or receipt this bill is for, so someone else approves filling it. "
+    "Nothing was filled."
+)
 CHANGED_TEXT = (
     "The draft, its mail, the supplier or the order or receipt changed in the ERP since the card was left, so "
     "nothing was filled and the card is closed. The next run reads it as it is now."
@@ -996,7 +1002,7 @@ async def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) 
             "reviewer, or the draft is filled by hand.",
         )
     if names_person(kept, email):
-        raise _sod_refused(instance, payload, person, "erp_data")
+        raise _sod_refused(instance, payload, person, "erp_data", SOD_FILL_TEXT)
 
 
 def slice_of_stored(stored: Any) -> dict[str, Any] | None:
