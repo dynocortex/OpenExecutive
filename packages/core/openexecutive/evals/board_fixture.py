@@ -14,9 +14,12 @@ scenario that gives any of the three is refused, so no real install gets
 fixture people, cards or watch entries, and no turn speaks as anyone but the
 principal or no one. A fixture teammate is never a real person and never a
 signed caller (``scenarios._surface_fields``), so ERPNext refuses every read
-in their name. A card routed to nobody sits on the shared board, which every
-teammate's Home shows: that is why the switch is for an install used for
-evals alone.
+in their name.
+
+A card routed to nobody sits on the shared board, which every teammate's Home
+shows, for the length of one turn, on an install with ``OE_EVAL_FIXTURES=1``.
+That is accepted because evals run on fresh copies of the DB: the switch is
+for an install used for evals alone, never one real people use.
 
 Everything is written for the scenario's turn only, under ids made for that
 run, and taken away when it ends, whatever happened: cards and watch entries
