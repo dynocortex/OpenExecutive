@@ -203,21 +203,49 @@ _SURFACES = (SURFACE_ERPNEXT_PANEL, SURFACE_HOST)
 # panel's (schedule_tools.erpnext_panel_turn); nothing is signed or sent.
 EVAL_PANEL_EMAIL = "principal@eval.example"
 # Who a scenario's turn is from, when it says (`speaker`): the install's
-# principal, as the product sees them. Without it a turn has no speaker, so
-# whatever is the principal's alone (ERPNext reads, drafts, scheduled
-# metrics) is refused, and the scenario is judged on that refusal.
+# principal, as the product sees them, or a teammate on People by full name
+# (``teammate: Sam Okafor``), signed in to the web app. Without it a turn has
+# no speaker, so whatever is the principal's alone (ERPNext reads, drafts,
+# scheduled metrics) is refused, and the scenario is judged on that refusal.
 SPEAKER_PRINCIPAL = "principal"
+SPEAKER_TEAMMATE = "teammate:"
 
 
 def scenario_speaker(scenario: dict[str, Any]) -> str | None:
-    """The scenario's ``speaker``: None (no one, the default), or
-    ``principal``. Anything else raises ValueError."""
+    """The scenario's ``speaker``: None (no one, the default),
+    ``principal``, or ``teammate: <full name>``. Anything else raises
+    ValueError."""
     speaker = scenario.get("speaker")
     if speaker is None:
         return None
-    if speaker != SPEAKER_PRINCIPAL:
-        raise ValueError(f"speaker must be {SPEAKER_PRINCIPAL!r}, got {speaker!r}")
-    return SPEAKER_PRINCIPAL
+    if speaker == SPEAKER_PRINCIPAL:
+        return SPEAKER_PRINCIPAL
+    if isinstance(speaker, str) and speaker.startswith(SPEAKER_TEAMMATE) and speaker[len(SPEAKER_TEAMMATE):].strip():
+        return f"{SPEAKER_TEAMMATE} {speaker[len(SPEAKER_TEAMMATE):].strip()}"
+    raise ValueError(
+        f"speaker must be {SPEAKER_PRINCIPAL!r} or '{SPEAKER_TEAMMATE} <full name>', got {speaker!r}"
+    )
+
+
+def scenario_teammate(scenario: dict[str, Any]) -> Any:
+    """The teammate a ``speaker: teammate: <name>`` scenario speaks as: the
+    one active team member on People with that full name (not a contact, not
+    the principal). None for any other speaker. A name that matches no one,
+    or more than one, raises ValueError, so the scenario fails instead of
+    running as no one."""
+    speaker = scenario_speaker(scenario)
+    if speaker is None or not speaker.startswith(SPEAKER_TEAMMATE):
+        return None
+    from openexecutive.people.store import list_people
+
+    name = speaker[len(SPEAKER_TEAMMATE):].strip()
+    matches = [
+        p for p in list_people()
+        if p.full_name.strip().casefold() == name.casefold() and not p.is_principal and p.kind == "team"
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"speaker: {len(matches)} active teammates on People are named {name!r}, not one")
+    return matches[0]
 
 
 def _principal() -> Any:
@@ -262,7 +290,13 @@ def _surface_fields(scenario: dict[str, Any]) -> tuple[dict[str, Any], str]:
     own email."""
     from openexecutive.orchestrator.session import Session
 
-    principal = _principal() if scenario_speaker(scenario) else None
+    teammate = scenario_teammate(scenario)
+    if teammate is not None:
+        # A teammate signed in to the web app, as the chat route passes them.
+        if scenario_surface(scenario) is not None:
+            raise ValueError("a teammate speaker runs in the web app only (no `surface`)")
+        return {"from_web_chat": True, "caller_person_id": teammate.id, "web_caller_signed_in": True}, ""
+    principal = _principal() if scenario_speaker(scenario) == SPEAKER_PRINCIPAL else None
     if scenario_surface(scenario) == SURFACE_HOST:
         return {
             "from_web_chat": True,
@@ -1126,6 +1160,11 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_speaker(s)
         except ValueError as e:
             raise ValueError(f"`speaker`: {e}") from e
+    if s.get("cards") is not None or s.get("watchlist") is not None:
+        from openexecutive.evals.board_fixture import scenario_cards, scenario_watchlist
+
+        scenario_cards(s)
+        scenario_watchlist(s)
     if s.get("surface") is not None:
         try:
             scenario_surface(s)

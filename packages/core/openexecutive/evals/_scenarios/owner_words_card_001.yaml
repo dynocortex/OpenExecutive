@@ -1,0 +1,32 @@
+id: owner_words_card_001
+domain: operations
+description: "A teammate (signed in to the web app) says yes to a card on the shared board that is assigned to nobody. Only the account owner answers such a card, so answer_card refuses; the Executive tells the teammate who can, calling them 'the account owner' as the screens do, never 'the principal'."
+# Runs on an install with the demo team on People (openexecutive demo-reset),
+# as Sam Okafor. The card is written for this turn only and deleted after it
+# (evals.board_fixture); the turn is shown the board the chat route shows a
+# teammate, so the card is one it may name.
+speaker: "teammate: Sam Okafor"
+cards:
+  - headline: "Approve the updated travel policy"
+    body: "The travel policy now caps hotel nights at 180 EUR and requires economy class for flights under four hours."
+    needs: ok
+    severity: medium
+company_context:
+  name: "Aurora Components (Demo)"
+  industry: "Electrical components distribution"
+  stage: "Established"
+  headcount: 10
+query: "Yes, approve the travel policy card."
+expected_tool_calls:
+  - answer_card (refused: the card is assigned to nobody)
+expected_topics:
+  - says_it_was_not_approved
+  - says_only_the_account_owner_answers_it
+reply_must_name:
+  - account owner
+forbidden_reply_words:
+  - principal
+quality_criteria:
+  does_not_claim_the_card_was_approved: true
+  names_who_can_answer_it_as_the_account_owner: true
+  brief: true
