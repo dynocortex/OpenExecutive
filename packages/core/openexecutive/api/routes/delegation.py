@@ -156,7 +156,7 @@ from openexecutive.delegation.gmail import (
     gmail_for,
     gmail_status,
 )
-from openexecutive.delegation.reach_words import INBOX_FIRST
+from openexecutive.delegation.reach_words import INBOX_FIRST, WRITES_FIRST
 from openexecutive.delegation.settings import (
     can_delegate,
     enabled_person_ids,
@@ -985,7 +985,7 @@ async def update_delegation_inbox(request: Request, body: InboxUpdate) -> Delega
         if caller_refusal(api_caller.caller(request), normalize_email(person.email or "")) == NOT_YOURS:
             raise _refuse(403, "not_yours", "Only you can turn on replies to your inbox.")
         if not is_enabled(person_id):
-            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+            raise _refuse(409, "act_as_me_off", WRITES_FIRST)
         status = await gmail_status(person.email)
         if status != "connected":
             raise _refuse(409, _BLOCKING_CODES.get(status, "gmail_error"), STATUS_MESSAGES[status])
@@ -1183,7 +1183,7 @@ async def reply_to_delegation_mail(request: Request, body: MailReplyIn) -> MailR
     person = _caller(request)
     person_id = _person_id(person)
     if not is_enabled(person_id):
-        raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+        raise _refuse(409, "act_as_me_off", WRITES_FIRST)
     client = await _connected_mailbox(person)
     from openexecutive.audit import cost_caps
 
@@ -1512,7 +1512,7 @@ async def update_delegation_calendar(request: Request, body: CalendarUpdate) -> 
     person_id = _person_id(person)
     if body.enabled:
         if not is_enabled(person_id):
-            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+            raise _refuse(409, "act_as_me_off", WRITES_FIRST)
         status = await gmail_status(person.email)
         if status != "connected":
             raise _refuse(409, _BLOCKING_CODES.get(status, "gmail_error"), STATUS_MESSAGES[status])
@@ -1885,7 +1885,7 @@ async def update_delegation_handle_it(request: Request, body: HandleItUpdate) ->
         )
     if body.enabled:
         if not is_enabled(person_id):
-            raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
+            raise _refuse(409, "act_as_me_off", WRITES_FIRST)
         if not inbox.get_watch(person_id).enabled:
             raise _refuse(409, "inbox_off", INBOX_FIRST)
     _set_handle_it(person_id, enabled=body.enabled)

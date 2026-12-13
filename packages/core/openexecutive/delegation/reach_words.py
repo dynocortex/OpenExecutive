@@ -11,6 +11,9 @@ REACH_OFF = "Off"
 REACH_WHEN_ASKED = "When you ask"
 REACH_INBOX = "Your inbox"
 
+# Refusals of something that needs it to write as the person at all (the
+# Act as me card says the same: ActAsMeCard.tsx).
+WRITES_FIRST = f"Set {REACH_DIAL} to {REACH_WHEN_ASKED} or {REACH_INBOX} first."
 # Refusals of something that needs replies to the person's inbox.
 INBOX_FIRST = f"Set {REACH_DIAL} to {REACH_INBOX} first."
 INBOX_TO_SEND = f"Set {REACH_DIAL} to {REACH_INBOX} to send from here, or send it from your mailbox."
