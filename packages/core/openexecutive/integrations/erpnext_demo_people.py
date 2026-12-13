@@ -40,6 +40,7 @@ from fastapi import APIRouter, BackgroundTasks, Request, Response
 from fastapi.responses import JSONResponse
 
 from openexecutive.api.caller import CallerKeysError, JtiLedger
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.integrations import erpnext_panel
 from openexecutive.integrations.erpnext_panel import (
     PanelRefused,
@@ -119,7 +120,7 @@ async def _verified_principal(request: Request, audience: str) -> tuple[bytes, N
             details={"route": audience},
             private=True,
         )
-        return None, _error(403, "forbidden", "Only the principal may use the demo admin console.")
+        return None, _error(403, "forbidden", f"Only {ACCOUNT_OWNER} may use the demo admin console.")
     return body, None
 
 

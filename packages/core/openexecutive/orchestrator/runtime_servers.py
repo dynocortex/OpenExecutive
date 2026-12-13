@@ -33,6 +33,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.orchestrator import url_gate
 
 logger = logging.getLogger(__name__)
@@ -90,7 +91,7 @@ async def load(gateway: Any, tool_input: dict[str, Any], *, reserved: frozenset[
     # The principal on an interactive surface of their own: never email, a
     # shared chat or a host origin's page (the chat loop's own rule).
     if session is None or principal_only_withheld(session):
-        return _error("load_mcp_server is not available here: only the principal connects a tool server, in their "
+        return _error(f"load_mcp_server is not available here: only {ACCOUNT_OWNER} connects a tool server, in their "
                       "own conversation. Do not retry.")
     session_id = getattr(session, "session_id", None)
     principal = find_principal_person()
@@ -118,7 +119,7 @@ async def load(gateway: Any, tool_input: dict[str, Any], *, reserved: frozenset[
         "decision_id": card_id,
         "server": name,
         "read_tools": read_tools,
-        "note": ("Nothing is connected yet. The principal approves on their card in this app's own page; that "
+        "note": (f"Nothing is connected yet. {ACCOUNT_OWNER.capitalize()} approves on their card in this app's own page; that "
                  "connects the server and lets those of these tools it lists run in this conversation. Say so."),
     })
 
@@ -257,13 +258,13 @@ def _principal_for(instance: Any, caller: Any, resolver: int | None) -> Any:
     ):
         raise ApproveRefused(404, "gone", "This card is no longer there.")
     if resolver is None or resolver != person.id:
-        raise ApproveRefused(403, "not_yours", "Only the principal can approve this card.")
+        raise ApproveRefused(403, "not_yours", f"Only {ACCOUNT_OWNER} can approve this card.")
     if getattr(caller, "surface", "") == HOST_SURFACE:
         raise ApproveRefused(409, "own_page_only", "This card is approved only in this app's own page.")
     email = (person.email or "").strip().lower()
     refused = caller_refusal(caller, email) if "@" in email else NOT_YOURS
     if refused is not None:
-        raise ApproveRefused(403, "not_yours", "Only the principal can approve this card.")
+        raise ApproveRefused(403, "not_yours", f"Only {ACCOUNT_OWNER} can approve this card.")
     return person
 
 
