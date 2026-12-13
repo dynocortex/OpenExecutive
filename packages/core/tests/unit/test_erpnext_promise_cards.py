@@ -472,6 +472,21 @@ def test_prepare_follow_up_leaves_the_todo_card_checked_as_the_owner(on: SimpleN
     assert app.post(f"/promises/{pid}/follow-up", headers=ME).json()["already_waiting"] is True
 
 
+def test_under_separation_of_duties_all_no_follow_up_todo_of_ones_own(
+    on: SimpleNamespace, app: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.integrations import erpnext_sod_all
+
+    monkeypatch.setenv("ERPNEXT_ROLE_READS", "true")
+    monkeypatch.setenv("ERPNEXT_DRAFT_SOD", "all")
+    pid = _missed(on)
+    refused = app.post(f"/promises/{pid}/follow-up", headers=ME)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "sod_own"
+    assert erpnext_sod_all.OWN_TODO in json.dumps(refused.json()["detail"])
+    assert on.erp.calls == []
+
+
 def test_follow_up_only_on_a_missed_promise_and_for_teammates_only_where_drafts_are_open(
     on: SimpleNamespace, app: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

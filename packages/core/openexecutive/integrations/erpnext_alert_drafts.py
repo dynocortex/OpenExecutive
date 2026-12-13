@@ -293,6 +293,10 @@ async def prepare(alert: Any, *, caller: Any) -> tuple[int, bool]:
         # Separation of duties `all`: a person's own draft goes to someone
         # else, which only the chat routes; a tap leaves none.
         raise refused(409, "routed_only", erpnext_sod_all.ASKED_THERE)
+    own = erpnext_sod_all.own_card_refusal(doctype, "create")
+    if own is not None:
+        # A ToDo of their own the ERP would refuse them under `all`.
+        raise refused(409, "sod_own", own)
     fields = drafts.check_fields(doctype, raw_fields)
     if isinstance(fields, str):
         raise refused(409, "not_offered", f"ERP {doctype} drafts aren't offered here: {fields}")

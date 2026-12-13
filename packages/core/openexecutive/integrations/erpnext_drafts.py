@@ -2524,6 +2524,13 @@ async def handle_propose(tool_input: dict[str, Any]) -> str:
     if isinstance(fields, str):
         return _error(fields)
     doctype = str(tool_input["doctype"])
+    from openexecutive.integrations import erpnext_sod_all
+
+    # Separation of duties `all`: a card only its asker could approve, which
+    # the ERP refuses them, is never left (a change, a comment, a ToDo).
+    own = erpnext_sod_all.own_card_refusal(doctype, str(operation))
+    if own is not None:
+        return _error(own)
     # The card is the person speaking's own: the principal's, or a verified
     # teammate's, approved by them alone and made as their ERPNext user.
     try:

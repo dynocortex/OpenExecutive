@@ -878,6 +878,12 @@ async def follow_up(person: Any, caller: Any, promise_id: int) -> tuple[int, boo
         raise CardRefused(409, "drafts_off", "ERP drafts are turned off here, or the ERP isn't connected.")
     if not person.is_principal and not (drafts.teammates_on() and signing_on()):
         raise CardRefused(409, "drafts_off", "ERP drafts aren't open to teammates here.")
+    from openexecutive.integrations import erpnext_sod_all
+
+    own = erpnext_sod_all.own_card_refusal("ToDo", "create")
+    if own is not None:
+        # A follow-up ToDo of their own the ERP would refuse them under `all`.
+        raise CardRefused(409, "sod_own", own)
     email = _person_for(person.id, caller).email.strip().lower()
     raw_fields, why = _follow_up_fields(promise, email)
     fields = drafts.check_fields("ToDo", raw_fields)

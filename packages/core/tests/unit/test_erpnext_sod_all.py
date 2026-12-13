@@ -188,12 +188,47 @@ def test_the_same_draft_waits_once_whoever_approves_it(
     assert sod.ALREADY in _propose(_owner_turn(all_on), ASK)["error"]
 
 
-def test_a_todo_stays_the_askers(erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any]) -> None:
-    todo = {"description": "Chase Globex", "allocated_to": OWNER}
-    erp.replies.append(json.dumps({"ok": True, "doctype": "ToDo", "summary": todo}))
-    got = _propose(_owner_turn(all_on), {"why": "Chase", "doctype": "ToDo", "fields": todo})
-    assert got["status"] == "waiting_for_approval"
-    assert [name for name, _s in erp.calls] == ["erpnext__draft_check"]
+@pytest.mark.parametrize(("ask", "said"), [
+    ({"why": "Chase", "doctype": "ToDo", "fields": {"description": "Chase Globex", "allocated_to": OWNER}},
+     sod.OWN_TODO),
+    ({"why": "As they asked", "doctype": "Purchase Invoice", "operation": "update", "name": "ACC-PINV-2026-00031",
+      "fields": {"set": {"bill_no": "INV-778"}}}, sod.OWN_CHANGE),
+    ({"why": "As they asked", "doctype": "Purchase Invoice", "operation": "comment", "name": "ACC-PINV-2026-00031",
+      "fields": {"text": "Supplier's reference 778."}}, sod.OWN_COMMENT),
+])
+def test_a_card_only_its_asker_could_approve_is_never_left(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    ask: dict[str, Any], said: str,
+) -> None:
+    # The ERP refuses its asker's approval of any of these under `all`, and
+    # none is routed: no card, no check, in plain words.
+    monkeypatch.setenv("ERPNEXT_DRAFT_UPDATE_DOCTYPES", "Purchase Invoice")
+    monkeypatch.setenv("ERPNEXT_DRAFT_COMMENT_DOCTYPES", "Purchase Invoice")
+    got = _propose(_owner_turn(all_on), ask)
+    assert got["error"] == said
+    assert "ERPNext" not in said and "principal" not in said
+    assert erp.calls == [] and drafts.open_cards(all_on.principal) == []
+
+
+def test_own_card_refusal_only_under_all_and_never_for_a_routed_create(
+    all_on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert sod.own_card_refusal("Purchase Order", "create") is None
+    assert sod.own_card_refusal("Material Request", "create") is None
+    assert sod.own_card_refusal("ToDo", "create") == sod.OWN_TODO
+    assert sod.own_card_refusal("Purchase Order", "update") == sod.OWN_CHANGE
+    assert sod.own_card_refusal("Purchase Order", "comment") == sod.OWN_COMMENT
+    for mode in ("agent", "off"):
+        monkeypatch.setenv("ERPNEXT_DRAFT_SOD", mode)
+        assert all(sod.own_card_refusal(d, o) is None for d, o in (
+            ("ToDo", "create"), ("Purchase Order", "update"), ("Purchase Order", "comment")))
+
+
+def test_a_create_card_still_goes_to_someone_else(
+    erp: FakeErpnext, all_on: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    erp.replies.extend([ORDER_CHECK, _yes(), ORDER_CHECK])
+    assert _propose(_owner_turn(all_on), ASK)["status"] == "waiting_for_someone"
 
 
 def _teammate_turn(all_on: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Any:
