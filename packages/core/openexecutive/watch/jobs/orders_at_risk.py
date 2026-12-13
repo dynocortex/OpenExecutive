@@ -199,8 +199,8 @@ KEPT_WO_LINE = (
 )
 PLANNER_LINE = (
     "The job's assign_to_planner can't take Work Order tasks (it names the person who set up the job, a demo "
-    "account, or isn't a plain email address), so none were prepared. Name someone else in Settings → Watch "
-    "jobs."
+    "account, or isn't a plain email address), so none were prepared. Name someone else in the job's "
+    "settings (whoever runs the app changes them)."
 )
 # The reviewer can't take a kind's tasks and no setting names someone else:
 # the principal hears it once a run, with the count (code's words only).

@@ -2697,7 +2697,7 @@ def _fail_notice(job: registry.WatchJob, day: str, reason: str, read: str) -> No
             severity="medium",
             headline=f"{job.title} didn't run today",
             body=body,
-            suggested_action="Check the job's setup, or turn it off in Settings.",
+            suggested_action="Check the job's settings, or turn it off there (whoever runs the app changes them).",
             topic_tags=[PRIVATE_ALERT_TAG],
             dedup_key=f"private:failed:{job.id}",
             routed_to_person_id=_principal_id(),

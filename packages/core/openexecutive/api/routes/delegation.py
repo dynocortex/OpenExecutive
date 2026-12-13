@@ -156,6 +156,7 @@ from openexecutive.delegation.gmail import (
     gmail_for,
     gmail_status,
 )
+from openexecutive.delegation.reach_words import INBOX_FIRST
 from openexecutive.delegation.settings import (
     can_delegate,
     enabled_person_ids,
@@ -1019,7 +1020,7 @@ async def check_delegation_inbox(request: Request) -> InboxOut:
     person = _caller(request)
     person_id = _person_id(person)
     if not inbox.get_watch(person_id).enabled:
-        raise _refuse(409, "inbox_off", "Turn on Draft replies to your inbox first.")
+        raise _refuse(409, "inbox_off", INBOX_FIRST)
     from openexecutive.scheduler.pause import is_paused
 
     if is_paused():
@@ -1885,6 +1886,6 @@ async def update_delegation_handle_it(request: Request, body: HandleItUpdate) ->
         if not is_enabled(person_id):
             raise _refuse(409, "act_as_me_off", "Turn Act as me on first.")
         if not inbox.get_watch(person_id).enabled:
-            raise _refuse(409, "inbox_off", "Turn on Draft replies to my inbox first.")
+            raise _refuse(409, "inbox_off", INBOX_FIRST)
     _set_handle_it(person_id, enabled=body.enabled)
     return await _state(person)

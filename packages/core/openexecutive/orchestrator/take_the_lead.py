@@ -2511,13 +2511,15 @@ def hold(
         confidence=None,
         db_path=db_path,
     )
+    from openexecutive.utils.product_name import product_name
+
     external_id = decision_alert_external_id(decision_id)
     try:
         insert_alert(
             source=DECISION_ALERT_SOURCE,
             external_id=external_id,
             severity="medium",
-            headline=f"The Executive wants to: {shown}"[:160],
+            headline=f"{product_name()} wants to: {shown}"[:160],
             body=f"{shown}\n\nIt waited because {hit.reason}."
             + (f" Tick Do this on its own next time to let it do this from now on: {grant[1]}." if grant is not None else ""),
             suggested_action=shown,

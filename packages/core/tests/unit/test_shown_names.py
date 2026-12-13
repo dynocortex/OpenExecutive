@@ -1,0 +1,95 @@
+"""Text the server shows names things as the screen does: the product by the
+install's name (utils.product_name), never a hard-coded "The Executive"; the
+dial of how far it writes as you by its labels on Delegate → Act as me
+(delegation/reach_words.py against ReachCard.tsx and lib/reach.ts); a watch
+job's settings as changed by whoever runs the app, never a Settings control
+the app doesn't have."""
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+from openexecutive.delegation import reach_words
+from openexecutive.utils.product_name import (
+    DEFAULT_PRODUCT_NAME,
+    product_name,
+    product_name_override,
+)
+
+PACKAGE = Path(__file__).resolve().parents[2] / "openexecutive"
+UI = Path(__file__).resolve().parents[3] / "ui" / "src"
+
+
+def _shown_strings(path: Path) -> list[tuple[int, str]]:
+    """Every string literal in ``path`` but docstrings, f-string parts included."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docs: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                docs.add(id(first.value))
+    return [
+        (node.lineno, node.value) for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs
+    ]
+
+
+def _routes_and_held_cards() -> list[Path]:
+    return [*sorted((PACKAGE / "api" / "routes").glob("*.py")), PACKAGE / "orchestrator" / "take_the_lead.py"]
+
+
+def test_no_route_or_held_card_text_hard_codes_the_executive() -> None:
+    hard = [
+        f"{path.name}:{line}: {text[:80]!r}"
+        for path in _routes_and_held_cards() for line, text in _shown_strings(path)
+        if "The Executive" in text
+    ]
+    assert hard == []
+
+
+def test_a_held_cards_headline_names_the_install() -> None:
+    token = product_name_override.set("Dynocortex")
+    try:
+        assert f"{product_name()} wants to: x" == "Dynocortex wants to: x"
+    finally:
+        product_name_override.reset(token)
+    token = product_name_override.set("")
+    try:
+        assert product_name() == DEFAULT_PRODUCT_NAME
+    finally:
+        product_name_override.reset(token)
+    source = (PACKAGE / "orchestrator" / "take_the_lead.py").read_text(encoding="utf-8")
+    assert 'headline=f"{product_name()} wants to: {shown}"' in source
+
+
+def test_the_reach_words_are_the_screens() -> None:
+    card = (UI / "components" / "settings" / "ReachCard.tsx").read_text(encoding="utf-8")
+    reach = (UI / "lib" / "reach.ts").read_text(encoding="utf-8")
+    assert f'title="{reach_words.REACH_DIAL}"' in card
+    for label in (reach_words.REACH_OFF, reach_words.REACH_WHEN_ASKED, reach_words.REACH_INBOX):
+        assert f'label: "{label}"' in card
+    assert f'inbox: "{reach_words.REACH_INBOX}"' in reach
+
+
+@pytest.mark.parametrize("path", [
+    PACKAGE / "api" / "routes" / "delegation.py",
+    PACKAGE / "delegation" / "reply_send.py",
+    PACKAGE / "delegation" / "may_do.py",
+])
+def test_no_refusal_or_reason_names_the_old_switches(path: Path) -> None:
+    old = re.compile(r"Draft replies to (?:my|your) inbox (?:is|first)|Turn on Draft replies|Write drafts as me is")
+    assert [f"{line}: {text}" for line, text in _shown_strings(path) if old.search(text)] == []
+
+
+def test_no_watch_notice_points_at_a_settings_control() -> None:
+    pointing = re.compile(r"Settings → Watch|in Settings\b")
+    hits = [
+        f"{path.relative_to(PACKAGE)}:{line}: {text[:80]!r}"
+        for path in sorted((PACKAGE / "watch").rglob("*.py")) for line, text in _shown_strings(path)
+        if pointing.search(text)
+    ]
+    assert hits == []
