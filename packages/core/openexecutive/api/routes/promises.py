@@ -271,7 +271,11 @@ def needs_you_promises(person_id: int | None, who: Any) -> int:
 
 
 def _refused(refused: Any) -> HTTPException:
-    return HTTPException(status_code=refused.status, detail={"code": refused.code, "message": refused.message})
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    return HTTPException(
+        status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
+    )
 
 
 def _listed(person: Any) -> PromisesOut:

@@ -3651,7 +3651,9 @@ async def _press_person(request: Request) -> Person:
 
 
 def _refused(exc: Any) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": in_product_reply(exc.message)})
 
 
 @router.post("/today/meetings/parties", response_model=PartySearchOut, tags=["today"])

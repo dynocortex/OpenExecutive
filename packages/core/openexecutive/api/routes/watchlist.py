@@ -425,7 +425,9 @@ async def describe_watchlist_entry(body: WatchlistDescribe, request: Request) ->
     try:
         draft = await describe_watch(body.text, caller_key=api_caller.caller(request).email)
     except DescribeError as exc:
-        raise HTTPException(status_code=_DESCRIBE_STATUS.get(exc.code, 422), detail=exc.message) from exc
+        from openexecutive.prompts.connected_systems import in_product_reply
+
+        raise HTTPException(status_code=_DESCRIBE_STATUS.get(exc.code, 422), detail=in_product_reply(exc.message)) from exc
     return DraftView(**draft.model_dump(), form_initial=presentation.form_initial(draft))
 
 

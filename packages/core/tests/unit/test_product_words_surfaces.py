@@ -402,3 +402,39 @@ def test_a_second_pass_changes_nothing(name: str) -> None:
         assert once != text and in_product_reply(once) == once
     finally:
         product_name_override.reset(token)
+
+
+# A route's refusal (an approval, a draft, a promise, a Home row) reaches the
+# screen in the product's words: credit raises' "only the account owner can
+# prepare ERPNext drafts" said "ERPNext" on a named install.
+_REFUSAL_MESSAGE = re.compile(r"\b(?:refused|exc)\.message\b")
+
+
+def test_every_routes_refusal_is_shown_in_the_products_words() -> None:
+    bare = []
+    for path in sorted((PACKAGE / "api" / "routes").glob("*.py")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for found in _REFUSAL_MESSAGE.finditer(line):
+                if not line[: found.start()].endswith("in_product_reply("):
+                    bare.append(f"{path.name}:{number}: {line.strip()}")
+    assert bare == []
+
+
+def test_a_routes_refusal_is_in_the_products_words(named: None) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import promises, today
+
+    refused = SimpleNamespace(
+        status=403, code="principal_only", message="For now only the account owner can prepare ERPNext drafts.")
+    for make in (promises._refused, today._refused):
+        assert make(refused).detail["message"] == "For now only the account owner can prepare the ERP drafts."
+
+
+def test_a_routes_refusal_is_unchanged_without_a_name(unnamed: None) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import today
+
+    refused = SimpleNamespace(status=403, code="x", message="ERPNext said no.")
+    assert today._refused(refused).detail["message"] == "ERPNext said no."

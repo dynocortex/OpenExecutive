@@ -178,6 +178,7 @@ from openexecutive.delegation.voice import (
     validate_profile,
 )
 from openexecutive.people.models import Person
+from openexecutive.prompts.connected_systems import in_product_reply
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -1226,7 +1227,7 @@ async def update_delegation_reply_text(request: Request, decision_id: int, body:
         await card_drafts.edit(instance, caller=api_caller.caller(request), resolver=person_id, text=body.text)
     except SendRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
         ) from None
     card = next((c for c in cards(person) if c.decision_id == decision_id), None)
     if card is None:
@@ -1246,7 +1247,7 @@ class ChatDraftOut(BaseModel):
 
 def _draft_refused(refused: Any) -> HTTPException:
     return HTTPException(
-        status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
+        status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
     )
 
 
@@ -1311,7 +1312,7 @@ async def send_chat_draft(request: Request, row_id: int, body: ChatDraftSendIn) 
         )
     except SendRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
         ) from None
     return ChatDraftSentOut()
 
@@ -1357,7 +1358,7 @@ async def update_delegation_reply_recipients(
         )
     except SendRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
         ) from None
     card = next((c for c in cards(person) if c.decision_id == decision_id), None)
     if card is None:
@@ -1393,7 +1394,7 @@ async def answer_delegation_reply(request: Request, decision_id: int, body: Repl
         )
     except SendRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
         ) from None
     card = next((c for c in cards(person) if c.decision_id == decision_id), None)
     if card is None:
@@ -1436,7 +1437,7 @@ async def change_delegation_reply(request: Request, decision_id: int, body: Repl
             raise _refuse(404, "not_found", "That reply isn't waiting for you any more.") from None
     except SendRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message, **refused.extra},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
         ) from None
     card = next((c for c in cards(person) if c.decision_id == decision_id), None)
     if card is None:
@@ -1717,7 +1718,7 @@ async def learn_delegation_voice(request: Request) -> VoiceOut:
     try:
         stored = await learn_from_sent_mail(person, gmail_for(person.email or ""))
     except VoiceError as exc:
-        raise _refuse(409, exc.code, exc.message) from exc
+        raise _refuse(409, exc.code, in_product_reply(exc.message)) from exc
     except GmailAuthError as exc:
         raise _refuse(409, "gmail_needs_reconnect", STATUS_MESSAGES["needs_reconnect"]) from exc
     except GmailError as exc:
@@ -1772,7 +1773,7 @@ async def describe_delegation_voice(request: Request, body: VoiceDescribeIn) -> 
     try:
         described = await describe_voice(person_id, body.description)
     except VoiceError as exc:
-        raise _refuse(409, exc.code, exc.message) from exc
+        raise _refuse(409, exc.code, in_product_reply(exc.message)) from exc
     p = described.profile
     _audit(
         "delegation_voice_described",

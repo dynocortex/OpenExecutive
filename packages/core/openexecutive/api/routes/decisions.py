@@ -48,6 +48,7 @@ from openexecutive.memory.decision_ledger import (
     mark_reversed,
     set_class_mode,
 )
+from openexecutive.prompts.connected_systems import in_product_reply
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -753,7 +754,7 @@ async def _send_reply(
     except SendRefused as refused:
         raise HTTPException(
             status_code=refused.status,
-            detail={"code": refused.code, "message": refused.message, **refused.extra},
+            detail={"code": refused.code, "message": in_product_reply(refused.message), **refused.extra},
         ) from None
     return _refresh(instance.id)
 
@@ -938,7 +939,7 @@ async def _carry_out_actions(
         )
     except ApproveRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -978,7 +979,7 @@ async def _answer_invite(
         )
     except AnswerRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -1008,7 +1009,7 @@ async def _answer_party_link(
         await asyncio.to_thread(party_cards.answer, instance, person, api_caller.caller(request), ticked)
     except party_cards.AnswerRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -1206,7 +1207,7 @@ async def _create_erpnext_draft(
         await approve(instance, caller=api_caller.caller(request), resolver=resolver)
     except ApproveRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -1246,7 +1247,7 @@ async def _record_promise(
         await approve(instance, caller=api_caller.caller(request), resolver=resolver)
     except CardRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -1294,7 +1295,7 @@ async def _propose_erpnext_rule(
         await approve(instance, caller=api_caller.caller(request), resolver=resolver)
     except ApproveRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -1345,7 +1346,7 @@ async def _allow_server_tools(
         await approve(instance, caller=api_caller.caller(request), resolver=resolver)
     except ApproveRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return _refresh(instance.id)
 
@@ -1514,7 +1515,7 @@ async def resolve_in_chat(
         try:
             await answer(instance, caller=tap, resolver=person.id, answer="accept", allow=allow)
         except AnswerRefused as refused:
-            raise HTTPException(status_code=refused.status, detail=refused.message) from None
+            raise HTTPException(status_code=refused.status, detail=in_product_reply(refused.message)) from None
         return _refresh(instance.id)
     if instance.decision_class == _TAKE_THE_LEAD.name:
         # As it stands (changing it is the web card's); "next time" allows
@@ -1544,7 +1545,7 @@ async def resolve_in_chat(
     try:
         await approve_actions(instance, caller=tap, resolver=person.id, allow=allow)
     except ApproveRefused as refused:
-        raise HTTPException(status_code=refused.status, detail=refused.message) from None
+        raise HTTPException(status_code=refused.status, detail=in_product_reply(refused.message)) from None
     return _refresh(instance.id)
 
 
@@ -1560,7 +1561,7 @@ async def _send_reply_from_chat(
     try:
         await send_approved_reply(instance, caller=tap, resolver=resolver, confirm={}, allow=allow)
     except SendRefused as refused:
-        message = refused.message
+        message = in_product_reply(refused.message)
         if refused.code == "confirm":
             message = f"{message} Open it in the app to check and send it."
         raise HTTPException(status_code=refused.status, detail=message) from None
