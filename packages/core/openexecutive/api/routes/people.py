@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.people import contact_info
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
@@ -501,9 +502,9 @@ def get_person(person_id: int, request: Request) -> Person:
 # Mutation routes
 # --------------------------------------------------------------------------- #
 
-_PRINCIPAL_CONTACT_DETAIL = "The principal is always on the team and cannot be a contact."
-_PRINCIPAL_TAKEN = "Someone on the list is already the principal."
-_CONTACTS_ARE_PRIVATE = "Only the principal can add contacts or make someone a contact."
+_PRINCIPAL_CONTACT_DETAIL = f"{ACCOUNT_OWNER.capitalize()} is always on the team and can't be a contact."
+_PRINCIPAL_TAKEN = f"Someone on the list is already {ACCOUNT_OWNER}."
+_CONTACTS_ARE_PRIVATE = f"Only {ACCOUNT_OWNER} can add contacts or make someone a contact."
 
 
 def _require_roster_owner(request: Request) -> None:
@@ -527,7 +528,7 @@ def _require_roster_owner(request: Request) -> None:
     from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
 
     if not _caller_is_principal_or_unclaimed(request):
-        raise HTTPException(status_code=403, detail="Only the principal can change the People list")
+        raise HTTPException(status_code=403, detail=f"Only {ACCOUNT_OWNER} can change the People list")
 
 
 @router.post("/people", response_model=Person, status_code=status.HTTP_201_CREATED)
@@ -597,8 +598,8 @@ def _create(body: PersonCreate) -> int:
     )
 
 
-_PRINCIPAL_EXISTS = "Someone else is the principal. There is one principal."
-_SCOPES_ARE_THE_PRINCIPALS = "Only the principal grants approval scopes."
+_PRINCIPAL_EXISTS = f"Someone else is {ACCOUNT_OWNER}. There is only one."
+_SCOPES_ARE_THE_PRINCIPALS = f"Only {ACCOUNT_OWNER} grants approval scopes."
 
 
 def _signed_in_non_principal(request: Request) -> bool:
@@ -761,7 +762,7 @@ def suspend_person(person_id: int, request: Request) -> Person:
     try:
         people_store.suspend_person(person_id, by="principal")
     except people_store.PrincipalSuspendError as exc:
-        raise HTTPException(status_code=422, detail="The principal can't be suspended.") from exc
+        raise HTTPException(status_code=422, detail=f"{ACCOUNT_OWNER.capitalize()} can't be suspended.") from exc
     people_registry.invalidate()
     _audit_suspension("person_suspended", person, "principal")
     return _reread(person_id)
@@ -827,7 +828,7 @@ def _require_principal_or(person_id: int, request: Request) -> int:
 
     caller = _resolve_caller_person_id(request)
     if caller is None or not people_store.is_principal_or_self(caller, person_id):
-        raise HTTPException(status_code=403, detail="Only the principal or the owner")
+        raise HTTPException(status_code=403, detail=f"Only {ACCOUNT_OWNER} or that person can do this.")
     return int(caller)
 
 

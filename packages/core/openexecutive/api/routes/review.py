@@ -5,6 +5,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.knowledge.review_store import (
     BULK_MAX_IDS,
@@ -18,7 +19,7 @@ from openexecutive.knowledge.review_store import (
 
 # Writes here change what every turn of the principal reads or runs on, so
 # they are the principal's alone; reads stay open.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can review and curate the knowledge queue."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can review and curate the knowledge queue."
 
 router = APIRouter(prefix="/review")
 

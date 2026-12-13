@@ -5431,7 +5431,7 @@ people:
     principal (a request with no x-caller-email — the CLI, local login —
     does), or no one is principal yet, so a first setup from the People
     page can add its owner. Fails closed when the roster can't be read.
-    Anyone else gets 403 "Only the principal can change the People list",
+    Anyone else gets 403 "Only the account owner can change the People list",
     checked before the id lookup so it can't probe ids. Why: a People row
     is the web sign-in allow-list, the outbound-email allow-list and
     approval routing, so a teammate who could PATCH the principal's email
@@ -8635,7 +8635,7 @@ workflows:
     archiving the old principal to re-run onboarding, or a roster filled in
     before anyone was flagged, and teammates can be signed in then. The
     chat gate refuses everyone in that state too. Anyone else gets a 403
-    whose detail does not name the rule ("Only the principal can run this
+    whose detail does not name the rule ("Only the account owner can run this
     workflow."), before `create_run`, audited like the chat refusal
     (tool_invocation, refused=true, workflow, mode, caller_person_id,
     surface jobs, actor the caller's email). The mode is the stored
@@ -15569,7 +15569,7 @@ evals:
     entry, or a request that names no one and runs as the principal (open
     mode with no x-caller-email: the CLI, local login, a direct call; the
     signed operator). Open mode stays the single-user operator, as on the
-    other principal-gated routes. Refused with 403 "Only the principal can
+    other principal-gated routes. Refused with 403 "Only the account owner can
     use evals." (logged, not audited): a teammate, a demo person (a
     teammate with Person.demo), a signed-in email on nobody's entry, a
     verified service call (signed callers on, no assertion), any call from

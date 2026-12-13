@@ -83,7 +83,7 @@ def test_the_teammate_is_told_they_can_still_report_progress(
     assert r.status_code == 403
     assert "You can report its progress" in r.json()["detail"]
     r = call(client, True, "teammate", "POST", "/departments", {"title": "Support"})
-    assert r.json()["detail"] == "Only the principal can change the departments and goals."
+    assert r.json()["detail"] == "Only the account owner can change the departments and goals."
 
 
 @pytest.mark.parametrize("path", ["/goals/{g}", "/departments/sales/goals/{g}", "/departments/sales/okrs/{g}"])

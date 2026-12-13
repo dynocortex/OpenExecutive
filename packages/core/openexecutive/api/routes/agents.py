@@ -31,6 +31,7 @@ from openexecutive.agents.presets import (
     preset_status,
     writes_for,
 )
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.audit.usage import log_model_usage
 from openexecutive.orchestrator.pushback import PUSHBACK_OFF
@@ -42,7 +43,7 @@ router = APIRouter()
 # What every agent's prompt, instructions, model and preset are, which the
 # principal's own turns run on: only the principal changes them
 # (api.principal_gate), refused before any work.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can change the agents."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can change the agents."
 _principal_only = principal_only(PRINCIPAL_ONLY_DETAIL)
 
 # Models the Agent Council UI is allowed to switch agents to. Sourced

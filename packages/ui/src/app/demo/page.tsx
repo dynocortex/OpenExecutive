@@ -397,7 +397,7 @@ export default function DemoPage() {
                         {p.full_name}
                         {p.role ? <span className="text-fg-muted"> — {p.role}</span> : null}
                         {p.is_principal ? (
-                          <span className="text-indigo-300"> (principal)</span>
+                          <span className="text-indigo-300"> (account owner)</span>
                         ) : null}
                       </li>
                     ))}

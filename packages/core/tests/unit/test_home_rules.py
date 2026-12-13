@@ -517,6 +517,12 @@ def test_a_card_for_the_reader_to_know_leads_with_got_it() -> None:
     assert (lead.key, lead.label) == ("dismiss", "Got it")
 
 
+def test_a_monitoring_card_for_the_reader_to_know_still_dismisses_the_signal() -> None:
+    acts = offered(proposal(category="monitoring", needs="fyi"), lane="monitoring")
+    assert "approve" not in keys(acts)
+    assert acts[-1].label == "Dismiss signal"
+
+
 def test_a_card_that_asks_for_an_ok_still_offers_approve() -> None:
     acts = offered(proposal(needs="ok"))
     assert keys(acts)[0] == "approve" and acts[0].primary

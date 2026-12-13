@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.knowledge.loader import (
     BUILTIN_KNOWLEDGE_PATH,
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Writes here change what every turn of the principal reads or runs on, so
 # they are the principal's alone; reads stay open.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can change the built-in knowledge."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can change the built-in knowledge."
 
 router = APIRouter(prefix="/knowledge")
 

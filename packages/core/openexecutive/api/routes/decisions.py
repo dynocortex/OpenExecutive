@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from openexecutive.api import caller as api_caller
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.memory.decision_ledger import (
     DECISION_ALERT_SOURCE,
     STATUS_APPROVED_UNCHANGED,
@@ -1633,7 +1634,7 @@ def set_meeting_class_mode(
     if not _caller_is_principal_or_unclaimed(request):
         raise HTTPException(
             status_code=403,
-            detail="Only the principal can change how meetings are scheduled",
+            detail=f"Only {ACCOUNT_OWNER} can change how meetings are scheduled",
         )
     if body.mode == "auto_execute" and not _has_active_principal():
         # Before anyone is the principal the PUT is open to every caller (so
@@ -1643,7 +1644,7 @@ def set_meeting_class_mode(
             status_code=409,
             detail=(
                 "Meetings can only be booked automatically once someone is set "
-                "as the principal (the owner) on the People page. Until then "
+                f"as {ACCOUNT_OWNER} on the People page. Until then "
                 "they are proposed for approval."
             ),
         )

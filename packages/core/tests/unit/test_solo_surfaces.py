@@ -864,7 +864,7 @@ def test_auto_execute_needs_an_active_principal(decisions_client: Any) -> None:
     url = "/decisions/classes/meeting_scheduling"
     res = decisions_client.put(url, json={"mode": "auto_execute"})
     assert res.status_code == 409
-    assert "principal" in res.json()["detail"]
+    assert "account owner" in res.json()["detail"]
     assert decisions_client.get(url).json()["mode"] == "propose"
     assert decisions_client.put(url, json={"mode": "propose"}).status_code == 200
 
