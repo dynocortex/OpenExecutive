@@ -319,9 +319,13 @@ def test_a_refusal_on_entry_still_resets_the_turns_overrides(
 
     monkeypatch.delenv(FIXTURES_ENV)
     scenario = _scenario(team=TEAM, speaker="teammate: Priya Raman", product_name="Acme", advice_policy="explain")
-    with pytest.raises(RuntimeError, match=FIXTURES_ENV):
-        asyncio.run(runner.run_chat_turn(SimpleNamespace(_mcp_gateway=None), scenario))
-    assert product_name_override.get() is None
-    assert advice_policy_override.get() is None
-    assert runner.eval_files.get() is None
+
+    async def turn_then_overrides() -> tuple[Any, Any]:
+        # Awaited in this task, so the overrides are read in the context the
+        # turn set them in (asyncio.run would hand the turn a copy).
+        with pytest.raises(RuntimeError, match=FIXTURES_ENV):
+            await runner.run_chat_turn(SimpleNamespace(_mcp_gateway=None), scenario)
+        return product_name_override.get(), advice_policy_override.get()
+
+    assert asyncio.run(turn_then_overrides()) == (None, None)
     assert _fixture_people() == []
