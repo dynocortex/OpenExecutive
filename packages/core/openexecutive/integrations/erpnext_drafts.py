@@ -745,7 +745,7 @@ def _proposer(session: Any) -> tuple[Any, str] | str:
     else:
         principal = principal_speaking(session)
     if not principal and not teammates_on():
-        return "For now only the account owner can have drafts prepared in ERPNext."
+        return "Only the account owner can have drafts prepared in ERPNext."
     try:
         caller = erpnext_caller.caller_for(session)
     except erpnext_caller.CallerRefused as refused:
