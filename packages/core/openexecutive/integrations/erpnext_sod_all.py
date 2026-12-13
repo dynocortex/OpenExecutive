@@ -29,9 +29,10 @@ When a person proposes a draft:
    ``PER_ASKER_MAX`` of their cards wait on others.
 7. With nobody, or the rules unread, no card: never a fall back.
 
-Left out: ToDo (it decides nothing, so its card stays the asker's), and a
-card asked for in ERPNext's panel or from the desk, which only the asker
-could confirm: under ``all`` none is left there.
+Left out: ToDo, which decides nothing, and a card asked for in ERPNext's
+panel or from the desk, which only the asker could confirm: under ``all``
+none is left there. A person's own ToDo, change or comment card isn't left
+either (``own_card_refusal``): the ERP would refuse its asker's approval.
 """
 from __future__ import annotations
 
@@ -80,6 +81,22 @@ THIRD_NOTE = (
 )
 
 
+# A person's own card the ERP would refuse its asker under `all` and that
+# isn't routed (a change, a comment, a ToDo): none is left, in these words.
+OWN_CHANGE = (
+    "With separation of duties on in the ERP, a change you ask for needs someone else to approve it, so no card "
+    "was left. Ask a colleague who may change it, or make it in the ERP."
+)
+OWN_COMMENT = (
+    "With separation of duties on in the ERP, a comment you ask for needs someone else to approve it, so no card "
+    "was left. Ask a colleague who may comment on it, or add it in the ERP."
+)
+OWN_TODO = (
+    "With separation of duties on in the ERP, a ToDo you ask for needs someone else to approve it, so no card "
+    "was left. Ask a colleague to add it, or add it in the ERP."
+)
+
+
 def all_on() -> bool:
     from openexecutive.config import get_settings
 
@@ -89,6 +106,24 @@ def all_on() -> bool:
 def routes(doctype: str, operation: str) -> bool:
     """Whether a person's card of this kind is routed to someone else."""
     return all_on() and operation == "create" and doctype not in LEFT_OUT
+
+
+def own_card_refusal(doctype: str, operation: str) -> str | None:
+    """Why no card of a person's own is left, or None. Under ``all`` the ERP
+    refuses a draft, change or comment approved by whoever asked for it,
+    whatever its kind (oe_connector's separation check), and only create
+    cards other than ToDo are routed to someone else (``routes``): any other
+    card of theirs could never be approved, so none is left. A watch job's
+    card and a credit raise have approvers of their own and never come here."""
+    if not all_on() or routes(doctype, operation):
+        return None
+    if operation == "update":
+        return OWN_CHANGE
+    if operation == "comment":
+        return OWN_COMMENT
+    if operation == "create":
+        return OWN_TODO
+    return None
 
 
 def waiting_routed(*, asker_id: int | None = None, approver_id: int | None = None) -> int:

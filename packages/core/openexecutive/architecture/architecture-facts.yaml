@@ -13102,7 +13102,12 @@ integrations:
     refuses any person's own create card (not ToDo, not a job's, not a
     credit raise) that wasn't routed (NOT_ROUTED: one left before the
     switch, or by another path); an alert's Prepare tap leaves none
-    (erpnext_alert_drafts); routed cards don't count against a watch job
+    (erpnext_alert_drafts); a person's own card that isn't routed and that
+    oe_connector's "all" would refuse its asker (a ToDo, an update or a
+    comment) is never left either: own_card_refusal (OWN_TODO, OWN_CHANGE,
+    OWN_COMMENT, in the product's words) in handle_propose before any
+    check, in erpnext_alert_drafts.prepare (sod_own) and in
+    erpnext_promise_cards.follow_up (sod_own); routed cards don't count against a watch job
     reviewer's room (job_room) and are capped at PER_APPROVER_MAX (4) per
     approver; FAILED_PER_TURN (2) routes that left no card a turn (keyed by
     the turn, else the conversation); one tried set across both passes; a
