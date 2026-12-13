@@ -745,7 +745,7 @@ def _proposer(session: Any) -> tuple[Any, str] | str:
     else:
         principal = principal_speaking(session)
     if not principal and not teammates_on():
-        return "For now only the account owner can have drafts prepared in ERPNext."
+        return "Only the account owner can have drafts prepared in ERPNext."
     try:
         caller = erpnext_caller.caller_for(session)
     except erpnext_caller.CallerRefused as refused:
@@ -2928,7 +2928,7 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
     # A teammate's card waits on teammates still being let in: turned off,
     # their cards stay but can't be carried out.
     if not person.is_principal and not (teammates_on() and person.kind == "team"):
-        raise ApproveRefused(409, "principal_only", "For now only the account owner can approve ERP drafts.")
+        raise ApproveRefused(409, "principal_only", "Only the account owner can approve ERP drafts.")
     if payload.get("doctype") in DISPUTE_KINDS and payload.get("operation", "create") == "create":
         # Never a demo account, and a teammate's only as their own signed
         # caller: never the operator under local login, whom caller_refusal

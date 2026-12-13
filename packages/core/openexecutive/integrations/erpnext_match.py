@@ -102,9 +102,10 @@ FINAL: tuple[tuple[str, str, str], ...] = (
 )
 # The approver imported the statement or made a voucher the match uses
 # (names_person): separation of duties, whoever set up the job.
-SOD_MATCH_TEXT = (
-    "You imported this bank statement or made a payment it matches, so someone else approves this "
-    "match. Nothing was matched."
+SOD_IMPORTER_TEXT = "You imported this bank statement, so someone else approves this match. Nothing was matched."
+SOD_CREATOR_TEXT = (
+    "You made a payment or journal entry this match clears, so someone else approves this match. "
+    "Nothing was matched."
 )
 CHANGED_TEXT = (
     "The bank line or a voucher changed in the ERP since the card was left, so nothing was matched and the "
@@ -374,6 +375,12 @@ def names_person(kept: dict[str, Any], email: str) -> bool:
     return me == kept["importer"] or me in kept["creators"] or any(v["creator"] == me for v in kept["vouchers"])
 
 
+def sod_text(kept: dict[str, Any], email: str) -> str:
+    """The refusal for an approver ``names_person`` names, by what they did:
+    imported the statement, else made a voucher the match clears."""
+    return SOD_IMPORTER_TEXT if _email(email) == kept["importer"] else SOD_CREATOR_TEXT
+
+
 def echo_refusal(
     name: str, fields: dict[str, Any], checked: dict[str, Any], expect: dict[str, Any], reviewer_email: str,
 ) -> str | None:
@@ -529,8 +536,9 @@ async def approval_refusal(instance: Any, payload: dict[str, Any], person: Any) 
     kept = slice_of_stored(stored)
     if kept is None or kept["line"]["name"] != payload.get("name") or slice_refusal(kept, payload.get("fields")):
         raise _malformed()
-    if names_person(kept, normalize_email(person.email or "")):
-        raise _sod_refused(instance, payload, person, "erp_data", SOD_MATCH_TEXT)
+    email = normalize_email(person.email or "")
+    if names_person(kept, email):
+        raise _sod_refused(instance, payload, person, "erp_data", sod_text(kept, email))
 
 
 def slice_of_stored(stored: Any) -> dict[str, Any] | None:

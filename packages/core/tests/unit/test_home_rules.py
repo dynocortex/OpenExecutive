@@ -500,3 +500,23 @@ def test_a_card_with_no_action_offers_got_it_not_approve() -> None:
     # A decision-backed card keeps its Approve: the decision is its action.
     keys = {a.key: a.label for a in offered(proposal(suggested_action="", decision_instance_id=7))}
     assert keys.get("approve") == "Approve"
+
+
+@pytest.mark.parametrize("needs", ["answer", "choice", "fyi"])
+def test_a_card_that_asks_or_informs_offers_no_approve(needs: str) -> None:
+    # The server refuses Approve on these (alerts.py), and a host lists the
+    # actions as they come: neither Approve nor Edit & approve is offered.
+    acts = offered(proposal(needs=needs))
+    assert not {"approve", "approve_with_edits"} & set(keys(acts))
+    assert "dismiss" in keys(acts) and "discuss" in keys(acts)
+
+
+def test_a_card_for_the_reader_to_know_leads_with_got_it() -> None:
+    acts = offered(proposal(needs="fyi"))
+    [lead] = [a for a in acts if a.primary]
+    assert (lead.key, lead.label) == ("dismiss", "Got it")
+
+
+def test_a_card_that_asks_for_an_ok_still_offers_approve() -> None:
+    acts = offered(proposal(needs="ok"))
+    assert keys(acts)[0] == "approve" and acts[0].primary

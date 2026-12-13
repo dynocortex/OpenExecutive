@@ -106,8 +106,16 @@ def test_the_owner_only_draft_refusals_read_as_the_erp() -> None:
         credit = (PACKAGE / "integrations" / "erpnext_credit.py").read_text(encoding="utf-8")
         drafts = (PACKAGE / "integrations" / "erpnext_drafts.py").read_text(encoding="utf-8")
         assert '"Only the account owner can prepare drafts in ERPNext."' in credit
-        assert '"For now only the account owner can have drafts prepared in ERPNext."' in drafts
+        assert '"Only the account owner can have drafts prepared in ERPNext."' in drafts
         assert in_product_reply("Only the account owner can prepare drafts in ERPNext.") == (
             "Only the account owner can prepare drafts in the ERP.")
     finally:
         product_name_override.reset(token)
+
+
+def test_pausing_and_resuming_name_the_account_owner() -> None:
+    # The card and the guide say "account owner"; the refusal does too.
+    path = PACKAGE / "api" / "routes" / "executive.py"
+    said = [text for _line, text in _shown_strings(path)]
+    assert "Only the account owner can resume it." in said
+    assert not [text for text in said if "the principal" in text]

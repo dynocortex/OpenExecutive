@@ -124,7 +124,7 @@ def resume_executive(request: Request) -> ExecutiveStatus:
     """Release held work. Due actions fire on the next scheduler tick.
     Principal only (see module docstring)."""
     if not _may_resume(request):
-        raise HTTPException(status_code=403, detail="Only the principal can resume it")
+        raise HTTPException(status_code=403, detail="Only the account owner can resume it.")
     prior = pause_store.get_pause_state()
     actor = api_caller.actor(request)
     held = pause_store.count_held_actions()
