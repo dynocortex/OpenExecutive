@@ -339,9 +339,23 @@ async def test_add_and_tune_say_what_a_watch_is_for(db: Path, monkeypatch: pytes
     refused = json.loads(await wt.handle_tune_watchlist_entry({"slug": "stock-acme", "for_person_id": sam_id}))
     assert "only the account owner" in refused["error"]
     monkeypatch.setattr(wt, "_principal_asked", lambda: True)
+    assert json.loads(await wt.handle_tune_watchlist_entry({
+        "slug": "stock-acme", "for_person_id": sam_id, "for_goal_id": goal_id,
+    }))["ok"]
+    monkeypatch.setattr(wt, "_principal_asked", lambda: False)
+    # Clearing either is the principal's call too, adding or tuning.
+    for key, word in (("for_goal_id", "the goal"), ("for_person_id", "who a watch tells")):
+        refused = json.loads(await wt.handle_tune_watchlist_entry({"slug": "stock-acme", key: None}))
+        assert f"only the account owner can choose {word}" in refused["error"]
+        refused = json.loads(await wt.handle_add_watchlist_entry({**entry, "slug": "stock-other", key: None}))
+        assert f"only the account owner can choose {word}" in refused["error"]
+    item = ms.get_watchlist_item_by_slug("stock-acme")
+    assert item is not None and item.goal_id == goal_id and item.route_to_person_id == sam_id
+    assert ms.get_watchlist_item_by_slug("stock-other") is None
+    monkeypatch.setattr(wt, "_principal_asked", lambda: True)
     assert json.loads(await wt.handle_tune_watchlist_entry({"slug": "stock-acme", "for_goal_id": goal_id}))["ok"]
     item = ms.get_watchlist_item_by_slug("stock-acme")
-    assert item is not None and item.goal_id == goal_id and item.route_to_person_id is None
+    assert item is not None and item.goal_id == goal_id and item.route_to_person_id == sam_id
 
     tuned = json.loads(await wt.handle_tune_watchlist_entry({
         "slug": "stock-acme", "for_person_id": sam_id, "for_goal_id": None,
