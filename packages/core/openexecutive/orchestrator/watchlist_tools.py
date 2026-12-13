@@ -485,16 +485,19 @@ def _for_ids(tool: str, tool_input: dict[str, Any]) -> dict[str, int | None] | s
     for key, column in (("for_goal_id", "goal_id"), ("for_person_id", "route_to_person_id")):
         if key not in tool_input:
             continue
+        if not _principal_asked():
+            # What a watch finds is sent to that person, and the goal it
+            # serves lists it, so only the principal, on a surface that
+            # verified them, sets or clears either (as PATCH /watchlist does).
+            if column == "route_to_person_id":
+                return _err(tool, "only the account owner can choose who a watch tells; they can set it on the watch's page")
+            return _err(tool, "only the account owner can choose the goal a watch serves; they can set it on the watch's page")
         raw = tool_input[key]
         if raw is None:
             out[column] = None
             continue
         if isinstance(raw, bool) or not isinstance(raw, int):
             return _err(tool, f"{key} must be an integer id")
-        if column == "route_to_person_id" and not _principal_asked():
-            # What a watch finds is sent to that person, so only the
-            # principal, on a surface that verified them, picks who.
-            return _err(tool, "only the account owner can choose who a watch tells; they can set it on the watch's page")
         if column == "goal_id":
             from openexecutive.departments import store as departments
 
