@@ -13796,6 +13796,24 @@ watch:
     maps of codes, never the API's text, and re-reads the jobs at most 5
     times after a start. Neither route is on the host list (host-list.json,
     test_host_list), so a host origin's page can't read jobs or start runs.
+    Set up (components/settings/WatchJobSetup.tsx)
+    opens a job's on/off, company, bank_accounts (bank matching) and
+    reviewer, and saves them with PUT /watch/jobs/{id}, sending every other
+    key of the job's settings back as GET gave it (check_settings wants
+    exactly the job's keys). The reviewer picker offers active teammates
+    who are neither the principal nor demo; the route holds the same rule.
+    A refused save shows the route's own message for bad_settings /
+    bad_reviewer (the field it refused) and fixed words for every other
+    code. assign_to and the other per-job settings stay API-only, so the
+    notices about them still say whoever runs the app changes them, while
+    the reviewer, company and bank-account notices point at Settings →
+    Watch jobs. Why - a notice must point at a control that exists; these
+    told people to change settings no screen offered.
+    The watch page's "It is for" (components/watchlist/WatchIsFor.tsx)
+    lets the principal set a watch's goal and the teammate it tells
+    (PATCH /watchlist/{slug} goal_id / person_id); others read them. Its
+    person gate is _caller_is_principal_or_unclaimed (the resolved caller),
+    not the signed-caller check the watch-job routes use.
     watch_told (job, key, day; primary key job, key): a once job's told
     findings as dedupe digests (never ERPNext text), written by
     settings.mark_told in one BEGIN IMMEDIATE transaction that also drops

@@ -6,7 +6,7 @@ import type { DirectoryListing, DirectoryOption } from "@/lib/chatDirectory";
 import type { HistoryNote, HistoryState } from "@/lib/history";
 import type { NotificationSettings, NotificationSettingsUpdate } from "@/lib/notifications";
 import type { SetupStatus } from "@/lib/setupStatus";
-import type { WatchJobs } from "@/lib/watchJobs";
+import type { WatchJob, WatchJobs } from "@/lib/watchJobs";
 
 const API_BASE = "/api/backend";
 
@@ -5757,6 +5757,9 @@ export interface Person {
   // Their name and email follow the identity provider's directory and are
   // read-only here.
   directory_managed?: boolean;
+  // A demo account (DIRECTORY_SYNC_DEMO_GROUP): reads and asks, approves
+  // nothing. Absent on an older backend.
+  demo?: boolean;
 }
 
 // Team members only by default — the pickers (department head, workflow
@@ -8556,6 +8559,28 @@ export async function runWatchJobNow(id: string): Promise<string | null> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   const detail = (body.detail && typeof body.detail === "object" ? body.detail : {}) as Record<string, unknown>;
   return typeof detail.code === "string" ? detail.code : "";
+}
+
+/** Set a watch job up: on or off, its settings (exactly the job's keys) and
+ * its reviewer. The account owner only; the server checks who is asking,
+ * the settings and the reviewer. Resolves to the saved job, or the refusal's
+ * code and the API's message ("" when the answer carried none). */
+export async function saveWatchJob(
+  id: string,
+  update: { enabled: boolean; settings: Record<string, unknown>; reviewer_person_id: number | null },
+): Promise<{ job: WatchJob } | { code: string; message: string }> {
+  const res = await fetch(`${API_BASE}/watch/jobs/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(update),
+  });
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+  if (res.ok) return { job: body as unknown as WatchJob };
+  const detail = (body.detail && typeof body.detail === "object" ? body.detail : {}) as Record<string, unknown>;
+  return {
+    code: typeof detail.code === "string" ? detail.code : "",
+    message: typeof detail.message === "string" ? detail.message : "",
+  };
 }
 
 // ── Offers to do a repeated ask on a schedule (workflows/repeat_asks.py) ─────
