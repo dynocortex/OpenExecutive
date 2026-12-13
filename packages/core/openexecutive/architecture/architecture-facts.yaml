@@ -13811,9 +13811,14 @@ watch:
     told people to change settings no screen offered.
     The watch page's "It is for" (components/watchlist/WatchIsFor.tsx)
     lets the principal set a watch's goal and the teammate it tells
-    (PATCH /watchlist/{slug} goal_id / person_id); others read them. Its
-    person gate is _caller_is_principal_or_unclaimed (the resolved caller),
-    not the signed-caller check the watch-job routes use.
+    (PATCH /watchlist/{slug} goal_id / person_id); others read them. The
+    route holds both to the watch-job routes' signed-owner rule
+    (watchlist._owner_refusal over delegation.verified.caller_refusal: 403
+    not_yours, 409 caller_signing_required, 409 no_principal), checked
+    before any field in the call is applied, with a watchlist.patch audit
+    row for the change (the id set) or the refusal (its code). Why - who
+    hears what a watch finds, and which goal it serves, are the owner's
+    call, and a header naming the owner must not be enough to make them.
     watch_told (job, key, day; primary key job, key): a once job's told
     findings as dedupe digests (never ERPNext text), written by
     settings.mark_told in one BEGIN IMMEDIATE transaction that also drops
