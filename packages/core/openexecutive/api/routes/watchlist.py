@@ -561,6 +561,35 @@ def _check_person(person_id: int) -> None:
         raise HTTPException(status_code=422, detail="Pick someone on your team.")
 
 
+def _owner_refusal(request: Request) -> HTTPException | None:
+    """None when the API knows the caller is the account owner; else the
+    refusal. The watch-job routes' rule (``delegation.verified.caller_refusal``):
+    a signed owner, or local login's operator; 409 ``caller_signing_required``
+    when it can't tell, 403 ``not_yours`` for anyone else, 409 ``no_principal``
+    on an install nobody owns yet."""
+    from openexecutive.delegation.verified import NOT_YOURS, caller_refusal
+    from openexecutive.people.store import find_principal_person
+
+    principal = find_principal_person()
+    email = (getattr(principal, "email", None) or "").strip().lower()
+    if principal is None or "@" not in email:
+        return HTTPException(status_code=409, detail={
+            "code": "no_principal",
+            "message": "Who a watch is for needs the account owner's People entry, with their email.",
+        })
+    refused = caller_refusal(api_caller.caller(request), email)
+    if refused is None:
+        return None
+    if refused == NOT_YOURS:
+        return HTTPException(status_code=403, detail={
+            "code": "not_yours", "message": "Only the account owner can choose what a watch is for and who it tells.",
+        })
+    return HTTPException(status_code=409, detail={
+        "code": "caller_signing_required",
+        "message": "Choosing who a watch tells needs signed sign-ins on this server.",
+    })
+
+
 @router.patch("/watchlist/{slug}", response_model=WatchlistView)
 def patch_watchlist_entry(slug: str, body: WatchlistPatch, request: Request) -> WatchlistView:
     item = ms.get_watchlist_item_by_slug(slug)
@@ -574,6 +603,20 @@ def patch_watchlist_entry(slug: str, body: WatchlistPatch, request: Request) -> 
     raw = body.model_dump(exclude_unset=True)
     fields: dict[str, Any] = {}
     changes: list[str] = []
+
+    # What a watch serves and who hears what it finds are the account
+    # owner's call: checked before anything is applied, so a refused call
+    # changes nothing, the other fields included.
+    if "goal_id" in raw or "person_id" in raw:
+        refusal = _owner_refusal(request)
+        if refusal is not None:
+            code = refusal.detail["code"] if isinstance(refusal.detail, dict) else ""
+            _audit(
+                "watchlist.patch", False,
+                f"watchlist.patch: {slug} refused ({code})",
+                {"slug": slug, "watchlist_id": item.id, "refused": code, "by": api_caller.actor(request)},
+            )
+            raise refusal
 
     if "enabled" in raw:
         fields["enabled"] = 1 if body.enabled else 0
@@ -614,18 +657,12 @@ def patch_watchlist_entry(slug: str, body: WatchlistPatch, request: Request) -> 
         if body.goal_id is not None:
             _check_goal(body.goal_id)
         fields["goal_id"] = body.goal_id
-        changes.append("goal set" if body.goal_id is not None else "goal cleared")
+        changes.append(f"goal set to {body.goal_id}" if body.goal_id is not None else "goal cleared")
     if "person_id" in raw:
-        # What the watch finds is sent to that person, so who it tells is
-        # the principal's call.
-        from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
-
-        if not _caller_is_principal_or_unclaimed(request):
-            raise HTTPException(status_code=403, detail="Only the owner can choose who a watch tells.")
         if body.person_id is not None:
             _check_person(body.person_id)
         fields["route_to_person_id"] = body.person_id
-        changes.append("person set" if body.person_id is not None else "person cleared")
+        changes.append(f"person set to {body.person_id}" if body.person_id is not None else "person cleared")
     quiet_nudge = bool(body.quiet_noise_nudge)
 
     if not fields and not quiet_nudge:
