@@ -180,7 +180,7 @@ def as_you(person_id: int, *, can_have_it: bool, signing: bool, is_principal: bo
         if not watching:
             why = (
                 INBOX_NOT_SET if drafts_on
-                else f"{WRITES_OFF}. Replies to your inbox need {REACH_INBOX}."
+                else f"{WRITES_OFF}. Replies to your inbox need it set to {REACH_INBOX}."
             )
             return Row(row_id, what, "off", "Off", why, SETTING_ACT_AS_ME)
         if not signing:

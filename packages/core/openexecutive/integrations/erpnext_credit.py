@@ -460,7 +460,7 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
         # A reader group's copy: its readers' only, never the principal's.
         raise refused(404, "gone", "That alert isn't there.")
     if not tapper.is_principal and not drafts.teammates_on():
-        raise refused(403, "principal_only", "For now only the account owner can prepare ERPNext drafts.")
+        raise refused(403, "principal_only", "Only the account owner can prepare drafts in ERPNext.")
     if not tapper.is_principal and not signing_on():
         raise refused(
             409, "caller_signing_required",

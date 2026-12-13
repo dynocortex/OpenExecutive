@@ -73,15 +73,18 @@ def test_the_reach_words_are_the_screens() -> None:
     for label in (reach_words.REACH_OFF, reach_words.REACH_WHEN_ASKED, reach_words.REACH_INBOX):
         assert f'label: "{label}"' in card
     assert f'inbox: "{reach_words.REACH_INBOX}"' in reach
+    act_as_me = (UI / "components" / "settings" / "ActAsMeCard.tsx").read_text(encoding="utf-8")
+    assert f'"{reach_words.WRITES_FIRST}"' in act_as_me
 
 
 @pytest.mark.parametrize("path", [
     PACKAGE / "api" / "routes" / "delegation.py",
     PACKAGE / "delegation" / "reply_send.py",
     PACKAGE / "delegation" / "may_do.py",
+    PACKAGE / "api" / "setup_checks.py",
 ])
 def test_no_refusal_or_reason_names_the_old_switches(path: Path) -> None:
-    old = re.compile(r"Draft replies to (?:my|your) inbox (?:is|first)|Turn on Draft replies|Write drafts as me is")
+    old = re.compile(r"Draft replies to (?:my|your) inbox(?: is|:| first)|Turn on Draft replies|Write drafts as me is|Turn Act as me on")
     assert [f"{line}: {text}" for line, text in _shown_strings(path) if old.search(text)] == []
 
 
@@ -93,3 +96,18 @@ def test_no_watch_notice_points_at_a_settings_control() -> None:
         if pointing.search(text)
     ]
     assert hits == []
+
+
+def test_the_owner_only_draft_refusals_read_as_the_erp() -> None:
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    token = product_name_override.set("Dynocortex")
+    try:
+        credit = (PACKAGE / "integrations" / "erpnext_credit.py").read_text(encoding="utf-8")
+        drafts = (PACKAGE / "integrations" / "erpnext_drafts.py").read_text(encoding="utf-8")
+        assert '"Only the account owner can prepare drafts in ERPNext."' in credit
+        assert '"For now only the account owner can have drafts prepared in ERPNext."' in drafts
+        assert in_product_reply("Only the account owner can prepare drafts in ERPNext.") == (
+            "Only the account owner can prepare drafts in the ERP.")
+    finally:
+        product_name_override.reset(token)
