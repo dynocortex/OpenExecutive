@@ -230,7 +230,7 @@ async def handle_list_open_loops(tool_input: dict[str, Any]) -> str:
         return json.dumps({
             "status": "refused",
             "detail": (
-                "tasks are visible to their owner, and to the principal in a "
+                "tasks are visible to their owner, and to the account owner in a "
                 "private conversation"
             ),
         })
@@ -294,7 +294,7 @@ async def handle_close_open_loop(tool_input: dict[str, Any]) -> str:
                {"loop_id": loop_id, "caller_person_id": caller})
         return json.dumps({
             "status": "refused",
-            "detail": "only the principal or the loop's owner can close it",
+            "detail": "only the account owner or the loop's owner can close it",
         })
     closed = close_open_loop(loop_id, reason=reason, closed_by_person_id=caller)
     _audit("close_open_loop", closed, f"close_open_loop #{loop_id} ({reason})",
@@ -350,11 +350,11 @@ _ASSIGN_REFUSALS = {
     "disabled": "tasks are turned off for this workspace",
     "unknown_owner": "no one on the roster has that person_id",
     "owner_is_contact": (
-        "that person is one of the principal's contacts; tasks are assigned "
+        "that person is one of the account owner's contacts; tasks are assigned "
         "to team members only"
     ),
     "owner_archived": "that person is archived",
-    "owner_suspended": "that person is suspended; the principal can restore them in People",
+    "owner_suspended": "that person is suspended; the account owner can restore them in People",
     "unknown_assigner": "the person asking is not an active team member",
     "missing_text": "the task is empty",
     "owner_at_cap": "that person already has as many tasks as they can carry; close some first",
@@ -381,7 +381,7 @@ async def handle_assign_open_loop(tool_input: dict[str, Any]) -> str:
         return json.dumps({
             "status": "refused",
             "detail": (
-                "tasks can be assigned only by the principal or a teammate on "
+                "tasks can be assigned only by the account owner or a teammate on "
                 "the People list, from the web app or their own Slack or Discord"
             ),
         })
@@ -502,7 +502,7 @@ async def handle_update_open_loop(tool_input: dict[str, Any]) -> str:
     if not allowed or caller is None:
         _audit(tool, False, f"update_open_loop #{loop_id} refused",
                {"loop_id": loop_id, "caller_person_id": caller})
-        return json.dumps({"status": "refused", "detail": "only the principal or the task's owner can change it"})
+        return json.dumps({"status": "refused", "detail": "only the account owner or the task's owner can change it"})
     session = current_session.get()
     title = str(tool_input["task"]).strip() if tool_input.get("task") else None
     notes = str(tool_input["notes"]) if tool_input.get("notes") is not None else None
@@ -523,7 +523,7 @@ async def handle_update_open_loop(tool_input: dict[str, Any]) -> str:
         return json.dumps({
             "status": "refused",
             "detail": (
-                "a task can be given to someone else only by the principal or a teammate on "
+                "a task can be given to someone else only by the account owner or a teammate on "
                 "the People list, from the web app or their own Slack or Discord"
             ),
         })
@@ -570,7 +570,7 @@ async def handle_reopen_open_loop(tool_input: dict[str, Any]) -> str:
     if not allowed or caller is None:
         _audit(tool, False, f"reopen_open_loop #{loop_id} refused",
                {"loop_id": loop_id, "caller_person_id": caller})
-        return json.dumps({"status": "refused", "detail": "only the principal or the task's owner can reopen it"})
+        return json.dumps({"status": "refused", "detail": "only the account owner or the task's owner can reopen it"})
     change = reopen_task(loop_id, reopened_by_person_id=caller)
     if change.reason is not None or change.task is None:
         return json.dumps({"status": "not_reopened", "reason": change.reason})

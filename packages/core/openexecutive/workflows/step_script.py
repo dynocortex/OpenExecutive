@@ -650,7 +650,7 @@ async def run_script_tool(
             yield _done({"error": "save_as goes with a new script, not a saved tool"}, True)
             return
         if not may_run_saved:
-            yield _done({"error": "saved tools run only on the principal's own turns"}, True)
+            yield _done({"error": "saved tools run only on the account owner's own turns"}, True)
             return
         try:
             saved = (
@@ -732,7 +732,7 @@ async def run_script_tool(
         if not saving_on:
             body["save_error"] = "saved tools are turned off"
         elif not may_save:
-            body["save_error"] = "not saved: only the principal's own turns can save tools"
+            body["save_error"] = "not saved: only the account owner's own turns can save tools"
         elif _holds_erp_output():
             body["save_error"] = (
                 "not saved: this conversation worked on the person's ERP files, and a kept tool's description "

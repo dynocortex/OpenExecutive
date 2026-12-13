@@ -494,7 +494,7 @@ def _for_ids(tool: str, tool_input: dict[str, Any]) -> dict[str, int | None] | s
         if column == "route_to_person_id" and not _principal_asked():
             # What a watch finds is sent to that person, so only the
             # principal, on a surface that verified them, picks who.
-            return _err(tool, "only the principal can choose who a watch tells; they can set it on the watch's page")
+            return _err(tool, "only the account owner can choose who a watch tells; they can set it on the watch's page")
         if column == "goal_id":
             from openexecutive.departments import store as departments
 
@@ -773,7 +773,7 @@ async def handle_tune_watchlist_entry(tool_input: dict[str, Any]) -> str:
         # a cadence / floor / trigger loosened while it waited.
         return _err(
             tool,
-            f"{slug!r} is a pending research suggestion; the principal approves or "
+            f"{slug!r} is a pending research suggestion; the account owner approves or "
             "declines it on the watch list (only notes can be edited meanwhile)",
         )
     if "enabled" in tool_input:

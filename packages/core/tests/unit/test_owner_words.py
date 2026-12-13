@@ -94,3 +94,57 @@ def test_no_person_facing_refusal_outside_the_routes_says_the_principal() -> Non
         if _WORD.search(text)
     ]
     assert not found, "say the account owner (api.owner_words.ACCOUNT_OWNER):\n" + "\n".join(found)
+
+
+# What the model relays to a person (a refusal, "Tell whoever asked that …",
+# "Ask … to …") names the account owner; the prompts and tool descriptions
+# keep "principal" as the model's own word (the persona tells it never to say
+# it to anyone).
+_RELAYED = re.compile(
+    r"\bonly (?:by |with )?the principal\b|\bask the principal\b|\bwhoever asked that the principal\b"
+    r"|\bthe principal needs to\b",
+    re.IGNORECASE,
+)
+_RELAY_DIRS = ("orchestrator", "workflows", "integrations", "people", "audit")
+
+
+def _relayable(path: Path) -> list[tuple[int, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    skip: set[int] = set()
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body:
+            first = body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                skip.add(id(first.value))
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == "description":
+                    skip.update(id(n) for n in ast.walk(value))
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            if name in _NOT_SHOWN_CALLS:
+                skip.update(id(n) for n in ast.walk(node))
+    return [
+        (node.lineno, node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip
+    ]
+
+
+def test_no_relayed_refusal_says_the_principal() -> None:
+    found = [
+        f"{path.relative_to(PACKAGE).as_posix()}:{line}: {text!r}"
+        for folder in _RELAY_DIRS
+        for path in sorted((PACKAGE / folder).rglob("*.py"))
+        for line, text in _relayable(path)
+        if _RELAYED.search(text)
+    ]
+    assert not found, "say the account owner:\n" + "\n".join(found)
+
+
+def test_the_persona_keeps_principal_to_itself() -> None:
+    from openexecutive.prompts.executive_persona import EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT
+
+    for persona in (EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT):
+        assert 'call the principal "the account owner"' in persona

@@ -827,7 +827,7 @@ def test_upsert_person_explicit_kind_and_update_keeps_kind(roster: SimpleNamespa
     refused = _tool(handle_upsert_person, {
         "person_id": roster.principal, "full_name": "Olivia Owner", "kind": "contact",
     }, _principal_web(roster))
-    assert "principal" in refused["error"]
+    assert "account owner" in refused["error"]
     bad = _tool(handle_upsert_person, {"full_name": "X", "kind": "vip"}, _principal_web(roster))
     assert "kind" in bad["error"]
 
@@ -1616,7 +1616,7 @@ def test_a_private_turn_cannot_publish_an_artifact(roster: SimpleNamespace) -> N
     out = _tool(handle_draft_artifact, {
         "title": "Reply to Jordan", "why_interesting": "draft", "content": "Hi Jordan",
     }, _private_turn(roster))
-    assert "private to the principal" in json.dumps(out)
+    assert "private to the account owner" in json.dumps(out)
 
 
 @pytest.mark.parametrize(("sender", "body", "private"), [

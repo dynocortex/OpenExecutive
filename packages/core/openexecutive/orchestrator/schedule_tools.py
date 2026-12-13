@@ -1362,7 +1362,7 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
     # log or DoS the substring scan via huge memory.
     query = query[:_LOOKUP_PERSON_MAX_QUERY_CHARS]
     hint = (
-        "No person matched the query. Try list_people. The principal can add "
+        "No person matched the query. Try list_people. The account owner can add "
         "or edit people at /people."
     )
 
@@ -2015,7 +2015,7 @@ def unattended_withheld_error(tool_name: str) -> str:
     return json.dumps({
         "error": (
             f"{tool_name} is not available in an unattended run: only the "
-            "principal can do this, from a conversation. Do not retry."
+            "account owner can do this, from a conversation. Do not retry."
         )
     })
 
@@ -3004,7 +3004,7 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     session = current_session.get()
     if not _may_search_alerts(session):
         return json.dumps({"error": (
-            "Briefing items can only be looked up in the principal's own "
+            "Briefing items can only be looked up in the account owner's own "
             "conversation with me — the web app or their direct messages. "
             "Point them at the briefing page."
         )})
@@ -3069,7 +3069,7 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     if capped:
         result["note"] = (
             f"Only {_FIND_ALERTS_MAX_PER_TURN} items can be made clearable per "
-            "turn; the rest are can_ack=false. Ask the principal to continue in "
+            "turn; the rest are can_ack=false. Ask the account owner to continue in "
             "their next message, or to use the briefing page."
         )
     return json.dumps(result)
@@ -3159,7 +3159,7 @@ async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
         )
         return json.dumps({"error": (
             f"alert {alert_id} is not assigned to this person, so they can't "
-            "clear it. Only the principal can clear items assigned to someone else "
+            "clear it. Only the account owner can clear items assigned to someone else "
             "or to nobody. Say so; do not retry."
         )})
     prior_status = existing.status

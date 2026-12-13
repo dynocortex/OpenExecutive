@@ -733,7 +733,7 @@ def test_only_the_principal_on_a_verified_surface_may_create_a_goal(
             for area in ("engineering", "Partnerships"):
                 refused = _as(session, area=area)
                 assert "refused" in refused.get("error", ""), (label, area, refused)
-                assert "only the principal" in refused["error"], label
+                assert "only the account owner" in refused["error"], label
     assert dept_store.list_goals("engineering") == []
     assert dept_store.get_department("partnerships") is None
     refusals = [c.kwargs["details"] for c in fake_log.call_args_list
