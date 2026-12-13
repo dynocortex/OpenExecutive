@@ -29,6 +29,7 @@ import {
 import { PageSpinner } from "@/components/ui/Spinner";
 import { describeCadenceLocal, newStepId, workflowNameFromTitle } from "@/lib/workflowChanges";
 import { DYNAMIC_SPECIALIST_AREAS, MAX_WORKFLOW_STEPS, STEP_KIND_LABELS } from "@/lib/workflowEditorWords";
+import { stepWarning } from "@/lib/workflowGateWarnings";
 
 const SECTIONS: WorkflowSection[] = [
   "Board",
@@ -661,6 +662,7 @@ function BuilderInner() {
             step={s}
             index={i}
             total={steps.length}
+            warning={stepWarning(steps, i)}
             people={people}
             playbooks={playbooks}
             onChange={(patch) => updateStep(i, patch)}
@@ -769,10 +771,12 @@ function StepEditor({
   onChange,
   onMove,
   onRemove,
+  warning,
 }: {
   step: DynamicStep;
   index: number;
   total: number;
+  warning: string;
   people: Person[];
   playbooks: SkillMeta[];
   onChange: (patch: Partial<DynamicStep>) => void;
@@ -956,6 +960,11 @@ function StepEditor({
               </select>
             </div>
           </div>
+          {warning && (
+            <p role="note" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-fg">
+              {warning}
+            </p>
+          )}
         </>
       )}
 
