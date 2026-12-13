@@ -41,6 +41,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Literal
 
+from openexecutive.delegation.reach_words import INBOX_NOT_SET, REACH_INBOX, WRITES_OFF
+
 logger = logging.getLogger(__name__)
 
 Outcome = Literal["goes", "waits", "always_waits", "drafts", "off"]
@@ -158,7 +160,7 @@ def as_you(person_id: int, *, can_have_it: bool, signing: bool, is_principal: bo
     # Emails it writes when asked in chat: always a draft, sent only on the
     # person's own tap (Send under it in the chat, or from their mailbox).
     if not drafts_on:
-        chat_why = "Write drafts as me is off, so it writes as itself."
+        chat_why = f"{WRITES_OFF}, so it writes as itself."
     elif signing:
         chat_why = "Nothing goes until you tap Send under it in the chat, or send it from your Drafts."
     else:
@@ -177,8 +179,8 @@ def as_you(person_id: int, *, can_have_it: bool, signing: bool, is_principal: bo
     def mail_row(row_id: str, what: str, goes_why: str) -> Row:
         if not watching:
             why = (
-                "Draft replies to your inbox is off." if drafts_on
-                else "Write drafts as me is off. Replies to your inbox need it."
+                INBOX_NOT_SET if drafts_on
+                else f"{WRITES_OFF}. Replies to your inbox need {REACH_INBOX}."
             )
             return Row(row_id, what, "off", "Off", why, SETTING_ACT_AS_ME)
         if not signing:
@@ -217,7 +219,7 @@ def as_you(person_id: int, *, can_have_it: bool, signing: bool, is_principal: bo
         if not watching:
             rows.append(Row(
                 "actions", what, "waits", "Waits for you",
-                "Each one waits on a card. Draft replies to your inbox is off.", SETTING_ACT_AS_ME,
+                f"Each one waits on a card. {INBOX_NOT_SET}", SETTING_ACT_AS_ME,
             ))
         elif not signing:
             rows.append(Row(
