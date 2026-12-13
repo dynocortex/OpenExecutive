@@ -13976,7 +13976,7 @@ watch:
     the job up, SOD_CONFIGURER_GONE_TEXT when the configurer is missing,
     inactive or without email. The match and fill cards' own check (the
     ERP's data names the approver as importer or creator) says why too:
-    erpnext_match.SOD_MATCH_TEXT, erpnext_fill.SOD_FILL_TEXT. Then job_off (master switch or row), 403 principal /
+    erpnext_match.SOD_IMPORTER_TEXT / SOD_CREATOR_TEXT (by what the approver did, sod_text), erpnext_fill.SOD_FILL_TEXT. Then job_off (master switch or row), 403 principal /
     demo, not_yours (stored approver and asker), not_reviewer (row's current
     reviewer), malformed (check_fields again, a Dunning's posting_date, the
     fingerprint). _carry_out(wire=) gives the write tool asked_by

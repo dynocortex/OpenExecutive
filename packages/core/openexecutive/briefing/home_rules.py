@@ -70,6 +70,9 @@ ActionKey = Literal[
     "discuss",
 ]
 Tone = Literal["amber", "emerald", "rose"]
+# A card's needs (alerts.models CARD_NEEDS) that leave Approve out: answered on
+# the card, or only for the reader to know.
+NO_APPROVE_NEEDS = frozenset({"answer", "choice", "fyi"})
 
 
 class CardAction(BaseModel):
@@ -475,17 +478,25 @@ def card_actions(
     # A card that proposes no action (its suggested action empty, or a
     # "none" read as empty): "Got it" closes it, nothing to edit or run.
     no_action = not is_decision and not (proposal.suggested_action or "").strip()
+    # A card that asks something is answered on its card, and one that is for
+    # the reader to know has nothing to approve: the server refuses Approve on
+    # both (POST /alerts/{id}/approve), so it isn't offered. A host lists
+    # these actions as they are (GET /today), with no rules of its own.
+    needs = getattr(proposal, "needs", "") or ""
+    approvable = needs not in NO_APPROVE_NEEDS
     approve = (
         CardAction(key="approve", label="Got it" if no_action else "Approve")
-        if not is_monitoring and not is_artifact and not failed and may_approve else None
+        if not is_monitoring and not is_artifact and not failed and may_approve and approvable else None
     )
     edit_approve = (
         CardAction(key="approve_with_edits", label="Edit & approve")
         if not is_monitoring and not is_artifact and not is_decision and not failed and may_approve
-        and not no_action else None
+        and not no_action and approvable else None
     )
     if is_artifact:
         dismiss = CardAction(key="dismiss", label="Mark reviewed")
+    elif needs == "fyi":
+        dismiss = CardAction(key="dismiss", label="Got it")
     else:
         dismiss = CardAction(key="dismiss", label="Dismiss signal" if is_monitoring else "Dismiss")
     open_doc = (
@@ -515,7 +526,7 @@ def card_actions(
     elif likely_stale:
         primary = dismiss
     else:
-        primary = rerun or nudge or workflow or approve
+        primary = rerun or nudge or workflow or approve or (dismiss if needs == "fyi" else None)
 
     kind = {"is_artifact": is_artifact, "is_monitoring": is_monitoring, "is_decision": is_decision}
     # An ERP alert that came with what moved (proposal.evidence) asks why

@@ -2928,7 +2928,7 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
     # A teammate's card waits on teammates still being let in: turned off,
     # their cards stay but can't be carried out.
     if not person.is_principal and not (teammates_on() and person.kind == "team"):
-        raise ApproveRefused(409, "principal_only", "For now only the account owner can approve ERP drafts.")
+        raise ApproveRefused(409, "principal_only", "Only the account owner can approve ERP drafts.")
     if payload.get("doctype") in DISPUTE_KINDS and payload.get("operation", "create") == "create":
         # Never a demo account, and a teammate's only as their own signed
         # caller: never the operator under local login, whom caller_refusal

@@ -1,3 +1,4 @@
+import { plainRefusal } from "@/lib/refusal";
 import type { ArtifactErpFile, ErpFileList } from "@/lib/erpFiles";
 import type { AlertApproval } from "@/lib/approvals";
 import type { AnswerSources } from "@/lib/answerSources";
@@ -7570,7 +7571,7 @@ export async function createWatchlistItem(body: WatchlistCreate): Promise<Watchl
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to create watchlist entry: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't start watching it. Try again."));
   }
   return res.json();
 }
@@ -7586,7 +7587,7 @@ export async function patchWatchlistItem(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to update watchlist entry: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't save the watch. Try again."));
   }
   return res.json();
 }
@@ -7609,7 +7610,7 @@ export async function approveWatchSuggestion(slug: string): Promise<WatchlistIte
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to approve suggestion: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't approve the suggestion. Try again."));
   }
   return res.json();
 }
@@ -7633,7 +7634,7 @@ export async function declineWatchSuggestion(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to decline suggestion: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't decline the suggestion. Try again."));
   }
   return res.json();
 }
@@ -7738,7 +7739,7 @@ export async function approveAlert(alertId: number, editedBody?: string): Promis
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to approve: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't approve it. Try again."));
   }
   return res.json();
 }
@@ -7795,7 +7796,7 @@ export async function approveDecision(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to approve decision: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't approve it. Try again."));
   }
   return res.json();
 }
@@ -7811,7 +7812,7 @@ export async function rejectDecision(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Failed to reject decision: ${res.statusText}${text ? ` — ${text}` : ""}`);
+    throw new Error(plainRefusal(text, "Couldn't reject it. Try again."));
   }
   return res.json();
 }

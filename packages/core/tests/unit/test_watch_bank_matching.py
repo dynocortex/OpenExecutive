@@ -836,12 +836,34 @@ def test_an_approver_the_slice_names_as_a_creator_is_refused_and_the_card_closed
     left = get_decision_instance(decision_id)
     # Its own reason, not "you set up this job": the principal did.
     refused = _refusal(left)
-    assert (refused.code, refused.message) == ("separation_of_duties", erpnext_match.SOD_MATCH_TEXT)
+    assert (refused.code, refused.message) == ("separation_of_duties", erpnext_match.SOD_CREATOR_TEXT)
 
     closed = get_decision_instance(decision_id)
     assert closed is not None and closed.status != STATUS_PROPOSED
     assert erp.calls == []
 
+
+def test_an_approver_the_slice_names_as_the_importer_is_told_so(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, approvals: None,
+) -> None:
+    reviewer = people_store.get_person(team.cara)
+    raw = json.loads(_bt1())
+    kept = erpnext_match.slice_of(raw["summary"])
+    assert kept is not None
+    # ERPNext names the reviewer as the statement's importer.
+    decision_id, _new = drafts.leave_job_card(
+        job_on, DAY, "match", BT, {"vouchers": [{"doctype": PE, "name": "PE-1"}]}, raw, reviewer=reviewer,
+        configured_by_person_id=team.principal, dedup_key=runner.dedup_key(JOB.id, "match:BT-1"), why="Match",
+        name="BT-1", kept={**kept, "importer": REVIEWER},
+    )
+    left = get_decision_instance(decision_id)
+    # Its own reason, not "you set up this job": the principal did.
+    refused = _refusal(left)
+    assert (refused.code, refused.message) == ("separation_of_duties", erpnext_match.SOD_IMPORTER_TEXT)
+
+    closed = get_decision_instance(decision_id)
+    assert closed is not None and closed.status != STATUS_PROPOSED
+    assert erp.calls == []
 
 def test_the_approvers_day_cap_holds_a_card_waiting_then_lets_it_through_the_next_day(
     cards: dict[str, Any], erp: FakeErpnext, team: SimpleNamespace, approvals: None, monkeypatch: pytest.MonkeyPatch,
