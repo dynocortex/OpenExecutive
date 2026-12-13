@@ -13796,7 +13796,7 @@ watch:
     maps of codes, never the API's text, and re-reads the jobs at most 5
     times after a start. Neither route is on the host list (host-list.json,
     test_host_list), so a host origin's page can't read jobs or start runs.
-    Set up (components/settings/WatchJobSetup.tsx, WC1b, Dec 13 2026)
+    Set up (components/settings/WatchJobSetup.tsx)
     opens a job's on/off, company, bank_accounts (bank matching) and
     reviewer, and saves them with PUT /watch/jobs/{id}, sending every other
     key of the job's settings back as GET gave it (check_settings wants
@@ -13807,8 +13807,8 @@ watch:
     code. assign_to and the other per-job settings stay API-only, so the
     notices about them still say whoever runs the app changes them, while
     the reviewer, company and bank-account notices point at Settings →
-    Watch jobs. Why - the owner chose controls over rewording (WC1b): the
-    notices told people to change settings no screen offered.
+    Watch jobs. Why - a notice must point at a control that exists; these
+    told people to change settings no screen offered.
     The watch page's "It is for" (components/watchlist/WatchIsFor.tsx)
     lets the principal set a watch's goal and the teammate it tells
     (PATCH /watchlist/{slug} goal_id / person_id); others read them. Its
