@@ -13819,6 +13819,8 @@ watch:
     row for the change (the id set) or the refusal (its code). Why - who
     hears what a watch finds, and which goal it serves, are the owner's
     call, and a header naming the owner must not be enough to make them.
+    The chat tools (watchlist_tools._for_ids) hold for_goal_id and
+    for_person_id to the principal on a verified surface, adding or tuning.
     watch_told (job, key, day; primary key job, key): a once job's told
     findings as dedupe digests (never ERPNext text), written by
     settings.mark_told in one BEGIN IMMEDIATE transaction that also drops
