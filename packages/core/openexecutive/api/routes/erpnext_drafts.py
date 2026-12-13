@@ -60,6 +60,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from openexecutive.briefing.home_rules import register_waiting_cards
+from openexecutive.prompts.connected_systems import in_product_reply
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -508,7 +509,6 @@ async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> Prepar
     from openexecutive.integrations import erpnext_credit
     from openexecutive.integrations.erpnext_alert_drafts import prepare, suggestion_for
     from openexecutive.integrations.erpnext_drafts import ApproveRefused
-    from openexecutive.prompts.connected_systems import in_product_reply
 
     gone = HTTPException(status_code=404, detail={"code": "gone", "message": "That alert isn't there."})
     alert = store.get_alert(alert_id)
@@ -543,7 +543,7 @@ async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> Prepar
         decision_id, new = await prepare(alert, caller=api_caller.caller(request))
     except ApproveRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return PreparedOut(decision_id=decision_id, already_waiting=not new)
 
