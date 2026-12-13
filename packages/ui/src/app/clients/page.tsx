@@ -626,7 +626,7 @@ export default function ClientsPage() {
                     <p className="mt-2 text-sm text-fg-muted">
                       Roster:{" "}
                       {draft.bundle.people
-                        .map((p) => `${p.full_name}${p.is_principal ? " (principal)" : ""}`)
+                        .map((p) => `${p.full_name}${p.is_principal ? " (account owner)" : ""}`)
                         .join(", ")}
                     </p>
                   )}

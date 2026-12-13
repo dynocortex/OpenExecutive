@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from openexecutive.api.demo_gate import refuse_demo_reader
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import caller_is_the_principal, member_only, principal_only
 from openexecutive.departments import registry, store
 from openexecutive.departments.cadence import (
@@ -205,18 +206,18 @@ def _translate_legacy_body(body: dict) -> dict:
 # The departments and goals are read by the principal and the active team:
 # a demo person (refuse_demo_reader, first), a signed-in email on no People
 # entry, a service call and a suspended entry get 403 (api.principal_gate).
-_MEMBER_ONLY = Depends(member_only("Only the principal and the team can see the departments and goals."))
+_MEMBER_ONLY = Depends(member_only(f"Only {ACCOUNT_OWNER} and the team can see the departments and goals."))
 
 # What the departments and goals are is the principal's to change: adding,
 # renaming, retargeting, moving, closing and deleting (api.principal_gate).
 # A teammate may still report a goal's progress and whether it is on track
 # (PATCH with only `current` and `status`, never "done" and never on a goal
 # that is done), as they can in chat (update_department_goal).
-PRINCIPAL_ONLY_DETAIL = "Only the principal can change the departments and goals."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can change the departments and goals."
 _PRINCIPAL_ONLY = Depends(principal_only(PRINCIPAL_ONLY_DETAIL))
 _REFUSE_DEMO = Depends(refuse_demo_reader)
 PROGRESS_ONLY_DETAIL = (
-    "Only the principal can change a goal itself, mark it done or reopen it. "
+    f"Only {ACCOUNT_OWNER} can change a goal itself, mark it done or reopen it. "
     "You can report its progress and whether it is on track."
 )
 _PROGRESS_FIELDS = frozenset({"current", "status"})

@@ -5,6 +5,7 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 
 from openexecutive.api.models import CompanyProfileResponse, CompanyProfileUpdateRequest
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.config import get_settings
 from openexecutive.memory.company_profile import PROFILE_EDIT_LOCK, CompanyProfile
@@ -14,7 +15,7 @@ router = APIRouter()
 
 # The profile is in every prompt; the chat tool that edits it is the
 # principal's alone, and so is this route (api.principal_gate).
-PRINCIPAL_ONLY_DETAIL = "Only the principal can edit the company profile."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can edit the company profile."
 
 
 @router.get("/company-profile", response_model=CompanyProfileResponse)

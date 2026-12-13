@@ -495,10 +495,10 @@ def card_actions(
     )
     if is_artifact:
         dismiss = CardAction(key="dismiss", label="Mark reviewed")
-    elif needs == "fyi":
-        dismiss = CardAction(key="dismiss", label="Got it")
+    elif is_monitoring:
+        dismiss = CardAction(key="dismiss", label="Dismiss signal")
     else:
-        dismiss = CardAction(key="dismiss", label="Dismiss signal" if is_monitoring else "Dismiss")
+        dismiss = CardAction(key="dismiss", label="Got it" if needs == "fyi" else "Dismiss")
     open_doc = (
         CardAction(key="open_document", label="Open document", href=f"/artifacts/{_uri_component(f'alert:{proposal.alert_id}')}")
         if is_artifact else None

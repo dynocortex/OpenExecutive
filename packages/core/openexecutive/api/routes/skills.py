@@ -12,6 +12,7 @@ from openexecutive.api.models import (
     SkillSearchResponse,
     SkillWorkflowRef,
 )
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.knowledge.skills import Skill, SkillParseError
 from openexecutive.knowledge.skills_index import search_skills as _search_skills
@@ -31,7 +32,7 @@ from openexecutive.workflows.playbooks import PlaybookUser, playbook_users
 
 # Writes here change what every turn of the principal reads or runs on, so
 # they are the principal's alone; reads stay open.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can add, change or remove skills."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can add, change or remove skills."
 
 router = APIRouter(prefix="/skills")
 

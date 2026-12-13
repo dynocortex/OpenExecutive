@@ -270,7 +270,7 @@ def test_nobody_else_can_add_edit_or_archive(
         client.post(f"/people/{team['teammate']}/archive", headers=caller),
     ]
     assert [r.status_code for r in responses] == [403] * 4
-    assert responses[0].json()["detail"] == "Only the principal can change the People list"
+    assert responses[0].json()["detail"] == "Only the account owner can change the People list"
     assert client.get("/people", params={"include_archived": True}).json() == before
 
 

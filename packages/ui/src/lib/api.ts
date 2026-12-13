@@ -4707,7 +4707,7 @@ export async function* runWorkflow(
     try {
       const body = await response.json();
       detail = JSON.stringify(body.detail ?? body);
-      // A 403 ("Only the principal can run this workflow.") is a sentence
+      // A 403 ("Only the account owner can run this workflow.") is a sentence
       // for the person, so show it as is rather than as a request failure.
       if (response.status === 403 && typeof body.detail === "string") {
         refusal = body.detail;

@@ -27,6 +27,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from openexecutive.api import caller as api_caller
 from openexecutive.api.models import WorkspaceResponse, WorkspaceUpdateRequest
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.memory import workspace_settings
 
 router = APIRouter()
@@ -76,7 +77,7 @@ def update_workspace(request: Request, body: WorkspaceUpdateRequest) -> Workspac
 
     if not _caller_is_principal_or_unclaimed(request):
         raise HTTPException(
-            status_code=403, detail="Only the principal can change workspace settings"
+            status_code=403, detail=f"Only {ACCOUNT_OWNER} can change workspace settings"
         )
     before = _response()
     sent = body.model_fields_set

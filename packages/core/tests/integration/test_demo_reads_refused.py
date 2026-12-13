@@ -63,7 +63,7 @@ def test_a_demo_registrant_is_refused(
     for path in [*READS, "/evals/runs", "/evals/runs/some-run"]:
         r = call(client, signed, "demo", "GET", path)
         assert r.status_code == 403, (path, r.text)
-        assert r.json()["detail"] in (DEMO_REFUSED, "Only the principal can use evals.")
+        assert r.json()["detail"] in (DEMO_REFUSED, "Only the account owner can use evals.")
     assert reads == []
 
 

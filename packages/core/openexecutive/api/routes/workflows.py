@@ -26,6 +26,7 @@ from pydantic import ValidationError
 
 from openexecutive.api import caller as api_caller
 from openexecutive.api.demo_gate import refuse_demo_reader
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.workflows import (
     get_workflow,
     list_workflows,
@@ -244,7 +245,7 @@ def rerun_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     caller = _caller_person_id(request)
     if not caller_is_principal(request) and (assignee is None or caller != assignee):
         raise HTTPException(
-            status_code=403, detail="Only the principal, or the person it goes to, can run it again."
+            status_code=403, detail=f"Only {ACCOUNT_OWNER}, or the person it goes to, can run it again."
         )
     try:
         # Spent for whoever asked for it again (the scheduler binds them).
@@ -301,7 +302,7 @@ async def decide_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     caller = _resolve_caller_person_id(request)
     if not is_principal_or_self(caller, awaiting):
         raise HTTPException(
-            status_code=403, detail="Only the person this is waiting on, or the principal, can answer."
+            status_code=403, detail=f"Only the person this is waiting on, or {ACCOUNT_OWNER}, can answer."
         )
     assert caller is not None  # is_principal_or_self refuses an unresolved caller
     resolution = WaitForHumanResolution(
@@ -989,7 +990,7 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
 # -----------------------------------------------------------------------------
 
 
-PRINCIPAL_ONLY_DETAIL = "Only the principal can run this workflow."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can run this workflow."
 
 
 def refuse_principal_only_run(
