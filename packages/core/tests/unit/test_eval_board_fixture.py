@@ -306,3 +306,22 @@ def test_a_fixture_teammate_routing_a_watch_to_someone_else_reaches_the_owner_on
                 wt.handle_tune_watchlist_entry({"slug": watch.slug, "for_person_id": team["theo lindqvist"]})
             ))
     assert "can choose who a watch tells" in out["error"]
+
+
+def test_a_refusal_on_entry_still_resets_the_turns_overrides(
+    people: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """runner.run_chat_turn enters the fixtures inside its try: a refusal
+    there (the switch off) leaves no override of the turn set behind."""
+    from openexecutive.evals import runner
+    from openexecutive.prompts.advice_policy import advice_policy_override
+    from openexecutive.utils.product_name import product_name_override
+
+    monkeypatch.delenv(FIXTURES_ENV)
+    scenario = _scenario(team=TEAM, speaker="teammate: Priya Raman", product_name="Acme", advice_policy="explain")
+    with pytest.raises(RuntimeError, match=FIXTURES_ENV):
+        asyncio.run(runner.run_chat_turn(SimpleNamespace(_mcp_gateway=None), scenario))
+    assert product_name_override.get() is None
+    assert advice_policy_override.get() is None
+    assert runner.eval_files.get() is None
+    assert _fixture_people() == []

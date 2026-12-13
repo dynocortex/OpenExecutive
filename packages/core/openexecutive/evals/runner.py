@@ -959,12 +959,14 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     # Registered for this turn only when the install's extensions don't.
     added_tool = _register_who_decides() if deciding is not None else None
     deciding_token = eval_who_decides.set(deciding)
-    # The scenario's cards and watch entries, on the install for this turn
-    # only (evals.board_fixture); deleted in the finally below.
-    fixtures = board_fixtures(scenario)
-    show_board = fixtures.__enter__()
+    # The scenario's fixture teammates, cards and watch entries, on the
+    # install for this turn only (evals.board_fixture), taken away in the
+    # finally below. Entered inside the try, so a refusal on entry still
+    # resets every token above.
+    fixtures = contextlib.ExitStack()
     files_token = eval_files.set(files)
     try:
+        show_board = fixtures.enter_context(board_fixtures(scenario))
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
         delegation = scenario_delegation(scenario)
@@ -1065,7 +1067,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
-        fixtures.__exit__(None, None, None)
+        fixtures.close()
         eval_files.reset(files_token)
         eval_story.reset(story_token)
         eval_who_decides.reset(deciding_token)
