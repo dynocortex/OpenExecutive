@@ -221,6 +221,7 @@ def test_a_watch_can_be_for_a_goal_and_a_person(
     goal_id = departments.insert_goal(
         None, period_value="2031-Q1", key_result="Open the second roastery", target="by March", db_path=db,
     )
+    people.upsert_person(full_name="Jordan Avery", email="jordan@acme.example", is_principal=True, db_path=db)
     sam_id = people.upsert_person(full_name="Sam Okafor", role="Operations", email="sam@acme.example", db_path=db)
     ms.insert_watchlist_item(slug="rss-acme", signal_type="rss", target="https://acme.example/feed", db_path=db)
 
@@ -250,9 +251,7 @@ def test_big_changes_only_is_part_of_tells_you_when(client: TestClient, db: Path
     )
 
 
-def test_only_the_owner_chooses_who_a_watch_tells(
-    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _owner_and_teammate(db: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[int, int]:
     from openexecutive.departments import store as departments
     from openexecutive.people import store as people
 
@@ -262,18 +261,119 @@ def test_only_the_owner_chooses_who_a_watch_tells(
     departments.initialize_db(db)
     people.upsert_person(full_name="Jordan Avery", email="jordan@acme.example", is_principal=True, db_path=db)
     sam_id = people.upsert_person(full_name="Sam Okafor", email="sam@acme.example", db_path=db)
+    goal_id = departments.insert_goal(
+        None, period_value="2031-Q1", key_result="Open the second roastery", target="by March", db_path=db,
+    )
     ms.insert_watchlist_item(slug="rss-acme", signal_type="rss", target="https://acme.example/feed", db_path=db)
+    return sam_id, goal_id
+
+
+def _audit_rows(db: Path) -> list[dict[str, object]]:
+    import json
+    import sqlite3
+
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute(
+            "SELECT details_json FROM audit_log WHERE details_json LIKE '%watchlist.patch%'"
+        ).fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
+@pytest.mark.parametrize("field", ["person_id", "goal_id"])
+def test_only_the_account_owner_says_what_a_watch_is_for(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch, field: str,
+) -> None:
+    sam_id, goal_id = _owner_and_teammate(db, monkeypatch)
+    value = sam_id if field == "person_id" else goal_id
 
     as_sam = {"x-caller-email": "sam@acme.example"}
-    res = client.patch("/watchlist/rss-acme", json={"person_id": sam_id}, headers=as_sam)
-    assert res.status_code == 403
+    res = client.patch("/watchlist/rss-acme", json={field: value, "notes": "ours"}, headers=as_sam)
+    assert res.status_code == 403 and res.json()["detail"]["code"] == "not_yours"
     row = ms.get_watchlist_item_by_slug("rss-acme", db_path=db)
-    assert row is not None and row.route_to_person_id is None
+    # Refused before anything is applied: the notes in the same call too.
+    assert row is not None and row.route_to_person_id is None and row.goal_id is None and row.notes != "ours"
+    assert any(d.get("refused") == "not_yours" for d in _audit_rows(db))
     # A teammate can still change the rest.
     assert client.patch("/watchlist/rss-acme", json={"notes": "ours"}, headers=as_sam).status_code == 200
 
     as_owner = {"x-caller-email": "jordan@acme.example"}
-    assert client.patch("/watchlist/rss-acme", json={"person_id": sam_id}, headers=as_owner).status_code == 200
+    assert client.patch("/watchlist/rss-acme", json={field: value}, headers=as_owner).status_code == 200
+    changed = [d for d in _audit_rows(db) if d.get("ok") and d.get("changes") != ["notes updated"]]
+    word = "person" if field == "person_id" else "goal"
+    assert changed[-1]["changes"] == [f"{word} set to {value}"]
+    # Clearing it is the owner's call too.
+    assert client.patch("/watchlist/rss-acme", json={field: None}, headers=as_sam).status_code == 403
+    assert client.patch("/watchlist/rss-acme", json={field: None}, headers=as_owner).status_code == 200
+
+
+def test_an_unsigned_owner_is_asked_to_sign_in(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off local login and with signing off, the API can't tell who is
+    calling, so the owner's name in a header isn't enough."""
+    sam_id, _ = _owner_and_teammate(db, monkeypatch)
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: False)
+    res = client.patch(
+        "/watchlist/rss-acme", json={"person_id": sam_id}, headers={"x-caller-email": "jordan@acme.example"},
+    )
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "caller_signing_required"
+    row = ms.get_watchlist_item_by_slug("rss-acme", db_path=db)
+    assert row is not None and row.route_to_person_id is None
+
+
+def test_signed_callers_on_the_owner_alone_says_what_a_watch_is_for(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.api import caller as api_caller
+
+    sam_id, goal_id = _owner_and_teammate(db, monkeypatch)
+    monkeypatch.setattr(api_caller, "signing_on", lambda: True)
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: False)
+    signed_as: dict[str, str] = {}
+    monkeypatch.setattr(
+        api_caller, "caller",
+        lambda request: api_caller.Caller(kind="user", email=signed_as["email"]),
+    )
+    signed_as["email"] = "sam@acme.example"
+    res = client.patch("/watchlist/rss-acme", json={"goal_id": goal_id})
+    assert res.status_code == 403 and res.json()["detail"]["code"] == "not_yours"
+    signed_as["email"] = "jordan@acme.example"
+    assert client.patch("/watchlist/rss-acme", json={"goal_id": goal_id, "person_id": sam_id}).status_code == 200
+
+
+def test_on_an_install_nobody_owns_no_one_says_what_a_watch_is_for(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As the watch-job routes: no owner yet, nobody chooses who hears it."""
+    from openexecutive.people import store as people
+
+    monkeypatch.setattr(people, "DB_PATH", db)
+    people.initialize_db(db)
+    sam_id = people.upsert_person(full_name="Sam Okafor", email="sam@acme.example", db_path=db)
+    ms.insert_watchlist_item(slug="rss-acme", signal_type="rss", target="https://acme.example/feed", db_path=db)
+    res = client.patch("/watchlist/rss-acme", json={"person_id": sam_id})
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "no_principal"
+
+
+def test_a_demo_caller_cannot_say_what_a_watch_is_for(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app's demo gate refuses a demo account's write before the route."""
+    from openexecutive.api.demo_gate import DEMO_REFUSED, demo_write_gate
+
+    from openexecutive.people import store as people
+
+    sam_id, _ = _owner_and_teammate(db, monkeypatch)
+    demo_id = people.upsert_person(full_name="Dee Prospect", email="dee@acme.example", db_path=db)
+    people.link_directory(demo_id, "kc-dee", db_path=db)
+    assert people.set_directory_demo(demo_id, True, db_path=db)
+    app = FastAPI()
+    app.include_router(watchlist_route.router)
+    app.middleware("http")(demo_write_gate)
+    res = TestClient(app).patch(
+        "/watchlist/rss-acme", json={"person_id": sam_id}, headers={"x-caller-email": "dee@acme.example"},
+    )
+    assert res.status_code == 403 and res.json()["detail"] == DEMO_REFUSED
+    row = ms.get_watchlist_item_by_slug("rss-acme", db_path=db)
+    assert row is not None and row.route_to_person_id is None
 
 
 def test_a_link_that_is_not_a_web_address_is_not_passed_on(client: TestClient, db: Path) -> None:
