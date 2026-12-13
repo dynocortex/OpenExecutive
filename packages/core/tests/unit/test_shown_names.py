@@ -88,14 +88,29 @@ def test_no_refusal_or_reason_names_the_old_switches(path: Path) -> None:
     assert [f"{line}: {text}" for line, text in _shown_strings(path) if old.search(text)] == []
 
 
-def test_no_watch_notice_points_at_a_settings_control() -> None:
+def test_a_watch_notice_points_at_settings_only_for_what_its_form_offers() -> None:
+    """Settings → Watch jobs offers on/off, company, bank accounts and the
+    reviewer (components/settings/WatchJobSetup.tsx). A notice may send the
+    account owner there for those, never for a setting only the API changes
+    (assign_to and the job's other keys)."""
+    form = (UI / "components" / "settings" / "WatchJobSetup.tsx").read_text(encoding="utf-8")
+    for label in ("Company", "Bank accounts to match", "Reviewer", "labelledBy={id(\"on\")}"):
+        assert label in form, label
     pointing = re.compile(r"Settings → Watch|in Settings\b")
-    hits = [
-        f"{path.relative_to(PACKAGE)}:{line}: {text[:80]!r}"
+    api_only = re.compile(r"assign_to|\{setting\}|an owner for each item|someone else in")
+    shown = [
+        (f"{path.relative_to(PACKAGE)}:{line}", text)
         for path in sorted((PACKAGE / "watch").rglob("*.py")) for line, text in _shown_strings(path)
-        if pointing.search(text)
     ]
-    assert hits == []
+    pointers = [(where, text) for where, text in shown if pointing.search(text)]
+    assert pointers, "the reviewer, company and bank-account notices point at Settings → Watch jobs"
+    # A line naming an API-only setting may point at Settings for the
+    # reviewer beside it, but says the API-only part is someone else's.
+    wrong = [
+        f"{where}: {text[:100]!r}" for where, text in pointers
+        if api_only.search(text) and "whoever runs the app" not in text
+    ]
+    assert wrong == []
 
 
 def test_the_owner_only_draft_refusals_read_as_the_erp() -> None:
