@@ -55,6 +55,8 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Literal, ParamSpec, TypeVar
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
+
 logger = logging.getLogger(__name__)
 
 TABLE = "usage_counters"
@@ -378,7 +380,7 @@ class CostCapReached(Exception):
         if self.scope == "job":
             return "This job has reached today's usage limit. It runs again tomorrow."
         if self.scope == "total":
-            return "This month's usage limit is reached. The principal can raise it."
+            return f"This month's usage limit is reached. {ACCOUNT_OWNER.capitalize()} can raise it."
         return "Usage can't be checked right now, so nothing was sent. The team has been told."
 
     def unchecked_reply(self) -> str:

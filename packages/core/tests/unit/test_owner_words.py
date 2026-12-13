@@ -58,3 +58,39 @@ def test_the_screens_word() -> None:
     from openexecutive.api.routes import people
 
     assert people._PRINCIPAL_EXISTS == "Someone else is the account owner. There is only one."
+
+
+# Modules outside the routes whose raised or returned refusals reach a person:
+# a card page, the People page (through a route's detail), an emailed reply,
+# the usage-limit notice, the demo console.
+PACKAGE = ROUTES.parent.parent
+_PERSON_FACING = (
+    "audit/cost_caps.py",
+    "orchestrator/runtime_servers.py",
+    "integrations/erpnext_demo_people.py",
+    "integrations/fact_confirmation.py",
+    "people/store.py",
+)
+
+
+def _raised_or_returned(path: Path) -> list[tuple[int, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        value = node.exc if isinstance(node, ast.Raise) else node.value if isinstance(node, ast.Return) else None
+        if value is None:
+            continue
+        for part in ast.walk(value):
+            if isinstance(part, ast.Constant) and isinstance(part.value, str) and " " in part.value.strip():
+                found.append((part.lineno, part.value))
+    return found
+
+
+def test_no_person_facing_refusal_outside_the_routes_says_the_principal() -> None:
+    found = [
+        f"{name}:{line}: {text!r}"
+        for name in _PERSON_FACING
+        for line, text in _raised_or_returned(PACKAGE / name)
+        if _WORD.search(text)
+    ]
+    assert not found, "say the account owner (api.owner_words.ACCOUNT_OWNER):\n" + "\n".join(found)

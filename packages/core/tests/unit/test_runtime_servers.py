@@ -143,7 +143,7 @@ def test_only_the_principal_loads_one(db: SimpleNamespace, monkeypatch: pytest.M
         "openexecutive.orchestrator.content_trust.principal_only_withheld", lambda s: frozenset({"load_mcp_server"}),
     )
     gateway = FakeGateway(TRACKER)
-    assert "only the principal" in _load(gateway, read_tools=["get_issue"])["error"]
+    assert "only the account owner" in _load(gateway, read_tools=["get_issue"])["error"]
     assert gateway.loaded == []
 
 

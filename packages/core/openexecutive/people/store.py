@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.people.models import (
     DETAIL_KINDS,
     PERSON_KINDS,
@@ -130,7 +131,7 @@ def _check_kind(kind: str, is_principal: bool) -> None:
     if kind not in PERSON_KINDS:
         raise ValueError(f"kind must be one of {list(PERSON_KINDS)}, got {kind!r}")
     if is_principal and kind != "team":
-        raise PrincipalContactError("the principal is always on the team, never a contact")
+        raise PrincipalContactError(f"{ACCOUNT_OWNER.capitalize()} is always on the team, never a contact")
 
 
 # --------------------------------------------------------------------------- #
@@ -450,7 +451,7 @@ def upsert_person(
             # principal would leave no active principal, which opens the
             # roster to anyone (``_require_roster_owner``). Restore first.
             if is_principal and row is not None and _optional(row, "suspended") is not None:
-                raise PrincipalSuspendError("restore this person before making them the principal")
+                raise PrincipalSuspendError(f"restore this person before making them {ACCOUNT_OWNER}")
             # Same reading as _row_to_person: an unknown stored kind is a contact.
             stored_kind = (
                 (row["kind"] if row["kind"] in PERSON_KINDS else "contact")
@@ -485,8 +486,8 @@ def upsert_person(
                 # Suspended or archived since it was read, or someone else holds it.
                 now_row = conn.execute("SELECT suspended FROM people WHERE id = ?", (person_id,)).fetchone()
                 if now_row is not None and now_row["suspended"]:
-                    raise PrincipalSuspendError("restore this person before making them the principal")
-                raise PrincipalExistsError("someone else is the principal")
+                    raise PrincipalSuspendError(f"restore this person before making them {ACCOUNT_OWNER}")
+                raise PrincipalExistsError(f"someone else is {ACCOUNT_OWNER}")
         else:
             new_kind: str = kind or "team"
             _check_kind(new_kind, is_principal)
@@ -509,7 +510,7 @@ def upsert_person(
                 ),
             )
             if cursor.rowcount != 1:
-                raise PrincipalExistsError("someone else is the principal")
+                raise PrincipalExistsError(f"someone else is {ACCOUNT_OWNER}")
             if is_principal:
                 # Inserted only while nobody was the principal: claimed from none.
                 conn.execute(_STRIP_OTHERS_SCOPES_SQL)
@@ -1325,7 +1326,7 @@ def transfer_principal(person_id: int, db_path: Path | None = None) -> list[int]
             (person_id, now, person_id, person_id),
         )
         if cursor.rowcount == 0:
-            raise PrincipalExistsError("they can't be the principal")
+            raise PrincipalExistsError(f"they can't be {ACCOUNT_OWNER}")
         if claimed_from_none:
             # Nobody held it: the install is claimed now.
             conn.execute(_STRIP_OTHERS_SCOPES_SQL)
@@ -1360,7 +1361,7 @@ def suspend_person(
     if person is None or person.archived or person.suspended:
         return False
     if person.is_principal:
-        raise PrincipalSuspendError("the principal can't be suspended")
+        raise PrincipalSuspendError(f"{ACCOUNT_OWNER.capitalize()} can't be suspended")
     now = _now()
     with _get_conn(db_path) as conn:
         cursor = conn.execute(

@@ -357,7 +357,7 @@ def test_reply_from_home_at_a_spend_limit_is_a_clean_refusal(
     resp = client.post("/delegation/mail/reply", json={"thread_id": "t5", "message_id": "m5"}, headers=OWNER)
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "spend_limit"
-    assert resp.json()["detail"]["message"] == "This month's usage limit is reached. The principal can raise it."
+    assert resp.json()["detail"]["message"] == "This month's usage limit is reached. The account owner can raise it."
     # Spent for the person who asked, as a turn of its own.
     assert seen[0][0] == str(ids["principal"]) and seen[0][1] is not None
 

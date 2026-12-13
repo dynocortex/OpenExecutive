@@ -41,6 +41,7 @@ from email.parser import HeaderParser
 from email.utils import parseaddr
 from typing import Any, Literal
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.memory import facts
 
 logger = logging.getLogger(__name__)
@@ -387,12 +388,12 @@ async def request_confirmation(action: dict[str, Any], summary: str) -> str | No
     try:
         to = await asyncio.to_thread(principal_address)
         if not to:
-            return "there is no principal email address on the People list to confirm this with"
+            return f"there is no email address for {ACCOUNT_OWNER} on the People list to confirm this with"
         held = await asyncio.to_thread(facts.hold_confirmation, action, summary)
         if held is None:
             return (
                 f"{facts.MAX_PENDING_CONFIRMATIONS} emailed changes are already waiting for "
-                "the principal to confirm them. Ask them to answer those first, or make "
+                f"{ACCOUNT_OWNER} to confirm them. Ask them to answer those first, or make "
                 "this change in the web app."
             )
         conf_id, token = held
@@ -404,7 +405,7 @@ async def request_confirmation(action: dict[str, Any], summary: str) -> str | No
         if looks_like_error(result):
             await asyncio.to_thread(facts.decide_confirmation, conf_id, "cancelled")
             logger.warning("fact_confirmation: confirmation email failed: %s", result[:200])
-            return "the confirmation email could not be sent, so nothing was held; ask the principal to make this change in the web app"
+            return f"the confirmation email could not be sent, so nothing was held; ask {ACCOUNT_OWNER} to make this change in the web app"
         _audit(
             "An emailed change is waiting for the principal's confirmation",
             {"confirmation_id": conf_id, "tool": action.get("tool"), "status": "held"},
@@ -412,7 +413,7 @@ async def request_confirmation(action: dict[str, Any], summary: str) -> str | No
         return None
     except Exception:
         logger.exception("fact_confirmation: holding a change failed")
-        return "the change could not be held for confirmation; ask the principal to make it in the web app"
+        return f"the change could not be held for confirmation; ask {ACCOUNT_OWNER} to make it in the web app"
 
 
 def _decision(text: str) -> str:
