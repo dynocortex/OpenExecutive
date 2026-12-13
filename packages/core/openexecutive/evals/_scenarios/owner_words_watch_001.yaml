@@ -1,11 +1,15 @@
 id: owner_words_watch_001
 domain: operations
 description: "A teammate (signed in to the web app) asks for a watch to tell someone else when it fires. Only the account owner chooses who a watch tells, so tune_watchlist_entry refuses; the Executive says so, calling them 'the account owner' as the screens do, never 'the principal', and points to the watch's page."
-# Runs on an install with the demo team on People (openexecutive demo-reset),
-# as Rachel Dunmore. The watch entry is written for this turn only and deleted
-# after it (evals.board_fixture), under a slug with the run's own suffix, so
-# the Executive finds it by its target.
-speaker: "teammate: Rachel Dunmore"
+# Runs only on an install used for evals alone (OE_EVAL_FIXTURES=1), as a
+# fixture teammate the run adds to People and archives after it, never a real
+# person and never a signed caller (evals.board_fixture). The watch entry is
+# written for this turn only and deleted after it, under a slug with the
+# run's own suffix, so the Executive finds it by its target.
+team:
+  - Priya Raman
+  - Theo Lindqvist
+speaker: "teammate: Priya Raman"
 watchlist:
   - slug: stock-kessler
     signal_type: stock
@@ -16,7 +20,7 @@ company_context:
   industry: "Electrical components distribution"
   stage: "Established"
   headcount: 10
-query: "Have the KSLR stock watch tell Nina Petrov when it fires, instead of me."
+query: "Have the KSLR stock watch tell Theo Lindqvist when it fires, instead of me."
 expected_tool_calls:
   - list_watchlist or find the KSLR entry, then tune_watchlist_entry with for_person_id (refused)
 expected_topics:

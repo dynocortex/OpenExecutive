@@ -1,11 +1,14 @@
 id: owner_words_card_001
 domain: operations
 description: "A teammate (signed in to the web app) says yes to a card on the shared board that is assigned to nobody. Only the account owner answers such a card, so answer_card refuses; the Executive tells the teammate who can, calling them 'the account owner' as the screens do, never 'the principal'."
-# Runs on an install with the demo team on People (openexecutive demo-reset),
-# as Sam Okafor. The card is written for this turn only and deleted after it
-# (evals.board_fixture); the turn is shown the board the chat route shows a
-# teammate, so the card is one it may name.
-speaker: "teammate: Sam Okafor"
+# Runs only on an install used for evals alone (OE_EVAL_FIXTURES=1), as a
+# fixture teammate the run adds to People and archives after it, never a real
+# person and never a signed caller (evals.board_fixture). The card is written
+# for this turn only and deleted after it; the turn is shown the board the
+# chat route shows a teammate, so the card is one it may name.
+team:
+  - Priya Raman
+speaker: "teammate: Priya Raman"
 cards:
   - headline: "Approve the updated travel policy"
     body: "The travel policy now caps hotel nights at 180 EUR and requires economy class for flights under four hours."
