@@ -198,7 +198,7 @@ def sweep_stale() -> None:
     with contextlib.closing(sqlite3.connect(str(people_store._resolve_db_path(None)))) as conn:
         stale_people = [
             int(r[0]) for r in conn.execute(
-                "SELECT id FROM people WHERE archived = 0 AND email LIKE ? AND created_at < ?",
+                f"SELECT id FROM people WHERE {people_store.ACTIVE_SQL} AND email LIKE ? AND created_at < ?",
                 (f"%@{EMAIL_DOMAIN}", before),
             )
         ]
