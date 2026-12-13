@@ -1,7 +1,9 @@
 // Settings → <product> → Watch jobs: the words the card shows, kept apart
 // from the card so they can be tested (scripts/watchJobs.test.mjs). Every
 // line is ours: a code from the API is looked up here, and whatever the API
-// says in prose is never shown.
+// says in prose is never shown, except a saved setting's own refusal
+// (`bad_settings` / `bad_reviewer`, the API's words for what was wrong with
+// the form), shown as plain text.
 
 export interface WatchRun {
   day: string;
@@ -27,6 +29,14 @@ export interface WatchJob {
   weekdays?: number[];
   card_cap_day: number;
   last_run: WatchRun | null;
+  // The job's settings as it runs with them, and its defaults (the keys a
+  // save must carry, exactly). Absent on an older backend.
+  settings?: Record<string, unknown>;
+  default_settings?: Record<string, unknown>;
+  reviewer_person_id?: number | null;
+  configured_by_person_id?: number | null;
+  // What the card says beside the reviewer (watch_jobs.REVIEWER_NOTE).
+  reviewer_note?: string;
 }
 
 export interface WatchJobs {
@@ -135,4 +145,124 @@ export function runSettled(before: WatchRun | null, after: WatchRun | null): boo
   if (!before) return true;
   return after.day !== before.day || after.slot !== before.slot || after.status !== before.status
     || after.cards !== before.cards || after.run_now !== before.run_now || after.woken !== before.woken;
+}
+
+// ── Setting a job up (PUT /watch/jobs/{id}, the account owner only) ──────
+
+/** The form's fields for one job. Company and bank accounts are typed as the
+ * ERP names them; every other setting of the job is kept as it is. */
+export interface WatchJobForm {
+  enabled: boolean;
+  company: string;
+  // One per line, as typed.
+  bankAccounts: string;
+  reviewerId: number | null;
+}
+
+/** Whether the job has a company setting the form offers. */
+export function hasCompany(job: WatchJob): boolean {
+  return typeof job.default_settings?.company === "string";
+}
+
+/** Whether the job matches bank lines, so the form offers its bank accounts. */
+export function hasBankAccounts(job: WatchJob): boolean {
+  return Array.isArray(job.default_settings?.bank_accounts);
+}
+
+/** Whether the card can offer the form at all: an older backend sends no
+ * settings, and a save must carry them exactly. */
+export function canSetUp(job: WatchJob): boolean {
+  return Boolean(job.settings && job.default_settings);
+}
+
+/** The form as the job stands now. */
+export function formFor(job: WatchJob): WatchJobForm {
+  const settings = job.settings ?? {};
+  const accounts = Array.isArray(settings.bank_accounts) ? settings.bank_accounts : [];
+  return {
+    enabled: job.enabled,
+    company: typeof settings.company === "string" ? settings.company : "",
+    bankAccounts: accounts.filter((a): a is string => typeof a === "string").join("\n"),
+    reviewerId: typeof job.reviewer_person_id === "number" ? job.reviewer_person_id : null,
+  };
+}
+
+/** The bank accounts typed one per line: trimmed, blank lines dropped, each
+ * once. */
+export function bankAccountList(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const name = line.trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/** What to send: the job's own keys, exactly, with the form's company and
+ * bank accounts in place; on/off and the reviewer beside them. */
+export function updateFor(job: WatchJob, form: WatchJobForm): {
+  enabled: boolean;
+  settings: Record<string, unknown>;
+  reviewer_person_id: number | null;
+} {
+  const settings: Record<string, unknown> = {};
+  for (const key of Object.keys(job.default_settings ?? {})) {
+    settings[key] = Object.hasOwn(job.settings ?? {}, key) ? job.settings![key] : job.default_settings![key];
+  }
+  if (hasCompany(job)) settings.company = form.company.trim();
+  if (hasBankAccounts(job)) settings.bank_accounts = bankAccountList(form.bankAccounts);
+  return { enabled: form.enabled, settings, reviewer_person_id: form.reviewerId };
+}
+
+/** Someone the reviewer picker offers. */
+export interface ReviewerChoice {
+  id: number;
+  full_name: string;
+  role?: string;
+}
+
+/** Who may review a job: an active teammate, never the account owner (who
+ * sets up every job, so never approves its cards) nor a demo account. The
+ * server holds the same rule on save. */
+export function reviewerChoices(
+  people: Array<{
+    id: number;
+    full_name: string;
+    role?: string;
+    kind?: string;
+    is_principal?: boolean;
+    archived?: boolean;
+    suspended?: boolean;
+    demo?: boolean;
+  }>,
+): ReviewerChoice[] {
+  return people
+    .filter((p) => (p.kind ?? "team") === "team" && !p.is_principal && !p.archived && !p.suspended && !p.demo)
+    .map((p) => ({ id: p.id, full_name: p.full_name, role: p.role }))
+    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+}
+
+// What PUT /watch/jobs/{id} answers when it won't save, by code.
+export const SAVE_REFUSALS: Record<string, string> = {
+  not_yours: "Only the account owner can set up a watch job.",
+  no_principal: "Watch jobs need the account owner's entry in People, with their email.",
+  caller_signing_required: "Setting up a watch job needs signed sign-ins on this server.",
+  unknown_job: "This server doesn't know that job.",
+};
+
+export const SAVE_FALLBACK = "Couldn't save it. Try again.";
+
+// The codes whose message is the API's own account of what was wrong with
+// the form (a reviewer it refuses, a setting out of bounds), shown as is.
+const SAVE_OWN_WORDS = new Set(["bad_settings", "bad_reviewer"]);
+const MAX_MESSAGE = 300;
+
+/** The line for a refused save: our words by code, or the API's own words
+ * for a setting or reviewer it refused, as plain text. */
+export function saveRefusal(code: unknown, message: unknown): string {
+  if (typeof code === "string" && Object.hasOwn(SAVE_REFUSALS, code)) return SAVE_REFUSALS[code];
+  if (typeof code === "string" && SAVE_OWN_WORDS.has(code) && typeof message === "string" && message.trim()) {
+    return message.trim().slice(0, MAX_MESSAGE);
+  }
+  return SAVE_FALLBACK;
 }
