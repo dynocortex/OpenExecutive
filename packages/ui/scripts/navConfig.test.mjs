@@ -298,3 +298,16 @@ test("Work's Promises tab shows only for a viewer the page answers", () => {
   assert.ok(hubForPath("/promises")?.tabs.some((t) => t.href === "/promises"));
   assert.ok(!hubForPath("/jobs")?.tabs.some((t) => t.href === "/promises"));
 });
+
+test("Settings counts the Advanced tools this viewer sees, as Advanced lists them", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const hook = read("../src/components/settings/useAdvancedItems.ts");
+  // The principal-only tools and the Company Simulator where it is off.
+  assert.match(hook, /advancedItemsByGroup\(isPrincipal\)/);
+  assert.match(hook, /item\.href !== SIMULATOR \|\| simulator/);
+  assert.match(read("../src/app/settings/advanced/page.tsx"), /const groups = useAdvancedItems\(\);/);
+  const settings = read("../src/app/settings/page.tsx");
+  assert.match(settings, /useAdvancedItems\(\)\.reduce\(/);
+  assert.doesNotMatch(settings, /ADVANCED_ITEMS\.length/);
+});

@@ -1,39 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 
 import Icon from "@/components/Icon";
 import SettingsSubpage from "@/components/settings/SettingsSubpage";
-import { advancedItemsByGroup } from "@/components/shell/navConfig";
-import { getFixtureStatus } from "@/lib/api";
-import { useIsPrincipal } from "@/lib/useIsPrincipal";
-
-const SIMULATOR = "/demo";
+import { useAdvancedItems } from "@/components/settings/useAdvancedItems";
 
 // Settings → Advanced: the admin and power-user pages (ADVANCED_ITEMS),
-// grouped by what you'd use them for. Each opens its own screen.
+// grouped by what you'd use them for, as this viewer sees them
+// (useAdvancedItems). Each opens its own screen.
 export default function AdvancedSettingsPage() {
-  // The Company Simulator's routes are there only where the server turns it
-  // on (OE_FIXTURES_ENABLED, never a public deployment): listed only then.
-  const [simulator, setSimulator] = useState(false);
-  // Token usage is the owner's alone (GET /audit/usage).
-  const isPrincipal = useIsPrincipal() === true;
-  useEffect(() => {
-    let live = true;
-    getFixtureStatus()
-      .then(() => live && setSimulator(true))
-      .catch(() => live && setSimulator(false));
-    return () => {
-      live = false;
-    };
-  }, []);
+  const groups = useAdvancedItems();
   return (
     <SettingsSubpage
       title="Advanced"
       description="Diagnostics, configuration and reference pages. Each opens its own screen."
     >
-      {advancedItemsByGroup(isPrincipal).map((group) => (
+      {groups.map((group) => (
         <section key={group.key} aria-labelledby={`tools-${group.key}`}>
           <h2
             id={`tools-${group.key}`}
@@ -42,7 +25,7 @@ export default function AdvancedSettingsPage() {
             {group.label}
           </h2>
           <ul className="mt-2 overflow-hidden rounded-2xl border border-line bg-surface-elevated divide-y divide-line">
-            {group.items.filter((item) => item.href !== SIMULATOR || simulator).map((item) => (
+            {group.items.map((item) => (
               <li key={item.href}>
                 <Link
                   href={item.href}
