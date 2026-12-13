@@ -934,7 +934,7 @@ def _check_erpnext_caller(tool_name: str) -> tuple[str | None, ErpnextCaller | N
             return None, None
         return _refuse_erpnext_call(
             tool_name, "not-principal",
-            "ERPNext data is shared only with the principal, on their own "
+            "ERPNext data is shared only with the account owner, on their own "
             "verified turn. Say you cannot look it up for this person; do not "
             "retry with another tool.",
         ), None

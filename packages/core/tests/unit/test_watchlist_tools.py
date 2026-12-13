@@ -334,7 +334,7 @@ async def test_add_and_tune_say_what_a_watch_is_for(db: Path, monkeypatch: pytes
 
     # Who a watch tells is the principal's call.
     refused = json.loads(await wt.handle_tune_watchlist_entry({"slug": "stock-acme", "for_person_id": sam_id}))
-    assert "only the principal" in refused["error"]
+    assert "only the account owner" in refused["error"]
     monkeypatch.setattr(wt, "_principal_asked", lambda: True)
 
     tuned = json.loads(await wt.handle_tune_watchlist_entry({

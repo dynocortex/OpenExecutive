@@ -477,7 +477,7 @@ def test_only_the_principal_marks_a_goal_done_from_chat(monkeypatch: pytest.Monk
     payload = {"goal_id": gid, "status": "done", "rationale": "Shipped."}
     monkeypatch.setattr(department_tools, "_principal_asked", lambda: False)
     refused = _tool(handle_update_department_goal, payload)
-    assert "only the principal can mark a goal done" in refused["error"]
+    assert "only the account owner can mark a goal done" in refused["error"]
     assert store.get_goal(gid).status == "on_track"  # type: ignore[union-attr]
 
     monkeypatch.setattr(department_tools, "_principal_asked", lambda: True)
@@ -488,7 +488,7 @@ def test_only_the_principal_marks_a_goal_done_from_chat(monkeypatch: pytest.Monk
     monkeypatch.setattr(department_tools, "_principal_asked", lambda: False)
     reopen = _tool(handle_update_department_goal,
                    {"goal_id": gid, "status": "on_track", "rationale": "Reopen it."})
-    assert "only the principal can reopen it" in reopen["error"]
+    assert "only the account owner can reopen it" in reopen["error"]
     assert store.get_goal(gid).status == "done"  # type: ignore[union-attr]
     monkeypatch.setattr(department_tools, "_principal_asked", lambda: True)
     # A finished goal doesn't block the same goal for a new period.

@@ -403,9 +403,9 @@ async def handle_update_department_goal(tool_input: dict[str, Any]) -> str:
     # a wrong call. Only the principal makes it, as with a new goal.
     if status_in == "done" and not _principal_asked():
         return _bad(
-            "refused: only the principal can mark a goal done, and this request "
+            "refused: only the account owner can mark a goal done, and this request "
             "did not come from a conversation that confirms it is them. Tell "
-            "whoever asked that the principal needs to do it — on the Goals "
+            "whoever asked that the account owner needs to do it — on the Goals "
             "page, or by asking in the web app or their own Slack or Discord.",
             department_slug=slug, goal_id=goal_id, refused=True,
         )
@@ -450,8 +450,8 @@ async def handle_update_department_goal(tool_input: dict[str, Any]) -> str:
         and not _principal_asked()
     ):
         return _bad(
-            "refused: this goal is marked done, and only the principal can "
-            "reopen it. Tell whoever asked that the principal needs to do it — "
+            "refused: this goal is marked done, and only the account owner can "
+            "reopen it. Tell whoever asked that the account owner needs to do it — "
             "on the Goals page, or by asking in the web app or their own Slack "
             "or Discord.",
             department_slug=slug, goal_id=goal_id, refused=True,
@@ -651,9 +651,9 @@ async def handle_create_goal(tool_input: dict[str, Any]) -> str:
     # nobody is watching.
     if not _principal_asked():
         return _bad(
-            "refused: only the principal can set a goal, and this request did "
+            "refused: only the account owner can set a goal, and this request did "
             "not come from a conversation that confirms it is them. Tell whoever "
-            "asked that the principal needs to add it — in the web app, or by "
+            "asked that the account owner needs to add it — in the web app, or by "
             "asking there or in their own Slack or Discord.",
             refused=True, **_caller_context(),
         )
@@ -783,7 +783,7 @@ async def handle_create_goal(tool_input: dict[str, Any]) -> str:
                 return _bad(
                     f"refused: {open_count} goals are already tracked in {group} "
                     f"(the most this tool adds to one group is {_MAX_GOALS_PER_AREA}). "
-                    "Ask the principal which existing goal this replaces, or to "
+                    "Ask the account owner which existing goal this replaces, or to "
                     "add it on the Goals page.",
                     department_slug=slug, refused=True,
                 )

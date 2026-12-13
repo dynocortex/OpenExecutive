@@ -1096,7 +1096,7 @@ async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
     else:
         kind = None
     if existing is not None and existing.is_principal and kind == "contact":
-        return _bad("the principal is always on the team and cannot be made a contact")
+        return _bad("the account owner is always on the team and cannot be made a contact")
 
     preferred_channel = tool_input.get("preferred_channel", "any")
     if preferred_channel not in _VALID_PREFERRED_CHANNELS:

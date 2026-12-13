@@ -70,7 +70,9 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # And: a card or a decision is named by what it is about, never by its
 # number or id (What You Do Not Talk About; decision_outcome_003).
 # And again: a name that fits more than one person is never picked silently.
-TEAM_PERSONA_SHA256 = "5acb3d3d5db4e91e2ca5cc97fb7f546c4bd67270214da0e0f50eed7877f08bb7"
+# And: "principal" is the model's own word; to anyone it says "the account
+# owner", as the screens do (What You Do Not Talk About).
+TEAM_PERSONA_SHA256 = "f18e09a181fdcb7911337de1980620b03af9a9e1d088af02e51a93623fe41f7e"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",
