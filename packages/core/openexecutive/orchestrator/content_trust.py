@@ -333,7 +333,7 @@ def principal_only_withheld_error(tool_name: str) -> str:
 
     return json.dumps({
         "error": (
-            f"{tool_name} is not available here: only the principal can do this, "
+            f"{tool_name} is not available here: only the account owner can do this, "
             "from the web app or their own verified chat. Do not retry."
         )
     })

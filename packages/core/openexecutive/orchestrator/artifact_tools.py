@@ -274,8 +274,8 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
 
     if getattr(current_session.get(), "private_to_principal", False) is True:
         return _err(
-            "this conversation is private to the principal — put the draft in "
-            "your email to the principal instead"
+            "this conversation is private to the account owner — put the draft in "
+            "your email to the account owner instead"
         )
 
     # Whose it will be: the person this turn is for. A speaker who isn't on

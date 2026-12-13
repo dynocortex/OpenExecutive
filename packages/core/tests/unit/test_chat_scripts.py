@@ -444,7 +444,7 @@ def test_a_turn_that_is_not_the_principals_cannot_save(
     ])
     _run(provider, gateway)
     body = json.loads(_any_result(provider, "tu-s"))
-    assert body["result"] == 3 and "only the principal" in body["save_error"]
+    assert body["result"] == 3 and "only the account owner" in body["save_error"]
     from openexecutive.workflows import saved_tools
 
     assert saved_tools.get("file_scans") is None
@@ -470,7 +470,7 @@ def test_someone_elses_turn_is_not_offered_or_run_saved_tools(
     ])
     _run(provider, gateway)
     assert "can't wait on a card" in json.loads(_any_result(provider, "tu-l"))["error"]
-    assert "principal's own turns" in json.loads(_any_result(provider, "tu-r"))["error"]
+    assert "account owner's own turns" in json.loads(_any_result(provider, "tu-r"))["error"]
     assert gateway.calls == []
 
 

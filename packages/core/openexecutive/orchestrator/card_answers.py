@@ -245,7 +245,7 @@ def _speaker(session: Any, alert: Any) -> tuple[Any, bool] | str:
         return "Only the person a card is for can answer it, on their own conversation. Point them at the card."
     if alert.routed_to_person_id != teammate.id:
         return (
-            "This card isn't assigned to this person, so they can't answer it. Only the principal "
+            "This card isn't assigned to this person, so they can't answer it. Only the account owner "
             "answers cards assigned to someone else or to nobody. Say so; do not retry."
         )
     return teammate, False

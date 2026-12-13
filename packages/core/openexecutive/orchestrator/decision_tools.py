@@ -149,9 +149,9 @@ async def handle_record_decision_outcome(tool_input: dict[str, Any]) -> str:
     # ---- Who is asking ----
     if not _principal_asked():
         return _bad(
-            "refused: only the principal can record how a decision turned out, "
+            "refused: only the account owner can record how a decision turned out, "
             "and this request did not come from a conversation that confirms it "
-            "is them. Tell whoever asked that the principal needs to record it — "
+            "is them. Tell whoever asked that the account owner needs to record it — "
             "in the web app, or by telling you there or in their own Slack or "
             "Discord.",
             refused=True, **_caller_context(),

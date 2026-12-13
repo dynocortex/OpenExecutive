@@ -376,7 +376,7 @@ def test_erpnext_is_refused_unless_the_principal_is_speaking(
     )
     gateway, forwarded = _erpnext_gateway(['{"doc": {}}'])
     out = asyncio.run(gateway.call_tool({"name": name, "arguments": {"doctype": "Customer"}}))
-    assert "only with the principal" in json.loads(out)["error"]
+    assert "only with the account owner" in json.loads(out)["error"]
     assert forwarded.await_count == 0
     assert audited == ["integration_outbound_blocked"]
     assert mcp_gateway._ERPNEXT_PREFIX == "erpnext__"

@@ -2509,7 +2509,7 @@ def caller_for(session: Any) -> ErpnextCaller:
             if not email:
                 raise CallerRefused(
                     "ERPNext answers each person as their own ERPNext user, found by "
-                    "email, and the principal's People entry has no email. Say so, and "
+                    "email, and the account owner's People entry has no email. Say so, and "
                     "that adding the email they sign in to ERPNext with fixes it.",
                     "principal_no_email",
                 )
