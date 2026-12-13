@@ -1077,7 +1077,7 @@ async def _run(check: Callable[[dict[str, Any]], str | _Hold], tool_input: dict[
         "status": "awaiting_confirmation",
         "summary": outcome.summary,
         "message": (
-            "Nothing has changed yet. The account owner asked by email, so a separate "
+            "Nothing has changed yet. This request came by email, so a separate "
             "confirmation email has gone to their own address; the change applies "
             "only when they reply CONFIRM to it. Tell them that in your reply, and "
             "do not describe the change as done."
