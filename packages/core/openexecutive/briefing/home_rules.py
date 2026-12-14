@@ -61,6 +61,7 @@ ActionKey = Literal[
     "snooze",
     "run_again",
     "open_run",
+    "open_signoff",
     "nudge",
     "run_workflow",
     "open_document",
@@ -466,6 +467,14 @@ def card_actions(
     move = proposal.recommended_move or ""
     may_approve = lane_ == "needs_you" or (lane_ == "team" and caller_is_principal)
     failed = proposal.failed_run_id or None
+    # A workflow's sign-off that reached no chat app is answered on its run
+    # page: it opens that, and offers no Approve (POST /alerts/{id}/approve
+    # refuses it), so nobody thinks they signed off when the run still waits.
+    signoff = getattr(proposal, "signoff_run_id", None) or None
+    open_signoff = (
+        CardAction(key="open_signoff", label="Open the sign-off", href=f"/jobs/runs/{_uri_component(signoff)}")
+        if signoff else None
+    )
 
     nudge: CardAction | None = None
     if move == "nudge" and not is_artifact and not is_monitoring:
@@ -499,11 +508,12 @@ def card_actions(
     approvable = needs not in NO_APPROVE_NEEDS
     approve = (
         CardAction(key="approve", label="Got it" if no_action else "Approve")
-        if not is_monitoring and not is_artifact and not failed and may_approve and approvable else None
+        if not is_monitoring and not is_artifact and not failed and not signoff and may_approve and approvable
+        else None
     )
     edit_approve = (
         CardAction(key="approve_with_edits", label="Edit & approve")
-        if not is_monitoring and not is_artifact and not is_decision and not failed and may_approve
+        if not is_monitoring and not is_artifact and not is_decision and not failed and not signoff and may_approve
         and not no_action and approvable else None
     )
     if is_artifact:
@@ -539,7 +549,7 @@ def card_actions(
     elif likely_stale:
         primary = dismiss
     else:
-        primary = rerun or nudge or workflow or approve or (dismiss if needs == "fyi" else None)
+        primary = open_signoff or rerun or nudge or workflow or approve or (dismiss if needs == "fyi" else None)
     # A card that asks something and has nothing else to lead with opens its
     # own page to answer it, for whoever may answer (POST /alerts/{id}/answer:
     # the card's own person or the principal, never a demo person). A host

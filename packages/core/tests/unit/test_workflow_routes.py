@@ -256,6 +256,32 @@ def test_a_run_someone_started_is_theirs_alone(
     assert get_run("sams", db_path=temp_db) is not None
 
 
+def test_the_person_a_run_waits_on_may_open_it_while_it_waits(
+    client: TestClient, temp_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sign-off card on their Home opens the run: they may see it while it
+    waits on them, as they may answer it, and not once it stops waiting."""
+    from datetime import UTC, datetime, timedelta
+
+    from openexecutive.api.routes import workflows as workflows_route
+    from openexecutive.workflows.persistence import save_checkpoint, stop_run
+
+    create_run("sams", "board_prep", "Sam's", {}, db_path=temp_db, owner_person_id=7)
+    save_checkpoint("sams", "{}", 9, datetime.now(UTC) + timedelta(hours=1), db_path=temp_db)
+    caller: dict[str, int | None] = {"id": 9}
+    # A reader of their own runs only (not the team's), like a demo person.
+    monkeypatch.setattr(workflows_route, "_run_reader", lambda request: (caller["id"], False))
+
+    assert client.get("/workflows/runs/sams").status_code == 200
+    caller["id"] = 8
+    assert client.get("/workflows/runs/sams").status_code == 404
+    assert stop_run("sams", db_path=temp_db)
+    caller["id"] = 9
+    assert client.get("/workflows/runs/sams").status_code == 404
+    caller["id"] = 7
+    assert client.get("/workflows/runs/sams").status_code == 200
+
+
 def test_run_visible_to_the_person_it_waits_on(temp_db: Path) -> None:
     from openexecutive.workflows.persistence import run_visible_to
 

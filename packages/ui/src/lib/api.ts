@@ -6487,6 +6487,8 @@ export interface ProposalItem {
   group_key?: string | null;
   // A scheduled run that failed: the run its Run again queues once more.
   failed_run_id?: string | null;
+  // A workflow's sign-off card (workflows/signoff_alerts.py): the run it opens.
+  signoff_run_id?: string | null;
   // Set when the card is a roster request ("who is this new sender?"): the
   // briefing answers it at /people/requests/{id} instead of ack-and-chat.
   roster_request?: RosterRequestCard | null;
@@ -6565,6 +6567,9 @@ export interface HomeCardAction {
     | "snooze"
     | "run_again"
     | "open_run"
+    // A workflow's sign-off that reached no chat app: its run page, where
+    // it's answered (`signoff_run_id`).
+    | "open_signoff"
     | "nudge"
     | "run_workflow"
     | "open_document"

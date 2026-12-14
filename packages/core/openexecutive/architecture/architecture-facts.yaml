@@ -7802,7 +7802,15 @@ workflows:
     returns. Delivery may not happen — the outbound guard can suppress it
     and an unreachable person falls back to an alert — in which case the
     routing fields stay EMPTY and the caller reports `delivery` as
-    `suppressed` / `alerted`, never "waiting on them".
+    `suppressed` / `alerted`, never "waiting on them". The gate's alert
+    is a sign-off card (`workflows.signoff_alerts`, inside `signoff_for(run_id)`:
+    source `workflow_signoff`, tag `signoff_run:<run id>`). Its only lead is
+    "Open the sign-off" (/jobs/runs/<id>); POST /alerts/{id}/approve refuses
+    it (a plain alert's Approve runs a chat turn and leaves the run waiting),
+    and it is resolved once the run is answered (`resumer.apply_resolution`),
+    timed out, stopped, failed or deleted (`workflows.persistence`). One card per question
+    (several gates per run; asking again replaces the open one). The approver
+    may GET the run while it waits on them.
 
     MATCHING — each adapter calls `inbound_resolver.resolve_inbound_message`
     with every `session_id` the message belongs to (a Slack thread reply also

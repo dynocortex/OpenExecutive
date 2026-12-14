@@ -531,6 +531,11 @@ async def approve_alert(
         )
     if alert.source == ARTIFACT_SOURCE:
         raise HTTPException(status_code=409, detail="A drafted document has nothing to approve.")
+    from openexecutive.workflows.signoff_alerts import SOURCE as SIGNOFF_SOURCE
+
+    if alert.source == SIGNOFF_SOURCE:
+        # Approve here would run a chat turn and leave the run waiting.
+        raise HTTPException(status_code=409, detail="Sign this off on its run page.")
     from openexecutive.alerts.models import NEEDS_ANSWER, NEEDS_CHOICE, NEEDS_FYI
 
     if alert.needs in (NEEDS_ANSWER, NEEDS_CHOICE):
