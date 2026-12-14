@@ -33,7 +33,8 @@ def fixtures_enabled() -> bool:
     """Whether the API serves the /fixtures routes (load, unload, snapshot,
     reset, generate): only when ``OE_FIXTURES_ENABLED`` is on, and never on a
     public deployment. Off by default: a reset wipes the whole install, the
-    principal included. ``make dev`` turns it on (the web app's Demo page).
+    principal included. ``make dev`` leaves it off too: the web app's Demo
+    page needs ``make dev OE_FIXTURES_ENABLED=1``.
     Only an explicit yes turns it on: an unknown value leaves it off."""
     on = os.environ.get("OE_FIXTURES_ENABLED", "").strip().lower() in _TRUTHY_ENV
     return on and not is_public_deployment()

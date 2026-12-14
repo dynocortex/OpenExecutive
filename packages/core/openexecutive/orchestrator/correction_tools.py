@@ -186,7 +186,7 @@ async def handle_leave_out_of_brief(tool_input: dict[str, Any]) -> str:
     tool = "leave_out_of_brief"
     person = _speaker()
     if person is None or not getattr(person, "is_principal", False):
-        return _refused("only the principal can change their brief, and " + _NOT_VERIFIED)
+        return _refused("only the account owner can change their brief, and " + _NOT_VERIFIED)
     item = brief_requests.clean_text(str(tool_input.get("item") or ""))
     quote = str(tool_input.get("source_quote") or "").strip()
     if not item:

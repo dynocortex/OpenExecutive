@@ -86,6 +86,17 @@ def test_identity_addendum_honors_exec_display_name_env(
     assert "You are Open Executive" not in persona_text
 
 
+def test_identity_addendum_follows_the_product_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("EXEC_DISPLAY_NAME", raising=False)
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    persona_text = build_system_blocks()[0]["text"]
+    assert "You are Dynocortex" in persona_text
+    assert "use **Dynocortex**" in persona_text
+    assert "You are Open Executive" not in persona_text
+
+
 def test_identity_addendum_forbids_impersonation() -> None:
     blocks = build_system_blocks()
     persona_text = blocks[0]["text"]

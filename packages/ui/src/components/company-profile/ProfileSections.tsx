@@ -8,7 +8,7 @@
 // while onboarding passes one that merges into local draft state. Nothing else
 // differs, so there is only ever one implementation of these nine sections.
 
-import { useEffect, useState, useRef } from "react";
+import { createContext, useContext, useEffect, useState, useRef } from "react";
 import { PROFILE_COPY, type ProfileCopy } from "@/components/company-profile/profileCopy";
 import Button from "@/components/ui/Button";
 import type { ProfileWording } from "@/components/shell/navConfig";
@@ -171,6 +171,10 @@ interface SectionProps {
   onEditingChange?: (v: boolean) => void;
 }
 
+// Read-only for anyone but the owner on the profile page: only the owner's
+// save is kept (PATCH /company-profile), so no one else is offered Edit.
+const ReadOnly = createContext(false);
+
 function Section({
   title,
   saving,
@@ -180,8 +184,9 @@ function Section({
   editing: editingProp,
   onEditingChange,
 }: SectionProps) {
+  const readOnly = useContext(ReadOnly);
   const [editingState, setEditingState] = useState(false);
-  const editing = editingProp ?? editingState;
+  const editing = !readOnly && (editingProp ?? editingState);
   const setEditing = onEditingChange ?? setEditingState;
   const [error, setError] = useState<string | null>(null);
 
@@ -199,7 +204,7 @@ function Section({
     <div className="bg-surface-elevated border border-line rounded-2xl p-5 sm:p-6 min-w-0">
       <div className="flex items-center justify-between gap-3 mb-4 min-h-11">
         <h2 className="text-lg font-semibold text-fg">{title}</h2>
-        {!editing && (
+        {!editing && !readOnly && (
           <Button onClick={() => setEditing(true)} aria-label={`Edit ${title}`}>
             Edit
           </Button>
@@ -663,6 +668,8 @@ export interface ProfileSectionsProps {
   /** "columns" lays the cards out two across on wide screens (the profile
    * page); "stack" (the default) is one column, as onboarding shows them. */
   layout?: "stack" | "columns";
+  /** No Edit on any section: the profile page, for anyone but the owner. */
+  readOnly?: boolean;
 }
 
 export function ProfileSections({
@@ -673,10 +680,12 @@ export function ProfileSections({
   omit = [],
   wording = "company",
   layout = "stack",
+  readOnly = false,
 }: ProfileSectionsProps) {
   const hidden = new Set(omit);
   const copy = PROFILE_COPY[wording];
   return (
+    <ReadOnly.Provider value={readOnly}>
     <div className={layout === "columns" ? "grid grid-cols-1 xl:grid-cols-2 gap-5 items-start" : "flex flex-col gap-4"}>
       {SECTION_ORDER.filter(({ id }) => !hidden.has(id)).map(({ id, Component }) => (
         <Component
@@ -689,5 +698,6 @@ export function ProfileSections({
         />
       ))}
     </div>
+    </ReadOnly.Provider>
   );
 }

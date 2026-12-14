@@ -17,6 +17,8 @@ import {
   type WatchlistItem,
   type WatchlistSignal,
 } from "@/lib/api";
+import { PageSpinner } from "@/components/ui/Spinner";
+import WatchIsFor from "@/components/watchlist/WatchIsFor";
 
 /** Relative time for display, e.g. "3h ago", "just now", "never". */
 function formatRelTime(iso: string | null): string {
@@ -256,7 +258,7 @@ export default function WatchDetailPage() {
   if (loading) {
     return (
       <div className="flex flex-col h-full bg-surface p-6">
-        <p className="text-fg-muted text-sm">Loading…</p>
+        <PageSpinner />
       </div>
     );
   }
@@ -398,6 +400,8 @@ export default function WatchDetailPage() {
               {error}
             </div>
           )}
+
+          <WatchIsFor item={item} onSaved={(updated) => setItem((cur) => ({ ...updated, noise: cur?.noise }))} />
 
           <div className="rounded-2xl border border-line bg-surface-elevated p-5 mb-4">
             <h2 className="text-base font-semibold text-fg mb-3">Configuration</h2>

@@ -197,7 +197,7 @@ def test_a_notion_server_is_not_also_reported_missing(channel_env: Any) -> None:
 
 def test_act_as_me_is_named_by_a_constant_line(channel_env: Any) -> None:
     text = build_system_blocks()[0]["text"]
-    assert "**Act as me:** on only if a *Writing as Someone* section follows" in text
+    assert "**Act as me (writing email as the person):** on only if a *Writing as Someone* section follows" in text
 
 
 # ── block 0 ─────────────────────────────────────────────────────────────────
@@ -376,7 +376,7 @@ def test_erpnext_is_refused_unless_the_principal_is_speaking(
     )
     gateway, forwarded = _erpnext_gateway(['{"doc": {}}'])
     out = asyncio.run(gateway.call_tool({"name": name, "arguments": {"doctype": "Customer"}}))
-    assert "only with the principal" in json.loads(out)["error"]
+    assert "only with the account owner" in json.loads(out)["error"]
     assert forwarded.await_count == 0
     assert audited == ["integration_outbound_blocked"]
     assert mcp_gateway._ERPNEXT_PREFIX == "erpnext__"

@@ -82,3 +82,119 @@ test("the re-reads stop once a new finished run shows", () => {
 test("a missing slot reads as a once-a-day run, never a crash", () => {
   assert.equal(lastRunLine({ ...RUN, slot: null }), "Last run 2026-11-16: done, 2 notices.");
 });
+
+test("a failed run names ERPNext in the install's own words", () => {
+  const failed = { ...RUN, status: "failed", error: "read_refused" };
+  // A standalone install keeps the name, as the API's notices do.
+  assert.equal(lastRunLine(failed), "Last run 2026-11-16: didn't finish, ERPNext refused a read.");
+  assert.equal(
+    lastRunLine({ ...failed, error: "read_timeout" }, "the ERP"),
+    "Last run 2026-11-16: didn't finish, the ERP didn't answer in time.",
+  );
+  assert.equal(
+    lastRunLine({ ...failed, error: "erpnext_not_connected" }, "the ERP"),
+    "Last run 2026-11-16: didn't finish, the ERP isn't connected.",
+  );
+  assert.doesNotMatch(lastRunLine({ ...failed, error: "read_failed" }, "the ERP"), /\{erp\}/);
+});
+
+// ── Setting a job up (PUT /watch/jobs/{id}) ───────────────────────────────
+
+import {
+  SAVE_FALLBACK,
+  SAVE_REFUSALS,
+  bankAccountList,
+  canSetUp,
+  formFor,
+  hasBankAccounts,
+  hasCompany,
+  reviewerChoices,
+  saveRefusal,
+  updateFor,
+} from "../src/lib/watchJobs.ts";
+
+const MATCHING = {
+  ...JOB,
+  id: "bank_matching",
+  title: "Bank matching",
+  enabled: false,
+  settings: { company: "Acme Ltd", bank_accounts: ["Main - ACME"], amount_cap_day: 50000 },
+  default_settings: { company: "", bank_accounts: [], amount_cap_day: 50000 },
+  reviewer_person_id: 7,
+};
+
+test("the form starts from the job as it stands", () => {
+  assert.deepEqual(formFor(MATCHING), {
+    enabled: false, company: "Acme Ltd", bankAccounts: "Main - ACME", reviewerId: 7,
+  });
+  assert.equal(formFor({ ...MATCHING, reviewer_person_id: null }).reviewerId, null);
+  assert.ok(hasCompany(MATCHING) && hasBankAccounts(MATCHING));
+  const rules = { ...JOB, settings: { company: "" }, default_settings: { company: "" } };
+  assert.ok(hasCompany(rules) && !hasBankAccounts(rules));
+});
+
+test("an older backend without settings offers no setup", () => {
+  assert.equal(canSetUp(JOB), false);
+  assert.equal(canSetUp(MATCHING), true);
+});
+
+test("a save carries exactly the job's keys, other settings as they are", () => {
+  const sent = updateFor(MATCHING, {
+    enabled: true, company: "  Acme GmbH ", bankAccounts: "Main - ACME\n\n  Savings - ACME \nMain - ACME", reviewerId: 9,
+  });
+  assert.deepEqual(sent, {
+    enabled: true,
+    settings: { company: "Acme GmbH", bank_accounts: ["Main - ACME", "Savings - ACME"], amount_cap_day: 50000 },
+    reviewer_person_id: 9,
+  });
+  // A key missing from the job's current settings is sent at its default.
+  const partial = { ...MATCHING, settings: { company: "X" } };
+  assert.deepEqual(Object.keys(updateFor(partial, formFor(partial)).settings).sort(),
+    ["amount_cap_day", "bank_accounts", "company"]);
+  // An inherited key name never leaks in.
+  assert.equal(Object.hasOwn(updateFor(MATCHING, formFor(MATCHING)).settings, "toString"), false);
+});
+
+test("bank accounts are one per line, trimmed, each once", () => {
+  assert.deepEqual(bankAccountList(" A \r\nB\n\nA\n "), ["A", "B"]);
+  assert.deepEqual(bankAccountList(""), []);
+});
+
+test("a reviewer is an active teammate, never the account owner or a demo account", () => {
+  const people = [
+    { id: 1, full_name: "Pat Owner", kind: "team", is_principal: true },
+    { id: 2, full_name: "Zoe Ray", kind: "team", role: "Controller" },
+    { id: 3, full_name: "Ann Lee", kind: "team" },
+    { id: 4, full_name: "Dee Demo", kind: "team", demo: true },
+    { id: 5, full_name: "Sue Off", kind: "team", suspended: true },
+    { id: 6, full_name: "Arch Ived", kind: "team", archived: true },
+    { id: 8, full_name: "Con Tact", kind: "contact" },
+  ];
+  assert.deepEqual(reviewerChoices(people), [
+    { id: 3, full_name: "Ann Lee", role: undefined },
+    { id: 2, full_name: "Zoe Ray", role: "Controller" },
+  ]);
+});
+
+test("a refused save: our words by code, the API's own for a bad setting or reviewer", () => {
+  for (const code of Object.keys(SAVE_REFUSALS)) assert.equal(saveRefusal(code, "ignored"), SAVE_REFUSALS[code]);
+  assert.equal(saveRefusal("bad_reviewer", " A demo account can't review a job. "), "A demo account can't review a job.");
+  assert.equal(saveRefusal("bad_settings", "Setting company isn't of its type or is out of bounds."),
+    "Setting company isn't of its type or is out of bounds.");
+  assert.equal(saveRefusal("bad_settings", "x".repeat(500)).length, 300);
+  for (const [code, message] of [["bad_settings", ""], ["bad_reviewer", 42], ["oops", "server text"], ["", ""],
+    [null, "x"], ["toString", "x"], ["__proto__", "x"]]) {
+    assert.equal(saveRefusal(code, message), SAVE_FALLBACK, String(code));
+  }
+});
+
+test("a run woken by a change names ERPNext in the install's own words", () => {
+  const woken = { ...RUN, woken: true };
+  // A standalone install keeps the name.
+  assert.equal(lastRunLine(woken), "Last run 2026-11-16, after a change in ERPNext: done, 2 notices.");
+  assert.equal(lastRunLine(woken, "the ERP"), "Last run 2026-11-16, after a change in the ERP: done, 2 notices.");
+  assert.equal(
+    lastRunLine({ ...RUN, slot: "notice@abc" }, "the ERP"),
+    "Last run 2026-11-16, after a change in the ERP: done, 2 notices.",
+  );
+});

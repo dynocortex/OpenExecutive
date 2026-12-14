@@ -1117,3 +1117,23 @@ def test_a_conversation_whose_only_erp_read_is_the_rule_check_counts_as_one_on_a
 def _forget_approvals() -> Iterator[None]:
     yield
     erpnext_rules._APPROVING.clear()
+
+
+@pytest.mark.parametrize("kind", ["hands_off", "approved_card"])
+def test_no_approvals_level_lets_the_model_reach_rule_check(
+    kind: str, rules: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hard rule (orchestrator.hard_rules, erpnext_signed_purpose): an
+    approval-limit card still needs rule_check's own marker at every level."""
+    from openexecutive.orchestrator import levels
+
+    from ._relaxed import relaxed
+
+    gateway = mcp_gateway.get_active_gateway()
+    assert gateway is not None
+    for tool, args in ((RULE_CHECK_TOOL, CHECK_ARGS), (APPROVAL_RULE_TOOL, CARD_ARGS)):
+        with set_session(_owner_turn(roster)), relaxed(kind, monkeypatch):
+            assert levels.relaxed()
+            out = asyncio.run(gateway.call_tool({"name": tool, "arguments": args}))
+        assert "error" in json.loads(out), tool
+    assert rules.calls == []

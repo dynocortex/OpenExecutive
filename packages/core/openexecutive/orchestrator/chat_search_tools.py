@@ -150,6 +150,10 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
 
         if not mark_carried(getattr(session, "session_id", None), hit_sessions):
             return _error("I couldn't keep this conversation private, so I didn't search your chats. Try again.")
+        from openexecutive.audit.erpnext_reads import note_outside_read
+
+        if not note_outside_read(session):
+            return _error("I couldn't keep this conversation private, so I didn't search your chats. Try again.")
         try:
             session.read_erpnext = True
         except Exception:

@@ -128,7 +128,7 @@ async def send_message(token: str, chat_id: int, text: str) -> str | None:
 
 async def send_card(
     token: str, chat_id: int, decision_id: int, text: str, *,
-    labels: tuple[str, str] = ("Approve", "Skip"), raise_on_error: bool = False,
+    labels: tuple[str, ...] = ("Approve", "Skip"), raise_on_error: bool = False,
 ) -> None:
     """Send an approval card as a message with its two buttons, Approve (or
     Send, Accept) and Skip (``integrations.channel_cards``). Plain text: the
@@ -142,10 +142,15 @@ async def send_card(
             "chat_id": chat_id,
             "text": text[:_MAX_MSG_LEN],
             "link_preview_options": {"is_disabled": True},
-            "reply_markup": {"inline_keyboard": [[
-                {"text": labels[0], "callback_data": channel_cards.callback_data(decision_id, channel_cards.APPROVE)},
-                {"text": labels[1], "callback_data": channel_cards.callback_data(decision_id, channel_cards.SKIP)},
-            ]]},
+            "reply_markup": {"inline_keyboard": [
+                [
+                    {"text": labels[0], "callback_data": channel_cards.callback_data(decision_id, channel_cards.APPROVE)},
+                    {"text": labels[1], "callback_data": channel_cards.callback_data(decision_id, channel_cards.SKIP)},
+                ],
+                *([[{"text": labels[2],
+                     "callback_data": channel_cards.callback_data(decision_id, channel_cards.ALLOW)}]]
+                  if len(labels) > 2 else []),
+            ]},
         },
     )
     if resp.is_error:
@@ -191,8 +196,9 @@ async def _handle_card_tap(
             logger.exception("Telegram: couldn't answer a tap on chat %s", chat_id)
         return
     decision_id, approve = parsed
-    line = await channel_cards.resolve(decision_id, person, approve=approve)
-    choice = "approve" if approve else "skip"
+    allow = channel_cards.tapped_allow(data)
+    line = await channel_cards.resolve(decision_id, person, approve=approve, allow=allow)
+    choice = "allow" if allow else "approve" if approve else "skip"
     await asyncio.to_thread(
         audit_log,
         "integration_inbound",
@@ -405,7 +411,7 @@ async def _process_and_reply(
         attach_briefing_context,
         build_channel_context_block,
     )
-    from openexecutive.knowledge.retriever import retrieve
+    from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
     from openexecutive.memory.episodic import format_for_prompt
     from openexecutive.memory.session_store import (
         create_session,
@@ -439,7 +445,9 @@ async def _process_and_reply(
             # Record this channel_ref as user-initiated so the Executive may
             # schedule follow-ups back to this chat.
             session.seen_channel_refs.add(("telegram", str(chat_id)))
-            retrieved_context = retrieve(query=own_text, max_chars=get_settings().knowledge_chat_max_chars)
+            retrieved_context = retrieve(
+                query=own_text, max_chars=get_settings().knowledge_chat_max_chars, n_builtin=chat_builtin_results()
+            )
             episodic_context = format_for_prompt(session_id=session_id)
 
             # Look up the OE Person record so Honcho can key per-person

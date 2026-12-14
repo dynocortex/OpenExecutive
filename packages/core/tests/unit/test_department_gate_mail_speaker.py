@@ -108,7 +108,7 @@ def test_a_forged_teammate_from_never_approves_its_own_step(provider: str, rende
     assert person_id == ben and session.email_sender_authenticated is not True
     # Gated as someone in no department: it waits on another approver's card.
     assert speaker is not None and speaker.id is None
-    assert not gate._holds(speaker, [])
+    assert not gate._holds(speaker)
 
 
 @pytest.mark.parametrize(("provider", "render"), [("google", _gmail), ("microsoft", _outlook)])

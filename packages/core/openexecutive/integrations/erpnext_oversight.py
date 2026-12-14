@@ -158,6 +158,8 @@ def _outcome(card: Any, final: dict[str, Any]) -> str:
         return {
             "expired": "expired", "changed": "replaced: ERPNext's reading changed",
             "sod_refused": "not made: separation of duties",
+            # integrations.erpnext_card_keep_up: its document moved in ERPNext.
+            "kept_up": "closed: no longer needed in ERPNext",
         }.get(
             card.reversal_reason or "", "closed"
         )
@@ -442,6 +444,8 @@ def gate(
         **_gate_numbers(rows),
         "expired": sum(1 for r in rows if r.get("outcome") == "expired"),
         "replaced": sum(1 for r in rows if str(r.get("outcome") or "").startswith("replaced")),
+        # Closed because ERPNext moved on: nobody decided them either.
+        "kept_up": sum(1 for r in rows if r.get("outcome") == "closed: no longer needed in ERPNext"),
     }
     earlier = _by_person(before) if before is not None else {}
     people, flags = [], []

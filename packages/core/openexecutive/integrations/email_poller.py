@@ -67,6 +67,8 @@ _failed_attempts: dict[str, int] = {}
 _MAX_ATTEMPTS = 3
 # What a settings stub without `email_turn_timeout_s` gets (config's default).
 _DEFAULT_TURN_TIMEOUT_S = 300.0
+# The wait before the sender check is tried a second time (_prove).
+_PROVE_RETRY_S = 2.0
 
 _SKIP_SENDERS = ("noreply", "no-reply", "mailer-daemon", "postmaster", "do-not-reply")
 
@@ -148,6 +150,8 @@ _REPLY_SUBJECT_RE = re.compile(
     r"^(\[[^\]]{0,40}\]\s*)*(re|fwd?|fw|aw|wg|sv|antw|r)(\[\d{1,3}\])?\s*:",
     re.IGNORECASE,
 )
+# A reply's subject (not a forward's), for _retrieval_query.
+_ANSWER_SUBJECT_RE = re.compile(r"^\s*(\[[^\]]{0,40}\]\s*)*(re|aw|sv|antw|r)(\[\d{1,3}\])?\s*:", re.IGNORECASE)
 # An attachment line is `N. <filename> (<mime>, <size> KB)`, optionally
 # followed by ` [in attached message]`. Parsed by splitting from the right
 # rather than one regex: the filename is free text an email sender controls,
@@ -309,8 +313,18 @@ def _retrieval_query(raw_email: str) -> str:
         (line.split(":", 1)[1] for line in header if line.strip().lower().startswith("subject:")), "",
     )
     new_lines, _forwarded = _new_text_lines(body_lines)
-    words = "\n".join(line for line in (subject.strip(), *new_lines) if line.strip()).strip()
-    return (words or raw_email)[:500]
+    # A reply's subject is the old topic ("Re: last week's question"), and it
+    # drowned out what was asked, so a reply searches only the new lines;
+    # "Re:"/"Fwd:" never reach the search.
+    topic = subject.strip()
+    for _ in range(5):
+        stripped = _REPLY_SUBJECT_RE.sub("", topic, count=1).strip()
+        if stripped == topic:
+            break
+        topic = stripped
+    is_reply = _ANSWER_SUBJECT_RE.match(subject) is not None and any(line.strip() for line in new_lines)
+    words = "\n".join(line for line in ("" if is_reply else topic, *new_lines) if line.strip()).strip()
+    return (words or topic or raw_email)[:500]
 
 
 def _new_text_lines(body: list[str]) -> tuple[list[str], bool]:
@@ -449,6 +463,28 @@ async def _handle_email(
         )
 
 
+# A raw read that is a message: it carries mail headers. An error the tool
+# printed instead ("Error: ...") does not.
+_MIME_HEADER_RE = re.compile(r"(?mi)^(?:received|authentication-results|message-id|from|date):")
+
+
+async def _prove_sender(gateway: Any, message_id: str, from_addr: str) -> bool:
+    """Whether the mail provider authenticated the sender of ``message_id``.
+    A raw read that failed reads as "not authenticated", and a
+    contact's real mail was then treated as possibly forged. When the read
+    gives nothing back, or gives back an error instead of a message, the
+    check is tried once more after a short wait. A message that was read and
+    didn't pass is final, so forged mail costs no wait."""
+    from openexecutive.integrations import fact_confirmation
+
+    if await fact_confirmation.sender_authenticated(gateway, message_id, from_addr):
+        return True
+    if _MIME_HEADER_RE.search(await fact_confirmation.read_raw(gateway, message_id)):
+        return False
+    await asyncio.sleep(_PROVE_RETRY_S)
+    return await fact_confirmation.sender_authenticated(gateway, message_id, from_addr)
+
+
 async def _handle_one_email(
     gateway: MCPGateway,
     message_id: str,
@@ -470,9 +506,7 @@ async def _handle_one_email(
     from_addr = msg.from_addr
 
     async def _prove() -> bool:
-        from openexecutive.integrations.fact_confirmation import sender_authenticated
-
-        return await sender_authenticated(gateway, message_id, from_addr)
+        return await _prove_sender(gateway, message_id, from_addr)
 
     async def _no_send(_to: str, _body: str, _in_thread: bool) -> str | None:
         return "the mailbox's answer is sent with its reply tool"
@@ -566,7 +600,18 @@ async def _handle_mail(
     if any(p in sender_blob for p in _SKIP_SENDERS):
         logger.debug("skipping automated sender for message=%s", message_id)
         return _SKIPPED
-    if mailbox is None and not from_addr:
+    if not message_id.strip("0"):
+        # No real message behind it: a fetch of id "0" returns an error text,
+        # not mail. Nothing to mark read, and never a turn.
+        logger.warning("skipping message=%r: not a real message id", message_id)
+        return _SKIPPED
+    if not from_addr:
+        # No sender to answer. Mailbox mail is marked read so it can't fill
+        # the capped unread listing and starve newer mail; the principal still
+        # finds it in the inbox. A source's mail is left to the source.
+        logger.warning("skipping message=%s with no sender", message_id)
+        if mailbox is not None and done is not None:
+            await done()
         return _SKIPPED
 
     if mailbox is not None and gateway is not None:
@@ -811,14 +856,25 @@ async def _handle_mail(
         return outcome
 
 
+def _contact_of(from_addr: str | None) -> Any:
+    """The principal's contact ``from_addr`` belongs to, or None. On a demo
+    install (``DEMO_RESET_COMPANY`` set), never for a ``.example`` address:
+    the demo's fictional correspondents have them, they belong to no one, so
+    anyone can write one in From, and its mail is a stranger's on every
+    path."""
+    from openexecutive.people.identity import resolve_email_sender, unowned_demo_address
+
+    if unowned_demo_address(from_addr):
+        return None
+    return resolve_email_sender(from_addr, include_contacts=True)
+
+
 def _is_contact(from_addr: str) -> bool:
     """Whether ``from_addr`` is one of the principal's contacts (not on the
     team). False when it can't be told, which holds the mail rather than
     answering it."""
-    from openexecutive.people.identity import resolve_email_sender
-
     try:
-        return resolve_email_sender(from_addr, include_contacts=True) is not None
+        return _contact_of(from_addr) is not None
     except Exception:  # noqa: BLE001 - unknown reads as a stranger.
         logger.warning("contact lookup failed; the mail is treated as a stranger's", exc_info=True)
         return False
@@ -1036,7 +1092,7 @@ def _private_to_principal_mail(from_addr: str, raw_email: str) -> bool:
 
     person = resolve_email_sender(from_addr)
     if person is None:
-        return resolve_email_sender(from_addr, include_contacts=True) is not None
+        return _contact_of(from_addr) is not None
     return person.is_principal is True and _forwarded(raw_email)
 
 
@@ -1115,7 +1171,7 @@ async def _run_executive(
     with its send tool (``reply_block``); mail from a mail source
     (``source``) is answered by mailing the turn's answer through the source,
     which this returns the outcome of."""
-    from openexecutive.knowledge.retriever import retrieve
+    from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
     from openexecutive.memory.episodic import format_for_prompt
     from openexecutive.onboarding.profile_builder import load_or_create_profile
     from openexecutive.orchestrator.executive import Executive
@@ -1210,7 +1266,7 @@ async def _run_executive(
         person = resolve_email_sender(from_addr)
         person_id = person.id if person else None
         if person is None:
-            contact = resolve_email_sender(from_addr, include_contacts=True)
+            contact = _contact_of(from_addr)
     # Mail from someone not in People (a contact or a stranger) is outside
     # text from its first word: the whole turn is held as one that read
     # outside content (orchestrator.outside_content.SENDER).
@@ -1384,7 +1440,15 @@ async def _run_executive(
     if source is not None and answer_to == from_addr.strip().lower():
         from openexecutive.integrations import email_replies
 
-        earlier = email_replies.block(session_id or session.session_id, answer_to)
+        # Their other addresses too (People entry), so a reply on one thread
+        # is known on the next. Other threads only when the mail proved its
+        # sender: a forged From must not read back what went to the real one.
+        proven = session.email_authenticated is True or session.email_sender_authenticated is True
+        their = [getattr(person, "email", "") or "", *(getattr(person, "email_aliases", None) or [])]
+        earlier = email_replies.block(
+            session_id or session.session_id, answer_to,
+            also=[a for a in their if isinstance(a, str)], elsewhere=proven,
+        )
         if earlier:
             base_message += f"\n\n{earlier}"
     if reply_block:
@@ -1426,7 +1490,9 @@ async def _run_executive(
             response = await executive.chat(
                 user_message=base_message,
                 session=session,
-                retrieved_context=retrieve(query=_retrieval_query(raw_email)),
+                retrieved_context=await asyncio.to_thread(
+                    retrieve, query=_retrieval_query(raw_email), n_builtin=chat_builtin_results()
+                ),
                 episodic_context=format_for_prompt(),
                 person_id=person_id,
                 co_present_person_ids=co_present_person_ids or None,

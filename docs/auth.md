@@ -668,7 +668,10 @@ origin. Downloads keep the API's own sandbox policy.
 **What a host origin may call: the host list** (`packages/ui/src/lib/host-list.json`).
 Each entry is a method and an API path. It holds: reading who is signed in (`GET /auth/me`,
 so the host can warn when that isn't its own user), the navigation's badge counts
-(`GET /badges`, for the host's own menu), the briefing, cards (with
+(`GET /badges`, for the host's own menu), whether it is paused (`GET /executive/status`,
+for the host's own paused strip: whether it is paused, the strip's words in `banner` and
+how many actions wait, never when, by whom or why it was paused, and never pausing or
+resuming), the briefing, cards (with
 ERPNext's draft cards and the ERPNext alerts that suggest one, `GET /erpnext/drafts` and
 `GET /erpnext/alert-drafts`, and Act as me's drafted replies and suggested actions,
 `GET /delegation/replies` and `GET /delegation/actions`), conversations (with how the Chats list groups them, `POST /sessions/topics/layout`, and the attachment limits, `GET /chat/limits`) and the watch list (with its form's choices and a preview of a new watch, `GET /watchlist/form` and `POST /watchlist/preview`, which save nothing);
@@ -980,6 +983,7 @@ curl -sv -H "x-api-key: $SHARED" https://api.example.com/sessions           # 20
 - Missing-secret deploys silently exposing the API (the `OE_PUBLIC_DEPLOYMENT` fail-closed guard)
 - Other pages on the same site — to a browser, every `localhost` port is one site — posting to the UI proxy with your cookie (it refuses writes whose `Sec-Fetch-Site` isn't `same-origin`)
 - Other sites framing the UI's buttons (clickjacking) and injected scripts running in its pages (the pages' `Content-Security-Policy`: `frame-ancestors` and a nonce per response)
+- A team member or demo person reading what the whole company's AI work cost, and when and by which part it ran (`GET /audit/usage` is the principal's alone once there is one: 403 for anyone else, and the Token usage page isn't listed for them; a teammate sees one of their own conversations' cost in the Audit log)
 - A host origin's scripts (`OE_HOST_ORIGINS`) approving cards, sending mail, changing settings or People, or acting through a chat turn (the host list; the `host` surface's read-only chat, which a conversation keeps once a host's page wrote in it; changes in a frame confirmed inside it only once the browser reports the question seen, or on this app's own page where it can't)
 
 **Does not mitigate:**

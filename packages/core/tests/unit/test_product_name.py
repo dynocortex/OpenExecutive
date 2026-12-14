@@ -109,11 +109,49 @@ def test_a_chip_names_the_product_for_its_own_parts(monkeypatch: pytest.MonkeyPa
     assert labels_for("google_workspace__frobnicate_things")[0].endswith("· Google")
 
 
-def test_the_panels_refusals_name_the_product(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_panels_refusals_name_no_product(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Named or not, the panel's refusals name no product, so an install that
+    never set OE_PRODUCT_NAME can't show a name the person doesn't know."""
     from openexecutive.integrations import erpnext_panel
 
-    _named(monkeypatch, None)
-    assert "OpenExecutive" in erpnext_panel._not_set_up() and "OpenExecutive" in erpnext_panel._not_on_roster()
-    _named(monkeypatch, "Dynocortex")
-    for text in (erpnext_panel._not_set_up(), erpnext_panel._not_on_roster()):
-        assert "Dynocortex" in text and "OpenExecutive" not in text and "ERPNext" not in text
+    for name in (None, "Dynocortex"):
+        _named(monkeypatch, name)
+        for text in (erpnext_panel._not_set_up(), erpnext_panel._not_on_roster()):
+            assert not any(n in text for n in ("Dynocortex", "OpenExecutive", "Open Executive", "ERPNext")), text
+
+
+# ── the Executive's name, and the name the reply check holds a draft for ─────
+
+
+def test_a_named_install_shows_its_name_but_its_replies_may_name_the_company(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The product is often its owner's company: a reply that names it is not
+    # a reply that names this app, so the check keeps to Open Executive.
+    from openexecutive.delegation.ghostwriter import lint
+    from openexecutive.orchestrator import disclosure
+    from openexecutive.utils.product_name import executive_name, lint_executive_name
+
+    monkeypatch.delenv("EXEC_DISPLAY_NAME", raising=False)
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    monkeypatch.setenv("AI_DISCLOSURE", "on")
+    monkeypatch.delenv("AI_DISCLOSURE_CHAT_TEXT", raising=False)
+    assert executive_name() == "Dynocortex"
+    assert disclosure.chat_line() == "Dynocortex · AI assistant"
+    draft = "Thanks, Dynocortex will ship the order on Friday."
+    _, flags = lint(draft, allowed_text="", exec_name=lint_executive_name())
+    assert "names_the_executive" not in flags
+    _, flags = lint("Open Executive wrote this.", allowed_text="", exec_name=lint_executive_name())
+    assert "names_the_executive" in flags
+
+
+def test_a_set_display_name_is_still_held_in_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.delegation.ghostwriter import lint
+    from openexecutive.utils.product_name import executive_name, lint_executive_name
+
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    monkeypatch.setenv("EXEC_DISPLAY_NAME", "Ava")
+    assert executive_name() == "Ava"
+    assert lint_executive_name() == "Ava"
+    _, flags = lint("Ava drafted this for you.", allowed_text="", exec_name=lint_executive_name())
+    assert "names_the_executive" in flags

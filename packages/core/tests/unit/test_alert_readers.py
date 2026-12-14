@@ -401,10 +401,14 @@ def test_a_named_alerts_triage_never_sees_the_principals_private_alerts(world: S
         source="email", external_id="m1", severity="high", headline="Private: the CFO is leaving",
         body="b", topic_tags=[PRIVATE_ALERT_TAG], db_path=world.db,
     )
+    # A credit card is written wholly by code: triage never runs on it.
     _send(world, {
         "kind": "credit_hold", "key": "Acme:SO-1", "title": "SO-1 is over its credit limit",
         "for_users": ["sara@co.com"],
     })
+    assert world.seen_by_triage == []
+    # A named kind that is triaged sees none of the principal's private alerts.
+    _send(world, {**PRINCIPALS, "for_users": ["sara@co.com"]})
     assert world.seen_by_triage == [[]]
 
 

@@ -32,6 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from openexecutive.api import caller as api_caller
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.evals.persistence import (
     append_scenario_result,
     cancel_eval_run,
@@ -59,7 +60,7 @@ from openexecutive.evals.scenarios import (
 
 logger = logging.getLogger(__name__)
 
-PRINCIPAL_ONLY_DETAIL = "Only the principal can use evals."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can use evals."
 
 
 def _principal_only(request: Request) -> None:

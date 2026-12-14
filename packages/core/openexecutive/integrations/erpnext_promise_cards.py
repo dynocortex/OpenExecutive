@@ -701,6 +701,10 @@ async def handle_list(tool_input: dict[str, Any]) -> str:
     session_id = getattr(session, "session_id", None)
     if not mark_carried(session_id, set()):
         return _error("Your promises can't be listed right now. Try again in a moment.")
+    from openexecutive.audit.erpnext_reads import note_outside_read
+
+    if not note_outside_read(session):
+        return _error("Your promises can't be listed right now. Try again in a moment.")
     try:
         session.read_erpnext = True
     except Exception:
@@ -874,11 +878,17 @@ async def follow_up(person: Any, caller: Any, promise_id: int) -> tuple[int, boo
         raise CardRefused(409, "drafts_off", "ERP drafts are turned off here, or the ERP isn't connected.")
     if not person.is_principal and not (drafts.teammates_on() and signing_on()):
         raise CardRefused(409, "drafts_off", "ERP drafts aren't open to teammates here.")
+    from openexecutive.integrations import erpnext_sod_all
+
+    own = erpnext_sod_all.own_card_refusal("ToDo", "create")
+    if own is not None:
+        # A follow-up ToDo of their own the ERP would refuse them under `all`.
+        raise CardRefused(409, "sod_own", own)
     email = _person_for(person.id, caller).email.strip().lower()
     raw_fields, why = _follow_up_fields(promise, email)
     fields = drafts.check_fields("ToDo", raw_fields)
     if isinstance(fields, str):
-        raise CardRefused(409, "not_offered", f"ERP ToDo drafts aren't offered here: {fields}")
+        raise CardRefused(409, "not_offered", f"Task drafts aren't offered here: {fields}")
     waiting = drafts.open_cards(person.id)
     digest = drafts._digest(person.id, "ToDo", fields)
     if len(waiting) >= drafts.OPEN_CARDS_MAX and not any(drafts._payload(c).get("digest") == digest for c in waiting):

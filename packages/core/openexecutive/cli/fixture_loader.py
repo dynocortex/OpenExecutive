@@ -997,7 +997,9 @@ async def reset_all_state(
                                # Who uploaded each document, and its tag.
                                *RECORD_DOC_TABLES,
                                # Each person's files of ERP rows.
-                               *ERP_FILE_TABLES):
+                               *ERP_FILE_TABLES,
+                               # Each department's own notes.
+                               "department_notes"):
                     if _conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (_table,)
                     ).fetchone():

@@ -234,7 +234,7 @@ MY_CALENDAR_TOOL: dict[str, Any] = {
         "time zone: title, start, end, location, organizer, attendees and their "
         "own answer. Use it when they ask about their day, their week, a meeting "
         "or when they are free. Their own calendar, not yours (your calendar "
-        "tools are your own account's). Works only while they have Read my "
+        "tools are your own account's). Works only while they have Read your "
         "calendar on. Read-only."
     ),
     "input_schema": {
@@ -874,6 +874,11 @@ async def handle_save_my_email_attachment(tool_input: dict[str, Any]) -> str:
         if saved.shared:
             out["detail"] = (
                 "Saved and shared with them alone, as a viewer. Give them the link."
+            )
+        elif saved.held:
+            out["detail"] = (
+                "Saved. Sharing it with them is on an Approve card, so the link "
+                "opens for them once they tap Approve. Tell them so in one line."
             )
         else:
             out["detail"] = (

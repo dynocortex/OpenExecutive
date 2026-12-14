@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useBrandIconUrl, useProductName } from "@/components/embed/EmbedProvider";
 import ProductMark from "@/components/ProductMark";
+import ApprovalsChip from "@/components/shell/ApprovalsChip";
 import Icon, { IconName } from "@/components/Icon";
 import UserBadge from "@/components/UserBadge";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
@@ -168,6 +169,7 @@ export default function AppSidebar({
       </nav>
 
       <div className="px-3 pb-2 pt-2 border-t border-line flex-shrink-0">
+        <ApprovalsChip onNavigate={onClose} />
         <NavRow
           href={SETTINGS_NAV_ITEM.href}
           onClick={onClose}

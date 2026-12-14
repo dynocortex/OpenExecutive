@@ -199,14 +199,14 @@ KEPT_WO_LINE = (
 )
 PLANNER_LINE = (
     "The job's assign_to_planner can't take Work Order tasks (it names the person who set up the job, a demo "
-    "account, or isn't a plain email address), so none were prepared. Name someone else in Settings → Watch "
-    "jobs."
+    "account, or isn't a plain email address), so none were prepared. Name someone else in the job's "
+    "settings (whoever runs the app changes them)."
 )
 # The reviewer can't take a kind's tasks and no setting names someone else:
 # the principal hears it once a run, with the count (code's words only).
 NO_ASSIGNEE_LINE = (
     "{n} {what} got no task: {setting} is empty and the job's reviewer can't take them ({why}). Name someone "
-    "in {setting}, or another reviewer, in Settings → Watch jobs."
+    "in {setting} (whoever runs the app changes it), or another reviewer in Settings → Watch jobs."
 )
 REVIEWER_WHY = {
     "no_reviewer": "the job has no reviewer",

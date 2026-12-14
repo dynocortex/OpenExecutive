@@ -26,9 +26,11 @@ from pydantic import ValidationError
 
 from openexecutive.api import caller as api_caller
 from openexecutive.api.demo_gate import refuse_demo_reader
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.workflows import (
     get_workflow,
     list_workflows,
+    run_control,
 )
 from openexecutive.workflows.dynamic_models import (
     TOOL_NAME_RE,
@@ -136,7 +138,13 @@ async def get_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     returning it would re-send the whole run body every few seconds to render
     a progress list that only needs the step ids.
     """
-    run = _visible_run(run_id, request)
+    # The person a run waits on may open it to answer it (a sign-off card on
+    # their Home links here), as POST …/decision lets them; once it no longer
+    # waits, it's back to the run's own readers.
+    run = _visible_run(run_id, request, awaited_may_see=True)
+    caller, team = _run_reader(request)
+    if not team and run.get("owner_person_id") != caller and run.get("status") != "awaiting_human":
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     run["resume_progress"] = _resume_progress(run.pop("resume_state_json", None))
     run["rerunnable"] = _rerunnable(run)
     return run
@@ -158,10 +166,61 @@ def _rerunnable(run: dict[str, Any]) -> bool:
 
 @router.delete("/workflows/runs/{run_id}")
 async def delete_workflow_run(run_id: str, request: Request) -> dict[str, str]:
-    _visible_run(run_id, request)
+    """Delete a finished run. The principal's, or a teammate's for a run
+    they started (a team run is the principal's alone, as with Stop); a run
+    still going or waiting on someone is refused until it is stopped."""
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.workflows.persistence import STOPPABLE
+
+    run = _visible_run(run_id, request)
+    owner = run.get("owner_person_id")
+    caller = _caller_person_id(request)
+    if not caller_is_principal(request) and (owner is None or owner != caller):
+        raise HTTPException(status_code=403, detail="Only the owner can delete the team's runs.")
+    if run.get("status") in STOPPABLE:
+        raise HTTPException(status_code=409, detail="This run hasn't finished. Stop it first.")
     if not delete_run(run_id):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    from openexecutive.audit import log_event as audit_log
+
+    audit_log(
+        "workflow_run_deleted",
+        f"Deleted run {run_id}",
+        actor="user",
+        details={"run_id": run_id, "by_person_id": caller},
+        private=True,
+        private_to_person=owner if isinstance(owner, int) else None,
+    )
     return {"status": "deleted", "run_id": run_id}
+
+
+@router.post("/workflows/runs/{run_id}/stop")
+async def stop_workflow_run(run_id: str, request: Request) -> dict[str, str]:
+    """Stop a run that hasn't finished (Stop run on its page, Stop in Runs).
+
+    Nothing more runs; what it already did stays done. Who may stop it is
+    the principal, or a teammate for a run they started.
+    """
+    from openexecutive.api.routes.people import caller_is_principal
+    from openexecutive.workflows.persistence import stop_run
+
+    run = _visible_run(run_id, request)
+    if not caller_is_principal(request):
+        caller = _caller_person_id(request)
+        if caller is None or run.get("owner_person_id") != caller:
+            raise HTTPException(status_code=403, detail="Only the owner can stop the team's runs.")
+    if not stop_run(run_id):
+        raise HTTPException(status_code=409, detail="This run has already finished.")
+    run_control.stop(run_id)
+    from openexecutive.audit import log_event as audit_log
+
+    audit_log(
+        "workflow_run_stopped",
+        f"Stopped: {run.get('title') or run.get('workflow_name')}",
+        actor="user",
+        details={"run_id": run_id},
+    )
+    return {"status": "stopped", "run_id": run_id}
 
 
 @router.post("/workflows/runs/{run_id}/rerun")
@@ -192,7 +251,7 @@ def rerun_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     caller = _caller_person_id(request)
     if not caller_is_principal(request) and (assignee is None or caller != assignee):
         raise HTTPException(
-            status_code=403, detail="Only the principal, or the person it goes to, can run it again."
+            status_code=403, detail=f"Only {ACCOUNT_OWNER}, or the person it goes to, can run it again."
         )
     try:
         # Spent for whoever asked for it again (the scheduler binds them).
@@ -249,7 +308,7 @@ async def decide_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     caller = _resolve_caller_person_id(request)
     if not is_principal_or_self(caller, awaiting):
         raise HTTPException(
-            status_code=403, detail="Only the person this is waiting on, or the principal, can answer."
+            status_code=403, detail=f"Only the person this is waiting on, or {ACCOUNT_OWNER}, can answer."
         )
     assert caller is not None  # is_principal_or_self refuses an unresolved caller
     resolution = WaitForHumanResolution(
@@ -259,7 +318,15 @@ async def decide_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
         parsed_decision={"decision": decision, "note": "answered in the web app"},
         person_id=caller,
     )
-    if not await apply_resolution(run_id, resolution):
+    from openexecutive.workflows.persistence import RunInputNotRecorded
+
+    try:
+        applied = await apply_resolution(run_id, resolution)
+    except RunInputNotRecorded:
+        raise HTTPException(
+            status_code=503, detail="Your answer couldn't be recorded just now. Try again in a moment."
+        ) from None
+    if not applied:
         raise HTTPException(status_code=409, detail="This run was answered already.")
     return {"status": "resolved", "run_id": run_id, "decision": decision}
 
@@ -817,7 +884,7 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
                 "steps": [s.model_dump() for s in workflow.steps()],
             })
 
-            async for event in workflow.run(inputs=inputs, store=store):
+            async for event in run_control.watch(run_id, workflow.run(inputs=inputs, store=store)):
                 # An approval-gate step yields a WaitForHumanEvent (not a
                 # WorkflowEvent): checkpoint the run, tell the client it is
                 # paused, and stop. The resumer applies the timeout policy;
@@ -879,6 +946,9 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
                     "run_id": run_id,
                     "message": "Workflow finished without producing an artifact",
                 })
+        except run_control.RunStopped:
+            # Marked stopped by the Stop route; nothing to write.
+            yield _sse({"type": "stopped", "run_id": run_id, "terminal": True})
         except Exception as exc:  # noqa: BLE001 — must report any failure to the client
             logger.exception("workflow.run_failed run_id=%s workflow=%s", run_id, workflow.name)
             # NOT after a successful checkpoint. `fail_run` has no status
@@ -926,7 +996,7 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
 # -----------------------------------------------------------------------------
 
 
-PRINCIPAL_ONLY_DETAIL = "Only the principal can run this workflow."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can run this workflow."
 
 
 def refuse_principal_only_run(

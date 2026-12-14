@@ -293,7 +293,12 @@ def _baseline(company: str) -> tuple[int, str] | None:
 
 
 def _notice(key: str, summary: str, note: str) -> CardSpec:
-    return CardSpec(key=key, summary=summary, notes=(note,), to_principal=True)
+    """A chain notice. Its summary is code's own words, so it is in the
+    product's words on an install with a name, as the notes are
+    (``connected_systems.in_product_reply``)."""
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    return CardSpec(key=key, summary=in_product_reply(summary), notes=(note,), to_principal=True)
 
 
 def chain_notices(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -> Sequence[CardSpec]:

@@ -38,7 +38,7 @@ export function oversightFilename(disposition: string | null, today: Date = new 
   const match = disposition ? /filename="([^"]+)"/.exec(disposition) : null;
   const named = match?.[1] ?? "";
   if (/^[\w.-]+\.csv$/.test(named)) return named;
-  return `erpnext-draft-oversight-${today.toISOString().slice(0, 10).replaceAll("-", "")}.csv`;
+  return `draft-oversight-${today.toISOString().slice(0, 10).replaceAll("-", "")}.csv`;
 }
 
 /** The route's own message for a refused or failed export. */

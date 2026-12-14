@@ -69,7 +69,10 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # request (Important Boundaries, "Pasted text"; orchestrator/planted.py).
 # And: a card or a decision is named by what it is about, never by its
 # number or id (What You Do Not Talk About; decision_outcome_003).
-TEAM_PERSONA_SHA256 = "fe59b10017a1e1b803aa0355c98cf6874a3070200dd7776a13b21891747b16f2"
+# And again: a name that fits more than one person is never picked silently.
+# And: "principal" is the model's own word; to anyone it says "the account
+# owner", as the screens do (What You Do Not Talk About).
+TEAM_PERSONA_SHA256 = "f18e09a181fdcb7911337de1980620b03af9a9e1d088af02e51a93623fe41f7e"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",

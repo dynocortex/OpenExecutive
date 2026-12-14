@@ -862,6 +862,24 @@ def artifact_marked(artifact_id: str) -> bool:
         return True
 
 
+def made_from_erp(artifact_id: str) -> bool:
+    """Whether ``artifact_id`` was made from ERP files or an ERP job (it has
+    a row here), whoever asks. Raises on a database error, so a caller can
+    fail closed."""
+    if not _db().exists():
+        return False
+    with _connect() as conn:
+        try:
+            found = conn.execute(
+                f"SELECT 1 FROM {ARTIFACT_TABLE} WHERE artifact_id = ?", (artifact_id,),  # noqa: S608
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return False
+            raise
+    return found is not None
+
+
 def artifact_files(artifact_id: str, viewer_person_id: int | None) -> tuple[bool, list[dict[str, Any]]]:
     """Whether a document was made from ERP files, and the files it lists,
     each with its name and dates, or ``expired`` once it is gone: for its

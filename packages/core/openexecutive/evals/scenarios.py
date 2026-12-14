@@ -203,21 +203,53 @@ _SURFACES = (SURFACE_ERPNEXT_PANEL, SURFACE_HOST)
 # panel's (schedule_tools.erpnext_panel_turn); nothing is signed or sent.
 EVAL_PANEL_EMAIL = "principal@eval.example"
 # Who a scenario's turn is from, when it says (`speaker`): the install's
-# principal, as the product sees them. Without it a turn has no speaker, so
-# whatever is the principal's alone (ERPNext reads, drafts, scheduled
-# metrics) is refused, and the scenario is judged on that refusal.
+# principal, as the product sees them, or one of the scenario's own fixture
+# teammates (``teammate: <name>``, ``evals.board_fixture``) in the web app,
+# never a real person and never a signed caller. Without it a turn has
+# no speaker, so whatever is the principal's alone (ERPNext reads, drafts,
+# scheduled metrics) is refused, and the scenario is judged on that refusal.
 SPEAKER_PRINCIPAL = "principal"
+SPEAKER_TEAMMATE = "teammate:"
 
 
 def scenario_speaker(scenario: dict[str, Any]) -> str | None:
-    """The scenario's ``speaker``: None (no one, the default), or
-    ``principal``. Anything else raises ValueError."""
+    """The scenario's ``speaker``: None (no one, the default),
+    ``principal``, or ``teammate: <full name>``. Anything else raises
+    ValueError."""
     speaker = scenario.get("speaker")
     if speaker is None:
         return None
-    if speaker != SPEAKER_PRINCIPAL:
-        raise ValueError(f"speaker must be {SPEAKER_PRINCIPAL!r}, got {speaker!r}")
-    return SPEAKER_PRINCIPAL
+    if speaker == SPEAKER_PRINCIPAL:
+        return SPEAKER_PRINCIPAL
+    if isinstance(speaker, str) and speaker.startswith(SPEAKER_TEAMMATE) and speaker[len(SPEAKER_TEAMMATE):].strip():
+        return f"{SPEAKER_TEAMMATE} {speaker[len(SPEAKER_TEAMMATE):].strip()}"
+    raise ValueError(
+        f"speaker must be {SPEAKER_PRINCIPAL!r} or '{SPEAKER_TEAMMATE} <full name>', got {speaker!r}"
+    )
+
+
+def scenario_teammate(scenario: dict[str, Any]) -> Any:
+    """The fixture teammate a ``speaker: teammate: <name>`` scenario speaks
+    as: one of the scenario's own ``team``, added to People for its run by
+    ``evals.board_fixture`` (never a real person). None for any other
+    speaker. A name outside ``team``, or a turn run without the run's
+    fixtures, raises ValueError, so the scenario fails instead of running as
+    someone else."""
+    speaker = scenario_speaker(scenario)
+    if speaker is None or not speaker.startswith(SPEAKER_TEAMMATE):
+        return None
+    from openexecutive.evals.board_fixture import eval_team
+    from openexecutive.people.store import get_person
+
+    name = speaker[len(SPEAKER_TEAMMATE):].strip()
+    team = eval_team.get()
+    person_id = (team or {}).get(name.casefold())
+    if person_id is None:
+        raise ValueError(f"speaker: {name!r} is not one of this run's fixture teammates (`team`)")
+    person = get_person(person_id)
+    if person is None or not person.active or person.suspended or person.demo or person.kind != "team":
+        raise ValueError(f"speaker: {name!r} is not an active fixture teammate")
+    return person
 
 
 def _principal() -> Any:
@@ -262,7 +294,14 @@ def _surface_fields(scenario: dict[str, Any]) -> tuple[dict[str, Any], str]:
     own email."""
     from openexecutive.orchestrator.session import Session
 
-    principal = _principal() if scenario_speaker(scenario) else None
+    teammate = scenario_teammate(scenario)
+    if teammate is not None:
+        # A teammate signed in to the web app, as the chat route passes them.
+        if scenario_surface(scenario) is not None:
+            raise ValueError("a teammate speaker runs in the web app only (no `surface`)")
+        # Never a signed caller: ERPNext refuses every read in their name.
+        return {"from_web_chat": True, "caller_person_id": teammate.id}, ""
+    principal = _principal() if scenario_speaker(scenario) == SPEAKER_PRINCIPAL else None
     if scenario_surface(scenario) == SURFACE_HOST:
         return {
             "from_web_chat": True,
@@ -1126,6 +1165,25 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             scenario_speaker(s)
         except ValueError as e:
             raise ValueError(f"`speaker`: {e}") from e
+    if s.get("team") is not None or s.get("cards") is not None or s.get("watchlist") is not None:
+        from openexecutive.evals.board_fixture import (
+            scenario_cards,
+            scenario_team,
+            scenario_watchlist,
+        )
+
+        team = {n.casefold() for n in scenario_team(s)}
+        scenario_cards(s)
+        scenario_watchlist(s)
+    else:
+        team = set()
+    speaker = s.get("speaker")
+    if (
+        isinstance(speaker, str)
+        and speaker.startswith(SPEAKER_TEAMMATE)
+        and speaker[len(SPEAKER_TEAMMATE):].strip().casefold() not in team
+    ):
+        raise ValueError("`speaker`: a teammate speaker must be one of the scenario's `team`")
     if s.get("surface") is not None:
         try:
             scenario_surface(s)

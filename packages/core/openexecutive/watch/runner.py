@@ -113,7 +113,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from openexecutive.watch import registry
+from openexecutive.watch import notice_ping, registry
 from openexecutive.watch.settings import (
     RUNS_TABLE,
     connect,
@@ -232,10 +232,13 @@ def _scope_refusal(refusal: Mapping[str, Any] | None) -> bool:
 def _not_listed_notice(job: registry.WatchJob, today: date, labels: set[str]) -> registry.CardSpec:
     """The principal's notice that some of the job's reads aren't listed on
     ERPNext's side (their labels, code's words), once a week while it lasts."""
+    from openexecutive.prompts.connected_systems import in_product_reply
+
     year, week, _ = today.isocalendar()
     return registry.CardSpec(
         key=f"not-listed:{job.id}:{year}-W{week:02d}",
-        summary="Some of this job's reads aren't listed on ERPNext's side",
+        # Code's own summary: in the product's words, as the notes are.
+        summary=in_product_reply("Some of this job's reads aren't listed on ERPNext's side"),
         notes=(NOT_LISTED_LINE.format(reads=", ".join(sorted(labels))),),
         to_principal=True,
     )
@@ -1433,6 +1436,10 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     # may be a weekly notice told and skipped on later days. With none, on
     # the first notice left.
     target = _lines_target(due)
+    # The notices left or rewritten for a reviewer this run, told once the
+    # run's notices are all stored and marked (watch.notice_ping). A
+    # reader's own notice is told to them by _readers_done instead.
+    to_tell: list[int] = []
     # Readers told this run: (their People id, their notice's title).
     pushes: list[tuple[int, str]] = []
     readers_counts = {"left": 0, "updated": 0, "dropped": 0}
@@ -1462,22 +1469,29 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
                 if reader is not None:
                     readers_counts["updated"] += 1
                     pushes.append((reader, notice_headline(job, day, spec, _found(notices))))
+                else:
+                    # What it says changed: its reviewer hears it waits (below).
+                    to_tell.append(updating[spec.key].id)
             else:
                 outcome.repeats += 1
             continue
         if take_day(job.id, day, "notices", 1, job.card_cap_day) == 0:
             outcome.capped = len(ordered) - n
             break
-        left = _leave_notice(
+        left_id = _leave_notice(
             job, day, spec, reason=reasons.get(spec.key, ""), key=key, found=_found(notices),
             reasons=reasons, notes=tuple(made.lines) if spec is target else (),
             to=dest, reader=reader, refused=all_refused,
-        ) is not None
+        )
+        left = left_id is not None
         if left and reader is not None:
             readers_counts["left"] += 1
             pushes.append((reader, notice_headline(job, day, spec, _found(notices))))
-        if left:
+        if left and left_id is not None:
             outcome.cards += 1
+            if reader is None:
+                # A new notice: its reviewer hears it waits (below).
+                to_tell.append(left_id)
             if job.once and not job.updates_notice:
                 _mark_told(job, day, spec)
             elif spec.key.startswith(UNCARDED_PREFIX):
@@ -1488,6 +1502,10 @@ async def _run(job: registry.WatchJob, day: str, reads: list[dict[str, Any]]) ->
     if job.readers and run_number is not None:
         held = any(spec.audit.get(registry.READERS_HELD, 0) for spec in notices)
         await _readers_done(job, day, ordered, run_number, pushes, readers_counts, outcome, held=held)
+    if to_tell:
+        # Last, after every notice is stored and marked: a slow chat app or a
+        # restart here loses only the message, never the run's own record.
+        await notice_ping.ping_reviewers(job, day, to_tell)
     return outcome
 
 
@@ -2682,7 +2700,7 @@ def _fail_notice(job: registry.WatchJob, day: str, reason: str, read: str) -> No
             severity="medium",
             headline=f"{job.title} didn't run today",
             body=body,
-            suggested_action="Check the job's setup, or turn it off in Settings.",
+            suggested_action="Check the job in Settings → Watch jobs, or turn it off there (the account owner does).",
             topic_tags=[PRIVATE_ALERT_TAG],
             dedup_key=f"private:failed:{job.id}",
             routed_to_person_id=_principal_id(),

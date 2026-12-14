@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -14,6 +15,17 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-not-used")
 
 from openexecutive.agents import overrides as ov_mod  # noqa: E402
 from openexecutive.api.routes import agents as agents_route  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_test_counts() -> Iterator[None]:
+    """The agent test's per-person cap counts in the process: start each
+    test with none."""
+    from openexecutive.api.routes import agents as agents_route
+
+    agents_route._TESTS.clear()
+    yield
+    agents_route._TESTS.clear()
 
 
 @pytest.fixture

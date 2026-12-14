@@ -142,6 +142,9 @@ APP = "app"
 SENDER = "sender"
 # A read of one of the company's own Drive items (``vet_reads``).
 COMPANY = "company"
+# What the owner's own authenticated mail quotes or forwards: other people's
+# words, whoever passed them on (``integrations.email_poller._principal_email_text``).
+QUOTED = "quoted"
 # A read of the owner's own mailbox or notes (Act as me): checked like any
 # read (``check_mail_read``), but it decides the Act as me lockdown
 # (``delegation.lockdown.mail_lock_holds``), never ``TurnOutside.sources``.
@@ -219,6 +222,11 @@ _FETCH_TOOLS: dict[str, str] = {
 # ``_ATTACHMENT_MARK``): an inlined document's label or a note naming a file.
 _ATTACHMENT_MARK = re.compile(r"\[Attached: |\((?:Attached|Skipped|Could not)\b")
 
+# What the owner's own mail quotes or forwards, as the email poller labels it.
+_QUOTED_BLOCK = re.compile(
+    r'<untrusted_content source="email_quoted"[^>]*>(.*?)</untrusted_content>', re.DOTALL
+)
+
 # A Google or Microsoft 365 tool whose own name (after the server prefix)
 # starts with one of these writes rather than reads, so its result is no
 # outside text: sending three emails or writing a doc it just created stays
@@ -280,6 +288,11 @@ class TurnOutside:
     # The person's own message this turn, as they sent it: what
     # ``card_answers`` reads for their yes.
     user_message: str = ""
+    # Only the words they said, when the caller wrapped them in more (a 1:1
+    # call's apps list and notes, ``Executive.chat``'s ``memory_text``).
+    # None means ``user_message`` is theirs as it stands; "" means they
+    # wrote nothing (an app's own ask), so nothing of it answers a card.
+    own_words: str | None = None
     # Whether this turn approved or answered a Needs you card
     # (``card_answers``): one per message.
     card_answered: bool = False
@@ -322,12 +335,14 @@ def begin_turn(
     user_message: str = "",
     attachment_blocks: list[dict[str, Any]] | None = None,
     retrieved_context: str = "",
+    own_words: str | None = None,
 ) -> TurnOutside:
     """Start a fresh record for a NEW turn: never the previous turn's.
 
     The message counts as outside content when it carries an attachment (an
-    image or PDF block, or a document's text inlined into it), and so does
-    the retrieved context when it quotes a synced folder. So does the whole
+    image or PDF block, or a document's text inlined into it) or the owner's
+    own mail quotes or forwards someone else's, and so does the retrieved
+    context when it quotes a synced folder. So does the whole
     turn when it answers mail from someone not in People
     (``Session.sender_off_team``)."""
     state = TurnOutside(
@@ -337,6 +352,7 @@ def begin_turn(
         web=getattr(session, "from_web_chat", False) is True,
         previous=_TURN.get(),
         user_message=user_message or "",
+        own_words=own_words,
     )
     from openexecutive.orchestrator import outside_mode
 
@@ -355,6 +371,11 @@ def begin_turn(
     synced = synced_sections(retrieved_context)
     if synced:
         _queue(state, SYNCED, synced)
+    # The owner's own mail counts as them, but what it quotes or forwards
+    # doesn't: it is checked like an attached file.
+    quoted = _QUOTED_BLOCK.findall(user_message or "")
+    if quoted:
+        _queue(state, QUOTED, "\n".join(quoted))
     key = _held_key(session, state)
     if key:
         stored = _HELD.pop(key, None)
@@ -413,10 +434,12 @@ def _held_key(session: Any, state: TurnOutside) -> str | None:
 
 def pending_held(session: Any) -> tuple[str, ...]:
     """What the last turn in ``session``'s conversation held for its speaker
-    and still waits on their go, in plain words (``step_words``). The web
-    chat shows it as Approve / Not now buttons under the reply; Approve sends
-    a go (``GO_RE``) as the person's own next message. Empty in a shared
-    chat, with no conversation, or once it has expired. Never raises."""
+    and still waits on their go, in plain words (``step_words``). Always
+    empty: a step held for what the turn read goes on an Approve card
+    (``levels.card_or``), and nothing fills ``TurnOutside.held``, so the web
+    chat's Approve / Not now buttons for held steps never appear. It also
+    answers empty in a shared chat, with no conversation, or once a hold has
+    expired. Never raises."""
     try:
         if session is None or getattr(session, "shared_chat", False) is True:
             return ()
@@ -481,33 +504,6 @@ def step_words(label: str) -> str:
     if sep:
         return _APP_STEP_WORDS.get(app, "A connected-app step")
     return "A step"
-
-
-# Added to a web chat refusal: the reply gets the buttons, so the person taps
-# rather than types.
-WEB_APPROVE_HINT = (
-    " On this screen your reply gets Approve and Not now buttons for it: tell "
-    "them to tap Approve when they're ready, not to say go."
-)
-
-
-def approve_hint() -> str:
-    """``WEB_APPROVE_HINT`` on a web chat turn whose holds the person can
-    approve; else empty."""
-    state = current()
-    if state is None or not state.web or state.shared or SENDER in state.sources:
-        return ""
-    return WEB_APPROVE_HINT
-
-
-def note_held(label: str) -> None:
-    """Remember that the turn in progress refused ``label`` for what it read,
-    for the conversation's next turn. Not on a turn answering mail from
-    someone not in People: no next message of theirs approves anything."""
-    state = current()
-    if state is None or SENDER in state.sources or not label:
-        return
-    state.held.append(str(label)[:200])
 
 
 def _reads(tool_name: str, tool_input: Any) -> bool:
@@ -1875,9 +1871,6 @@ def outside_withheld_error(label: str) -> str:
         why = CONTACT_REFUSAL
     else:
         why = REFUSAL
-    note_held(label)
-    if why is REFUSAL:
-        why += approve_hint()
     return json.dumps({"error": f"{label} was not run. {why}"})
 
 
