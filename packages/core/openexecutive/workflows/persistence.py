@@ -851,4 +851,7 @@ def mark_timed_out(run_id: str, db_path: Path | None = None) -> bool:
             "WHERE run_id = ? AND status = 'awaiting_human'",
             (now, run_id),
         )
-        return cur.rowcount > 0
+        timed_out = cur.rowcount > 0
+    if timed_out:
+        _close_signoff(run_id)
+    return timed_out

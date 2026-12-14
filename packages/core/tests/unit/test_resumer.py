@@ -1144,6 +1144,7 @@ def test_a_run_that_ends_unanswered_closes_its_sign_off_card() -> None:
         ("run-stop", wf_persistence.stop_run),
         ("run-fail", lambda r: wf_persistence.fail_run(r, "timed out")),
         ("run-del", wf_persistence.delete_run),
+        ("run-timeout", wf_persistence.mark_timed_out),
     ):
         _seed_awaiting(run_id, person_id=5)
         with signoff_alerts.signoff_for(run_id):
