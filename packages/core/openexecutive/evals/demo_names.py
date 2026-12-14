@@ -73,6 +73,7 @@ RENAMES: tuple[tuple[str, str], ...] = (
 # - "Allegheny": it starts two renamed names.
 SHORT_FORMS: tuple[tuple[str, str], ...] = (
     ("Metro Transit", "Corlington Transit"),
+    ("Metro", "Corlington"),
     ("Brightline", "Tarrowby"),
     ("Kessler", "Quarvel"),
     ("Keystone", "Torvane"),

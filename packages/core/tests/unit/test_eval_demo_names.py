@@ -59,6 +59,19 @@ def test_names_that_stay_are_kept() -> None:
     assert renamed_text(text) == text
 
 
+def test_a_bare_metro_is_metro_transit_works() -> None:
+    text = "What if Metro pays late? And Metro alone? Raise Metro's limit. Metro Accounts wrote."
+    assert renamed_text(text) == (
+        "What if Corlington pays late? And Corlington alone? Raise Corlington's limit. Corlington Accounts wrote."
+    )
+    # Ids and stub domains in lower case stay as written.
+    assert renamed_text("t-metro-107, ana.ruiz@metro.example, Metropolis") == (
+        "t-metro-107, ana.ruiz@metro.example, Metropolis"
+    )
+    assert demo_names.renamed_key("moves_metros_open_invoices") == "moves_corlingtons_open_invoices"
+    assert demo_names.renamed_key("gives_what_metro_owes") == "gives_what_corlington_owes"
+
+
 def test_a_bare_northgate_is_the_property_manager() -> None:
     text = "back orders: Pinecrest and Northgate for 16A breakers; Northgate's quote"
     assert renamed_text(text) == "back orders: Pinecrest and Brandmoor for 16A breakers; Brandmoor's quote"
