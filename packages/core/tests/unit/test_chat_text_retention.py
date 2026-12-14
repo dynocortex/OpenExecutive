@@ -251,12 +251,15 @@ def test_a_deleted_conversations_words_are_gone_from_the_files_bytes(db: Path) -
 def test_text_freed_before_the_upgrade_leaves_the_file_on_the_first_run(db: Path) -> None:
     row_id = _row(db, "answer_check_changes", "changes", at=OLD, full={"changed": MARKER * 50})
     # Cleared the old way, without secure_delete: the bytes stay in free space.
+    # Off explicitly: some SQLite builds default it on, or to "fast".
     conn = sqlite3.connect(db)
+    conn.execute("PRAGMA secure_delete=OFF")
     conn.execute("UPDATE audit_log SET full_json = NULL WHERE id = ?", (row_id,))
     conn.commit()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     conn.close()
-    assert MARKER.encode() in _file_bytes(db)
+    if MARKER.encode() not in _file_bytes(db):
+        pytest.skip("this SQLite build leaves no freed bytes to clear")
     text_retention.clear_old_text(NOW, force=True)
     assert MARKER.encode() not in _file_bytes(db)
 
