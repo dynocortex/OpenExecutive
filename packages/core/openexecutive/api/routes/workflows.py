@@ -138,7 +138,13 @@ async def get_workflow_run(run_id: str, request: Request) -> dict[str, Any]:
     returning it would re-send the whole run body every few seconds to render
     a progress list that only needs the step ids.
     """
-    run = _visible_run(run_id, request)
+    # The person a run waits on may open it to answer it (a sign-off card on
+    # their Home links here), as POST …/decision lets them; once it no longer
+    # waits, it's back to the run's own readers.
+    run = _visible_run(run_id, request, awaited_may_see=True)
+    caller, team = _run_reader(request)
+    if not team and run.get("owner_person_id") != caller and run.get("status") != "awaiting_human":
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     run["resume_progress"] = _resume_progress(run.pop("resume_state_json", None))
     run["rerunnable"] = _rerunnable(run)
     return run

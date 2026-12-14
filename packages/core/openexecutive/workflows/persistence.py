@@ -228,6 +228,15 @@ def fail_run(
             "WHERE run_id = ? AND status != 'stopped'",
             (error, now, run_id),
         )
+    _close_signoff(run_id)
+
+
+def _close_signoff(run_id: str) -> None:
+    """A run that ends unanswered (failed, stopped, deleted) leaves no sign-off
+    card on Home opening it (workflows.signoff_alerts)."""
+    from openexecutive.workflows.signoff_alerts import close_signoff_cards
+
+    close_signoff_cards(run_id)
 
 
 # What a Stop can end: a run that hasn't finished.
@@ -245,7 +254,10 @@ def stop_run(run_id: str, db_path: Path | None = None) -> bool:
             f"resume_claim = NULL, updated_at = ? WHERE run_id = ? AND status IN ({marks})",
             (now, run_id, *STOPPABLE),
         )
-        return cur.rowcount > 0
+        stopped = cur.rowcount > 0
+    if stopped:
+        _close_signoff(run_id)
+    return stopped
 
 
 def get_run(run_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
@@ -417,7 +429,10 @@ def delete_run(run_id: str, db_path: Path | None = None) -> bool:
         return False
     with _get_conn(_resolve(db_path)) as conn:
         cur = conn.execute("DELETE FROM workflow_runs WHERE run_id = ?", (run_id,))
-        return cur.rowcount > 0
+        deleted = cur.rowcount > 0
+    if deleted:
+        _close_signoff(run_id)
+    return deleted
 
 
 # ---------------------------------------------------------------------------

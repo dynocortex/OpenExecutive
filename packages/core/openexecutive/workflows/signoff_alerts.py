@@ -52,12 +52,18 @@ def file_signoff_card(*, run_id: str, person_id: int, headline: str, body: str) 
     """File the card for ``run_id``'s sign-off, routed to ``person_id``. It
     proposes nothing to approve: the run page is where it's answered. Returns
     its id, or None when it couldn't be filed."""
+    import uuid
+
     from openexecutive.alerts import store
 
+    # One card per question, never per run: a run may have several gates, and
+    # (source, external_id) is unique, so a run-keyed card would drop every
+    # later gate's. A question asked again replaces its run's open card.
+    close_signoff_cards(run_id)
     try:
         return store.insert_alert(
             source=SOURCE,
-            external_id=f"signoff:{run_id}",
+            external_id=f"signoff:{run_id}:{uuid.uuid4().hex[:12]}",
             severity="high",
             headline=headline,
             body=body,
@@ -71,7 +77,8 @@ def file_signoff_card(*, run_id: str, person_id: int, headline: str, body: str) 
 
 
 def close_signoff_cards(run_id: str) -> None:
-    """Resolve the open sign-off card for ``run_id``, once the run was answered.
+    """Resolve ``run_id``'s open sign-off cards (all share its dedup key), once
+    the run was answered or its question is asked again.
     Never raises: the answer counts whether or not the card closes."""
     from openexecutive.alerts import store
 
