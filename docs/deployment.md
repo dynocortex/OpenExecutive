@@ -565,6 +565,19 @@ them, once per database (each is recorded by name in `delegation_upgrades`):
   switch again), this counts how many it kept on:
   `SELECT COUNT(*) FROM delegation_handle_it WHERE chosen_at = (SELECT done_at FROM delegation_upgrades WHERE name = 'handle_it_kept_on');`
 
+**Conversation words in the audit log.** From this release the audit log
+keeps a conversation's words (the text of each turn, tool call and specialist
+consult) for `CHAT_TURN_TEXT_DAYS`, 90 days by default, and clears them at once
+when a conversation is deleted or a person is removed; the rows themselves
+stay. There is no grace period: the first daily run after the upgrade clears
+every row older than the period, in the live database and in every client
+slot's saved copy, then compacts the database file once. An installation that
+must keep everything, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
+**before upgrading**: nothing is then cleared, by the period, a delete or a
+removal. It can be set only here, never from the web app; the API logs
+`chat_text_hold=true|false` at boot. Backups keep older copies until they
+expire, so keep them no longer than the period.
+
 ---
 
 ## Microsoft 365 credentials

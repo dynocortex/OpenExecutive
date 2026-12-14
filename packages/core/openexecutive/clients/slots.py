@@ -421,6 +421,11 @@ def _save_slot_state(settings: Any, slot: Path) -> dict[str, Any]:
                 saved.execute("VACUUM")
         finally:
             saved.close()
+        # Nor words the live log has cleared or would clear: past the period,
+        # or an archived person's (audit/text_retention.py).
+        from openexecutive.audit.text_retention import clear_file
+
+        clear_file(state_dst, datetime.now(UTC))
 
     _write_meta(slot, saved_at=datetime.now(UTC).isoformat())
     return {"docs_saved": docs_copied, "db_saved": db_saved}
@@ -472,6 +477,11 @@ async def _restore_slot_state(
     if is_blank:
         _wipe_per_client_tables()
     else:
+        # A copy saved before the period passed, or before someone in it was
+        # removed, has its words cleared before it goes live.
+        from openexecutive.audit.text_retention import clear_file
+
+        clear_file(slot / "state.db", datetime.now(UTC))
         _restore_db_from_file(slot / "state.db")
     _ensure_schemas()
     _restore_global_tables(preserved)

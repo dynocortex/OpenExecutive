@@ -6769,12 +6769,56 @@ audit:
   failure_mode: All writes swallow exceptions and log a warning — an audit failure must never break a chat turn or tool call. The post-response cache_event emit also `getattr`-guards every usage field so a provider that omits one still produces a row.
   read_path: openexecutive.api.routes.audit — `GET /audit/logs` (filtered list), `GET /audit/logs/{id}` (un-truncated `full_json` drill-down), `GET /audit/sessions/{session_id}` (full ordered timeline + server-derived graph of nodes/edges for the /audit/session/[id] flow-chart view), and `GET /audit/usage` (cross-session token + cost aggregate — totals plus by-day and by-model breakdowns, summed from cache_event rows in SQL via `AuditLogger.usage_summary()` so it scales past the 1000-row `query()` cap; with `?erpnext=1` also `erpnext`, from `AuditLogger.erpnext_usage()` — what ERPNext work cost per unit, for the pilot report, and for the principal only (`caller_is_principal`; anyone else gets 403, while the plain totals stay as they were for them). Each turn counts once, with all its cache_event rows, under the first kind it belongs to — `watch_run_woken` (a watch job's run a change notice woke, a `watch_run` row under turn `watch:<job>:<day>:notice@…`, counted even with no model call), `draft` (an `erpnext_draft_proposed` row), `panel_question` (session `erpnext:<person>:<conversation>`), `party_story` (a `tool_invocation` row of kind mcp naming `erpnext__party_activity`, a customer's or supplier's story, orchestrator.party_story), `question` (a `tool_invocation` row of kind mcp naming any other `erpnext__*` tool) — and two unattended kinds count apart under turn ids of their own, `morning_brief` (`brief-…`, bound around the brief's narrative and grounding in `workflows/morning_brief.py`) and `alert_triage` (`erpnext-alert:<ref>:<month>`, bound in `integrations/erpnext_events._schedule`). Per kind it gives count, calls, token totals, `cost_usd`, the nearest-rank median and 90th percentile of one unit's tokens and cost, `estimated_calls` (rows without a recorded cost, priced on read at today's table) and `unpriced_calls`; `prices_as_of` names the table. Counts and figures only, never a question, answer or ERPNext data; the window bounds the rows that mark a turn as ERPNext's. The scheduled ERP metrics make no model call, so they cost nothing here). For a caller who is not the principal every route leaves out rows private to the principal (see `private_rows`) — the list and its total, the usage totals, a session's timeline (404 when nothing is left) — and a private row's id answers 404 exactly like a missing one.
   redaction: openexecutive.audit.redaction strips secrets and bounds detail blobs (`_DETAILS_MAX_LEN`) so a runaway tool input never bloats the index.
+  text_retention: |
+    openexecutive.audit.text_retention.
+    The rows that carry a conversation's words, logger.TEXT_EVENT_TYPES
+    (chat_turn, tool_invocation, specialist_consult), have them cleared:
+    after CHAT_TURN_TEXT_DAYS (default 90, 7 to 3650) by a daily scheduler
+    pass (clear_old_text, from scheduler.runner._maybe_clear_conversation_text);
+    at once when a conversation is deleted (clear_session, from
+    session_store.delete_session(clear_audit_text=True), which only
+    DELETE /sessions/{id} passes, after its access check; the chat route's
+    clean-up of an unowned id and a brief's rollback never clear), before it
+    deletes anything, every speaker's rows written since the conversation's
+    created_at (less a minute), never older ones under a reused id, and none
+    when it has no row; a failure fails the delete; at once when a person is archived
+    (clear_person, from people.store._after_archive: their private_to_person
+    rows and the sessions whose caller_person_id is theirs), never on a
+    suspend, which stays reversible with everything. The daily pass also
+    clears archived people's rows an archive missed. Clearing
+    (logger.redact_text_rows) empties full_json, cuts summary to what kind
+    of row it was ("User (text cleared after 90 days)", the tool's name
+    first so "mcp:erpnext__" searches still match, "Consulted finance") and
+    details to numbers, flags and a few name labels (tool, kind, model,
+    specialist…), adding text_cleared: period|deleted|removed. The row, its
+    time, session, turn, actor and privacy stay, so the timeline graph, the
+    value summary's counts and the usage report are unchanged. The text
+    leaves the file: the clearing connection runs PRAGMA secure_delete=ON
+    and a wal_checkpoint(TRUNCATE) follows (a reader holding the log makes
+    it busy: logged, and the daily pass checkpoints again); the first daily
+    pass after the upgrade, found by its first_run marker in SQL, and marked
+    only when every slot copy cleared (else retried the next day),
+    VACUUMs the live file once (for text freed earlier, e.g. by
+    drop_full) and clears every client slot copy on disk
+    (company/_client_slots/*/state.db). Slot copies are also cleared on save
+    and before a restore goes live (clients.slots, clear_file, then VACUUM).
+    CHAT_TURN_TEXT_DAYS=keep is a legal hold: nothing is cleared, by the
+    period, a delete or an archive; it is env only, never set from the web
+    app, the API, a tool or MCP, and boot logs chat_text_hold=true|false.
+    0, a number outside 7-3650 or any other word stops the API at boot;
+    blank is the default 90, never keep. No grace on upgrade: the first pass
+    clears everything past the cutoff, and the release notes tell an
+    installation that needs time to set keep first. Each clearing that
+    changed something writes one audit_text_cleared row, private to the
+    principal: why, a count and the cutoff, never text. Not covered: demo
+    reset deletes demo people's chats directly, so their rows go by the
+    period; backups keep older copies until they expire.
   ui_surfaces:
     - /audit — filterable list with optional "Group by session" toggle, clickable session pills, and a per-group mini node-strip with "Open full view →" link
     - /audit/session/[id] — three-pane flow-chart view (React Flow canvas + selected-node detail + collapsible JSON drawer)
     - /audit/usage — cross-session token-usage dashboard (totals cards incl. cost + cache-hit %, by-source, by-model and by-day tables with a UTC date-range filter; the by-source table groups on the row's `actor` and shows server-side searches); reached from the Settings hub (ADVANCED_ITEMS), not the primary nav
   invariants:
-    - Audit is append-only — no UPDATE or DELETE paths from product code.
+    - Audit rows are never edited for content, only cleared or withdrawn: drop_full (a type's full_json after its period), the conversation-text clearing (text_retention above), and withdraw (WITHDRAWABLE types only). Rows stay; only their text goes.
     - summary is the searchable column (LIKE on indexed text), capped at ~300 chars; details_json carries opaque structured fields and is NOT searched.
     - The module-level `_default_logger` is set during FastAPI lifespan via `set_audit_logger()` so non-FastAPI call sites (Executive, integration handlers, scheduler) can log without threading an instance around.
     - Instrumentation observes only — cache_event reads from `final_msg.usage` AFTER each response. The one request-side touch is a top-level usage-accounting flag (OpenRouter's `usage.include`) added by the translator (`to_openai_request`) so the provider reports `usage.cost`; it leaves the messages and the cache_control system blocks byte-identical, so prompt caching is unaffected. Adding new event types must not modify the system-prompt blocks or message construction, or prompt caching will regress.
