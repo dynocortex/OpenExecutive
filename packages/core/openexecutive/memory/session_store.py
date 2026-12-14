@@ -551,8 +551,13 @@ def search_past_messages(
 
 
 def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
+    # Its words leave the audit log first, every speaker's, unless a legal
+    # hold is set (audit/text_retention.py). A failure raises before anything
+    # is deleted, so the delete can be tried again rather than leave them.
+    from openexecutive.audit.text_retention import clear_session
     from openexecutive.orchestrator import conversation_files
 
+    clear_session(session_id)
     conversation_files.forget(session_id)
     if not db_path.exists():
         return False

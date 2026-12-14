@@ -282,6 +282,25 @@ class Settings(BaseSettings):
             return "off"
         return v.strip().lower() if isinstance(v, str) else v
 
+    @field_validator("chat_turn_text_days", mode="before")
+    @classmethod
+    def _parse_chat_turn_text_days(cls, v: Any) -> Any:
+        """``keep`` (any case) or a whole number of days from 7 to 3650;
+        anything else stops the API at boot with this message, so a typo can
+        neither empty the log nor become a hold."""
+        if _blank_or_comment(v):
+            return 90
+        if isinstance(v, str):
+            text = v.strip().lower()
+            if text == "keep":
+                return "keep"
+            if not text.isdigit():
+                raise ValueError("CHAT_TURN_TEXT_DAYS must be keep or a whole number of days from 7 to 3650")
+            v = int(text)
+        if isinstance(v, bool) or not isinstance(v, int) or not 7 <= v <= 3650:
+            raise ValueError("CHAT_TURN_TEXT_DAYS must be keep or a whole number of days from 7 to 3650")
+        return v
+
     @field_validator("share_links_enabled", mode="before")
     @classmethod
     def _parse_share_links(cls, v: Any) -> bool:
@@ -709,6 +728,15 @@ class Settings(BaseSettings):
     roster_ack_daily_cap: int = Field(20, ge=0, le=10_000, alias="ROSTER_ACK_DAILY_CAP")
     roster_request_daily_cap: int = Field(30, ge=0, le=10_000, alias="ROSTER_REQUEST_DAILY_CAP")
     roster_request_ttl_days: int = Field(14, ge=1, le=365, alias="ROSTER_REQUEST_TTL_DAYS")
+
+    # How long the audit log keeps a conversation's words (audit/text_retention.py):
+    # the text of its turn, tool and specialist rows is cleared after this many
+    # days (7 to 3650), and at once when the conversation is deleted or its
+    # person removed; the rows themselves stay. "keep" is a legal hold: nothing
+    # is cleared, by the period, a delete or a removal. Set only here, never
+    # from the web app or the API. 0 is refused, never read as keep; blank is
+    # the default, as every blank setting is.
+    chat_turn_text_days: int | Literal["keep"] = Field(90, alias="CHAT_TURN_TEXT_DAYS")
 
     # Cost caps (audit.cost_caps), in USD, checked before every hosted model
     # call; 0 is off, the default. A day runs in the company's time zone. The

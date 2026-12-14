@@ -289,6 +289,19 @@ def _maybe_clear_answer_check_text(now: datetime) -> int:
         return 0
 
 
+def _maybe_clear_conversation_text(now: datetime) -> int:
+    """Once a day, clear the words of turn, tool and specialist audit rows
+    past CHAT_TURN_TEXT_DAYS (audit/text_retention.py); nothing under a
+    hold. Never raises."""
+    try:
+        from openexecutive.audit.text_retention import clear_old_text
+
+        return clear_old_text(now)
+    except Exception:
+        logger.exception("scheduler: clearing old conversation text failed")
+        return 0
+
+
 def _maybe_sweep_alerts(now: datetime) -> int:
     """Run the expiry sweep if the interval has elapsed. Returns rows expired.
 
@@ -443,6 +456,7 @@ async def run_scheduler(
             _maybe_sweep_alerts(now)
             # Hygiene too: the answer check's old text goes whatever the gates.
             _maybe_clear_answer_check_text(now)
+            _maybe_clear_conversation_text(now)
             if not _company_profile_active():
                 # No active company profile — don't claim or run anything.
                 # Due rows stay 'pending' and fire once onboarding completes.

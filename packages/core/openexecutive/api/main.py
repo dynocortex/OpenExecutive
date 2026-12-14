@@ -333,6 +333,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from openexecutive.orchestrator.artifact_shares import log_state
 
     log_state()
+    # And whether a legal hold keeps every conversation's words in the audit
+    # log (CHAT_TURN_TEXT_DAYS=keep): a boolean only.
+    from openexecutive.audit.text_retention import log_hold_at_startup
+
+    log_hold_at_startup()
 
     # Held shared from here to the end of shutdown: `openexecutive demo-reset`
     # takes it exclusively, so it refuses while the API starts, runs or stops,

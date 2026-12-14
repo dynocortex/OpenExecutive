@@ -1165,6 +1165,11 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+        # Their conversations, for the audit log's words below.
+        session_ids = (
+            [str(r[0]) for r in conn.execute("SELECT session_id FROM sessions WHERE caller_person_id = ?", (person_id,))]
+            if _table_exists(conn, "sessions") else []
+        )
         # The rows of watch notices they dismissed (watch.dismissals): theirs
         # alone, and no use once they're gone.
         from openexecutive.watch.dismissals import forget_person
@@ -1174,6 +1179,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         except Exception:
             # Never a reason to fail the archive itself.
             logger.warning("archive_person: dropping their watch notices' rows failed", exc_info=True)
+    # The words of their conversations and their own rows leave the audit
+    # log, unless a legal hold is set (audit/text_retention.py). Never a
+    # reason to fail the archive: the daily run clears what this missed.
+    try:
+        from openexecutive.audit.text_retention import clear_person
+
+        clear_person(person_id, session_ids)
+    except Exception:
+        logger.warning("archive_person: clearing their conversations' words failed", exc_info=True)
     # The mail the Executive sent them, kept to show the next mail from them
     # (integrations.email_replies). In its own store: a caller passing its own
     # db_path owns that one too.

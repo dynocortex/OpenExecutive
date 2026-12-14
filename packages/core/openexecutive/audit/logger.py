@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -170,6 +171,8 @@ EVENT_TYPES: tuple[str, ...] = (
     # it also marks the brief's conversation as having read ERPNext, and is
     # deleted again when the brief doesn't land.
     "meeting_brief_prepared",  # a press made a brief: the tool and the party type only; never a name or the meeting
+    # How long a conversation's words are kept (audit/text_retention.py) — private to the principal.
+    "audit_text_cleared",  # conversation text was cleared from turn, tool and specialist rows: why, a count and the cutoff; never text
 )
 
 
@@ -511,6 +514,90 @@ _USAGE_SUM_COLS = """
 # written before the brief lands and withdrawn when it doesn't.
 WITHDRAWABLE = frozenset({"meeting_brief_prepared"})
 
+# The rows that carry a conversation's words: what was said and answered, the
+# tool calls with their inputs and results, the specialists' questions and
+# analyses. Their text is cleared after the set period, when a conversation
+# is deleted and when a person is removed (audit/text_retention.py).
+TEXT_EVENT_TYPES: tuple[str, ...] = ("chat_turn", "tool_invocation", "specialist_consult")
+
+# What a cleared row keeps of its details: numbers, flags and these few
+# labels, each only when it reads as a name (a tool, a model, a specialist),
+# never free text.
+_KEPT_LABELS = frozenset({
+    "tool", "kind", "via", "direction", "model", "refused", "held", "specialist", "department",
+})
+_LABEL_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
+_CHAT_LEADS = ("User (added while working)", "User", "Executive")
+_CONSULTED_RE = re.compile(r"^Consulted [A-Za-z0-9_\-]{1,60}")
+
+
+def cleared_summary(event_type: str, summary: str, details: dict[str, Any], why: str) -> str:
+    """``summary`` with its words gone: only what says what kind of row it was
+    (who spoke, the tool's name, which specialist), then ``why``. The tool's
+    name stays first, so a search for it ("mcp:erpnext__") still finds it."""
+    label = ""
+    if event_type == "chat_turn":
+        label = next((lead for lead in _CHAT_LEADS if summary.startswith(f"{lead}:")), "")
+        if not label and summary.startswith("Stopped by user"):
+            label = "Stopped by user"
+        label = label or "Turn"
+    elif event_type == "specialist_consult":
+        match = _CONSULTED_RE.match(summary)
+        label = match.group(0) if match else "Specialist consulted"
+    else:
+        first = summary.split(None, 1)[0].rstrip(":") if summary.strip() else ""
+        tool = details.get("tool")
+        if _LABEL_RE.match(first):
+            label = first
+        elif isinstance(tool, str) and _LABEL_RE.match(tool):
+            label = tool
+        else:
+            label = "Tool call"
+    return f"{label} (text cleared{why})"
+
+
+def cleared_details(details: dict[str, Any], reason: str) -> dict[str, Any]:
+    """``details`` with every piece of text gone: numbers and flags stay, and
+    the few labels in ``_KEPT_LABELS`` when they read as a name."""
+    kept: dict[str, Any] = {}
+    for key, value in details.items():
+        if value is None or isinstance(value, bool | int | float) or isinstance(value, str) and key in _KEPT_LABELS and _LABEL_RE.match(value):
+            kept[key] = value
+    kept["text_cleared"] = reason
+    return kept
+
+
+def redact_text_rows(conn: sqlite3.Connection, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
+    """Clear the words of the ``TEXT_EVENT_TYPES`` rows ``where`` picks, on
+    ``conn``: ``full_json`` emptied, ``summary`` cut to what kind of row it
+    was (``cleared_summary``) and ``details`` to numbers, flags and names
+    (``cleared_details``). The row, its time, session, turn, actor and
+    privacy stay. A row already cleared is left as it is. Returns how many
+    changed; the caller commits. Raises on a database error."""
+    marks = ",".join("?" for _ in TEXT_EVENT_TYPES)
+    rows = conn.execute(
+        "SELECT id, event_type, summary, details_json FROM audit_log"
+        f" WHERE event_type IN ({marks}) AND ({where})"
+        " AND (details_json IS NULL OR NOT json_valid(details_json)"
+        "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
+        (*TEXT_EVENT_TYPES, *params),
+    ).fetchall()
+    for row in rows:
+        try:
+            parsed = json.loads(row[3]) if row[3] else {}
+        except (ValueError, TypeError):
+            parsed = {}
+        details = parsed if isinstance(parsed, dict) else {}
+        conn.execute(
+            "UPDATE audit_log SET full_json = NULL, summary = ?, details_json = ? WHERE id = ?",
+            (
+                cleared_summary(row[1], str(row[2] or ""), details, why),
+                json.dumps(cleared_details(details, reason), default=str),
+                row[0],
+            ),
+        )
+    return len(rows)
+
 
 class AuditLogger:
     """Synchronous SQLite writer/reader for audit events.
@@ -727,6 +814,83 @@ class AuditLogger:
         except Exception:
             logger.warning("audit.drop_full_failed event_type=%s", event_type, exc_info=True)
             return 0
+
+    def redact_text(self, older_than: datetime, *, days: int) -> int:
+        """Clear the words of every turn, tool and specialist row written
+        before ``older_than`` (``redact_text_rows``): the period, from the
+        daily hook in ``audit.text_retention`` alone. Returns how many
+        changed; raises on a database error."""
+        cutoff = older_than.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return self._redact("ts < ?", (cutoff,), why=f" after {days} days", reason="period")
+
+    def redact_session_text(self, session_id: str) -> int:
+        """Clear the words of every turn, tool and specialist row of the
+        conversation ``session_id``, every speaker's: from
+        ``memory.session_store.delete_session`` alone, after the delete's own
+        access check. Returns how many changed; raises on a database error."""
+        if not session_id:
+            return 0
+        return self._redact("session_id = ?", (session_id,), why=": conversation deleted", reason="deleted")
+
+    def redact_person_text(self, person_id: int, session_ids: list[str]) -> int:
+        """Clear the words of every turn, tool and specialist row that is
+        ``person_id``'s own, and of their conversations ``session_ids``: from
+        ``people.store._after_archive`` alone. Returns how many changed;
+        raises on a database error."""
+        ids = [s for s in session_ids if s]
+        changed = self._redact("private_to_person = ?", (int(person_id),), why=": person removed", reason="removed")
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            changed += self._redact(
+                f"session_id IN ({','.join('?' for _ in chunk)})", tuple(chunk),
+                why=": person removed", reason="removed",
+            )
+        return changed
+
+    def redact_archived_text(self, archived_where: Any) -> int:
+        """Clear the words of archived people's rows and conversations that
+        an archive didn't reach (one before this change, or one whose clear
+        failed): ``archived_where(conn)`` gives the clause, or None when this
+        file holds no people. From ``audit.text_retention.clear_old_text``
+        alone. Returns how many changed; raises on a database error."""
+        if not self._db_path.exists():
+            return 0
+        with _get_conn(self._db_path) as conn:
+            where = archived_where(conn)
+            if not where:
+                return 0
+            conn.execute("PRAGMA secure_delete=ON")
+            changed = redact_text_rows(conn, where, (), why=": person removed", reason="removed")
+            conn.commit()
+            if changed:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return changed
+
+    def _redact(self, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
+        if not self._db_path.exists():
+            return 0
+        with _get_conn(self._db_path) as conn:
+            # Overwritten text is zeroed in the file, not left in free pages.
+            conn.execute("PRAGMA secure_delete=ON")
+            changed = redact_text_rows(conn, where, params, why=why, reason=reason)
+            conn.commit()
+            if changed:
+                # And out of the write-ahead log, into the zeroed main file.
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return changed
+
+    def vacuum(self) -> None:
+        """Rewrite the file, so no free page keeps text cleared before
+        ``secure_delete`` was on. Raises on a database error."""
+        if not self._db_path.exists():
+            return
+        conn = sqlite3.connect(str(self._db_path), timeout=30.0)
+        try:
+            conn.execute("PRAGMA busy_timeout=30000")
+            conn.execute("VACUUM")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
 
     def get(self, event_id: int) -> AuditEvent | None:
         """Fetch a single row by id, including the un-truncated `full` payload."""
