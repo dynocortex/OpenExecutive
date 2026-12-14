@@ -100,6 +100,11 @@ async def apply_resolution(
         logger.info("resumer.apply_resolution: run %s not awaiting_human (no-op)", run_id)
         return False
 
+    # Answered, so a sign-off card on Home for it has nothing left to open.
+    from openexecutive.workflows.signoff_alerts import close_signoff_cards
+
+    close_signoff_cards(run_id)
+
     # The approver decided — however they did it (web, Slack, a reply) — so
     # the nudges chasing this approval landed.
     from openexecutive.attunement.outcomes import OUTCOME_ACTED, resolve_by_ref

@@ -1045,3 +1045,33 @@ async def test_a_resumed_run_reads_as_its_owner(
     assert await resumer._execute_resume({"run_id": "r"}, "claim") is True
     (viewer,) = seen
     assert viewer.person_id == expected_person and not viewer.is_principal
+
+
+def test_a_sign_off_that_reached_no_chat_app_gets_a_card_closed_by_the_answer() -> None:
+    """The gate's fallback (inside signoff_for) files a card that carries the
+    run, and answering the run, however it's answered, resolves that card."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import schedule_tools
+    from openexecutive.workflows import signoff_alerts
+
+    _seed_awaiting("run-s", person_id=5)
+    who = SimpleNamespace(full_name="Dana Kim")
+    with signoff_alerts.signoff_for("run-s"):
+        raw = asyncio.run(schedule_tools._alert_undeliverable_person(
+            who, 5, "**Approve this month's stock summary?**\nThe summary is ready.", None,
+        ))
+    assert json.loads(raw)["status"] == "alerted"
+    card = alert_store.get_alert_by_external(signoff_alerts.SOURCE, "signoff:run-s")
+    assert card is not None
+    assert card.headline == "Approve this month's stock summary?"
+    assert card.routed_to_person_id == 5 and not card.suggested_action
+    assert signoff_alerts.signoff_run_id(card.topic_tags) == "run-s"
+
+    resolution = WaitForHumanResolution(
+        run_id="run-s", reply_text="[approve from the web app]", source_channel="web",
+        parsed_decision={"decision": "approve", "note": ""}, person_id=5,
+    )
+    assert asyncio.run(apply_resolution("run-s", resolution)) is True
+    closed = alert_store.get_alert(card.id)
+    assert closed is not None and closed.status == "resolved"

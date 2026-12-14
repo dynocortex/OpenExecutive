@@ -1777,6 +1777,23 @@ async def _alert_undeliverable_person(
     a briefing alert assigned to the person so the message still surfaces."""
     first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     subject = (first_line.strip("* ") or f"Message for {person.full_name}")[:120]
+    from openexecutive.workflows.signoff_alerts import current_signoff_run, file_signoff_card
+
+    signoff_run = current_signoff_run()
+    if signoff_run is not None:
+        # A workflow's sign-off question: a card that opens the run, not a
+        # plain alert whose Approve would leave the run waiting.
+        if file_signoff_card(run_id=signoff_run, person_id=person_id, headline=subject, body=text) is None:
+            return json.dumps({"error": (
+                f"could not deliver to {person.full_name!r} on any configured "
+                f"channel ({last_error or 'no reachable channel'}), nor file its sign-off card"
+            )})
+        return json.dumps({
+            "status": "alerted",
+            "reason": "dm_undeliverable",
+            "person_id": person_id,
+            "detail": (last_error or "no reachable channel for this person"),
+        })
     try:
         from openexecutive.orchestrator.alert_tools import handle_create_alert
 

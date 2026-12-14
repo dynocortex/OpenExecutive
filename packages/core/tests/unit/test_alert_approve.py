@@ -383,3 +383,22 @@ def test_a_card_with_no_action_refuses_edits(client: TestClient, db: Path, turns
     assert res.status_code == 409 and turns.calls == []
     alert = alert_store.get_alert(aid)
     assert alert is not None and alert.status != "ack"
+
+
+def test_a_workflow_sign_off_card_is_never_approved_here(
+    client: TestClient, db: Path, turns: _Turns, events: list,
+) -> None:
+    """A sign-off that reached no chat app is answered on its run page:
+    Approve here would start the "approved proposal" chat and leave the run
+    waiting, so it's refused, and no turn starts."""
+    from openexecutive.workflows import signoff_alerts
+
+    aid = _insert(
+        db, "Approve this month's stock summary?", source=signoff_alerts.SOURCE,
+        suggested_action="", topic_tags=["workflow", f"{signoff_alerts.RUN_TAG_PREFIX}run-1"],
+    )
+    res = client.post(f"/alerts/{aid}/approve", json={})
+    assert res.status_code == 409 and res.json()["detail"] == "Sign this off on its run page."
+    assert turns.calls == []
+    assert approvals.latest_for(aid, db_path=db) is None
+    assert "alert_approved" not in [e for e, _ in events]

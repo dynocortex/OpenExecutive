@@ -553,3 +553,13 @@ def test_open_to_answer_gives_way_to_the_reviews_move_and_to_who_may_answer() ->
     # A card that asks for an OK or is for the reader to know has its own lead.
     assert "open_card" not in keys(offered(proposal(needs="ok")))
     assert "open_card" not in keys(offered(proposal(needs="fyi")))
+
+
+def test_a_sign_off_card_opens_its_run_and_offers_no_approve() -> None:
+    # A workflow's sign-off that reached no chat app (workflows/signoff_alerts):
+    # answered on the run page, so Approve here would only mislead.
+    actions = offered(proposal(signoff_run_id="run 9", suggested_action=""))
+    assert actions[0].key == "open_signoff" and actions[0].primary
+    assert actions[0].label == "Open the sign-off" and actions[0].href == "/jobs/runs/run%209"
+    assert "approve" not in keys(actions) and "approve_with_edits" not in keys(actions)
+    assert "dismiss" in keys(actions)

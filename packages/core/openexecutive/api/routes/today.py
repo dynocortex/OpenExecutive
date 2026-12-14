@@ -272,6 +272,9 @@ class ProposalItem(BaseModel):
     # A scheduled run that failed (workflows/failure_alerts.py): the run the
     # card's Run again queues once more. None on every other card.
     failed_run_id: str | None = None
+    # A workflow's sign-off that reached no chat app (workflows/signoff_alerts.py):
+    # the run the card opens to answer it. None on every other card.
+    signoff_run_id: str | None = None
     # Set when this card is a roster request ("who is this new sender?",
     # people.roster_requests): the UI answers it at /people/requests/{id}
     # (add / same person as / ignore) instead of ack-and-chat. Private to the
@@ -1567,6 +1570,8 @@ def _build_today(
     from openexecutive.briefing.ranking import score_and_categorize
     from openexecutive.workflows.failure_alerts import SOURCE as FAILED_RUN_SOURCE
     from openexecutive.workflows.failure_alerts import failed_run_id
+    from openexecutive.workflows.signoff_alerts import SOURCE as SIGNOFF_SOURCE
+    from openexecutive.workflows.signoff_alerts import signoff_run_id
 
     raw_alerts = _board_alerts(now, include_private=include_private, viewer=viewer, fold_twins=fold_twins)
     superseded_counts = count_superseded_by()
@@ -1603,6 +1608,11 @@ def _build_today(
             failed_run_id=(
                 failed_run_id(alert.topic_tags or [])
                 if alert.source == FAILED_RUN_SOURCE
+                else None
+            ),
+            signoff_run_id=(
+                signoff_run_id(alert.topic_tags or [])
+                if alert.source == SIGNOFF_SOURCE
                 else None
             ),
             roster_request=(
