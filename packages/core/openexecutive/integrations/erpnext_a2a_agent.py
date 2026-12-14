@@ -82,16 +82,6 @@ def _block_dict(block: Any) -> dict[str, Any]:
     return dump(exclude_none=True) if callable(dump) else {"type": kind}
 
 
-def _in_product_words(reply: str) -> str:
-    """The reply as the supplier's agent gets it: in the product's words on an
-    install with a name ("the ERP", never the software's name), as every reply
-    to a person is (``connected_systems.in_product_reply``). Unchanged on an
-    install without one."""
-    from openexecutive.prompts.connected_systems import in_product_reply
-
-    return in_product_reply(reply)
-
-
 def _text_of(response: Any) -> str:
     return "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text").strip()
 
@@ -123,7 +113,7 @@ async def answer(supplier: str, message: str, call: ToolCall, *, model: str | No
         uses = [b for b in response.content if getattr(b, "type", "") == "tool_use"]
         if not uses or last:
             reply = _text_of(response)
-            return SupplierAnswer(_in_product_words(reply or NO_ANSWER)[:MAX_REPLY_CHARS], called)
+            return SupplierAnswer((reply or NO_ANSWER)[:MAX_REPLY_CHARS], called)
         messages.append({"role": "assistant", "content": [_block_dict(b) for b in response.content]})
         results: list[dict[str, Any]] = []
         for use in uses:

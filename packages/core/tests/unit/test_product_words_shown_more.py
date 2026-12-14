@@ -2,9 +2,10 @@
 product's words on an install with a name (OE_PRODUCT_NAME): "the ERP",
 never "ERPNext". Without a name every string stays as it was.
 
-The Audit page's summaries, a watch job's own notice summaries, the supplier
-agent's answers over A2A, and the mail written as a person (the first draft
-and a rewrite of it). Made-up companies, people and amounts."""
+The Audit page's summaries, a watch job's own notice summaries and the mail
+written as a person (the first draft and a rewrite of it). A supplier's agent
+over A2A gets its answer as written: a supplier isn't one of the product's
+people. Made-up companies, people and amounts."""
 from __future__ import annotations
 
 import asyncio
@@ -173,15 +174,10 @@ def _a2a(monkeypatch: pytest.MonkeyPatch) -> str:
     return asyncio.run(erpnext_a2a_agent.answer("Northwind Supplies", "Status of PUR-ORD-2026-00012?", call, model="m")).reply
 
 
-def test_the_supplier_agents_answer_says_the_erp_on_a_named_install(
+def test_the_supplier_agents_answer_stays_as_written_on_a_named_install(
     named: None, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert _a2a(monkeypatch) == "PUR-ORD-2026-00012 is open in the ERP: 40 of 100 received."
-
-
-def test_the_supplier_agents_answer_is_unchanged_without_a_name(
-    unnamed: None, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    # Not one of the product's people: never reworded (connected_systems).
     assert _a2a(monkeypatch) == REPLY
 
 

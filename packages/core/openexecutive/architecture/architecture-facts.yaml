@@ -9258,8 +9258,8 @@ auth:
     ProductReplyStream: ERPNext as "the ERP", Open Executive as the
     product, the panel's through in_product_reply, and every other
     channel's (Slack, Telegram, Discord, Google Chat, email, the
-    scheduler's runs) as Executive.chat returns it, a supplier's agent's
-    answer over A2A (erpnext_a2a_agent.answer) and mail written as a
+    scheduler's runs) as Executive.chat returns it (never A2A: a supplier
+    isn't one of the product's people) and mail written as a
     person (ghostwriter.compose and answers.rewrite, after the link check;
     the writer's signature and a reply's thread subject stay as set); only
     the evals pass
