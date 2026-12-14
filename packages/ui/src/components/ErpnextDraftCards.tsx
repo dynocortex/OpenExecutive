@@ -246,8 +246,8 @@ export function ErpnextDraftCardItem({
         )
       : card.operation === "update" || card.operation === "comment" || card.operation === "block"
           || card.operation === "match" || card.operation === "fill"
-        ? changeMadeLine(card.operation, card.doctype, created?.name ?? "", created?.already_created ?? false)
-        : draftMadeLine(card.doctype, created?.name ?? null, created?.already_created ?? false, named);
+        ? changeMadeLine(card.operation, card.kind_words, created?.name ?? "", created?.already_created ?? false)
+        : draftMadeLine(card.doctype, card.kind_words, created?.name ?? null, created?.already_created ?? false, named);
 
   const link = created?.url && /^https?:\/\//.test(created.url) ? created.url : null;
   // In a host's frame, a document on the host's own origin opens in its desk.
@@ -277,7 +277,9 @@ export function ErpnextDraftCardItem({
           </span>
         )}
         <span className="text-[12px] font-medium text-fg-muted">
-          {card.job_title ? jobCardKind(card.doctype, card.operation, card.job_title) : cardKind(card.doctype, card.operation, named)}
+          {card.job_title
+            ? jobCardKind(card.doctype, card.kind_words, card.operation, card.job_title)
+            : cardKind(card.doctype, card.kind_words, card.operation, named)}
         </span>
         {when && <span className="text-sm text-fg-subtle tabular-nums">{when}</span>}
       </div>
@@ -384,7 +386,7 @@ export function ErpnextDraftCardItem({
                 onClick={openInHost}
                 className="text-sm font-medium text-accent underline"
               >
-                {openDraftLabel(card.doctype, named)}
+                {openDraftLabel(card.kind_words, named)}
               </a>
             )}
             {/* On its own page the page offers the way back; elsewhere it leaves on its own. */}

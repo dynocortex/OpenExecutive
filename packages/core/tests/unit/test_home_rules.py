@@ -526,3 +526,30 @@ def test_a_monitoring_card_for_the_reader_to_know_still_dismisses_the_signal() -
 def test_a_card_that_asks_for_an_ok_still_offers_approve() -> None:
     acts = offered(proposal(needs="ok"))
     assert keys(acts)[0] == "approve" and acts[0].primary
+
+
+@pytest.mark.parametrize("needs", ["answer", "choice"])
+def test_a_card_that_asks_leads_with_open_to_answer(needs: str) -> None:
+    # Answered on its own page, so a host shows the server's primary as it
+    # comes: the alert's page, or the decision's when it has one.
+    [lead] = [a for a in offered(proposal(needs=needs, alert_id=42)) if a.primary]
+    assert (lead.key, lead.label, lead.href) == ("open_card", "Open to answer", "/cards/alert/42")
+    [lead] = [a for a in offered(proposal(needs=needs, decision_instance_id=7)) if a.primary]
+    assert (lead.key, lead.href) == ("open_card", "/cards/7")
+
+
+def test_open_to_answer_gives_way_to_the_reviews_move_and_to_who_may_answer() -> None:
+    # The review's own move still leads; and only whoever may answer is offered it.
+    acts = offered(proposal(needs="answer", failed_run_id="r1"))
+    assert [a.key for a in acts if a.primary] == ["run_again"] and "open_card" not in keys(acts)
+    assert "open_card" not in keys(offered(proposal(needs="answer"), lane="team", principal=False))
+    assert "open_card" not in keys(offered(proposal(needs="answer", category="monitoring")))
+    assert "open_card" not in keys(offered(proposal(needs="answer", review_verdict="likely_stale")))
+    demo = hr.card_actions(
+        proposal(needs="answer", routed_to_person_id=5), lane_="needs_you", caller_is_principal=False,
+        people_by_id={}, snoozes=[], caller_is_demo=True, caller_id=5,
+    )
+    assert "open_card" not in keys(demo)
+    # A card that asks for an OK or is for the reader to know has its own lead.
+    assert "open_card" not in keys(offered(proposal(needs="ok")))
+    assert "open_card" not in keys(offered(proposal(needs="fyi")))

@@ -356,7 +356,7 @@ def test_the_chip_says_it_waits_and_carries_the_card(erp: FakeErpnext, roster: S
     raw = json.dumps(_propose(_owner_turn(roster), {"why": "x", "doctype": "Material Request", "fields": RESTOCK}))
     chip = summarize_action(tool_name=drafts.PROPOSE, tool_input={}, tool_result=raw)
     assert chip is not None
-    assert chip["summary"] == "Waiting for your approval: Material Request draft"
+    assert chip["summary"] == "Waiting for your approval: Material request draft"
     assert isinstance(chip["decision_id"], int) and chip["link"] == "/"
 
 
@@ -1127,6 +1127,8 @@ def test_the_routes_show_and_resolve_a_card_for_its_person_alone(
     olivia, ben = {"x-caller-email": OWNER}, {"x-caller-email": TEAM}
     listed = client.get("/erpnext/drafts", headers=olivia).json()["cards"]
     assert [c["decision_id"] for c in listed] == [card.id] and listed[0]["doctype"] == "Material Request"
+    # Its kind in the product's words, for the web app and ERPNext's desk to show as it comes.
+    assert listed[0]["kind_words"] == "material request"
     assert client.get("/erpnext/drafts", headers=ben).json()["cards"] == []
     assert client.post(f"/decisions/{card.id}/approve", json={"edits": None}, headers=ben).status_code == 404
     edited = client.post(f"/decisions/{card.id}/approve", json={"edits": {"qty": 9000}}, headers=olivia)

@@ -298,8 +298,12 @@ export default function ProposalCard({
   const needs = proposal.needs ?? "";
   const asks = (needs === "answer" || needs === "choice") && Boolean(onAnswer);
   const noApprove = needs === "answer" || needs === "choice" || needs === "fyi";
+  // Where the card is answered in place, the link to its own page to
+  // answer it (open_card) has nothing to add.
   const offered = (proposal.actions ?? []).filter(
-    (a) => !(noApprove && (a.key === "approve" || a.key === "approve_with_edits")),
+    (a) =>
+      !(noApprove && (a.key === "approve" || a.key === "approve_with_edits")) &&
+      !(asks && a.key === "open_card"),
   );
   const asCardAction = (a: HomeCardAction): CardAction | null => {
     switch (a.key) {

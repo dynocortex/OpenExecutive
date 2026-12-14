@@ -67,12 +67,16 @@ ActionKey = Literal[
     "open_in_app",
     "open_person",
     "open_record",
+    "open_card",
     "discuss",
 ]
 Tone = Literal["amber", "emerald", "rose"]
 # A card's needs (alerts.models CARD_NEEDS) that leave Approve out: answered on
 # the card, or only for the reader to know.
 NO_APPROVE_NEEDS = frozenset({"answer", "choice", "fyi"})
+# A card's needs that are answered on the card's own page (its question, or
+# its choices). With no other primary, its primary opens that page.
+ANSWER_NEEDS = frozenset({"answer", "choice"})
 
 
 class CardAction(BaseModel):
@@ -409,6 +413,14 @@ def _uri_component(value: str) -> str:
     return quote(value, safe="-_.!~*'()")
 
 
+def _card_page(proposal: Any) -> str:
+    """The card's own page in the web app: a decision's (/cards/<instance>)
+    when it has one, else the alert's (/cards/alert/<id>)."""
+    if proposal.decision_instance_id is not None:
+        return f"/cards/{_uri_component(str(proposal.decision_instance_id))}"
+    return f"/cards/alert/{_uri_component(str(proposal.alert_id))}"
+
+
 def card_actions(
     proposal: Any,
     *,
@@ -426,7 +438,8 @@ def card_actions(
     The primary is the review's recommended move when it is one the person
     completes (run again, nudge, run a workflow); Dismiss when the review
     thinks the card is stale; Open for a document; nothing for a monitoring
-    signal (Discuss leads); otherwise Approve. Approve is the card's own
+    signal (Discuss leads); Open to answer for a card that asks something
+    (needs "answer" or "choice") with nothing else to lead; otherwise Approve. Approve is the card's own
     person's, or the principal's on a teammate's card, as the server allows.
 
     An ERP alert's card (``proposal.record``) offers Open to everyone who
@@ -527,6 +540,17 @@ def card_actions(
         primary = dismiss
     else:
         primary = rerun or nudge or workflow or approve or (dismiss if needs == "fyi" else None)
+    # A card that asks something and has nothing else to lead with opens its
+    # own page to answer it, for whoever may answer (POST /alerts/{id}/answer:
+    # the card's own person or the principal, never a demo person). A host
+    # shows this as it comes, with no rule of its own for it.
+    open_card: CardAction | None = None
+    if (
+        primary is None and needs in ANSWER_NEEDS and not is_artifact and not is_monitoring
+        and not likely_stale and may_approve and not caller_is_demo
+    ):
+        open_card = CardAction(key="open_card", label="Open to answer", href=_card_page(proposal))
+        primary = open_card
 
     kind = {"is_artifact": is_artifact, "is_monitoring": is_monitoring, "is_decision": is_decision}
     # An ERP alert that came with what moved (proposal.evidence) asks why

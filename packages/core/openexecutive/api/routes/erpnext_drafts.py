@@ -60,6 +60,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from openexecutive.briefing.home_rules import register_waiting_cards
+from openexecutive.integrations import erpnext_words
 from openexecutive.prompts.connected_systems import in_product_reply
 
 router = APIRouter()
@@ -176,6 +177,11 @@ class DraftCardOut(BaseModel):
     doctype: str
     # "create", "update" or "comment" (integrations.erpnext_changes).
     operation: str = "create"
+    # What the card's kind is called where a person reads it ("purchase
+    # order", "payment reminder", "task"), from integrations.erpnext_words:
+    # the web app and ERPNext's desk show it as it comes, with no list of
+    # their own.
+    kind_words: str = ""
     fields: list[DraftFieldOut]
     lines: list[DraftLineOut]
     notes: list[str]
@@ -325,7 +331,9 @@ def _listed(found: list[Any]) -> list[DraftCardOut]:
     out: list[DraftCardOut] = []
     for card in found:
         try:
-            out.append(DraftCardOut(**asdict(card)))
+            row = asdict(card)
+            row["kind_words"] = erpnext_words.kind_words(row.get("doctype"), row.get("operation"))
+            out.append(DraftCardOut(**row))
         except ValidationError:
             logger.error("erpnext_drafts: card %s doesn't fit the list; left out", getattr(card, "decision_id", "?"))
     return out

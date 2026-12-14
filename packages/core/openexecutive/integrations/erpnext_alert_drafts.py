@@ -299,7 +299,10 @@ async def prepare(alert: Any, *, caller: Any) -> tuple[int, bool]:
         raise refused(409, "sod_own", own)
     fields = drafts.check_fields(doctype, raw_fields)
     if isinstance(fields, str):
-        raise refused(409, "not_offered", f"ERP {doctype} drafts aren't offered here: {fields}")
+        from openexecutive.integrations import erpnext_words
+
+        kind = erpnext_words.capitalised(erpnext_words.kind_words(doctype))
+        raise refused(409, "not_offered", f"{kind} drafts aren't offered here: {fields}")
     _room_for(person.id, doctype, fields)
     check_args = {"doctype": doctype, "fields": fields}
     try:
