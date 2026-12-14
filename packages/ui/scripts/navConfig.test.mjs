@@ -183,7 +183,7 @@ test("every Settings tool is in exactly one group, and no group is empty", () =>
 });
 
 test("the Settings tools are grouped by what you'd use them for", () => {
-  const grouped = advancedItemsByGroup(true).map((g) => ({
+  const grouped = advancedItemsByGroup(true, true).map((g) => ({
     key: g.key,
     label: g.label,
     items: g.items.map((i) => `${i.label} → ${i.href}`),
@@ -210,7 +210,19 @@ test("Token usage is listed to the principal only, as GET /audit/usage answers",
   assert.ok(hrefs(true).includes("/audit/usage"));
   assert.ok(!hrefs(false).includes("/audit/usage"));
   assert.ok(!hrefs(undefined).includes("/audit/usage"));
-  assert.deepEqual(ADVANCED_ITEMS.filter((i) => i.principalOnly).map((i) => i.href), ["/audit/usage"]);
+  assert.deepEqual(ADVANCED_ITEMS.filter((i) => i.principalOnly).map((i) => i.href), ["/audit/usage", "/demo"]);
+});
+
+test("the Company Simulator is listed only to the principal, and only where /fixtures is served", () => {
+  const listed = (isPrincipal, simulatorOn) =>
+    advancedItemsByGroup(isPrincipal, simulatorOn).some((g) => g.items.some((i) => i.href === "/demo"));
+  assert.equal(listed(true, true), true);
+  // OE_FIXTURES_ENABLED off (/fixtures not mounted): its page could only fail.
+  assert.equal(listed(true, false), false);
+  // Anyone but the principal: /fixtures refuses them (principal_only).
+  assert.equal(listed(false, true), false);
+  assert.equal(listed(false, false), false);
+  assert.equal(listed(undefined, undefined), false);
 });
 
 test("the Settings hub: one tile per page, each with its own route", () => {
@@ -304,8 +316,8 @@ test("Settings counts the Advanced tools this viewer sees, as Advanced lists the
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
   const hook = read("../src/components/settings/useAdvancedItems.ts");
   // The principal-only tools and the Company Simulator where it is off.
-  assert.match(hook, /advancedItemsByGroup\(isPrincipal\)/);
-  assert.match(hook, /item\.href !== SIMULATOR \|\| simulator/);
+  assert.match(hook, /advancedItemsByGroup\(isPrincipal, simulator\)/);
+  assert.match(hook, /getFixtureStatus\(\)/);
   assert.match(read("../src/app/settings/advanced/page.tsx"), /const groups = useAdvancedItems\(\);/);
   const settings = read("../src/app/settings/page.tsx");
   assert.match(settings, /useAdvancedItems\(\)\.reduce\(/);

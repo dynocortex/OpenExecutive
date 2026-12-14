@@ -447,6 +447,9 @@ export const ADVANCED_ITEMS: AdvancedItem[] = [
     label: "Company Simulator",
     icon: "cog",
     group: "configure",
+    // /fixtures is the principal's alone, and mounted only where
+    // OE_FIXTURES_ENABLED is on (advancedItemsByGroup's `simulatorOn`).
+    principalOnly: true,
     description:
       "Load a ready-made demo company, save a copy of your current data, or have AI make up a new one.",
   },
@@ -462,15 +465,23 @@ export const ADVANCED_ITEMS: AdvancedItem[] = [
 
 // The tools as Settings → Advanced lists them: by group, in ADVANCED_GROUPS
 // order, each keeping its ADVANCED_ITEMS order within the group. The
-// principal-only ones only for the principal (`isPrincipal`).
-export function advancedItemsByGroup(isPrincipal = false): {
+// principal-only ones only for the principal (`isPrincipal`), and the Company
+// Simulator only where the server serves /fixtures (`simulatorOn`).
+export const SIMULATOR_HREF = "/demo";
+
+export function advancedItemsByGroup(isPrincipal = false, simulatorOn = false): {
   key: AdvancedGroupKey;
   label: string;
   items: AdvancedItem[];
 }[] {
   return ADVANCED_GROUPS.map((group) => ({
     ...group,
-    items: ADVANCED_ITEMS.filter((item) => item.group === group.key && (isPrincipal || !item.principalOnly)),
+    items: ADVANCED_ITEMS.filter(
+      (item) =>
+        item.group === group.key &&
+        (isPrincipal || !item.principalOnly) &&
+        (simulatorOn || item.href !== SIMULATOR_HREF),
+    ),
   }));
 }
 
