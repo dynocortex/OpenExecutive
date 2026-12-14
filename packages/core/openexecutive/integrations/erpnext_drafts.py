@@ -2868,7 +2868,8 @@ def chip(tool_input: dict[str, Any], parsed: dict[str, Any] | None) -> dict[str,
     if operation in ("update", "comment") and isinstance(doctype, str):
         from openexecutive.integrations import erpnext_words
 
-        noun = f"{'change to' if operation == 'update' else 'comment on'} a {erpnext_words.kind_words(doctype, operation)}"
+        kind = erpnext_words.with_article(erpnext_words.kind_words(doctype, operation))
+        noun = f"{'change to' if operation == 'update' else 'comment on'} {kind}"
     else:
         noun = kind_label(doctype) if doctype in DRAFT_TOOLS else "ERPNext draft"
     return {

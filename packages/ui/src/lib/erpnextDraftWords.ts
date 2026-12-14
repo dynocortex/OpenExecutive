@@ -30,6 +30,11 @@ function kindOf(words: string | undefined): string {
   return words && words.trim() ? words.trim() : "document";
 }
 
+/** "a purchase invoice", "an item". */
+function withArticle(words: string): string {
+  return `${/^[aeiou]/i.test(words) ? "an" : "a"} ${words}`;
+}
+
 function capitalised(words: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -117,8 +122,8 @@ export function cardKind(doctype: string, words: string | undefined, operation: 
   if (operation === "match") return "Match a bank line";
   if (operation === "fill") return "Fill a mailed supplier invoice";
   if (operation === "block") return `Hold a submitted ${kind}`;
-  if (operation === "update") return `Change to a ${kind}`;
-  if (operation === "comment") return `Comment on a ${kind}`;
+  if (operation === "update") return `Change to ${withArticle(kind)}`;
+  if (operation === "comment") return `Comment on ${withArticle(kind)}`;
   return draftKind(doctype, words, named);
 }
 

@@ -90,6 +90,8 @@ test("a change or a comment says what it did, never 'submit the new draft'", asy
   assert.equal(words.cardKind("Purchase Invoice", "purchase invoice", "update", true), "Change to a purchase invoice");
   assert.equal(words.cardKind("Purchase Invoice", "purchase invoice", "comment", true), "Comment on a purchase invoice");
   assert.equal(words.cardKind("Quotation", "quotation", undefined, true), "Quotation draft");
+  assert.equal(words.cardKind("Item", "item", "update", true), "Change to an item");
+  assert.equal(words.cardKind("Item", "item", "comment", true), "Comment on an item");
   assert.equal(words.changeMadeLine("update", "purchase invoice", "PINV-1", false),
     "Purchase invoice PINV-1 is changed in the ERP, still unsubmitted.");
   assert.equal(words.changeMadeLine("comment", "purchase invoice", "PINV-1", false),

@@ -166,6 +166,8 @@ def test_a_kind_that_is_off_is_named_in_words_never_as_a_doctype() -> None:
     assert erpnext_words.kind_words("Sales Invoice", "block") == "sales invoice"
     assert erpnext_words.kind_words("Stock Entry") == "stock entry"
     assert erpnext_words.kind_words(["Quotation"]) == "document"
+    assert erpnext_words.with_article("item") == "an item"
+    assert erpnext_words.with_article("purchase invoice") == "a purchase invoice"
     assert erpnext_drafts.drafts_off_text(["Quotation"]) == "Drafts of this kind are turned off here."
     assert erpnext_changes.changes_off_text("update", {"x": 1}) == "Changes to documents are turned off here."
     doctypes = known

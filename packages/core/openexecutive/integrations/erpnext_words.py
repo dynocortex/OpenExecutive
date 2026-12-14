@@ -61,5 +61,10 @@ def kind_plural(doctype: object, operation: object = "create") -> str:
     return _words(doctype, operation)[1]
 
 
+def with_article(words: str) -> str:
+    """"a purchase invoice", "an item"."""
+    return f"{'an' if words[:1].lower() in 'aeiou' else 'a'} {words}"
+
+
 def capitalised(words: str) -> str:
     return words[:1].upper() + words[1:]
