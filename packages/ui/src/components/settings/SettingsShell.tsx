@@ -5,8 +5,10 @@ import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import Icon from "@/components/Icon";
+import { useProductName } from "@/components/embed/EmbedProvider";
 import { SETTINGS_GROUPS, SETTINGS_PAGES } from "@/components/shell/navConfig";
 import { getHistory, getNotificationSettings } from "@/lib/api";
+import { withProduct } from "@/lib/productName";
 import { isNavItemActive, settingsNav, type SettingsNavGroup } from "@/lib/settingsNav";
 
 // The frame around every Settings page. From `lg` up a menu of the Settings
@@ -40,6 +42,8 @@ function useSettingsNavGroups(): SettingsNavGroup[] {
       .catch(() => {});
     return () => ctrl.abort();
   }, []);
+  // Labels with the product's name written in, as the hub shows them.
+  const product = useProductName();
   return useMemo(
     () =>
       settingsNav(
@@ -47,8 +51,9 @@ function useSettingsNavGroups(): SettingsNavGroup[] {
           (p) => (p.id !== "memory" || memoryOffered) && (p.id !== "notifications" || notificationsOffered),
         ),
         SETTINGS_GROUPS,
+        (text) => withProduct(text, product),
       ),
-    [memoryOffered, notificationsOffered],
+    [memoryOffered, notificationsOffered, product],
   );
 }
 

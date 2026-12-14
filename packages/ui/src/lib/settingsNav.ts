@@ -33,17 +33,23 @@ const ALSO_ON: Partial<Record<SettingsPageId, string[]>> = {
 };
 
 /** The menu: `groups` (the hub's, SETTINGS_GROUPS) in order, each with its
- *  pages in the order given; a group with no page is left out. */
-export function settingsNav(pages: SettingsPageDef[], groups: SettingsGroupDef[]): SettingsNavGroup[] {
+ *  pages in the order given; a group with no page is left out. Labels come
+ *  out through `named` (the product's name written in), as the hub shows them: some carry the
+ *  product's token ("You and {product}"). */
+export function settingsNav(
+  pages: SettingsPageDef[],
+  groups: SettingsGroupDef[],
+  named: (text: string) => string,
+): SettingsNavGroup[] {
   return groups
     .map((group) => ({
       id: group.id,
-      label: group.label,
+      label: named(group.label),
       items: pages
         .filter((page) => page.group === group.id)
         .map((page) => ({
           key: page.id,
-          label: page.label,
+          label: named(page.label),
           href: page.href,
           icon: page.icon,
           alsoOn: ALSO_ON[page.id] ?? [],
