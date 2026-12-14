@@ -32,9 +32,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from openexecutive.api import caller as api_caller
-from openexecutive.config import get_settings
 from openexecutive.scheduler import pause as pause_store
-from openexecutive.utils.product_name import product_name
+from openexecutive.utils.product_name import executive_name, product_name
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +79,7 @@ def _status(request: Request) -> ExecutiveStatus:
     state = pause_store.get_pause_state()
     banner = PAUSED_BANNER.format(product=product_name()) if state.paused else ""
     held = pause_store.count_held_actions()
-    name = get_settings().exec_display_name.strip()
+    name = executive_name()
     if api_caller.from_host(request):
         # A host's page: the strip, never who paused it, when or why.
         return ExecutiveStatus(paused=state.paused, held_actions=held, name=name, banner=banner)

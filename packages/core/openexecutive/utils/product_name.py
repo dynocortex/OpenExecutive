@@ -67,6 +67,16 @@ def configured_product_name() -> str | None:
     return name
 
 
+def executive_name() -> str:
+    """The name the Executive goes by: ``EXEC_DISPLAY_NAME``, else the
+    product's name (``product_name``), so a named install never answers as
+    Open Executive. Block 0, the disclosure lines, the mail tools and the
+    status strip all read it here."""
+    from openexecutive.config import get_settings
+
+    return get_settings().exec_display_name.strip() or product_name()
+
+
 def product_name(raw: str | None = None) -> str:
     """``raw`` (default: ``configured_product_name``) as a name to show, or the
     default when unset or unusable."""

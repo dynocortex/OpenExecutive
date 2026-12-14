@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
+from openexecutive.utils.product_name import executive_name
+
 logger = logging.getLogger(__name__)
 
 CHOICES_KEY = "question_choices"
@@ -493,7 +495,6 @@ async def rewrite(
     ``catch_up``): the new body, the payload fields to keep with it, and the
     sentences that are new. A ``change`` that is a question gets its answer
     in the conversation and the body back unchanged. Raises ``SendRefused``."""
-    from openexecutive.config import get_settings
     from openexecutive.delegation.ghostwriter import (
         _drop_name_before_signature,
         clean_gist,
@@ -562,7 +563,7 @@ async def rewrite(
     # Not the choices offered: the person picked none of them. Nor the news:
     # a link or address is only ever kept from what the person gave.
     allowed = "\n".join([body, *(p.answer for p in pairs), change, stored.profile.signature, *recipients])
-    new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=get_settings().exec_display_name)
+    new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=executive_name())
     if not new_main:
         raise SendRefused(502, "rewrite_failed", "Couldn't write that into your reply. Try again, or tap Edit.")
     # In the product's words on an install with a name, as the first draft
