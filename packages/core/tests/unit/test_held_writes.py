@@ -586,10 +586,15 @@ def test_decision_endpoint_authorisation_and_states(
 
     _awaiting("run-a", asker)
     _caller(monkeypatch, other)
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 403
+    r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
+    assert r.status_code == 403, r.text
+    assert "waiting on" in r.json()["detail"]
     _caller(monkeypatch, None)
-    # A caller nobody resolved doesn't read the team's runs: not found.
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 404
+    # A caller nobody resolved doesn't read the team's runs: not found. The
+    # body names which check answered, should another one ever refuse first.
+    r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
+    assert r.status_code == 404, r.text
+    assert "not found" in r.json()["detail"]
     _caller(monkeypatch, asker)
     assert client.post("/workflows/runs/run-a/decision", json={"decision": "maybe"}).status_code == 422
     r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
