@@ -386,10 +386,14 @@ async def main() -> None:
     else:
         target_kind = "chat"
 
+    from openexecutive.evals.demo_names import demo_names_side, with_demo_names
+
+    # Under the demo's old names or its new ones (openexecutive.evals.demo_names).
+    side = demo_names_side()
     scenarios = []
     for yaml_file in sorted(scenario_dir.glob("*.yaml")):
         with open(yaml_file) as f:
-            scenario = yaml.safe_load(f)
+            scenario = with_demo_names(yaml.safe_load(f), side)
         if args.scenario_id and scenario["id"] != args.scenario_id:
             continue
         if _scenario_kind(scenario) != target_kind:
