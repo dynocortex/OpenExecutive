@@ -11,6 +11,7 @@ import {
   runWorkflow,
   stopWorkflowRun,
 } from "@/lib/api";
+import { gateDeliveryLine } from "@/lib/gateDelivery";
 import { usePersonName } from "@/lib/usePersonName";
 
 type StepState = "pending" | "running" | "done" | "skipped" | "paused";
@@ -241,7 +242,6 @@ function PausedNotice({
   // Only `sent` and `self` mean the approver actually has the question. Saying
   // "waiting on them" for the others would describe a request nobody received.
   const delivery = event.delivery;
-  const reached = delivery === "sent" || delivery === "self";
   const signer = usePersonName(event.person_id);
   return (
     <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-sm text-amber-300 space-y-2">
@@ -251,9 +251,7 @@ function PausedNotice({
       )}
       <div className="text-xs space-y-1">
         <div>
-          {reached
-            ? `Sent to ${signer}, waiting on their reply.`
-            : `${signer.charAt(0).toUpperCase()}${signer.slice(1)} has NOT been asked yet (${delivery ?? "unknown"}).`}
+          {gateDeliveryLine(delivery, signer)}
         </div>
         {event.resumable ? (
           <div>The run continues by itself once they answer.</div>
