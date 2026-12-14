@@ -853,6 +853,9 @@ def test_the_block_card_with_every_switch_on(
     assert (labels["Likely repeats"], labels["Release date"], labels["Payment orders"]) == (
         "Purchase Invoice PI-V1", RELEASE, "PO-1")
     assert any(f"held until someone unblocks it, at the latest {RELEASE}" in n for n in shown.notes)
+    # A hold stops payments against this invoice, not paying the supplier on account.
+    assert any("no payment against it can be submitted" in n for n in shown.notes)
+    assert not any("can't be paid" in n for n in shown.notes)
     assert _alerts() == []
 
 
