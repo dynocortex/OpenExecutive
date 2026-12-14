@@ -418,13 +418,29 @@ def _redact(event: Any, names: dict[int, str]) -> Any:
 def _shown(events: list[Any], view: dict[str, Any]) -> list[Any]:
     """``events`` as the caller reads them: someone else's own rows redacted,
     and for a demo person the principal named by role only (none at all when
-    that can't be checked)."""
+    that can't be checked). Each summary is in the product's words on an
+    install with a name (``connected_systems.in_product_reply``), as the
+    Audit page shows it; the stored row and its details stay as written."""
+    return [_in_product_summary(e) for e in _readable(events, view)]
+
+
+def _readable(events: list[Any], view: dict[str, Any]) -> list[Any]:
     if view.get("demo"):
         return _by_role(events)
     if not view.get("all_owners") or not any(e.private_to_person is not None for e in events):
         return events
     names = _owner_names()
     return [_redact(e, names) if e.private_to_person is not None else e for e in events]
+
+
+def _in_product_summary(event: Any) -> Any:
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    summary = getattr(event, "summary", None)
+    if not isinstance(summary, str) or not dataclasses.is_dataclass(event) or isinstance(event, type):
+        return event
+    worded = in_product_reply(summary)
+    return event if worded == summary else dataclasses.replace(event, summary=worded)
 
 
 def _by_role(events: list[Any]) -> list[Any]:

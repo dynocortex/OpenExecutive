@@ -81,8 +81,9 @@ const RUN_ERRORS: Record<string, string> = {
 const RUN_NOW_PREFIX = "now@";
 const NOTICE_PREFIX = "notice@";
 
-/** When the last run happened: its day, then its slot or "on request". */
-function whenLine(run: WatchRun): string {
+/** When the last run happened: its day, then its slot or "on request". `erp`
+ * is what the install calls ERPNext (productName.erpWords). */
+function whenLine(run: WatchRun, erp: string): string {
   // The API gives a run on request as run_now with no slot; a raw
   // "now@HH:MM:SS" key, if one ever reaches here, is read the same way and
   // never shown as a schedule slot.
@@ -92,7 +93,7 @@ function whenLine(run: WatchRun): string {
     return /^\d\d:\d\d$/.test(at) ? `${run.day}, run on request at ${at}` : `${run.day}, run on request`;
   }
   if (run.run_now) return `${run.day}, run on request`;
-  if (run.woken || slot.startsWith(NOTICE_PREFIX)) return `${run.day}, after a change in ERPNext`;
+  if (run.woken || slot.startsWith(NOTICE_PREFIX)) return `${run.day}, after a change in ${erp}`;
   return slot ? `${run.day} at ${slot}` : run.day;
 }
 
@@ -113,7 +114,7 @@ function leftLine(run: WatchRun): string {
  * the install calls ERPNext (productName.erpWords). */
 export function lastRunLine(run: WatchRun | null, erp = "ERPNext"): string {
   if (!run) return "Hasn't run yet.";
-  const when = whenLine(run);
+  const when = whenLine(run, erp);
   if (run.status === "running") return `Running now (started ${when}).`;
   if (run.status === "failed") {
     const why = Object.hasOwn(RUN_ERRORS, run.error) ? RUN_ERRORS[run.error].split(ERP).join(erp) : "it failed";

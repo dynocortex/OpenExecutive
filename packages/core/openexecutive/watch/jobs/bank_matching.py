@@ -586,11 +586,15 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
             else:
                 nothing.append(line)
     if person:
+        from openexecutive.prompts.connected_systems import in_product_reply as words
+
+        # Code's own summaries in the product's words, as the notes are; a
+        # bank line's name stays as read.
         out.append(CardSpec(
             key=f"person{_SEP}{today.isoformat()}",
-            summary="Bank lines to match in ERPNext's Banking app",
+            summary=words("Bank lines to match in ERPNext's Banking app"),
             items=tuple(
-                CardSpec(key=f"person{_SEP}{line.name}", summary=f"Bank line {line.name}: {WHY[why]}",
+                CardSpec(key=f"person{_SEP}{line.name}", summary=f"Bank line {line.name}: {words(WHY[why])}",
                          values=_line_values(line))
                 for line, why in person
             ),

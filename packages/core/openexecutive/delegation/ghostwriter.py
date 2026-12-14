@@ -517,9 +517,20 @@ async def compose(
     if not body:
         # Everything it wrote was a link or an address the intent never gave.
         raise ComposeError("the draft had nothing left once links and addresses were checked")
+    # The composer's own words in the product's words on an install with a
+    # name, as every reply is (connected_systems.in_product_reply): after the
+    # link check, which it can't change (whole words only, never inside a
+    # link or an address). The signature is the writer's own and stays as
+    # they set it, whether the composer wrote it in or it is added below.
+    from openexecutive.prompts.connected_systems import in_product_reply as words
+
+    own = signature.strip()
+    at = body.rfind(own) if own else -1
+    body = words(body) if at < 0 else words(body[:at]) + body[at:]
     if signature.strip() and signature.strip() not in body:
         body = f"{_drop_name_before_signature(body, signature)}\n\n{signature.strip()}"
-    subject = reply_subject if thread_text is not None and reply_subject else payload.get("subject")
+    # A reply keeps its thread's own subject; a new email's is the composer's.
+    subject = reply_subject if thread_text is not None and reply_subject else words(str(payload.get("subject") or ""))
     questions, shaped = parse_questions(payload.get("open_questions"))
     return ComposedDraft(
         subject=one_line(str(subject or ""), MAX_SUBJECT_CHARS),
@@ -527,5 +538,5 @@ async def compose(
         open_questions=questions,
         flags=flags,
         question_choices=shaped,
-        gist=clean_gist(str(payload.get("gist") or "")),
+        gist=clean_gist(words(str(payload.get("gist") or ""))),
     )

@@ -9258,8 +9258,11 @@ auth:
     ProductReplyStream: ERPNext as "the ERP", Open Executive as the
     product, the panel's through in_product_reply, and every other
     channel's (Slack, Telegram, Discord, Google Chat, email, the
-    scheduler's runs) as Executive.chat returns it (never A2A: a supplier
-    isn't one of the product's people); only the evals pass
+    scheduler's runs) as Executive.chat returns it, a supplier's agent's
+    answer over A2A (erpnext_a2a_agent.answer) and mail written as a
+    person (ghostwriter.compose and answers.rewrite, after the link check;
+    the writer's signature and a reply's thread subject stay as set); only
+    the evals pass
     product_words=False, to judge the model's own words; after a word that
     already says which one, "this ERP user", never "this the ERP user".
     What code adds is worded where it is added, so the evals see it as the
@@ -9273,8 +9276,12 @@ auth:
     (the company's name as read), the morning brief's text,
     channel_cards.outcome_text (a chat card itself stays as stored: it is
     what a tap sends or saves), watch runner.notice_body's preamble and
-    notes and _fail_notice (summaries and values carry ERPNext's records
-    and stay as read), the ERPNext alert's sentence, Settings' reviewer
+    notes and _fail_notice, and the summaries a job's code writes itself
+    (bank_rules._notice, bank_matching's person notice and its reasons,
+    runner._not_listed_notice; summaries and values that carry ERPNext's
+    records stay as read), the Audit page's summaries as served
+    (api/routes/audit._shown; the stored row and its details stay as
+    written), the ERPNext alert's sentence, Settings' reviewer
     note, the oversight gate note and the alert-raise message. A name that
     holds a part's name ("Acme ERPNext Suite", "OpenExecutive Cloud") is
     refused as unset with a warning (utils.product_name), so the rewrite is
