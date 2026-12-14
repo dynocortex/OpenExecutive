@@ -50,7 +50,9 @@ def text_days() -> int | None:
     """The days a conversation's words are kept, or None under a hold."""
     from openexecutive.config import get_settings
 
-    value = get_settings().chat_turn_text_days
+    # A settings stand-in without the field (some tests pass one) gets the
+    # default period, never a hold.
+    value = getattr(get_settings(), "chat_turn_text_days", 90)
     return None if value == "keep" else int(value)
 
 

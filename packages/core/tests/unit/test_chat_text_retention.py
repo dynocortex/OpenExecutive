@@ -4,6 +4,7 @@ file's bytes, slot copies, and who may set any of it off."""
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -403,12 +404,23 @@ def test_unset_or_blank_is_90_days_never_keep(monkeypatch: pytest.MonkeyPatch) -
     assert Settings().chat_turn_text_days == 90
 
 
-def test_the_hold_is_logged_once_at_boot_as_a_boolean(caplog: pytest.LogCaptureFixture, hold: None) -> None:
-    with caplog.at_level("INFO", logger=text_retention.STATE_LOGGER):
+def test_the_hold_is_logged_once_at_boot_as_a_boolean(hold: None) -> None:
+    # A handler on the logger itself: an earlier test's logging setup may
+    # stop it propagating to caplog's root handler.
+    records: list[logging.LogRecord] = []
+
+    class _Keep(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    state_logger = logging.getLogger(text_retention.STATE_LOGGER)
+    handler = _Keep(level=logging.INFO)
+    state_logger.addHandler(handler)
+    try:
         text_retention.log_hold_at_startup()
-    assert [r.getMessage() for r in caplog.records if r.name == text_retention.STATE_LOGGER] == [
-        "chat_text_hold=true"
-    ]
+    finally:
+        state_logger.removeHandler(handler)
+    assert [r.getMessage() for r in records] == ["chat_text_hold=true"]
 
 
 def test_nothing_but_the_environment_sets_the_hold() -> None:
