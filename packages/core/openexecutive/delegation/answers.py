@@ -565,6 +565,13 @@ async def rewrite(
     new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=get_settings().exec_display_name)
     if not new_main:
         raise SendRefused(502, "rewrite_failed", "Couldn't write that into your reply. Try again, or tap Edit.")
+    # In the product's words on an install with a name, as the first draft
+    # is (ghostwriter.compose): after the link check, which it can't change;
+    # the tail (the signature and what's quoted below it) stays as it was,
+    # and so does every link and address in it (in_product_mail_words).
+    from openexecutive.delegation.ghostwriter import in_product_mail_words as words
+
+    new_main = words(new_main)
     if tail:
         if stored.profile.signature.strip() and tail.startswith(stored.profile.signature.strip()):
             # Its sign-off name, when the signature below already gives it.
@@ -585,7 +592,7 @@ async def rewrite(
     # came back without one, so the card never describes the old draft.
     if gist:
         new_gist = written.get("gist")
-        extra["gist"] = clean_gist(new_gist) if isinstance(new_gist, str) else ""
+        extra["gist"] = clean_gist(words(new_gist)) if isinstance(new_gist, str) else ""
     if change or news:
         extra.update(_turns(payload, written, change=change, news=news or [], now=now))
     if news:

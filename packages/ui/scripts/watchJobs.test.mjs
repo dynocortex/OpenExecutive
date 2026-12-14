@@ -187,3 +187,14 @@ test("a refused save: our words by code, the API's own for a bad setting or revi
     assert.equal(saveRefusal(code, message), SAVE_FALLBACK, String(code));
   }
 });
+
+test("a run woken by a change names ERPNext in the install's own words", () => {
+  const woken = { ...RUN, woken: true };
+  // A standalone install keeps the name.
+  assert.equal(lastRunLine(woken), "Last run 2026-11-16, after a change in ERPNext: done, 2 notices.");
+  assert.equal(lastRunLine(woken, "the ERP"), "Last run 2026-11-16, after a change in the ERP: done, 2 notices.");
+  assert.equal(
+    lastRunLine({ ...RUN, slot: "notice@abc" }, "the ERP"),
+    "Last run 2026-11-16, after a change in the ERP: done, 2 notices.",
+  );
+});

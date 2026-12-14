@@ -278,6 +278,30 @@ def lint(
     return text, flags
 
 
+def in_product_mail_words(text: str) -> str:
+    """``text`` in the product's words (``connected_systems.in_product_reply``)
+    outside every link and email address lint's own patterns find: those stay
+    byte for byte as the link check let them through, so a word can never turn
+    an allowed address or link into another one ("ERPNext+ops@…")."""
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    spans = sorted(
+        (m.start(), m.end()) for pattern in (_URL_TOKEN, _EMAIL_TOKEN) for m in pattern.finditer(text)
+    )
+    out: list[str] = []
+    at = 0
+    for start, end in spans:
+        if end <= at:
+            continue
+        if start > at:
+            out.append(in_product_reply(text[at:start]))
+        start = max(start, at)
+        out.append(text[start:end])
+        at = end
+    out.append(in_product_reply(text[at:]))
+    return "".join(out)
+
+
 def _shorten(text: str, cap: int) -> str:
     """``text`` cut to at most ``cap`` characters at the last paragraph or
     line break, else the last space, in the final fifth — so a cut never
@@ -517,9 +541,20 @@ async def compose(
     if not body:
         # Everything it wrote was a link or an address the intent never gave.
         raise ComposeError("the draft had nothing left once links and addresses were checked")
+    # The composer's own words in the product's words on an install with a
+    # name, as every reply is (connected_systems.in_product_reply): after the
+    # link check, which it can't change (never inside a link or an address,
+    # in_product_mail_words). The signature is the writer's own and stays as
+    # they set it, whether the composer wrote it in or it is added below.
+    words = in_product_mail_words
+
+    own = signature.strip()
+    at = body.rfind(own) if own else -1
+    body = words(body) if at < 0 else words(body[:at]) + body[at:]
     if signature.strip() and signature.strip() not in body:
         body = f"{_drop_name_before_signature(body, signature)}\n\n{signature.strip()}"
-    subject = reply_subject if thread_text is not None and reply_subject else payload.get("subject")
+    # A reply keeps its thread's own subject; a new email's is the composer's.
+    subject = reply_subject if thread_text is not None and reply_subject else words(str(payload.get("subject") or ""))
     questions, shaped = parse_questions(payload.get("open_questions"))
     return ComposedDraft(
         subject=one_line(str(subject or ""), MAX_SUBJECT_CHARS),
@@ -527,5 +562,5 @@ async def compose(
         open_questions=questions,
         flags=flags,
         question_choices=shaped,
-        gist=clean_gist(str(payload.get("gist") or "")),
+        gist=clean_gist(words(str(payload.get("gist") or ""))),
     )

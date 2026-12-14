@@ -232,10 +232,13 @@ def _scope_refusal(refusal: Mapping[str, Any] | None) -> bool:
 def _not_listed_notice(job: registry.WatchJob, today: date, labels: set[str]) -> registry.CardSpec:
     """The principal's notice that some of the job's reads aren't listed on
     ERPNext's side (their labels, code's words), once a week while it lasts."""
+    from openexecutive.prompts.connected_systems import in_product_reply
+
     year, week, _ = today.isocalendar()
     return registry.CardSpec(
         key=f"not-listed:{job.id}:{year}-W{week:02d}",
-        summary="Some of this job's reads aren't listed on ERPNext's side",
+        # Code's own summary: in the product's words, as the notes are.
+        summary=in_product_reply("Some of this job's reads aren't listed on ERPNext's side"),
         notes=(NOT_LISTED_LINE.format(reads=", ".join(sorted(labels))),),
         to_principal=True,
     )
