@@ -7808,7 +7808,7 @@ workflows:
     "Open the sign-off" (/jobs/runs/<id>); POST /alerts/{id}/approve refuses
     it (a plain alert's Approve runs a chat turn and leaves the run waiting),
     and it is resolved once the run is answered (`resumer.apply_resolution`),
-    stopped, failed or deleted (`workflows.persistence`). One card per question
+    timed out, stopped, failed or deleted (`workflows.persistence`). One card per question
     (several gates per run; asking again replaces the open one). The approver
     may GET the run while it waits on them.
 
