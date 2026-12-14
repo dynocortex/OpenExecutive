@@ -87,7 +87,7 @@ RUN pip install uv==0.13.7
 # docker/check-gateway-env.py (near the end) then requires a gateway env it
 # can check: one it can't find means uv's cache layout changed under it.
 RUN (uvx --exclude-newer 2026-11-23T00:00:00Z \
-        --from git+https://github.com/dynocortex/extensible-mcp@07ab84709268c6c5237dd543fe24e95680f668b3 extensible-mcp --help \
+        --from git+https://github.com/dynocortex/extensible-mcp@eda7eb8b339759d3b8ca59f1f4be3971d2912f33 extensible-mcp --help \
         && touch /opt/gateway-prewarmed) \
     || true
 

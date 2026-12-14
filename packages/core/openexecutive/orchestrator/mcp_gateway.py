@@ -62,7 +62,7 @@ _UVX_CMD = "uvx"
 # results escape every description line that reads as their own structure
 # and leave out a tool whose name isn't one word, which the read-only gate
 # for URL servers (url_gate) relies on.
-_EXTENSIBLE_MCP_REV = "07ab84709268c6c5237dd543fe24e95680f668b3"
+_EXTENSIBLE_MCP_REV = "eda7eb8b339759d3b8ca59f1f4be3971d2912f33"
 _EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-23T00:00:00Z"
 _EXTENSIBLE_MCP_GIT = f"git+https://github.com/dynocortex/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
 _EXTENSIBLE_MCP_CMD = "extensible-mcp"

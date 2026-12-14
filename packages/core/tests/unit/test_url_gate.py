@@ -130,7 +130,7 @@ def test_extensible_mcp_is_pinned_where_it_ignores_the_gates_keys() -> None:
     so read_only_tools and writes pass it by. A new pin must be checked for
     that again (does it read or reject unknown keys? does it still take a
     url with no command as a URL server?) before this moves."""
-    assert gw_module._EXTENSIBLE_MCP_REV == "07ab84709268c6c5237dd543fe24e95680f668b3"
+    assert gw_module._EXTENSIBLE_MCP_REV == "eda7eb8b339759d3b8ca59f1f4be3971d2912f33"
 
 
 def test_a_failed_read_keeps_the_last_gate_or_refuses_everything(tmp_path: Path) -> None:
