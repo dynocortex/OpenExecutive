@@ -134,3 +134,66 @@ def test_pausing_and_resuming_name_the_account_owner() -> None:
     said = [text for _line, text in _shown_strings(path)]
     assert "Only the account owner can resume it." in said
     assert not [text for text in said if "the principal" in text]
+
+
+def test_a_kind_that_is_off_is_named_in_words_never_as_a_doctype() -> None:
+    # "Purchase order drafts are turned off here.", never "ERP Purchase Order drafts …".
+    from openexecutive.integrations import erpnext_changes, erpnext_drafts, erpnext_words
+
+    known = set(erpnext_words.DOCTYPE_WORDS)
+    assert set(erpnext_drafts.DRAFT_TOOLS) <= known
+    assert set(erpnext_changes.UPDATE_FIELDS) | erpnext_changes.COMMENT_ALLOWED <= known
+    assert erpnext_drafts.drafts_off_text("Purchase Order") == "Purchase order drafts are turned off here."
+    assert erpnext_drafts.drafts_off_text("Dunning") == "Payment reminder drafts are turned off here."
+    assert erpnext_drafts.drafts_off_text("ToDo") == "Task drafts are turned off here."
+    assert erpnext_drafts.drafts_off_text("Nope") == "Drafts of this kind are turned off here."
+    assert erpnext_changes.changes_off_text("update", "Purchase Invoice") == (
+        "Changes to purchase invoices are turned off here."
+    )
+    assert erpnext_changes.changes_off_text("comment", "ToDo") == "Comments on tasks are turned off here."
+    assert erpnext_drafts.kind_label("Purchase Order") == "Purchase order draft"
+    assert erpnext_words.kind_words("Sales Invoice") == "credit note"
+    assert erpnext_words.kind_words("Sales Invoice", "update") == "sales invoice"
+    # "credit note" and "return delivery" hold only while every drafted Sales
+    # Invoice and Delivery Note is a return: their one create tool each is
+    # oe_connector's make_sales_return (is_return=1). A path that drafts an
+    # ordinary one must choose the words by is_return first.
+    assert {d: erpnext_drafts.DRAFT_TOOLS[d] for d in erpnext_words.DRAFTED_AS} == {
+        "Sales Invoice": "erpnext__draft_credit_note",
+        "Delivery Note": "erpnext__draft_return_delivery",
+    }
+    assert erpnext_words.kind_words("Delivery Note", "comment") == "delivery note"
+    assert erpnext_words.kind_words("Sales Invoice", "block") == "sales invoice"
+    assert erpnext_words.kind_words("Stock Entry") == "stock entry"
+    assert erpnext_words.kind_words(["Quotation"]) == "document"
+    assert erpnext_drafts.drafts_off_text(["Quotation"]) == "Drafts of this kind are turned off here."
+    assert erpnext_changes.changes_off_text("update", {"x": 1}) == "Changes to documents are turned off here."
+    doctypes = known
+    for pair in [*erpnext_words.DOCTYPE_WORDS.values(), *erpnext_words.DRAFTED_AS.values()]:
+        for words in pair:
+            assert words == words.lower() and words not in {"oe dispute", "todo", "dunning"}
+    # No refusal in the drafts modules builds its text around a DocType name.
+    for path in (PACKAGE / "integrations").glob("erpnext_*.py"):
+        source = path.read_text(encoding="utf-8")
+        for line in source.splitlines():
+            if "turned off here" in line:
+                # A DocType straight into the text; through a words map is fine.
+                assert not re.search(r"\{(payload\[.doctype.\]|payload\.get\(.doctype.\)|doctype)\}", line), (
+                    path.name, line.strip(),
+                )
+                assert not any(f"ERP {d} " in line for d in doctypes), (path.name, line.strip())
+    # Nor does a card's chip, label or kind: a kind is named through erpnext_words.
+    # The audit trail and the logs are for whoever runs it, and keep DocTypes.
+    for path in (PACKAGE / "integrations").glob("erpnext_*.py"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if re.search(r"\baudit\(|logger\.|log_event\(", line):
+                continue
+            assert not re.search(r"\{(doctype|_one_line\(doctype[^}]*)\} draft|\"value\": f\"\{doctype\}|(change to|comment on) a \{(?!erpnext_words)", line), (
+                path.name, line.strip(),
+            )
+            assert not re.search(r"\"ERP (\{doctype\}|ToDo|Dunning|Quotation|Purchase Order|Material Request|Stock Entry)\b", line), (
+                path.name, line.strip(),
+            )
+    from openexecutive.api.routes.erpnext_drafts import DraftCardOut
+
+    assert "kind_words" in DraftCardOut.model_fields

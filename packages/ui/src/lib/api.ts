@@ -3183,6 +3183,10 @@ export interface ErpnextDraftCard {
   // "ToDo", "Material Request", "Quotation", "Purchase Order", "Dunning", or
   // for a change or a comment the document's DocType.
   doctype: string;
+  // What the card's kind is called ("purchase order", "payment reminder",
+  // "task", "credit note"), from the server's one list
+  // (integrations/erpnext_words.py). Shown as it comes; never the DocType.
+  kind_words?: string;
   // "create" for a new draft; "update" or "comment" on an existing document;
   // "credit" for a credit-limit raise; "block" for a hold on a submitted
   // supplier invoice; "match" for a bank line matched with its vouchers;
@@ -6569,6 +6573,9 @@ export interface HomeCardAction {
     // An ERP alert's record (`record`): the host opens it; no href, so the
     // web app on its own shows nothing for it.
     | "open_record"
+    // A card that asks something and has nothing else to lead: its own page
+    // (`href`), where it is answered. The card answers in place where it can.
+    | "open_card"
     | "discuss";
   label: string;
   primary?: boolean;

@@ -131,6 +131,14 @@ DRAFT_TOOLS: dict[str, str] = {
     # and each line's warehouses itself, and never a rate or a date.
     "Stock Entry": "erpnext__draft_stock_transfer",
 }
+def drafts_off_text(doctype: object) -> str:
+    """The refusal for a kind of draft that isn't turned on, in its words
+    (integrations.erpnext_words): "Purchase order drafts are turned off here."."""
+    from openexecutive.integrations import erpnext_words
+
+    if not isinstance(doctype, str) or doctype not in DRAFT_TOOLS:
+        return "Drafts of this kind are turned off here."
+    return f"{erpnext_words.capitalised(erpnext_words.kind_words(doctype))} drafts are turned off here."
 # The drafts ERPNext prices: its draft_check returns each line's rate and
 # amount and the totals (a missing rate comes from its price list).
 PRICED: frozenset[str] = frozenset({"Quotation", "Purchase Order"})
@@ -1556,12 +1564,13 @@ def repeating_refusal(reason: str) -> tuple[str, str] | None:
 
 def kind_label(doctype: str) -> str:
     """What a card of ``doctype`` is called in a chip and the conversation's
-    note: "Quotation draft", "credit note draft", "dispute record"."""
+    note, in its words (integrations.erpnext_words): "Purchase order draft",
+    "Credit note draft", "Dispute record"."""
+    from openexecutive.integrations import erpnext_words
+
     if doctype == DISPUTE:
-        return "dispute record"
-    if doctype in KIND_NOUNS:
-        return f"{KIND_NOUNS[doctype]} draft"
-    return f"{doctype} draft"
+        return "Dispute record"
+    return f"{erpnext_words.capitalised(erpnext_words.kind_words(doctype))} draft"
 _REPLACED_SAYS = "closed: replaced by a newer card because the ERP now reads the draft differently"
 _UNKNOWN_CLOSE_SAYS = "closed; the reason wasn't recorded; don't guess one"
 # A dismissed or expired card someone had already tried to approve: that try
@@ -2857,7 +2866,9 @@ def chip(tool_input: dict[str, Any], parsed: dict[str, Any] | None) -> dict[str,
 
     operation = (parsed or {}).get("operation")
     if operation in ("update", "comment") and isinstance(doctype, str):
-        noun = f"{'change to' if operation == 'update' else 'comment on'} a {_one_line(doctype, NAME_MAX)}"
+        from openexecutive.integrations import erpnext_words
+
+        noun = f"{'change to' if operation == 'update' else 'comment on'} a {erpnext_words.kind_words(doctype, operation)}"
     else:
         noun = kind_label(doctype) if doctype in DRAFT_TOOLS else "ERPNext draft"
     return {
@@ -2995,10 +3006,9 @@ async def approve(instance: Any, *, caller: Any, resolver: int | None) -> dict[s
             raise ApproveRefused(409, "malformed", "This card can't be carried out. Dismiss it.")
         await erpnext_fill.approval_refusal(instance, payload, person)
     elif operation == "create" and payload.get("doctype") in DRAFT_TOOLS and payload.get("doctype") not in enabled_doctypes():
-        raise ApproveRefused(409, "drafts_off", f"ERP {payload['doctype']} drafts are turned off here.")
+        raise ApproveRefused(409, "drafts_off", drafts_off_text(payload.get("doctype")))
     elif operation != "create" and payload.get("doctype") not in erpnext_changes.enabled(operation):
-        what = "changes" if operation == "update" else "comments"
-        raise ApproveRefused(409, "drafts_off", f"ERP {what} on {payload.get('doctype')} are turned off here.")
+        raise ApproveRefused(409, "drafts_off", erpnext_changes.changes_off_text(operation, payload.get("doctype")))
     if not _live(instance, datetime.now(UTC)):
         raise ApproveRefused(409, "expired", "This card is more than three days old. Ask again if it's still needed.")
     doctype, fields, key = payload.get("doctype"), payload.get("fields"), payload.get("card_key")

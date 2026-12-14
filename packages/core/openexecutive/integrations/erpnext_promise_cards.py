@@ -888,7 +888,7 @@ async def follow_up(person: Any, caller: Any, promise_id: int) -> tuple[int, boo
     raw_fields, why = _follow_up_fields(promise, email)
     fields = drafts.check_fields("ToDo", raw_fields)
     if isinstance(fields, str):
-        raise CardRefused(409, "not_offered", f"ERP ToDo drafts aren't offered here: {fields}")
+        raise CardRefused(409, "not_offered", f"Task drafts aren't offered here: {fields}")
     waiting = drafts.open_cards(person.id)
     digest = drafts._digest(person.id, "ToDo", fields)
     if len(waiting) >= drafts.OPEN_CARDS_MAX and not any(drafts._payload(c).get("digest") == digest for c in waiting):
