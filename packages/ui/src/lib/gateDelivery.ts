@@ -23,7 +23,7 @@ export function gateDeliveryLine(delivery: GateDelivery | null | undefined, sign
     case "alerted":
       return `${capital(signer)} couldn't be reached in a chat app, so the question is on their Home as an alert.`;
     case "suppressed":
-      return `${capital(signer)} hasn't been asked yet: the message was held back (quiet hours, or too many messages in a short time).`;
+      return `${capital(signer)} hasn't been asked yet: the message was held back (they're on leave or outside their hours, the same message went to them moments ago, or too many messages in a short time).`;
     case "failed":
       return `${capital(signer)} hasn't been asked: sending the question failed.`;
     default:

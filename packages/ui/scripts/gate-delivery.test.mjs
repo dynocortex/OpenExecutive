@@ -24,6 +24,13 @@ test("an alert says where the question is", () => {
   );
 });
 
+test("a held-back question names every reason the guard holds one", () => {
+  const line = gateDeliveryLine("suppressed", "Edda Vantrell");
+  for (const reason of ["on leave", "outside their hours", "same message", "too many messages"]) {
+    assert.ok(line.includes(reason), reason);
+  }
+});
+
 test("a fallback name starts the sentence in capitals", () => {
   assert.match(gateDeliveryLine("failed", "someone on your team"), /^Someone on your team hasn't been asked/);
   assert.equal(gateDeliveryLine("sent", "someone on your team"), "Sent to someone on your team, waiting on their reply.");
