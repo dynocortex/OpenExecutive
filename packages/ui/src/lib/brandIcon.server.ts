@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { cleanBrandIcon, MAX_BRAND_ICON_BYTES } from "@/lib/brandIcon";
+import { cleanBrandIcon, headerMark, MAX_BRAND_ICON_BYTES } from "@/lib/brandIcon";
 import { DEFAULT_ICON_SVG } from "@/lib/defaultIcon";
+import { DEFAULT_PRODUCT_NAME, productName } from "@/lib/productName";
 
 // Server-only: OE_BRAND_ICON_PATH, read and checked once, when the server
 // starts (src/instrumentation.ts), which stops the server on a file that
@@ -79,4 +80,31 @@ export function iconUrl(): string {
 export function brandIconUrl(): string | null {
   const icon = brandIcon();
   return icon ? `/icon.svg?v=${icon.version}` : null;
+}
+
+/** What the header and /signin show beside the product's name, as the pages
+ * decide it (lib/brandIcon.ts, headerMark): "brand", the deployment's icon;
+ * "own", Open Executive's mark under its own name; "none", no mark at all,
+ * which is what a deployment with a name of its own (OE_PRODUCT_NAME) gets
+ * when OE_BRAND_ICON_PATH is unset. /icon.svg reports it (X-Brand-Mark), so a
+ * deploy's check can catch a lost icon. */
+export function brandMark(): "brand" | "own" | "none" {
+  return headerMark(brandIconUrl(), productName(process.env.OE_PRODUCT_NAME), DEFAULT_PRODUCT_NAME);
+}
+
+/** Why the deployment shows no mark, or null when it shows one. */
+export function missingBrandIconWarning(): string | null {
+  if (brandMark() !== "none") return null;
+  return (
+    `OE_PRODUCT_NAME is set to "${productName(process.env.OE_PRODUCT_NAME)}" but OE_BRAND_ICON_PATH is not, ` +
+    "so the header and the sign-in page show no mark and the tab shows the default icon; " +
+    "set OE_BRAND_ICON_PATH to the deployment's SVG"
+  );
+}
+
+/** At startup, after checkBrandIconOrExit: say so in the log when a
+ * deployment with a name of its own has no icon. It still starts. */
+export function warnIfBrandIconMissing(): void {
+  const warning = missingBrandIconWarning();
+  if (warning) console.warn(`[brand icon] ${warning}`);
 }
