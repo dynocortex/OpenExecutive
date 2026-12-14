@@ -10670,7 +10670,7 @@ integrations:
     url_gate.configure parses the file the gateway hands extensible-mcp
     (--config), at every start and _revive; a failed re-read keeps the last
     reading, and with none every server's tools are refused. extensible-mcp
-    at its pin (eda7eb8b) builds servers from command/args/env/url only and
+    at its pin (7d61eb90) builds servers from command/args/env/url only and
     ignores both keys, so nothing is stripped or written (test_url_gate
     holds the pin, to be re-checked on a bump). Attribution: every tool name
     holding "__" goes to exactly one configured server (stdio and erpnext

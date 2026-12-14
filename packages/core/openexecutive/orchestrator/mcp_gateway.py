@@ -59,10 +59,11 @@ _UVX_CMD = "uvx"
 # with a bearer token is reached through gets the MCP SDK's own HTTP timeouts
 # (30 s, 300 s to read) instead of httpx's 5 s default, which cut off any
 # slower ERPNext read (offered upstream); its lock refreshed; and search
-# results escape every description line that reads as their own structure
-# and leave out a tool whose name isn't one word, which the read-only gate
-# for URL servers (url_gate) relies on.
-_EXTENSIBLE_MCP_REV = "eda7eb8b339759d3b8ca59f1f4be3971d2912f33"
+# results escape every description line that reads as their own structure (a
+# heading, a code fence or a field marker, in any case and past invisible or
+# fullwidth characters) and leave out a tool whose name isn't one word, which
+# the read-only gate for URL servers (url_gate) relies on.
+_EXTENSIBLE_MCP_REV = "7d61eb90220cdad2bafb1657a4a908be27864369"
 _EXTENSIBLE_MCP_EXCLUDE_NEWER = "2026-11-23T00:00:00Z"
 _EXTENSIBLE_MCP_GIT = f"git+https://github.com/dynocortex/extensible-mcp@{_EXTENSIBLE_MCP_REV}"
 _EXTENSIBLE_MCP_CMD = "extensible-mcp"
