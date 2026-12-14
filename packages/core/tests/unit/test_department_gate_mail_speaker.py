@@ -116,3 +116,56 @@ def test_a_proven_teammate_is_their_own_speaker(provider: str, render: Any, ben:
     session, _person_id, speaker = _speaker_of_a_mail(provider, render(TEAM_EMAIL), proven=True)
     assert session.email_sender_authenticated is True
     assert speaker is not None and speaker.id == ben
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        # Money: the approval-range path picks its own approver.
+        ("Pay the $80k PO today.", "which needs someone who holds that approval range"),
+        # No money or hiring: the Approvals level's path.
+        ("Move the stock count to Friday.", "Approvals is on"),
+    ],
+)
+def test_a_forged_froms_card_is_never_the_claimed_teammates_and_says_so(
+    ben: int, text: str, path: str,
+) -> None:
+    """Ben approves everything, so he would be the approver found first. A
+    step under his forged name goes to someone else, and its card says the
+    From is unproven, on either path."""
+    from openexecutive.orchestrator.schedule_tools import set_session
+    from openexecutive.orchestrator.session import Session
+
+    tool_input = {"person_id": ben, "text": text}
+    forged = Session(origin_channel="email", caller_person_id=ben)
+    with set_session(forged):
+        speaker = gate.speaker(forged)
+        assert speaker is not None
+        verdict = gate.decide(speaker, "message_person", tool_input, mcp=False)
+    assert verdict.run is False and verdict.approver_person_id not in (None, ben)
+    assert "unproven From" in verdict.reason and path in verdict.reason
+    proven = Session(origin_channel="email", caller_person_id=ben, email_sender_authenticated=True)
+    with set_session(proven):
+        assert gate._unproven_mail_sender() is None
+
+
+def test_a_sender_that_cant_be_read_holds_the_step_for_the_principal(
+    ben: int, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails closed: when the turn's session can't be read, Ben's own step
+    (which he could approve himself) waits for the principal instead."""
+    from openexecutive.orchestrator import schedule_tools
+
+    class _Broken:
+        def get(self) -> object:
+            raise RuntimeError("no session")
+
+    monkeypatch.setattr(schedule_tools, "current_session", _Broken())
+    assert gate._unproven_mail_sender() == gate.SENDER_UNREADABLE
+    speaker = people_store.get_person(ben)
+    assert speaker is not None
+    verdict = gate.decide(speaker, "message_person", {"person_id": ben, "text": "Move the stock count."}, mcp=False)
+    principal = people_registry.get_principal()
+    assert principal is not None
+    assert verdict.run is False and verdict.approver_person_id == principal.id
+    assert "couldn't check who sent" in verdict.reason

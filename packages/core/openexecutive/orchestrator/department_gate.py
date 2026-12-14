@@ -173,14 +173,16 @@ def _holds_ranges(person: Person, groups: list[list[AuthorityScope]]) -> bool:
     return AuthorityScope.WILDCARD in scopes or all(any(r in scopes for r in group) for group in groups)
 
 
-def _other_approver(scope: AuthorityScope | None, speaker_id: int | None) -> int | None:
-    """Someone other than the speaker who can approve ``scope``: a teammate
-    holding it, else the principal."""
+def _other_approver(
+    scope: AuthorityScope | None, speaker_id: int | None, *, also_not: int | None = None,
+) -> int | None:
+    """Someone other than the speaker (and ``also_not``) who can approve
+    ``scope``: a teammate holding it, else the principal."""
     from openexecutive.people.registry import get_principal
     from openexecutive.people.store import find_approvers
 
     for person in find_approvers(scope or AuthorityScope.WILDCARD):
-        if person.id is not None and person.id != speaker_id:
+        if person.id is not None and person.id not in (speaker_id, also_not):
             return person.id
     principal = get_principal()
     return principal.id if principal is not None else None
@@ -220,6 +222,18 @@ def decide(
             ), required_scope=scope, now=now,
             reason="it waits for approval at this Approvals level",
         )
+    # Mail whose From nothing proved names a teammate it may impersonate:
+    # that teammate never approves it, since it would read as their own request.
+    claimed = _unproven_mail_sender()
+    if claimed == SENDER_UNREADABLE:
+        # Who sent it can't be checked: it waits for the principal, whatever
+        # the level or the speaker's own approvals would allow.
+        return Verdict(
+            run=False, department=slug, level=level.value,
+            approver_person_id=take_the_lead._principal_id(),
+            reason="it couldn't check who sent the message, so it waits for approval",
+        )
+    unproven = "it came by mail with an unproven From (nothing proved who sent it), and "
     ranges = approval_ranges(tool, tool_input)
     if ranges and not _holds_ranges(person, ranges):
         # Money and Hiring hold at every level: someone who holds the range
@@ -229,12 +243,13 @@ def decide(
         kinds = " and ".join(sorted({
             "a people decision" if g[0] == AuthorityScope.HIRING_SIGNOFF else "money" for g in ranges
         }))
-        approver = _other_approver(scope, person.id)
+        approver = _other_approver(scope, person.id, also_not=claimed)
         if not take_the_lead._team_only(tool, tool_input):
             approver = take_the_lead._principal_id()
+        why = f"it touches {kinds}, which needs someone who holds that approval range"
         return Verdict(
             run=False, department=slug, level=level.value, approver_person_id=approver,
-            reason=f"it touches {kinds}, which needs someone who holds that approval range",
+            reason=(unproven if claimed is not None else "") + why,
         )
     if gate.action == "execute":
         return Verdict(run=True, department=slug, level=level.value, reason=gate.reason)
@@ -244,16 +259,43 @@ def decide(
             reason="they can approve this themselves",
         )
     approver = gate.assignee_person_id
-    if approver is None or approver == person.id:
-        approver = _other_approver(scope, person.id)
+    if approver is None or approver == person.id or (claimed is not None and approver == claimed):
+        approver = _other_approver(scope, person.id, also_not=claimed)
     if not take_the_lead._team_only(tool, tool_input):
         # Someone outside the team is the principal's to approve: only their
         # approval opens contact egress, and contacts are theirs alone.
         approver = take_the_lead._principal_id()
+    why = _why(slug, level)
+    if claimed is not None:
+        why = unproven + why
     return Verdict(
-        run=False, department=slug, level=level.value, approver_person_id=approver,
-        reason=_why(slug, level),
+        run=False, department=slug, level=level.value, approver_person_id=approver, reason=why,
     )
+
+
+# What _unproven_mail_sender answers when it can't tell: no People id is
+# below 1.
+SENDER_UNREADABLE = -1
+
+
+def _unproven_mail_sender() -> int | None:
+    """On a mail turn whose sender nothing proved, the People id its From
+    names; else None. Never raises: an error is ``SENDER_UNREADABLE``, which
+    holds the step for the principal (``decide``), so a forged From can't
+    reach its named teammate through a failed read."""
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+        if str(getattr(session, "origin_channel", "") or "") != "email":
+            return None
+        if getattr(session, "email_sender_authenticated", False) is True:
+            return None
+        claimed = getattr(session, "caller_person_id", None)
+        return claimed if isinstance(claimed, int) and not isinstance(claimed, bool) else None
+    except Exception:
+        logger.warning("department_gate: couldn't read the mail's sender — holding the step", exc_info=True)
+        return SENDER_UNREADABLE
 
 
 def _why(slug: str, level: AuthorityLevel) -> str:
