@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from openexecutive.utils.product_name import executive_name
+from openexecutive.utils.product_name import lint_executive_name
 
 logger = logging.getLogger(__name__)
 
@@ -424,7 +424,7 @@ async def _write(ask: _Ask, *, sending: bool) -> str:
             intent=ask.intent,
             recipients=[_recipient(a, roster) for a in recipients],
             signature=stored.profile.signature,
-            exec_name=executive_name(),
+            exec_name=lint_executive_name(),
             model=composer_model(),
             writer_person_id=person.id,
             writer_example=example_for(person.id, recipients[0]) if len(recipients) == 1 else None,

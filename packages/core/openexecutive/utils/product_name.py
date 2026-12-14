@@ -77,6 +77,17 @@ def executive_name() -> str:
     return get_settings().exec_display_name.strip() or product_name()
 
 
+def lint_executive_name() -> str:
+    """The name the reply check (delegation.ghostwriter.lint's
+    names_the_executive) holds a draft for: ``EXEC_DISPLAY_NAME`` when set,
+    else Open Executive, never the product's name. A product is often its
+    owner's company too, and a reply naming the company is not a reply naming
+    this app."""
+    from openexecutive.config import get_settings
+
+    return get_settings().exec_display_name.strip() or DEFAULT_PRODUCT_NAME
+
+
 def product_name(raw: str | None = None) -> str:
     """``raw`` (default: ``configured_product_name``) as a name to show, or the
     default when unset or unusable."""

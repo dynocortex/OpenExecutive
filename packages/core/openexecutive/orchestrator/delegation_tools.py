@@ -47,7 +47,7 @@ from openexecutive.orchestrator.action_card_tools import (
 )
 from openexecutive.orchestrator.mail_read_tools import MAIL_READ_TOOL_HANDLERS, MAIL_READ_TOOLS
 from openexecutive.orchestrator.reminder_tools import REMINDER_TOOL_HANDLERS, REMINDER_TOOLS
-from openexecutive.utils.product_name import executive_name
+from openexecutive.utils.product_name import lint_executive_name
 
 logger = logging.getLogger(__name__)
 
@@ -536,7 +536,7 @@ async def _forward(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> 
         intent=f"A short note above an email being forwarded. {intent}",
         recipients=[_recipient(a, roster) for a in to],
         signature=stored.profile.signature,
-        exec_name=executive_name(),
+        exec_name=lint_executive_name(),
         model=composer_model(),
         writer_person_id=writer.person.id,
     )
@@ -599,7 +599,7 @@ async def _draft(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> tu
         intent=intent,
         recipients=[_recipient(a, roster) for a in recipients],
         signature=stored.profile.signature,
-        exec_name=executive_name(),
+        exec_name=lint_executive_name(),
         model=composer_model(),
         writer_person_id=writer.person.id,
         # How they wrote to this one person before, when Drafts in training kept it.

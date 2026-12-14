@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from openexecutive.utils.product_name import executive_name
+from openexecutive.utils.product_name import lint_executive_name
 
 logger = logging.getLogger(__name__)
 
@@ -563,7 +563,7 @@ async def rewrite(
     # Not the choices offered: the person picked none of them. Nor the news:
     # a link or address is only ever kept from what the person gave.
     allowed = "\n".join([body, *(p.answer for p in pairs), change, stored.profile.signature, *recipients])
-    new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=executive_name())
+    new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=lint_executive_name())
     if not new_main:
         raise SendRefused(502, "rewrite_failed", "Couldn't write that into your reply. Try again, or tap Edit.")
     # In the product's words on an install with a name, as the first draft

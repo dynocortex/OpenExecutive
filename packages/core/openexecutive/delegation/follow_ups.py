@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from openexecutive.utils.product_name import executive_name
+from openexecutive.utils.product_name import lint_executive_name
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +176,7 @@ async def _follow_up(
                 intent=FOLLOW_UP_INTENT,
                 recipients=[Recipient(email=a) for a in going],
                 signature=stored.profile.signature,
-                exec_name=executive_name(),
+                exec_name=lint_executive_name(),
                 model=composer_model(),
                 writer_person_id=person.id,
                 # The intent is a fixed instruction: it says nothing about this email.
