@@ -225,6 +225,14 @@ def decide(
     # Mail whose From nothing proved names a teammate it may impersonate:
     # that teammate never approves it, since it would read as their own request.
     claimed = _unproven_mail_sender()
+    if claimed == SENDER_UNREADABLE:
+        # Who sent it can't be checked: it waits for the principal, whatever
+        # the level or the speaker's own approvals would allow.
+        return Verdict(
+            run=False, department=slug, level=level.value,
+            approver_person_id=take_the_lead._principal_id(),
+            reason="it couldn't check who sent the message, so it waits for approval",
+        )
     unproven = "it came by mail with an unproven From (nothing proved who sent it), and "
     ranges = approval_ranges(tool, tool_input)
     if ranges and not _holds_ranges(person, ranges):
@@ -265,9 +273,16 @@ def decide(
     )
 
 
+# What _unproven_mail_sender answers when it can't tell: no People id is
+# below 1.
+SENDER_UNREADABLE = -1
+
+
 def _unproven_mail_sender() -> int | None:
     """On a mail turn whose sender nothing proved, the People id its From
-    names; else None. Never raises: an error is None (the ordinary routing)."""
+    names; else None. Never raises: an error is ``SENDER_UNREADABLE``, which
+    holds the step for the principal (``decide``), so a forged From can't
+    reach its named teammate through a failed read."""
     try:
         from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -279,8 +294,8 @@ def _unproven_mail_sender() -> int | None:
         claimed = getattr(session, "caller_person_id", None)
         return claimed if isinstance(claimed, int) and not isinstance(claimed, bool) else None
     except Exception:
-        logger.warning("department_gate: couldn't read the mail's sender", exc_info=True)
-        return None
+        logger.warning("department_gate: couldn't read the mail's sender — holding the step", exc_info=True)
+        return SENDER_UNREADABLE
 
 
 def _why(slug: str, level: AuthorityLevel) -> str:
