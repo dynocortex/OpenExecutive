@@ -56,6 +56,32 @@ def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     # may set up an install nobody owns yet.
     monkeypatch.setenv("ALLOWED_EMAILS", 'a@x.com,b@example.com,billing@acme.example,c@x.example,evil@x.com,evil@x.example,exec@example.com,new@x.example,ops@example.com,someone@evil.example,stranger@x.example')
 
+@pytest.fixture(autouse=True)
+def _route_checks_are_the_real_ones() -> None:
+    """The checks the decision route answers with are the app's own when a
+    test starts. A patch another test file left behind (one that outlived its
+    test) would otherwise change who may see or answer a run, and show here
+    as a wrong status rather than as the leak it is."""
+    from openexecutive.api.routes import chat, today
+    from openexecutive.api.routes import workflows as workflows_route
+    from openexecutive.people import store
+    from openexecutive.workflows import persistence
+
+    for module, name in (
+        (chat, "_resolve_caller_person_id"),
+        (today, "_audience_for"),
+        (workflows_route, "_run_reader"),
+        (workflows_route, "_visible_run"),
+        (persistence, "run_visible_to"),
+        (store, "is_principal_or_self"),
+    ):
+        fn = getattr(module, name)
+        where = (getattr(fn, "__module__", None), getattr(fn, "__qualname__", None))
+        assert where == (module.__name__, name), (
+            f"{module.__name__}.{name} is {where}, left patched by an earlier test"
+        )
+
+
 # Reuse the action-step tests' fixtures (a fake gateway + resolver, and a
 # captured audit log) under the same names.
 gateway = _action_step_tests.gateway
@@ -586,10 +612,15 @@ def test_decision_endpoint_authorisation_and_states(
 
     _awaiting("run-a", asker)
     _caller(monkeypatch, other)
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 403
+    r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
+    assert r.status_code == 403, r.text
+    assert "waiting on" in r.json()["detail"]
     _caller(monkeypatch, None)
-    # A caller nobody resolved doesn't read the team's runs: not found.
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 404
+    # A caller nobody resolved doesn't read the team's runs: not found. The
+    # body names which check answered, should another one ever refuse first.
+    r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
+    assert r.status_code == 404, r.text
+    assert "not found" in r.json()["detail"]
     _caller(monkeypatch, asker)
     assert client.post("/workflows/runs/run-a/decision", json={"decision": "maybe"}).status_code == 422
     r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
