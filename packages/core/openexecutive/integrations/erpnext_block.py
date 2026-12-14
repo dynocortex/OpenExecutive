@@ -3,8 +3,9 @@ submitted supplier invoice that likely repeats another (oe_connector's
 ``draft_block_invoice``, ladislav-urban/oe_connector#530).
 
 The one card whose approval changes a submitted document, and only by
-ERPNext's own reversible hold: the invoice can't be paid until a person
-releases it with Unblock Invoice, or its release date passes. Nothing here
+ERPNext's own reversible hold: no payment against the invoice can be
+submitted until a person releases it with Unblock Invoice, or its release
+date passes (the supplier can still be paid on account). Nothing here
 unblocks, pays, submits or cancels.
 
 **Only from the payment-checks job.** The job's code finds the duplicate
@@ -231,9 +232,9 @@ def card_view(summary: Any) -> dict[str, Any]:
         listed = [_shown(n) for n in names if isinstance(n, str)] if isinstance(names, list) else []
         shown.append({"label": label, "value": ", ".join(listed[:10]) if listed else "none"})
     notes = [
-        "Approving holds this invoice in ERPNext with its own Block Invoice, as you: it can't be paid, and is "
-        f"held until someone unblocks it, at the latest {_shown(got.get('release_date'))}. Nothing is paid, "
-        "submitted or cancelled.",
+        "Approving holds this invoice in ERPNext with its own Block Invoice, as you: no payment against it "
+        "can be submitted, and it is held until someone unblocks it, at the latest "
+        f"{_shown(got.get('release_date'))}. Nothing is paid, submitted or cancelled.",
     ]
     if under_way.get("payment_orders"):
         notes.append("A payment order names this invoice: the money may already be with the bank, which a hold can't stop.")
