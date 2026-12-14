@@ -686,30 +686,16 @@ def note_panel_card(decision_id: int) -> None:
 
 
 def _not_set_up() -> str:
-    """The panel's "not set up" message, in the product's name when the
-    install has one (OE_PRODUCT_NAME): the person in ERPNext sees one product."""
-    from openexecutive.utils.product_name import configured_product_name
-
-    product = configured_product_name()
-    if product is None:
-        return "The ERPNext panel is not set up on OpenExecutive."
-    return f"{product}'s answers are not set up here yet."
+    """The panel's "not set up" message. No product name: an install that
+    never set OE_PRODUCT_NAME would show one the person doesn't know."""
+    return "Answers aren't set up here. Whoever runs the app can turn them on."
 
 
 def _not_on_roster() -> str:
     """Why someone off the People list gets no answer, likewise."""
-    from openexecutive.utils.product_name import configured_product_name
-
-    product = configured_product_name()
-    if product is None:
-        return (
-            "Your ERPNext email is not on OpenExecutive's People page, so the Executive "
-            "cannot answer you here. Ask the person who runs OpenExecutive to add you."
-        )
-    return (
-        f"Your account isn't set up for answers in {product} yet. Ask the person "
-        f"who runs {product} to add you."
-    )
+    # No product name: an install that never set OE_PRODUCT_NAME would show
+    # a name the person doesn't know.
+    return "Your account isn't set up for answers here. Ask whoever runs the app to add you to its People list."
 
 
 def _in_product_words(block: str) -> str:
@@ -754,9 +740,30 @@ def _person_for(email: str) -> Any:
     return person
 
 
+def _log_inbound(person_id: int, session_id: str, message: str) -> None:
+    """The audit row for one panel question: the asker's own, as a web
+    chat's is, and never the question itself, which would put a teammate's
+    or a demo person's words in front of the principal. Its length is
+    enough for the log. For the audit log alone: a panel turn reaches
+    nobody's brief (briefing.live_signals skips the actor and this mark)."""
+    from openexecutive.audit import log_event as audit_log
+
+    audit_log(
+        "integration_inbound",
+        f"Inbound erpnext panel from person {person_id} ({len(message)} characters)",
+        actor="erpnext_panel",
+        session_id=session_id,
+        details={
+            "channel": "erpnext", "person_id": person_id, "text_len": len(message),
+            "in_brief": False,
+        },
+        private=True,
+        private_to_person=person_id,
+    )
+
+
 @cost_caps.as_turn  # one inbound message, one turn for the cost cap
 async def _answer(person: Any, email: str, conversation_id: str, message: str, page: Any) -> str:
-    from openexecutive.audit import log_event as audit_log
     from openexecutive.config import get_settings
     from openexecutive.knowledge.retriever import follow_up_query, retrieve
     from openexecutive.onboarding.profile_builder import load_or_create_profile
@@ -792,18 +799,7 @@ async def _answer(person: Any, email: str, conversation_id: str, message: str, p
 
         if getattr(person, "demo", False) is True or await asyncio.to_thread(is_demo_person, person.id):
             session.demo_caller = True
-        audit_log(
-            "integration_inbound",
-            f"Inbound erpnext panel from person {person.id}: {message[:160]}",
-            actor="erpnext_panel",
-            session_id=session_id,
-            # For the audit log alone: a panel turn reaches nobody's brief
-            # (briefing.live_signals skips the actor and this mark).
-            details={
-                "channel": "erpnext", "person_id": person.id, "text_len": len(message),
-                "in_brief": False,
-            },
-        )
+        _log_inbound(person.id, session_id, message)
         # A short follow-up is searched with the question before it; the
         # company's standing rules come whatever the question.
         retrieved_context = await asyncio.to_thread(
@@ -887,7 +883,7 @@ async def erpnext_panel_chat(request: Request) -> JSONResponse:
     if not isinstance(conversation_id, str) or not _CONVERSATION_RE.fullmatch(conversation_id):
         return _error(400, "bad_request", "The conversation id is not valid.")
     if email in _in_flight:
-        return _error(429, "busy", "The Executive is still answering your last question.")
+        return _error(429, "busy", "It is still answering your last question.")
     # A demo person's cap is the day's (people.demo, below), not the hour's: a
     # prospect working through the guides asks many in a row.
     demo_asker = getattr(person, "demo", False) is True
@@ -918,7 +914,7 @@ async def erpnext_panel_chat(request: Request) -> JSONResponse:
     except TimeoutError:
         return _error(504, "timeout", "That took too long to answer; try a narrower question.")
     except PanelRefused:
-        return _error(409, "conversation_busy", "Start a new chat and ask again.")
+        return _error(409, "conversation_busy", "Start a new conversation and ask again.")
     except Exception as exc:
         logger.exception("erpnext panel: the turn failed for person %s", person.id)
         from openexecutive.providers.refusal import refusal_reply

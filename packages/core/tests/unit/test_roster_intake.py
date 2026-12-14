@@ -575,9 +575,11 @@ def test_a_sync_route_schedules_the_replay_on_the_app_loop(roster: SimpleNamespa
     req = rr.hold("slack", "U_NEW", external_id="1", payload={}).request
     done = rr.resolve(req.id, "approve", via="web", full_name="New", kind="team")
     seen: list[Any] = []
+    replayed = asyncio.Event()
 
     async def _replayer(_m: rr.HeldMessage, _r: rr.RosterRequest) -> bool:
         seen.append(current_session.get())
+        replayed.set()
         return True
 
     async def _main() -> None:
@@ -586,7 +588,9 @@ def test_a_sync_route_schedules_the_replay_on_the_app_loop(roster: SimpleNamespa
         ctx = contextvars.copy_context()
         ctx.run(current_session.set, SimpleNamespace(from_web_chat=True))
         await asyncio.to_thread(ctx.run, roster_intake.schedule_replay, done)
-        await asyncio.sleep(0.1)
+        # Wait for the replay itself, not a fixed time: under a loaded parallel
+        # run it can take longer than any short sleep.
+        await asyncio.wait_for(replayed.wait(), timeout=30)
 
     asyncio.run(_main())
     assert seen == [None]

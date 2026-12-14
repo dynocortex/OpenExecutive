@@ -36,6 +36,11 @@ _FORBIDDEN_PREFIXES = (
 # sending them, and everything else under /delegation, stay off the list.
 _DELEGATION_READS = {("GET", "/delegation/replies"), ("GET", "/delegation/actions")}
 
+# Whether the Executive is paused, for a host's own paused strip: the one read
+# under /executive. The route gives a host's page no who, when or why
+# (test_executive_routes), and pausing, resuming and the safety level stay off.
+_STATUS_READ = ("GET", "/executive/status")
+
 
 def _api_routes() -> set[tuple[str, str]]:
     from openexecutive.api.main import create_app
@@ -66,7 +71,7 @@ def test_entries_are_well_formed_and_listed_once() -> None:
 
 @pytest.mark.parametrize(("method", "path"), [tuple(c) for c in CALLS], ids=lambda v: str(v))
 def test_nothing_that_acts_for_the_person_is_on_it(method: str, path: str) -> None:
-    if (method, path) in _DELEGATION_READS:
+    if (method, path) in _DELEGATION_READS or (method, path) == _STATUS_READ:
         return
     assert not path.startswith(_FORBIDDEN_PREFIXES), path
     # ERPNext's draft cards are read from the host; preparing one (the alert's
@@ -136,3 +141,11 @@ def test_the_watch_jobs_are_not_on_it() -> None:
     for call in (("GET", "/watch/jobs"), ("PUT", "/watch/jobs/{job_id}"), ("POST", "/watch/jobs/{job_id}/run")):
         assert call in routes
     assert not [p for _, p in CALLS if p == "/watch" or p.startswith("/watch/")]
+
+
+def test_a_host_reads_whether_it_is_paused_but_never_pauses_or_resumes() -> None:
+    calls = {(m, p) for m, p in CALLS}
+    assert _STATUS_READ in calls and _STATUS_READ in _api_routes()
+    executive = {(m, p) for m, p in _api_routes() if p.startswith("/executive")}
+    assert ("POST", "/executive/pause") in executive and ("POST", "/executive/resume") in executive
+    assert calls & executive == {_STATUS_READ}

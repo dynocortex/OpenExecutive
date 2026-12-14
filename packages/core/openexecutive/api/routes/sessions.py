@@ -792,7 +792,8 @@ async def rewind_session(session_id: str, body: RewindRequest, request: Request)
 @router.delete("/sessions/{session_id:session}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_session_route(session_id: str, request: Request) -> Response:
     _require_session_access(request, session_id)
-    deleted = delete_session(session_id)
+    # A person deleting their own chat: its words leave the audit log too.
+    deleted = delete_session(session_id, clear_audit_text=True)
     # A chat whose row never persisted still counts: dropping its live state
     # is the delete the caller asked for.
     if not forget_session(session_id) and not deleted:

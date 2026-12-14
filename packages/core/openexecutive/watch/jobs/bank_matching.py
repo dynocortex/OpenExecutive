@@ -133,7 +133,7 @@ MONTH_LINE = (
 # For a match approved whose result ERPNext never confirmed (the call failed
 # or timed out, and the card wasn't approved again): it may have been made.
 UNKNOWN_OUTCOME = "Not confirmed: check in ERPNext whether it was made"
-NO_ACCOUNTS_LINE = "Name the bank accounts to match in Settings → Watch jobs; an ERPNext operator lists the same ones."
+NO_ACCOUNTS_LINE = "Name the bank accounts to match in Settings → Watch jobs (the account owner sets them there); an ERPNext operator lists the same ones."
 CUT_LINE = "Not every bank line could be read this run, so some aren't shown."
 # Why a line needs a person, by code: code's words.
 WHY: dict[str, str] = {
@@ -586,11 +586,15 @@ def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -
             else:
                 nothing.append(line)
     if person:
+        from openexecutive.prompts.connected_systems import in_product_reply as words
+
+        # Code's own summaries in the product's words, as the notes are; a
+        # bank line's name stays as read.
         out.append(CardSpec(
             key=f"person{_SEP}{today.isoformat()}",
-            summary="Bank lines to match in ERPNext's Banking app",
+            summary=words("Bank lines to match in ERPNext's Banking app"),
             items=tuple(
-                CardSpec(key=f"person{_SEP}{line.name}", summary=f"Bank line {line.name}: {WHY[why]}",
+                CardSpec(key=f"person{_SEP}{line.name}", summary=f"Bank line {line.name}: {words(WHY[why])}",
                          values=_line_values(line))
                 for line, why in person
             ),

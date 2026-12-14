@@ -690,7 +690,7 @@ def test_without_a_reviewer_the_principal_gets_notices_and_the_line(
     assert (outcome.routed_principal, outcome.draft_cards) == ("no_reviewer", 0)
     [notice] = _alerts()
     assert notice.routed_to_person_id == team.principal
-    assert "Name a reviewer in Settings → Watch jobs to get the reminder drafts." in notice.body
+    assert "Name a reviewer in Settings → Watch jobs (the account owner sets it there) to get the reminder drafts." in notice.body
     assert json.loads(_run_detail())["routed_principal"] == "no_reviewer"
 
 
@@ -1049,7 +1049,9 @@ def test_a_job_configured_since_by_the_approver_is_refused(
 def test_a_card_whose_configurer_is_gone_is_refused(job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
                                                     approvals: None) -> None:
     left = _left(job_on, people_store.get_person(team.cara), configured_by=9999)
-    assert _refusal(left).code == "separation_of_duties"
+    refused = _refusal(left)
+    # Not "you set up this job": the approver didn't.
+    assert (refused.code, refused.message) == ("separation_of_duties", drafts.SOD_CONFIGURER_GONE_TEXT)
     assert erp.calls == []
 
 
@@ -1110,7 +1112,8 @@ def test_a_tampered_card_is_refused(card: Any, erp: FakeErpnext, approvals: None
 def test_erpnexts_own_separation_refusal_closes_the_card(card: Any, erp: FakeErpnext, approvals: None) -> None:
     erp.replies.append(json.dumps({"error": "Separation of duties: you set up the job that proposed this draft."}))
     refused = _refusal(card)
-    assert (refused.code, refused.message) == ("separation_of_duties", drafts.SOD_JOB_TEXT)
+    # The ERP's check may be about its own records, not who set the job up.
+    assert (refused.code, refused.message) == ("separation_of_duties", drafts.SOD_ERP_TEXT)
     closed = get_decision_instance(card.id)
     assert closed is not None and closed.status == STATUS_FAILED
 

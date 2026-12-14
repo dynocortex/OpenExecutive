@@ -34,6 +34,7 @@ import {
 } from "@/lib/api";
 import type { BriefingPanel } from "@/lib/chatRoutes";
 import { greeting } from "@/lib/briefingSummary";
+import { cardFromSearch } from "@/lib/cardMentions";
 import { FIRST_RUN_LINKS } from "@/lib/firstRun";
 import { principalIdOf } from "@/lib/dueSoon";
 import {
@@ -44,6 +45,7 @@ import {
   groupByRequest,
   newestAnchor,
   splitOlder,
+  waitedOnFirst,
 } from "@/lib/needsYou";
 import { BRIEFING_REFRESH_INTERVAL_MS, shouldRefreshOnFocus } from "@/lib/narrativeFreshness";
 import { reviewRanLabel } from "@/lib/rhythmCards";
@@ -62,6 +64,7 @@ import {
   PracticeClientsPanelBody,
 } from "./briefing/AwarenessPanels";
 import DoneForYou, { DONE_FOR_YOU_ID } from "./briefing/DoneForYou";
+import WatchingNext from "./briefing/WatchingNext";
 import { anyWorking } from "@/lib/doneForYou";
 import FirstWeekCard from "./briefing/FirstWeekCard";
 import PromisesBlock from "./briefing/PromisesBlock";
@@ -85,6 +88,7 @@ import { buttonClass } from "./ui/Button";
 import OverflowMenu from "./ui/OverflowMenu";
 import SidePanel from "./ui/SidePanel";
 import { useWorkspace } from "./workspace/WorkspaceContext";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // The card pieces stay importable from here for pages that show them alone.
 export { ProposalCard };
@@ -203,9 +207,9 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // with the reason) in place of the card: a success leaves Needs you after
   // AUTO_RETURN_MS, a failure stays with the card under it to try again
   // (lib/cardDecided.ts).
-  const [settled, setSettled] = useState<Record<number, { decided: Decided; line: string | null }>>({});
-  const settle = useCallback((alertId: number, decided: Decided, line: string | null) => {
-    setSettled((prev) => ({ ...prev, [alertId]: { decided, line } }));
+  const [settled, setSettled] = useState<Record<number, { decided: Decided; line: string | null; heading?: string }>>({});
+  const settle = useCallback((alertId: number, decided: Decided, line: string | null, heading?: string) => {
+    setSettled((prev) => ({ ...prev, [alertId]: { decided, line, heading } }));
     if (decided === "failed") return;
     window.setTimeout(() => {
       setActedAlertIds((prev) => new Set(prev).add(alertId));
@@ -270,13 +274,16 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Done for you follows that work until it is done.
   const handleApprove = useCallback(async (proposal: ProposalItem) => {
     try {
+      let heading: string | undefined;
       if (proposal.decision_instance_id != null) {
         await approveDecision(proposal.decision_instance_id);
       } else {
         // Its progress shows in Done for you, read from the server.
-        await approveAlert(proposal.alert_id);
+        const approval = await approveAlert(proposal.alert_id);
+        // A card that proposed no action, closed with "Got it": "Noted".
+        if (approval.status === "done" && approval.outcome === "Noted.") heading = "Noted";
       }
-      settle(proposal.alert_id, "approved", proposal.headline);
+      settle(proposal.alert_id, "approved", proposal.headline, heading);
       refreshToday();  // re-sync narrative + counts (no chat nav to trigger it)
     } catch (e) {
       // Stays, saying why, with the card under it to try again.
@@ -451,6 +458,18 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     }
   }, [refreshToday]);
 
+  // An ERPNext alert closed because its document moved: back to open, and
+  // marked so a later answer from ERPNext only adds a note.
+  const handleReopenKeptUp = useCallback(async (row: DoneRow) => {
+    if (row.alert_id == null) return;
+    try {
+      await reopenAlert(row.alert_id);
+      refreshToday();
+    } catch (e) {
+      console.error("Reopen failed", e);
+    }
+  }, [refreshToday]);
+
   useEffect(() => {
     let cancelled = false;
     getToday()
@@ -491,7 +510,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // Jump from the Handled panel to the alert's card; when it is folded
   // behind "Show more" open the queue first, and land on the queue when the
   // card isn't on the page at all.
-  const jumpToAlert = (alertId: number) => {
+  const jumpToAlert = useCallback((alertId: number) => {
     // On a panel's own page there is no queue to scroll to: the card's page.
     if (panel) {
       router.push(`/cards/alert/${alertId}`);
@@ -503,7 +522,23 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       const target = document.getElementById(`alert-${alertId}`) ?? document.getElementById(NEEDS_YOU_ID);
       target?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 120);
-  };
+  }, [panel, router]);
+
+  // A link in a message (`/?card=220`, lib/cardMentions.ts and the server's
+  // alerts/card_refs.py) opens Home on that card, once the board has loaded.
+  const cardLinkDone = useRef(false);
+  useEffect(() => {
+    if (cardLinkDone.current || loading || !today || typeof window === "undefined") return;
+    cardLinkDone.current = true;
+    const cardId = cardFromSearch(window.location.search);
+    if (cardId === null) return;
+    // After this render: the card may sit behind "Older" or "Show more".
+    // No cleanup: a refresh of the board in the same tick must not cancel it.
+    setTimeout(() => {
+      setShowOlder(true);
+      jumpToAlert(cardId);
+    }, 0);
+  }, [loading, today, jumpToAlert]);
 
   // What Right now's rows open: the email (and its reply card, shared with
   // Needs you). ✕ on a row clears it at once; the server keeps it out until
@@ -516,7 +551,10 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       })
       .catch((e) => console.error("Dismissing a Right now row failed", e));
   }, []);
-  const rightNowActions = { replies, onContinue, onDismiss: onDismissRow };
+  const onRowGone = useCallback((row: RightNowRow) => {
+    setToday((t) => t && { ...t, right_now: (t.right_now ?? []).filter((r) => r.key !== row.key) });
+  }, []);
+  const rightNowActions = { replies, onContinue, onDismiss: onDismissRow, onGone: onRowGone };
 
   const dateLabel = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
 
@@ -601,6 +639,8 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     at: string;
     // Never folds: a card answered only on itself, or one being sent.
     keep?: boolean;
+    // A teammate's ask held for your OK: someone is waiting, so it goes first.
+    waited?: boolean;
     // Closes it the way its own Skip would, and drops it from the page.
     clear: () => Promise<void>;
     render: (emphasized: boolean) => React.ReactNode;
@@ -618,7 +658,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     else await ackAlert(p.alert_id, "dismissed");
     hideAlerts([p.alert_id]);
   };
-  const queue: QueueItem[] = [
+  const queue: QueueItem[] = waitedOnFirst<QueueItem>([
     // What's waiting that has no card (mail it couldn't draft, unsent
     // drafts, chat asks): one row each, first, since it came in first.
     ...rightNowRows.map((row) => ({
@@ -708,6 +748,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
         return {
           key: `request-${group[0].group_key}`,
           at: newestAnchor(group),
+          waited: group.some((p) => Boolean(p.waiting_on)),
           clear: async () => {
             const results = await Promise.allSettled(group.map(clearProposal));
             if (results.some((r) => r.status === "rejected")) throw new Error("Some didn't clear");
@@ -728,6 +769,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       return {
         key: `alert-${p.alert_id}`,
         at: ageAnchor(p),
+        waited: Boolean(p.waiting_on),
         // A roster request is answered on its card, never swept.
         keep: Boolean(p.roster_request),
         clear: () => clearProposal(p),
@@ -735,7 +777,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
           settled[p.alert_id]?.decided === "approved" ? (
             // Approved: said first, then the card leaves Needs you.
             <article className="rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
-              <DecidedHead decided="approved" line={settled[p.alert_id].line} />
+              <DecidedHead decided="approved" line={settled[p.alert_id].line} heading={settled[p.alert_id].heading} />
             </article>
           ) : (
             <>
@@ -759,7 +801,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
           ),
       };
     }),
-  ];
+  ]);
   const { current: currentQueue, older: olderQueue } = splitOlder(
     queue,
     (item) => item.at,
@@ -947,7 +989,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       <div className="flex flex-col h-full bg-surface">
         <main className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
-            {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+            {loading && <PageSpinner />}
             {error && (
               <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[15px] text-rose-700 dark:text-rose-300">
                 {error}
@@ -1051,7 +1093,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
             </form>
           )}
 
-          {loading && <p className="text-fg-muted text-[15px]">Loading…</p>}
+          {loading && <PageSpinner />}
           {error && (
             <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[15px] text-rose-700 dark:text-rose-300">
               {error}
@@ -1190,8 +1232,11 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
               <DoneForYou
                 rows={doneRows}
                 onRetry={(row) => void handleRetryApproval(row)}
+                onReopen={(row) => void handleReopenKeptUp(row)}
                 onOpenChat={onOpenChat}
               />
+
+              <WatchingNext items={today?.watching ?? []} />
 
               {/* Everything else, one quiet line: each opens its panel or page. */}
               {tiles.length > 0 && (

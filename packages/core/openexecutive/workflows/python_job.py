@@ -671,7 +671,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     saved: Any = None
     if tool_name is not None:
         if not settings.saved_tools_enabled:
-            return _err("Custom tools are turned off")
+            return _err("Kept tools are turned off")
         if save_as is not None:
             return _err("save_as goes with new code, not a kept job")
         try:
@@ -874,6 +874,10 @@ def _take_erp_job() -> str | None:
         erp_files.note_job_conversation(str(session_id))
     except Exception:
         return _err("this conversation couldn't be marked just now, so the job didn't run; try again")
+    from openexecutive.audit.erpnext_reads import note_outside_read
+
+    if not note_outside_read(session):
+        return _err("this conversation couldn't be marked just now, so the job didn't run; try again")
     state.erp_jobs += 1
     try:
         session.read_erpnext = True
@@ -1042,7 +1046,7 @@ def _save(name: str, description: str, code: str, ok: bool) -> dict[str, Any]:
     from openexecutive.workflows.step_script import _audit_save
 
     if not get_settings().saved_tools_enabled:
-        return {"save_error": "Custom tools are turned off"}
+        return {"save_error": "Kept tools are turned off"}
     if not ok:
         return {"save_error": "not saved: the job failed"}
     try:

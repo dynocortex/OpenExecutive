@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,9 @@ EDITED_VERSION = "edited_version"
 # Set once the person changed the words by hand: what is left of "Decide
 # before sending" no longer holds Send back (``delegation.answers``).
 QUESTIONS_SETTLED = "questions_settled"
+# When a reply asked for in chat last replaced the card's (``from_chat``). A
+# card shown before then sends only once it was shown again (``version``).
+CHANGED_IN_CHAT = "changed_in_chat_at"
 
 # Cards whose draft is being made right now in this process, so two taps
 # never make two.
@@ -105,7 +109,16 @@ def is_card_only(payload: dict[str, Any]) -> bool:
     return payload.get(CARD_ONLY) is True and not payload.get("draft_id")
 
 
-def _spec(payload: dict[str, Any]) -> Any:
+def spec_for(payload: dict[str, Any], files: list[tuple[str, str, bytes]]) -> Any:
+    """The draft ``payload`` describes, carrying ``files``."""
+    from dataclasses import replace
+
+    return replace(_spec(payload), attachments=list(files))
+
+
+def _spec(payload: dict[str, Any], decision_id: int | None = None) -> Any:
+    """The draft a card-only reply makes at Send, with the files the
+    Executive left on card ``decision_id`` (``delegation.card_work``)."""
     from openexecutive.delegation.gmail import DraftSpec
 
     stored = payload.get(DRAFT_SPEC)
@@ -129,7 +142,14 @@ def _spec(payload: dict[str, Any]) -> Any:
         references=text("references"),
         from_name=text("from_name") or "",
         from_addr=text("from_addr"),
+        attachments=_card_files(decision_id) if decision_id is not None else [],
     )
+
+
+def _card_files(decision_id: int) -> list[tuple[str, str, bytes]]:
+    from openexecutive.delegation.card_work import files_for
+
+    return files_for(decision_id)
 
 
 async def make_draft(instance: Any, person_id: int, client: Any) -> dict[str, Any]:
@@ -152,7 +172,7 @@ async def make_draft(instance: Any, person_id: int, client: Any) -> dict[str, An
         if current is None or not is_card_only(payload):
             # Made meanwhile (another tap) or no longer waiting.
             raise SendRefused(409, "already_handled", "This reply was already sent or dismissed.")
-        spec = _spec(payload)
+        spec = _spec(payload, instance.id)
         if not spec.to or not spec.body.strip():
             raise SendRefused(409, "no_recipients", "This reply isn't addressed to anyone, so it wasn't sent.")
         try:
@@ -325,6 +345,55 @@ async def redraft(instance: Any, person: Any, gmail: Any, rewrite: Rewrite) -> d
     try:
         written, extra = await rewrite(person, payload)
         return await _edit(instance, person, payload, _check_words(written), gmail, extra, by_hand=False)
+    finally:
+        _EDITING.discard(instance.id)
+
+
+def version(payload: dict[str, Any]) -> str:
+    """The card's version as the person last saw it changed without them:
+    caught up with newer mail (``answers.CAUGHT_UP_KEY``) and changed from
+    chat (``CHANGED_IN_CHAT``). The card hands it out as ``caught_up_at``
+    and Send gets it back as ``seen_caught_up_at``."""
+    from openexecutive.delegation.answers import CAUGHT_UP_KEY
+
+    caught_up = str(payload.get(CAUGHT_UP_KEY) or "")
+    chat = str(payload.get(CHANGED_IN_CHAT) or "")
+    return f"{caught_up}|{chat}" if chat else caught_up
+
+
+async def from_chat(
+    instance: Any, person: Any, gmail: Any, *, words: str, to: list[str], cc: list[str],
+) -> dict[str, Any]:
+    """Put a reply the person asked for in chat (``ghostwrite_email``) onto
+    the reply card already waiting for that email, in place of a second
+    draft: its words, and who it goes to. The same card checks as
+    ``redraft``; the card's open questions are settled, since the person
+    said what goes. Stamped ``CHANGED_IN_CHAT``, so a card shown before
+    (a chat app's, a page not reloaded) asks again at Send, and it doesn't go
+    on its own. Returns the payload as it now is; raises ``SendRefused``.
+    Sends nothing."""
+    from openexecutive.delegation import disclosure as ai_disclosure
+    from openexecutive.delegation.inbox import SENDING, card_payload
+    from openexecutive.delegation.reply_send import SendRefused
+    from openexecutive.delegation.settings import is_enabled
+    from openexecutive.memory.decision_ledger import STATUS_PROPOSED
+
+    payload = card_payload(instance)
+    if instance.approver_person_id != person.id or payload.get("person_id") != person.id:
+        raise SendRefused(403, "not_yours", "That card isn't this person's.")
+    if instance.status != STATUS_PROPOSED or instance.id in SENDING:
+        raise SendRefused(409, "already_handled", "This reply was already sent or dismissed.")
+    if getattr(instance, "gate_mode", "") == "auto_execute" or not is_enabled(person.id):
+        raise SendRefused(409, "already_handled", "This reply isn't waiting on its card.")
+    if instance.id in _EDITING or instance.id in _MAKING:
+        raise SendRefused(409, "busy", "This reply is being saved or sent right now.")
+    _EDITING.add(instance.id)
+    try:
+        signed = ai_disclosure.sign(person.id, words, on_its_own=False)
+        extra = {QUESTIONS_SETTLED: True, "gist": "", CHANGED_IN_CHAT: datetime.now(UTC).isoformat()}
+        return await _edit(
+            instance, person, payload, _check_words(signed), gmail, extra, (list(to), list(cc)), by_hand=False,
+        )
     finally:
         _EDITING.discard(instance.id)
 

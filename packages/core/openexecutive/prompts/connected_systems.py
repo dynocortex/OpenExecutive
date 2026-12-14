@@ -29,7 +29,7 @@ GOOGLE_SERVER = "google_workspace"
 _SERVER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 # The Google Workspace tools the Executive reaches for on most turns, by
-# service, as workspace-mcp 2.1.0 (pinned in docker/Dockerfile) names them.
+# service, as workspace-mcp 2.4.2 (pinned in docker/Dockerfile) names them.
 # A new workspace-mcp can rename tools: re-check this list when bumping the
 # pin. Apps Script tools stay out, since the gateway refuses them. Listing a
 # name here never widens access: every call still runs the gateway's gates
@@ -87,7 +87,7 @@ GOOGLE_SERVICE_OF: dict[str, str] = {
 }
 
 # Pinned tools that workspace-mcp's `core` tier does NOT include, read from
-# `core/tool_tiers.yaml` in the pinned 2.1.0. Tiers are cumulative, so
+# `core/tool_tiers.yaml` in the pinned 2.4.2. Tiers are cumulative, so
 # `extended` and `complete` carry all 24 and only `core` needs subtracting.
 # Re-check when bumping the pin, exactly as for the manifest above.
 GOOGLE_TOOLS_ABOVE_CORE: frozenset[str] = frozenset({
@@ -171,19 +171,6 @@ ERPNEXT_DRAFT_TOOLS: frozenset[str] = frozenset({
     "erpnext__draft_return_delivery",
     "erpnext__draft_todo",
     "erpnext__draft_update",
-})
-
-# Draft kinds whose oe_connector tool this install hasn't pinned yet: a
-# customer's dispute, a credit note against its invoice and a return of its
-# delivery (integrations.erpnext_drafts.DISPUTE_KINDS). Each stays off,
-# whatever ERPNEXT_DRAFT_DOCTYPES lists (erpnext_draft_doctypes), until its
-# pin pair pins the tool and removes it from here (a test holds the two
-# apart). Until then the gateway drops the unpinned definition too, so
-# nothing reaches it either way.
-ERPNEXT_DRAFT_KINDS_AWAITING_PIN: frozenset[str] = frozenset({
-    "erpnext__draft_credit_note",
-    "erpnext__draft_dispute",
-    "erpnext__draft_return_delivery",
 })
 
 # oe_connector's oversight tool: what became of the drafts made here. Never
@@ -521,7 +508,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "24f724b6b8f22dfafcc869cf2a9400c04ab07e5067cb590f730e78a7d288aa38"
+ERPNEXT_ARGS_WRITTEN_FOR = "facf494d025aabac2e52bdbdd19ce5a8352898c97f5e492b628bdd867eb0851e"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
@@ -728,15 +715,16 @@ def erpnext_draft_doctypes(settings: Settings) -> tuple[str, ...]:
     from openexecutive.integrations.erpnext_drafts import DRAFT_TOOLS
 
     listed = set(settings.erpnext_draft_doctypes)
-    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed and not draft_kind_awaiting_pin(DRAFT_TOOLS[d]))
+    return tuple(d for d in sorted(DRAFT_TOOLS) if d in listed and not draft_kind_unpinned(DRAFT_TOOLS[d]))
 
 
-def draft_kind_awaiting_pin(tool: str) -> bool:
-    """Whether a draft kind's tool still waits for its pin pair
-    (``ERPNEXT_DRAFT_KINDS_AWAITING_PIN`` and not pinned): its kind is off."""
+def draft_kind_unpinned(tool: str) -> bool:
+    """Whether a draft kind's tool has no digest in the pin: then its kind is
+    off, whatever ERPNEXT_DRAFT_DOCTYPES lists (the gateway drops an
+    unpinned definition too, so nothing reaches it either way)."""
     from openexecutive.orchestrator.erpnext_tool_pin import ERPNEXT_PREFIX, TOOL_DIGESTS
 
-    return tool in ERPNEXT_DRAFT_KINDS_AWAITING_PIN and tool[len(ERPNEXT_PREFIX):] not in TOOL_DIGESTS
+    return tool[len(ERPNEXT_PREFIX):] not in TOOL_DIGESTS
 
 
 def erpnext_drafts_on(settings: Settings) -> bool:
@@ -1058,7 +1046,7 @@ def render_connected_systems(
     # Constant either way, so switching Act as me changes block 0 only by
     # DELEGATION_ADDENDUM itself.
     lines.append(
-        "- **Act as me:** on only if a *Writing as Someone* section follows "
+        "- **Act as me (writing email as the person):** on only if a *Writing as Someone* section follows "
         "below; without it, it is off and you cannot write email as anyone but "
         "yourself."
     )

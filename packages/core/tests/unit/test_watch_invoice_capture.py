@@ -935,3 +935,20 @@ def test_a_card_being_approved_still_counts_as_waiting(
     monkeypatch.setattr(drafts, "_APPROVING", {mine.id})
     assert all(drafts._payload(c).get("job") != JOB.id for c in drafts.open_cards(team.cara))
     assert drafts.job_room(JOB.id, team.cara) == "share_full"
+
+
+def test_an_approver_who_made_the_order_is_refused_for_that_reason(
+    cards: dict[str, Any], erp: FakeErpnext, approvals: None,
+) -> None:
+    """The slice names the approver as the order's creator: separation of
+    duties, in words saying why, never "you set up this job"."""
+    from openexecutive.memory.decision_ledger import update_open_payload
+
+    card = cards["PI-1"]
+    payload = drafts._payload(card)
+    assert update_open_payload(card.id, {**payload, "slice": {**payload["slice"], "creators": [REVIEWER]}})
+    refused = _refusal(card)
+    assert (refused.code, refused.message) == ("separation_of_duties", erpnext_fill.SOD_FILL_TEXT)
+    closed = get_decision_instance(card.id)
+    assert closed is not None and closed.status != STATUS_PROPOSED
+    assert not any(t == "erpnext__draft_fill_purchase_invoice" for t, _s in erp.calls)

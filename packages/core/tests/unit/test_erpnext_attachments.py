@@ -531,7 +531,7 @@ def test_the_panel_and_a_host_turn_are_pointed_elsewhere(
     out = _in_turn(host, _read(), marker=lambda: erpnext_caller.route_turn(erpnext_caller.ROUTE_HOST))
     # A host turn is read-only before anything else, in words that name no system.
     words = out["error"].replace(EVIDENCE_TOOL, "")
-    assert "ERP" not in words and "start a new chat" in words
+    assert "ERP" not in words and "start a new conversation" in words
     # And the turn rule's own words for it, should it get that far.
     _, own = ea.not_here(host)
     assert "ERP" not in own and "Conversations" not in own

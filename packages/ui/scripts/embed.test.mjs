@@ -190,3 +190,11 @@ test("the warning is shown above the page and signs out back to it", () => {
   // Sign out comes back to the same page, still embedded.
   assert.match(shell, /signOut\(\{[\s\S]*?\/signin\?embed=1&callbackUrl=/);
 });
+
+test("a shared document's public page is outside the app's shell", () => {
+  // Opened by anyone with the link, signed in or not: no sidebar, no top
+  // bar, no first-run redirect around the document.
+  const shell = readFileSync(new URL("../src/components/shell/AppShell.tsx", import.meta.url), "utf8");
+  const prefixes = shell.match(/const EXEMPT_PREFIXES = \[([^\]]*)\]/)?.[1] ?? "";
+  assert.match(prefixes, /"\/shared"/);
+});

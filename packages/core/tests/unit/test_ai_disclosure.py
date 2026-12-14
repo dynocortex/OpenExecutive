@@ -53,6 +53,17 @@ def _env(monkeypatch: pytest.MonkeyPatch, **values: str) -> None:
 # ── the Executive's mail ──────────────────────────────────────────────────────
 
 
+def test_an_unset_name_is_the_products_on_both_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Same wording, only the name changes: a named install's lines carry its name.
+    monkeypatch.delenv("EXEC_DISPLAY_NAME", raising=False)
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    assert disclosure.chat_line() == "Dynocortex · AI assistant"
+    assert disclosure.mail_line().startswith("Dynocortex is an AI assistant working for Acme Corp.")
+    monkeypatch.delenv("OE_PRODUCT_NAME", raising=False)
+    assert disclosure.chat_line() == "Open Executive · AI assistant"
+
+
+
 def test_the_mail_line_names_the_executive_the_company_and_the_owner() -> None:
     assert disclosure.mail_line() == (
         "Ava is an AI assistant working for Acme Corp. To reach a person, reply and ask, "

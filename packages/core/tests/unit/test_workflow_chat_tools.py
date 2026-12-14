@@ -240,6 +240,36 @@ async def test_a_team_members_workflow_goes_through_their_department_gate(
     assert len(gated) == 1
 
 
+
+@pytest.mark.asyncio
+async def test_a_team_members_workflow_step_is_their_run_not_the_owners(
+    monkeypatch: pytest.MonkeyPatch, fake_session: list[str]
+) -> None:
+    """A teammate's step runs as theirs (run_for_person_id), as the
+    scheduler marks their queued run, so a message only to the owner never
+    counts as the owner's own (levels.only_to_owner)."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    member = SimpleNamespace(id=7, is_principal=False, kind="team")
+    monkeypatch.setattr(
+        "openexecutive.people.store.get_person", lambda pid: member if pid == 7 else None
+    )
+    monkeypatch.setattr(
+        "openexecutive.orchestrator.department_gate.gated_handlers",
+        lambda handlers, person, *, session_id=None: handlers,
+    )
+    seen: list[Any] = []
+
+    async def message_person(tool_input: dict[str, Any]) -> str:
+        seen.append(getattr(current_session.get(), "run_for_person_id", None))
+        return "sent"
+
+    _handlers(monkeypatch, message_person=message_person)
+    with ct.in_workflow("wf", 7):
+        await ct.run_chat_tool("message_person", {})
+    await ct.run_chat_tool("message_person", {})
+    assert seen == [7, None]
+
 # ── In an action step ────────────────────────────────────────────────────────
 
 

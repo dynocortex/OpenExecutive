@@ -265,11 +265,12 @@ def test_someone_erpnexts_check_refuses_is_skipped_never_shown_the_tappers_read(
 
 def test_the_approver_check_row_is_the_principals_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     """How a colleague's check of a raise went isn't the tapper's to read:
-    the row is private to the principal, as a routed draft's check is."""
+    the row is private to the principal in any scope (``principal_only_always``),
+    even a turn that read the tapper's own mail, as a routed draft's check is."""
     rows: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr("openexecutive.audit.log_event", lambda kind, _s, **k: rows.append((kind, k)))
     credit._check_row("Checked a raise as the approver chosen for it: refused", {"person_id": 1, "accepted": False})
-    assert [(kind, k["private"], k["principal_only"]) for kind, k in rows] == [
+    assert [(kind, k["private"], k["principal_only_always"]) for kind, k in rows] == [
         ("erpnext_credit_approver_checked", True, True),
     ]
     from pathlib import Path

@@ -129,6 +129,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from openexecutive.evals.attachment_stub import StubGateway, reads_check, scenario_attachments
+from openexecutive.evals.board_fixture import board_fixtures
 from openexecutive.evals.erp_file_stub import files_check, scenario_files
 from openexecutive.evals.judges import (
     judge_chat,
@@ -958,8 +959,14 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
     # Registered for this turn only when the install's extensions don't.
     added_tool = _register_who_decides() if deciding is not None else None
     deciding_token = eval_who_decides.set(deciding)
+    # The scenario's fixture teammates, cards and watch entries, on the
+    # install for this turn only (evals.board_fixture), taken away in the
+    # finally below. Entered inside the try, so a refusal on entry still
+    # resets every token above.
+    fixtures = contextlib.ExitStack()
     files_token = eval_files.set(files)
     try:
+        show_board = fixtures.enter_context(board_fixtures(scenario))
         # Act as me: a fresh in-memory mailbox for the asker, whose drafts
         # the judge reads (nothing reaches Google).
         delegation = scenario_delegation(scenario)
@@ -994,6 +1001,14 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
                     max_chars=get_settings().knowledge_chat_max_chars,
                     standing=True,
                 )
+            # The board the chat route shows the turn, with the ids it may
+            # answer recorded on the session, when the scenario gave cards.
+            board = ""
+            if show_board:
+                from openexecutive.briefing.context import render_and_trust
+
+                session.caller_person_id = surface.get("caller_person_id")
+                board = await asyncio.to_thread(render_and_trust, session)
             with views_ctx:
                 response = await executive.chat(
                     user_message=message,
@@ -1008,6 +1023,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
                     # route passes the signed-in person: a `speaker`
                     # scenario's caller, else None.
                     person_id=surface.get("caller_person_id"),
+                    briefing_context=board,
                     debug_collector=collector,
                     # A scenario may supply the <peer_memory> body itself.
                     # Evals run with no person_id, so the Honcho prefetch
@@ -1051,6 +1067,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
         collector = DebugCollector()
         response, shown = await one_turn(query, scenario["query"], collector)
     finally:
+        fixtures.close()
         eval_files.reset(files_token)
         eval_story.reset(story_token)
         eval_who_decides.reset(deciding_token)

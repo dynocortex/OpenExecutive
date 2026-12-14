@@ -54,7 +54,8 @@ test("only the person's own bubbles are cut, never someone else's in a shared ch
   assert.equal((message.match(/shownUserText\(content\)/g) ?? []).length, 1);
   const shared = read("../src/components/briefing/shared.tsx");
   assert.match(shared, /quotedCardText\(text\)/);
-  assert.match(shared, /quotedCardText\(proposal\.body \|\| proposal\.headline\)/);
+  // The seed quotes the stored text (untrusted blocks and all), not the body shown to people.
+  assert.match(shared, /quotedCardText\(proposal\.model_body \|\| proposal\.body \|\| proposal\.headline\)/);
   // Someone who left the chat has no name, and still isn't "you".
   const chat = read("../src/components/Chat.tsx");
   assert.match(chat, /msg\.sender_person_id != null && msg\.sender_person_id !== you/);

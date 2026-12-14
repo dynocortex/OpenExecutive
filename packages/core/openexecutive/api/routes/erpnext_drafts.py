@@ -60,6 +60,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from openexecutive.briefing.home_rules import register_waiting_cards
+from openexecutive.integrations import erpnext_words
+from openexecutive.prompts.connected_systems import in_product_reply
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -175,6 +177,11 @@ class DraftCardOut(BaseModel):
     doctype: str
     # "create", "update" or "comment" (integrations.erpnext_changes).
     operation: str = "create"
+    # What the card's kind is called where a person reads it ("purchase
+    # order", "payment reminder", "task"), from integrations.erpnext_words:
+    # the web app and ERPNext's desk show it as it comes, with no list of
+    # their own.
+    kind_words: str = ""
     fields: list[DraftFieldOut]
     lines: list[DraftLineOut]
     notes: list[str]
@@ -184,6 +191,9 @@ class DraftCardOut(BaseModel):
     asked_in: str = ""
     # A credit-limit raise ERPNext now reads differently: approving is refused.
     changed: bool = False
+    # A Dunning card whose invoice moved in ERPNext: the page asks for its
+    # check (POST /erpnext/drafts/{id}/recheck).
+    flagged: bool = False
     # A watch job's card: the job's title, and its reason line (a model's
     # words, shown as "Why now").
     job_title: str = ""
@@ -239,6 +249,10 @@ async def get_erpnext_drafts(request: Request) -> DraftCardsOut:
         logger.warning("erpnext_drafts: reading the credit raises again failed", exc_info=True)
     from openexecutive.api.main import _OWN_PAGE_FETCH_SITES
     from openexecutive.integrations.erpnext_card_authority import annotate as who_submits
+    from openexecutive.integrations.erpnext_card_keep_up import annotate
+
+    # Flags only: a flagged card is checked by its own POST, never here.
+    annotate(found)
 
     # Who may submit each draft in ERPNext, worked out once a card, as its
     # approver looks; only while who decides is read from ERPNext's rules.
@@ -276,6 +290,39 @@ def _add_promises(person: Any, listed: list[DraftCardOut], caller: Any) -> None:
         logger.warning("erpnext_drafts: the cards' promise lines couldn't be read", exc_info=True)
 
 
+class RecheckOut(BaseModel):
+    # closed, still, kept, or why not: not_flagged, not_yours, not_you,
+    # too_soon, off.
+    outcome: str
+
+
+@router.post("/erpnext/drafts/{decision_id}/recheck", response_model=RecheckOut)
+async def recheck_erpnext_draft(decision_id: int, request: Request) -> RecheckOut:
+    """Check one of the caller's own flagged cards again, as them, on the
+    server, and close it when it no longer applies
+    (``integrations.erpnext_card_keep_up.recheck``). Safe to repeat."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.integrations.erpnext_card_keep_up import recheck as recheck_card
+    from openexecutive.people.store import get_person
+
+    person_id = _resolve_caller_person_id(request)
+    person = get_person(person_id) if person_id is not None else None
+    if person is None or person.id is None or not person.active:
+        return RecheckOut(outcome="not_you")
+    if not person.is_principal:
+        from openexecutive.api.caller import signing_on
+
+        if not signing_on():
+            return RecheckOut(outcome="not_you")
+    try:
+        outcome = await recheck_card(person, decision_id, api_caller.caller(request))
+    except Exception:
+        logger.warning("erpnext_drafts: checking a flagged card failed", exc_info=True)
+        outcome = "kept"
+    return RecheckOut(outcome=outcome)
+
+
 def _listed(found: list[Any]) -> list[DraftCardOut]:
     """The cards as the list gives them. One that doesn't fit the list's
     shape is left out and logged, never the reason the person sees none:
@@ -284,7 +331,9 @@ def _listed(found: list[Any]) -> list[DraftCardOut]:
     out: list[DraftCardOut] = []
     for card in found:
         try:
-            out.append(DraftCardOut(**asdict(card)))
+            row = asdict(card)
+            row["kind_words"] = erpnext_words.kind_words(row.get("doctype"), row.get("operation"))
+            out.append(DraftCardOut(**row))
         except ValidationError:
             logger.error("erpnext_drafts: card %s doesn't fit the list; left out", getattr(card, "decision_id", "?"))
     return out
@@ -468,7 +517,6 @@ async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> Prepar
     from openexecutive.integrations import erpnext_credit
     from openexecutive.integrations.erpnext_alert_drafts import prepare, suggestion_for
     from openexecutive.integrations.erpnext_drafts import ApproveRefused
-    from openexecutive.prompts.connected_systems import in_product_reply
 
     gone = HTTPException(status_code=404, detail={"code": "gone", "message": "That alert isn't there."})
     alert = store.get_alert(alert_id)
@@ -503,7 +551,7 @@ async def prepare_erpnext_alert_draft(alert_id: int, request: Request) -> Prepar
         decision_id, new = await prepare(alert, caller=api_caller.caller(request))
     except ApproveRefused as refused:
         raise HTTPException(
-            status_code=refused.status, detail={"code": refused.code, "message": refused.message},
+            status_code=refused.status, detail={"code": refused.code, "message": in_product_reply(refused.message)},
         ) from None
     return PreparedOut(decision_id=decision_id, already_waiting=not new)
 
@@ -587,7 +635,7 @@ async def get_erpnext_draft_oversight(
         return Response(
             content=erpnext_oversight.to_csv(rows),
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="erpnext-draft-oversight-{stamp}.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="draft-oversight-{stamp}.csv"'},
         )
     out: dict[str, Any] = {"generated_at": now.isoformat(), "erpnext_state": erpnext}
     if erpnext:

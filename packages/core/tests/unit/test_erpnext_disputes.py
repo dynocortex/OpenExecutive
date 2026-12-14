@@ -48,6 +48,7 @@ from .test_erpnext_drafts import (  # noqa: F401
 VECTOR_FILE = Path(__file__).resolve().parent.parent / "fixtures" / "erpnext" / "disputes_vector.json"
 VECTOR: dict[str, Any] = json.loads(VECTOR_FILE.read_text(encoding="utf-8"))
 KINDS = VECTOR["kinds"]
+DISPUTE_TOOLS = frozenset(f"erpnext__{v['tool']}" for v in KINDS.values())
 FINGERPRINT = "a" * 64
 INVOICE = "ACC-SINV-2026-00107"
 DISPUTE_FIELDS = {"sales_invoice": INVOICE, "reason": "Damaged", "lines": [{"row": 2, "qty": 4}],
@@ -70,10 +71,19 @@ def _checked(kind: str, **extra: Any) -> dict[str, Any]:
 
 @pytest.fixture
 def disputes_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The three kinds listed, and their tools pinned as the pin pair will."""
+    """The three kinds listed (their tools are pinned)."""
     monkeypatch.setenv("ERPNEXT_DRAFT_DOCTYPES", "ToDo, Dunning, OE Dispute, Sales Invoice, Delivery Note")
-    for tool in cs.ERPNEXT_DRAFT_KINDS_AWAITING_PIN:
-        monkeypatch.setitem(erpnext_tool_pin.TOOL_DIGESTS, tool[len("erpnext__"):], "0" * 64)
+
+
+def _unpin(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """As before their pin pair: none of the three tools has a digest. Returns
+    the digests taken out."""
+    taken = {}
+    for tool in DISPUTE_TOOLS:
+        name = tool[len("erpnext__"):]
+        taken[name] = erpnext_tool_pin.TOOL_DIGESTS[name]
+        monkeypatch.delitem(erpnext_tool_pin.TOOL_DIGESTS, name)
+    return taken
 
 
 def _left(erp: FakeErpnext, session: Session, kind: str, fields: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -114,8 +124,8 @@ def test_this_side_holds_the_shared_contract() -> None:
     assert {k: f"erpnext__{v['tool']}" for k, v in KINDS.items()} == {
         k: drafts.DRAFT_TOOLS[k] for k in drafts.DISPUTE_KINDS}
     assert set(KINDS) == drafts.DISPUTE_KINDS
-    assert {f"erpnext__{v['tool']}" for v in KINDS.values()} == cs.ERPNEXT_DRAFT_KINDS_AWAITING_PIN
-    assert cs.ERPNEXT_DRAFT_KINDS_AWAITING_PIN <= cs.ERPNEXT_DRAFT_TOOLS
+    assert {f"erpnext__{v['tool']}" for v in KINDS.values()} == DISPUTE_TOOLS
+    assert DISPUTE_TOOLS <= cs.ERPNEXT_DRAFT_TOOLS
     assert tuple(KINDS["OE Dispute"]["fields"]["properties"]["reason"]["enum"]) == drafts.DISPUTE_REASONS
     assert KINDS["OE Dispute"]["fields"]["properties"]["note"]["maxLength"] == drafts.DISPUTE_NOTE_MAX
     for kind in KINDS.values():
@@ -192,12 +202,17 @@ def test_a_return_or_credit_names_its_dispute_and_no_future_date(disputes_on: No
 # --------------------------------------------------------------------------- #
 
 
-def test_the_kinds_wait_for_their_pin_pair() -> None:
-    # The pin pair pins these tools and takes them off the awaiting list in
-    # one change: while one is listed here, it isn't pinned.
-    pinned = {f"{erpnext_tool_pin.ERPNEXT_PREFIX}{n}" for n in erpnext_tool_pin.TOOL_DIGESTS}
-    assert not pinned & cs.ERPNEXT_DRAFT_KINDS_AWAITING_PIN
-    assert all(cs.draft_kind_awaiting_pin(t) for t in cs.ERPNEXT_DRAFT_KINDS_AWAITING_PIN)
+def test_the_three_are_pinned_at_oe_connectors_definition() -> None:
+    pins = erpnext_tool_pin.TOOL_DIGESTS
+    assert pins["draft_dispute"] == "d5bef07d5fb3b0728245cb277aef4fef65eece0ca3a08b3494b0cca66f5278e5"
+    assert pins["draft_credit_note"] == "4f1259b76a6d1c88cf8432c1d330e175c268ce1671b696fee2a5436b111b696e"
+    assert pins["draft_return_delivery"] == "1ddb6654acaae2b07ca9d6943aecde2edef9b2cc758b12ef74722d2a9d4cb701"
+    # draft_check and customer_payment_record as they stand beside them.
+    assert pins["draft_check"] == "906f5fd956be2bc7a1e9b84697bb6fafc542b94d955b4ab4a3829f79d42781f6"
+    assert pins["customer_payment_record"] == "bc44bdf75584cddd694be2ed385c750e0295075270789af7cd8cf7d8191849aa"
+    assert not any(cs.draft_kind_unpinned(t) for t in DISPUTE_TOOLS)
+    # In the digest of every pin since (a later pair moves the digest).
+    assert erpnext_tool_pin.tools_digest(pins) == erpnext_tool_pin.TOOLS_DIGEST
 
 
 def test_listed_kinds_stay_off_until_their_tools_are_pinned(
@@ -205,15 +220,16 @@ def test_listed_kinds_stay_off_until_their_tools_are_pinned(
 ) -> None:
     from openexecutive.config import get_settings
 
+    taken = _unpin(monkeypatch)
     monkeypatch.setenv("ERPNEXT_DRAFT_DOCTYPES", "ToDo, OE Dispute, Sales Invoice, Delivery Note")
     assert drafts.enabled_doctypes() == ("ToDo",)
     out = _propose(_owner_turn(roster), {"why": "x", "doctype": "OE Dispute", "fields": DISPUTE_FIELDS})
     assert "`doctype` must be one of ToDo" in out["error"] and erp.calls == []
     before = cs.render_connected_systems(mcp_servers=("erpnext",), settings=get_settings())
     assert "OE Dispute" not in before and "a credit note (a return" not in before
-    # Pinned (as the pin pair will): on, by name, in the tool and block 0.
-    for tool in cs.ERPNEXT_DRAFT_KINDS_AWAITING_PIN:
-        monkeypatch.setitem(erpnext_tool_pin.TOOL_DIGESTS, tool[len("erpnext__"):], "0" * 64)
+    # Pinned: on, by name, in the tool and block 0.
+    for name, digest in taken.items():
+        monkeypatch.setitem(erpnext_tool_pin.TOOL_DIGESTS, name, digest)
     assert drafts.enabled_doctypes() == ("Delivery Note", "OE Dispute", "Sales Invoice", "ToDo")
     tool = drafts.draft_tools()[0]
     assert tool["input_schema"]["properties"]["doctype"]["enum"] == [

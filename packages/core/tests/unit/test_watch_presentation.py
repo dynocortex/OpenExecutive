@@ -57,6 +57,10 @@ def test_suggestions_and_the_decline_menu() -> None:
     assert menu is not None and menu.verb == "Decline"
     assert [r.value for r in menu.reasons] == ["not_relevant", "too_noisy", "wrong_source"]
     assert menu.reasons[0].menu_label == "Decline: not relevant (never suggest this company/topic again)"
+    # Declining a suggestion as too noisy turns it on for big changes only
+    # (the decline route), never a severity floor.
+    assert menu.reasons[1].menu_label == "Decline: too noisy (turn it on, but only for big changes)"
+    assert "severity" not in menu.reasons[1].hint
     stop = pr.decline_menu("research", "active")
     assert stop is not None and stop.verb == "Stop watching"
     assert stop.reasons[1].menu_label == "Stop watching: too noisy (keep it, but only high-severity signals)"

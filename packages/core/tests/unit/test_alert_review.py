@@ -820,7 +820,8 @@ def test_standalone_close_move_is_ignored(db: Path) -> None:
     aid = _insert(db, "keep me")
     assert _apply(db, aid, _verdict(aid, verdict="relevant", recommended_move="close")) == "relevant"
     row = alert_store.get_alert(aid, db_path=db)
-    assert row is not None and row.status == "unread" and row.recommended_move == "none"
+    # Stored as the review's "none"; read, like any no-action word, as empty.
+    assert row is not None and row.status == "unread" and row.recommended_move == ""
 
 
 def test_run_alert_review_is_single_flight(db: Path, monkeypatch) -> None:

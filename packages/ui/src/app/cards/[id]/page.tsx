@@ -10,10 +10,12 @@ import { ErpnextDraftCardItem, useErpnextDraftCards } from "@/components/Erpnext
 import { ChatPromiseCard } from "@/components/PromiseCards";
 import { RuleCardItem, useRuleCards } from "@/components/RuleCards";
 import { ReplyCardItem, useReplyCards } from "@/components/RepliesWaiting";
+import { ServerToolsCard } from "@/components/ServerToolsCard";
 import { BackToHost, useCardReturn } from "@/components/shell/CardReturn";
 import { usePageCrumb } from "@/components/shell/PageCrumb";
 import { getDecision, type DecisionInstance } from "@/lib/api";
 import { BACK_TO_LIST, type Decided } from "@/lib/cardDecided";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // One card on a page of its own, by its decision id: what a host's frame
 // opens to have a card approved (in a frame its Yes is asked in a window of its own,
@@ -71,7 +73,14 @@ export default function CardPage() {
       ) : id === null || instance === null ? (
         <p className="text-sm text-fg-muted">This card isn&rsquo;t here: it may be someone else&rsquo;s, or gone.</p>
       ) : instance === undefined ? (
-        <p className="text-sm text-fg-muted">Loading the card…</p>
+        <PageSpinner label="Loading the card" />
+      ) : instance.decision_class === "mcp_server_tools" ? (
+        // A tool server's tools to allow: the principal's, here alone.
+        !waiting ? (
+          <p className="text-sm text-fg-muted">This card is no longer waiting ({instance.status.replace(/_/g, " ")}).</p>
+        ) : (
+          <ServerToolsCard instance={instance} onDecided={setDecided} />
+        )
       ) : instance.decision_class === "erpnext_promise" ? (
         // A promise to record: theirs alone, recorded only on their tap.
         <ChatPromiseCard id={instance.id} onDecided={setDecided} />
@@ -79,12 +88,12 @@ export default function CardPage() {
         // An approval limit to propose: approved here, never in the ERP.
         <RuleCardItem card={ruleCard} onGone={rules.gone} onDecided={setDecided} emphasized />
       ) : instance.decision_class === "erpnext_rule" && !rules.loaded ? (
-        <p className="text-sm text-fg-muted">Loading the card…</p>
+        <PageSpinner label="Loading the card" />
       ) : draft ? (
         // Kept on screen once approved here, with what it made.
         <ErpnextDraftCardItem card={draft} onGone={drafts.gone} onDecided={setDecided} emphasized />
       ) : isDraft && !drafts.loaded ? (
-        <p className="text-sm text-fg-muted">Loading the card…</p>
+        <PageSpinner label="Loading the card" />
       ) : !waiting || isDraft ? (
         <p className="text-sm text-fg-muted">
           {/* A draft card still proposed but no longer listed has expired. */}

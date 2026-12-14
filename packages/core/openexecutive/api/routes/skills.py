@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from openexecutive.api.models import (
     SkillCreate,
@@ -12,6 +12,8 @@ from openexecutive.api.models import (
     SkillSearchResponse,
     SkillWorkflowRef,
 )
+from openexecutive.api.owner_words import ACCOUNT_OWNER
+from openexecutive.api.principal_gate import principal_only
 from openexecutive.knowledge.skills import Skill, SkillParseError
 from openexecutive.knowledge.skills_index import search_skills as _search_skills
 from openexecutive.knowledge.skills_repo import (
@@ -27,6 +29,10 @@ from openexecutive.knowledge.skills_repo import (
 )
 from openexecutive.knowledge.store import ChromaDBStore
 from openexecutive.workflows.playbooks import PlaybookUser, playbook_users
+
+# Writes here change what every turn of the principal reads or runs on, so
+# they are the principal's alone; reads stay open.
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can add, change or remove skills."
 
 router = APIRouter(prefix="/skills")
 
@@ -86,7 +92,7 @@ async def get_skill_endpoint(name: str) -> SkillDetail:
     return _detail(skill)
 
 
-@router.post("", response_model=SkillDetail, status_code=201)
+@router.post("", response_model=SkillDetail, status_code=201, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def create_skill_endpoint(body: SkillCreate, request: Request) -> SkillDetail:
     try:
         skill = create_skill(
@@ -104,7 +110,7 @@ async def create_skill_endpoint(body: SkillCreate, request: Request) -> SkillDet
     return _detail(skill)
 
 
-@router.put("/{name}", response_model=SkillDetail)
+@router.put("/{name}", response_model=SkillDetail, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def update_skill_endpoint(
     name: str, body: SkillCreate, request: Request
 ) -> SkillDetail:
@@ -128,7 +134,7 @@ async def update_skill_endpoint(
     return _detail(skill)
 
 
-@router.delete("/{name}", response_model=SkillDeleteResponse)
+@router.delete("/{name}", response_model=SkillDeleteResponse, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def delete_skill_endpoint(name: str, request: Request) -> SkillDeleteResponse:
     """Delete a company skill, revert a customization, or hide a built-in."""
     try:
@@ -140,7 +146,7 @@ async def delete_skill_endpoint(name: str, request: Request) -> SkillDeleteRespo
     return SkillDeleteResponse(name=name, outcome=outcome)
 
 
-@router.post("/{name}/restore", response_model=SkillDetail)
+@router.post("/{name}/restore", response_model=SkillDetail, dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 async def restore_skill_endpoint(name: str, request: Request) -> SkillDetail:
     """Un-hide a built-in skill."""
     try:

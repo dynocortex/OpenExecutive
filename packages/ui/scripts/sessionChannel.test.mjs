@@ -4,6 +4,7 @@ import {
   askedBeside,
   countByChannel,
   filterSessions,
+  headerLabel,
   recentWebChats,
   sessionChannel,
 } from "../src/lib/sessionChannel.ts";
@@ -91,4 +92,11 @@ test("a panel conversation's chip names the page it was asked beside", () => {
   assert.equal(askedBeside(panel({ doctype: "Sales Order", name: "SO-0001" })), "Asked beside Sales Order SO-0001");
   assert.equal(askedBeside(panel({ doctype: "Customer" })), "Asked beside the Customer list");
   assert.equal(askedBeside(panel(undefined)), "Asked in the ERP");
+});
+
+test("the top bar adds the open chat's title after the name", () => {
+  assert.equal(headerLabel("Acme · Executive", { title: "Q3 hiring plan" }), "Acme · Executive · Q3 hiring plan");
+  assert.equal(headerLabel("Acme · Executive", { title: "  " }), "Acme · Executive");
+  assert.equal(headerLabel("Executive", { title: null }), "Executive");
+  assert.equal(headerLabel("Executive"), "Executive");
 });

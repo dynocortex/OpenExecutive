@@ -18,6 +18,18 @@ from openexecutive.api.routes import people as people_route
 from openexecutive.people import registry, store
 from openexecutive.people.models import AuthorityScope
 
+
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'ann@example.com,m@example.com,pat@example.com,someone@example.com')
+
 SPEND = AuthorityScope("spend_lt_2k")
 WILD = AuthorityScope.WILDCARD
 
