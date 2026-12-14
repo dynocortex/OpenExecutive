@@ -70,6 +70,18 @@ def test_status_names_the_executive(client: TestClient, monkeypatch: pytest.Monk
     assert client.get("/executive/status").json()["name"] == "Ava"
 
 
+def test_status_name_follows_the_product_when_unset(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A named install shows its own name over each reply, not Open Executive.
+    monkeypatch.delenv("EXEC_DISPLAY_NAME", raising=False)
+    monkeypatch.setenv("OE_PRODUCT_NAME", "Dynocortex")
+    assert client.get("/executive/status").json()["name"] == "Dynocortex"
+    # A name of its own still wins.
+    monkeypatch.setenv("EXEC_DISPLAY_NAME", "Ava")
+    assert client.get("/executive/status").json()["name"] == "Ava"
+
+
 def test_pause_then_resume(
     client: TestClient, audit_events: list[tuple[str, dict[str, Any]]]
 ) -> None:
@@ -215,7 +227,7 @@ def test_a_host_page_reads_the_strip_but_not_who_paused_it_or_why(
         "reason": None,
         "held_actions": 1,
         "can_resume": False,
-        "name": "Open Executive",
+        "name": "Dynocortex",
         "banner": "Dynocortex paused — briefs, nudges, monitoring, inbox and workflow timers are on hold. "
         "Chat still works.",
     }

@@ -620,7 +620,10 @@ class Settings(BaseSettings):
     # Display name the Executive signs messages with. Pinned into the
     # identity addendum so the model has a concrete self-name and never
     # falls back to signing as a person from the company People roster.
-    exec_display_name: str = Field("Open Executive", alias="EXEC_DISPLAY_NAME")
+    # Unset: the product's name (utils.product_name.executive_name), so an
+    # install named by OE_PRODUCT_NAME answers under that name. Read it only
+    # through executive_name().
+    exec_display_name: str = Field("", alias="EXEC_DISPLAY_NAME")
     # What the app calls itself to people (utils.product_name), the same
     # setting as the web app's: a refusal tells them to ask "in <product>
     # itself", never in a component's name. Unset: Open Executive.

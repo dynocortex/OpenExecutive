@@ -30,6 +30,8 @@ import re
 import threading
 import time
 
+from openexecutive.utils.product_name import executive_name
+
 logger = logging.getLogger(__name__)
 
 # Shown again in a conversation after this long without one.
@@ -95,7 +97,7 @@ def mail_line() -> str:
     custom = _custom(settings.ai_disclosure_mail_text, "AI_DISCLOSURE_MAIL_TEXT")
     if custom:
         return custom
-    name = settings.exec_display_name.strip() or "This assistant"
+    name = executive_name()
     company = _company_name()
     line = f"{name} is an AI assistant working for {company}." if company else f"{name} is an AI assistant."
     contact = _principal_email()
@@ -112,7 +114,7 @@ def chat_line() -> str:
     custom = _custom(settings.ai_disclosure_chat_text, "AI_DISCLOSURE_CHAT_TEXT")
     if custom:
         return custom
-    return f"{settings.exec_display_name.strip() or 'Open Executive'} · AI assistant"
+    return f"{executive_name()} · AI assistant"
 
 
 # The line for mail to someone the roster never checked (the acknowledgement

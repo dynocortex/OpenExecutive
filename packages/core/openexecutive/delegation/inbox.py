@@ -103,6 +103,7 @@ from pathlib import Path
 from typing import Any
 
 from openexecutive.delegation.schema import INBOX_MESSAGES_TABLE, INBOX_WATCH_TABLE, ensure_schema
+from openexecutive.utils.product_name import lint_executive_name
 
 logger = logging.getLogger(__name__)
 
@@ -864,7 +865,7 @@ async def compose_reply(
             *(Recipient(email=a, relation="also on the email") for a in cc),
         ],
         signature=stored.profile.signature,
-        exec_name=get_settings().exec_display_name,
+        exec_name=lint_executive_name(),
         model=composer_model(),
         writer_person_id=person.id,
         # The intent is a fixed instruction: it says nothing about this email.
