@@ -420,7 +420,9 @@ def _shown(events: list[Any], view: dict[str, Any]) -> list[Any]:
     and for a demo person the principal named by role only (none at all when
     that can't be checked). Each summary is in the product's words on an
     install with a name (``connected_systems.in_product_reply``), as the
-    Audit page shows it; the stored row and its details stay as written."""
+    Audit page shows it; the stored row and its details stay as written, so
+    the list's ``q`` search still matches the stored words ("ERPNext"), not
+    the shown ones."""
     return [_in_product_summary(e) for e in _readable(events, view)]
 
 

@@ -9261,7 +9261,8 @@ auth:
     scheduler's runs) as Executive.chat returns it (never A2A: a supplier
     isn't one of the product's people) and mail written as a
     person (ghostwriter.compose and answers.rewrite, after the link check;
-    the writer's signature and a reply's thread subject stay as set); only
+    the writer's signature, a reply's thread subject and every link and
+    address, ghostwriter.in_product_mail_words, stay as set); only
     the evals pass
     product_words=False, to judge the model's own words; after a word that
     already says which one, "this ERP user", never "this the ERP user".

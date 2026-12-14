@@ -278,6 +278,30 @@ def lint(
     return text, flags
 
 
+def in_product_mail_words(text: str) -> str:
+    """``text`` in the product's words (``connected_systems.in_product_reply``)
+    outside every link and email address lint's own patterns find: those stay
+    byte for byte as the link check let them through, so a word can never turn
+    an allowed address or link into another one ("ERPNext+ops@…")."""
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    spans = sorted(
+        (m.start(), m.end()) for pattern in (_URL_TOKEN, _EMAIL_TOKEN) for m in pattern.finditer(text)
+    )
+    out: list[str] = []
+    at = 0
+    for start, end in spans:
+        if end <= at:
+            continue
+        if start > at:
+            out.append(in_product_reply(text[at:start]))
+        start = max(start, at)
+        out.append(text[start:end])
+        at = end
+    out.append(in_product_reply(text[at:]))
+    return "".join(out)
+
+
 def _shorten(text: str, cap: int) -> str:
     """``text`` cut to at most ``cap`` characters at the last paragraph or
     line break, else the last space, in the final fifth — so a cut never
@@ -519,10 +543,10 @@ async def compose(
         raise ComposeError("the draft had nothing left once links and addresses were checked")
     # The composer's own words in the product's words on an install with a
     # name, as every reply is (connected_systems.in_product_reply): after the
-    # link check, which it can't change (whole words only, never inside a
-    # link or an address). The signature is the writer's own and stays as
+    # link check, which it can't change (never inside a link or an address,
+    # in_product_mail_words). The signature is the writer's own and stays as
     # they set it, whether the composer wrote it in or it is added below.
-    from openexecutive.prompts.connected_systems import in_product_reply as words
+    words = in_product_mail_words
 
     own = signature.strip()
     at = body.rfind(own) if own else -1

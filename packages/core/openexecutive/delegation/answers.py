@@ -567,8 +567,9 @@ async def rewrite(
         raise SendRefused(502, "rewrite_failed", "Couldn't write that into your reply. Try again, or tap Edit.")
     # In the product's words on an install with a name, as the first draft
     # is (ghostwriter.compose): after the link check, which it can't change;
-    # the tail (the signature and what's quoted below it) stays as it was.
-    from openexecutive.prompts.connected_systems import in_product_reply as words
+    # the tail (the signature and what's quoted below it) stays as it was,
+    # and so does every link and address in it (in_product_mail_words).
+    from openexecutive.delegation.ghostwriter import in_product_mail_words as words
 
     new_main = words(new_main)
     if tail:

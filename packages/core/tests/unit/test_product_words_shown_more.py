@@ -242,6 +242,36 @@ def test_a_signature_the_composer_wrote_in_stays_as_set(named: None, monkeypatch
     assert draft.body == f"Hi Dana,\n\nIt's approved in the ERP.\n\n{SIGNATURE}"
 
 
+LINKS = "Write to ERPNext+ops@vendor.example, or see https://x.example/(ERPNext) and https://x.example/?q=1;ERPNext."
+
+
+def test_an_allowed_link_or_address_stays_byte_exact_on_a_named_install(
+    named: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The link check let them through; wording must never turn one into another.
+    payload = {**PAYLOAD, "body": f"Hi Dana,\n\nIt's approved in ERPNext. {LINKS}"}
+
+    async def fake(model: str, system: str, turn: str) -> dict[str, Any]:
+        return payload
+
+    monkeypatch.setattr(gw, "_call_model", fake)
+    draft = asyncio.run(compose(
+        writer_name="Olivia Owner", voice_block="", thread_text=None, reply_subject=None,
+        intent=f"Say it's approved. {LINKS}", recipients=[], signature=SIGNATURE, exec_name="Open Executive",
+        model="claude-test", writer_person_id=None,
+    ))
+    assert "It's approved in the ERP." in draft.body
+    for kept in ("ERPNext+ops@vendor.example", "https://x.example/(ERPNext", "https://x.example/?q=1;ERPNext"):
+        assert kept in draft.body
+
+
+def test_mail_words_skip_every_link_and_address(named: None) -> None:
+    text = "ERPNext: mail ERPNext+ops@vendor.example or open https://x.example/p:ERPNext (ERPNext)."
+    assert gw.in_product_mail_words(text) == (
+        "The ERP: mail ERPNext+ops@vendor.example or open https://x.example/p:ERPNext (the ERP)."
+    )
+
+
 def test_a_draft_is_unchanged_without_a_name(unnamed: None, monkeypatch: pytest.MonkeyPatch) -> None:
     draft = _compose(monkeypatch, thread=False)
     assert draft.subject == "Your ERPNext order"
