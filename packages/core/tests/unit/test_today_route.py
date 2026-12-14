@@ -192,6 +192,16 @@ def test_morning_brief_alias_returns_same_body(
         return "- **Bottom line:** the budget needs you. [M1]"
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
+    # The snooze choices (and each card's snooze action) round the clock to
+    # the next quarter hour; two calls either side of one would differ there
+    # alone. Both read the same moment here.
+    from openexecutive.briefing import home_rules
+
+    real_snooze_choices = home_rules.snooze_choices
+    fixed_now = datetime.now(UTC)
+    monkeypatch.setattr(
+        home_rules, "snooze_choices", lambda _now, zone: real_snooze_choices(fixed_now, zone)
+    )
 
     # Warm the narrative cache first: the very first /today hit is cold
     # (narrative null) and its background task populates the cache, so
