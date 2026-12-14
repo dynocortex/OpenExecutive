@@ -35,6 +35,7 @@ from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.audit.usage import log_model_usage
 from openexecutive.orchestrator.pushback import PUSHBACK_OFF
+from openexecutive.utils.product_name import product_name
 
 logger = logging.getLogger(__name__)
 
@@ -491,7 +492,7 @@ def _quality_presets() -> QualityPresets:
             QualityPreset(
                 id=pid,
                 label=PRESETS[pid].label,
-                description=PRESETS[pid].description,
+                description=PRESETS[pid].description.replace("{product}", product_name()),
                 available=preset_available(pid, allowed),
                 model=preset_model(pid, allowed),
             )
