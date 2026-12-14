@@ -98,13 +98,17 @@ def routing_check(s: dict[str, Any], consulted: list[str]) -> dict[str, Any] | N
 
 
 def _load_builtin_scenarios() -> list[dict[str, Any]]:
+    from openexecutive.evals.demo_names import demo_names_side, with_demo_names
+
     scenarios_dir = _scenarios_dir()
     if not scenarios_dir.exists():
         return []
+    # Under the demo's old names or its new ones (evals.demo_names).
+    side = demo_names_side()
     out = []
     for yaml_file in sorted(scenarios_dir.glob("*.yaml")):
         with open(yaml_file, encoding="utf-8") as f:
-            s = yaml.safe_load(f)
+            s = with_demo_names(yaml.safe_load(f), side)
         s["_kind"] = scenario_kind(s)
         s["_is_builtin"] = True
         out.append(s)
