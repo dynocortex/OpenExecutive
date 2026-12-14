@@ -538,7 +538,11 @@ def test_owner_is_set_on_insert_only_and_approver_falls_back() -> None:
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from openexecutive.api.main import create_app
 
-    with TestClient(create_app()) as c:
+    # Local login is on here (``_trusted_local_caller``), so the app refuses
+    # a call not addressed to this computer (``api.main._local_login_gate``)
+    # before any route runs. Addressed to it, as a local login's own browser
+    # is, every answer below is the route's own.
+    with TestClient(create_app(), base_url="http://127.0.0.1") as c:
         yield c
 
 
