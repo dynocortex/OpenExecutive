@@ -222,6 +222,10 @@ def decide(
             ), required_scope=scope, now=now,
             reason="it waits for approval at this Approvals level",
         )
+    # Mail whose From nothing proved names a teammate it may impersonate:
+    # that teammate never approves it, since it would read as their own request.
+    claimed = _unproven_mail_sender()
+    unproven = "it came by mail with an unproven From (nothing proved who sent it), and "
     ranges = approval_ranges(tool, tool_input)
     if ranges and not _holds_ranges(person, ranges):
         # Money and Hiring hold at every level: someone who holds the range
@@ -231,12 +235,13 @@ def decide(
         kinds = " and ".join(sorted({
             "a people decision" if g[0] == AuthorityScope.HIRING_SIGNOFF else "money" for g in ranges
         }))
-        approver = _other_approver(scope, person.id)
+        approver = _other_approver(scope, person.id, also_not=claimed)
         if not take_the_lead._team_only(tool, tool_input):
             approver = take_the_lead._principal_id()
+        why = f"it touches {kinds}, which needs someone who holds that approval range"
         return Verdict(
             run=False, department=slug, level=level.value, approver_person_id=approver,
-            reason=f"it touches {kinds}, which needs someone who holds that approval range",
+            reason=(unproven if claimed is not None else "") + why,
         )
     if gate.action == "execute":
         return Verdict(run=True, department=slug, level=level.value, reason=gate.reason)
@@ -245,9 +250,6 @@ def decide(
             run=True, department=slug, level=level.value,
             reason="they can approve this themselves",
         )
-    # Mail whose From nothing proved names a teammate it may impersonate:
-    # that teammate never approves it, since it would read as their own request.
-    claimed = _unproven_mail_sender()
     approver = gate.assignee_person_id
     if approver is None or approver == person.id or (claimed is not None and approver == claimed):
         approver = _other_approver(scope, person.id, also_not=claimed)
@@ -257,7 +259,7 @@ def decide(
         approver = take_the_lead._principal_id()
     why = _why(slug, level)
     if claimed is not None:
-        why = f"it came by mail with an unproven From (nothing proved who sent it), and {why}"
+        why = unproven + why
     return Verdict(
         run=False, department=slug, level=level.value, approver_person_id=approver, reason=why,
     )
