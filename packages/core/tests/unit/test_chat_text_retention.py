@@ -181,6 +181,36 @@ def test_a_run_leaves_a_private_marker_with_counts_only(db: Path) -> None:
     assert MARKER not in json.dumps(mark.details) + mark.summary
 
 
+def test_the_first_run_is_found_past_any_number_of_other_markers(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    text_retention.clear_old_text(NOW, force=True)
+    for _ in range(250):
+        text_retention._mark("conversation_deleted", 1)
+    vacuums: list[int] = []
+    monkeypatch.setattr(AuditLogger, "vacuum", lambda self: vacuums.append(1))
+    text_retention.clear_old_text(NOW + timedelta(days=1))
+    assert vacuums == []
+
+
+def test_a_slot_copy_that_fails_is_tried_again_the_next_day(db: Path, tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    copy = tmp_path / "state.db"
+    copy.write_bytes(b"")
+    monkeypatch.setattr(text_retention, "_slot_copies", lambda: [copy])
+    calls: list[Path] = []
+
+    def failing(path: Path, now: datetime) -> int:
+        calls.append(path)
+        if len(calls) == 1:
+            raise sqlite3.DatabaseError("file is not a database")
+        return 0
+
+    monkeypatch.setattr(text_retention, "clear_file", failing)
+    text_retention.clear_old_text(NOW, force=True)
+    text_retention.clear_old_text(NOW + timedelta(days=1))
+    text_retention.clear_old_text(NOW + timedelta(days=2))
+    assert calls == [copy, copy]  # retried once, then done
+
+
 def test_once_a_day_unless_forced(db: Path) -> None:
     _turn(db, at=OLD)
     assert text_retention.clear_old_text(NOW) == 3
@@ -210,9 +240,10 @@ def test_cleared_words_are_gone_from_the_files_bytes(db: Path) -> None:
 
 
 def test_a_deleted_conversations_words_are_gone_from_the_files_bytes(db: Path) -> None:
+    session_store.create_session("gone", "t", "2026-12-01T00:00:00", db_path=db)
     _turn(db, at=NEW, session="gone")
     audit_logger.get_audit_logger().vacuum()  # nothing left over from writing it
-    session_store.delete_session("gone", db_path=db)
+    session_store.delete_session("gone", db_path=db, clear_audit_text=True)
     assert MARKER.encode() not in _file_bytes(db)
 
 
@@ -239,7 +270,7 @@ def test_deleting_a_conversation_clears_its_words_at_once_and_no_other(db: Path)
     session_store.create_session("s2", "t", "2026-12-01T00:00:00", db_path=db)
     mine = _turn(db, at=NEW, session="s1")
     other = _turn(db, at=NEW, session="s2")
-    session_store.delete_session("s1", db_path=db)
+    session_store.delete_session("s1", db_path=db, clear_audit_text=True)
     for row_id in mine.values():
         row = _get(db, row_id)
         assert not _has_marker(row)
@@ -251,13 +282,42 @@ def test_deleting_a_conversation_clears_its_words_at_once_and_no_other(db: Path)
 def test_a_failed_clear_stops_the_delete(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     session_store.create_session("s1", "t", "2026-12-01T00:00:00", db_path=db)
 
-    def broken(self: AuditLogger, session_id: str) -> int:
+    def broken(self: AuditLogger, session_id: str, *, since: datetime) -> int:
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(AuditLogger, "redact_session_text", broken)
     with pytest.raises(sqlite3.OperationalError):
-        session_store.delete_session("s1", db_path=db)
+        session_store.delete_session("s1", db_path=db, clear_audit_text=True)
     assert session_store.get_session_metadata("s1", db_path=db) is not None
+
+
+def test_a_clean_up_delete_never_clears(db: Path) -> None:
+    # The chat route's clean-up of an id a caller named, and a brief's
+    # rollback, delete without an access check: they never clear.
+    session_store.create_session("s1", "t", "2026-12-01T00:00:00", db_path=db)
+    ids = _turn(db, at=NEW, session="s1")
+    session_store.delete_session("s1", db_path=db)
+    for row_id in ids.values():
+        assert _has_marker(_get(db, row_id))
+
+
+def test_a_delete_clears_only_what_the_conversation_itself_wrote(db: Path) -> None:
+    # The id was used before, by something else, then claimed again.
+    earlier = _turn(db, at=datetime(2026, 11, 20, tzinfo=UTC), session="reused")
+    session_store.create_session("reused", "t", "2026-12-01T00:00:00+00:00", db_path=db)
+    own = _turn(db, at=NEW, session="reused")
+    session_store.delete_session("reused", db_path=db, clear_audit_text=True)
+    for row_id in earlier.values():
+        assert _has_marker(_get(db, row_id))
+    for row_id in own.values():
+        assert not _has_marker(_get(db, row_id))
+
+
+def test_a_delete_with_no_row_clears_nothing(db: Path) -> None:
+    ids = _turn(db, at=NEW, session="never-stored")
+    session_store.delete_session("never-stored", db_path=db, clear_audit_text=True)
+    for row_id in ids.values():
+        assert _has_marker(_get(db, row_id))
 
 
 def test_archiving_a_person_clears_their_rows_and_conversations(db: Path) -> None:
@@ -310,7 +370,7 @@ def test_keep_stops_the_period_a_delete_and_an_archive(db: Path, hold: None) -> 
     deleted = _turn(db, at=NEW, session="s1")
     archived = _turn(db, at=NEW, session="x", person=person)
     assert text_retention.clear_old_text(NOW, force=True) == 0
-    assert session_store.delete_session("s1", db_path=db)
+    assert session_store.delete_session("s1", db_path=db, clear_audit_text=True)
     people_store.archive_person(person)
     for row_id in [*old.values(), *deleted.values(), *archived.values()]:
         assert _has_marker(_get(db, row_id))
@@ -434,6 +494,19 @@ ALLOWED_CALLERS = {
     "clear_person(": {"people/store.py"},
     "clear_file(": {"clients/slots.py", "audit/text_retention.py"},
 }
+
+
+def test_only_the_delete_route_asks_a_delete_to_clear() -> None:
+    root = Path(text_retention.__file__).resolve().parents[1]
+    callers: dict[str, list[str]] = {}
+    for path in root.rglob("*.py"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "delete_session(" in line and "def delete_session" not in line and "drive_memory" not in line:
+                callers.setdefault(path.relative_to(root).as_posix(), []).append(line.strip())
+    assert sorted(callers) == ["api/routes/chat.py", "api/routes/sessions.py", "briefing/meeting_press.py"]
+    assert all("clear_audit_text=True" in line for line in callers["api/routes/sessions.py"])
+    for rel in ("api/routes/chat.py", "briefing/meeting_press.py"):
+        assert not any("clear_audit_text" in line for line in callers[rel])
 
 
 @pytest.mark.parametrize("call", sorted(ALLOWED_CALLERS))

@@ -200,6 +200,17 @@ class AuditEvent:
     private_to_person: int | None = None
 
 
+def _checkpoint(conn: sqlite3.Connection) -> bool:
+    """``wal_checkpoint(TRUNCATE)`` on ``conn``; whether it completed. A reader
+    holding the log returns busy instead of raising: then the main file keeps
+    the old pages until a later checkpoint, so it is logged and retried."""
+    row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    busy = bool(row and row[0])
+    if busy:
+        logger.warning("audit.checkpoint_busy: a reader held the log; the next daily pass retries it")
+    return not busy
+
+
 @contextmanager
 def _get_conn(db_path: Path) -> Generator[sqlite3.Connection, None, None]:
     # 5s busy_timeout + WAL so concurrent writers (FastAPI worker, scheduler
@@ -823,14 +834,18 @@ class AuditLogger:
         cutoff = older_than.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         return self._redact("ts < ?", (cutoff,), why=f" after {days} days", reason="period")
 
-    def redact_session_text(self, session_id: str) -> int:
+    def redact_session_text(self, session_id: str, *, since: datetime) -> int:
         """Clear the words of every turn, tool and specialist row of the
-        conversation ``session_id``, every speaker's: from
+        conversation ``session_id`` written from ``since``, every speaker's: from
         ``memory.session_store.delete_session`` alone, after the delete's own
         access check. Returns how many changed; raises on a database error."""
         if not session_id:
             return 0
-        return self._redact("session_id = ?", (session_id,), why=": conversation deleted", reason="deleted")
+        return self._redact(
+            "session_id = ? AND ts >= ?",
+            (session_id, since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")),
+            why=": conversation deleted", reason="deleted",
+        )
 
     def redact_person_text(self, person_id: int, session_ids: list[str]) -> int:
         """Clear the words of every turn, tool and specialist row that is
@@ -863,7 +878,7 @@ class AuditLogger:
             changed = redact_text_rows(conn, where, (), why=": person removed", reason="removed")
             conn.commit()
             if changed:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                _checkpoint(conn)
         return changed
 
     def _redact(self, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
@@ -876,8 +891,28 @@ class AuditLogger:
             conn.commit()
             if changed:
                 # And out of the write-ahead log, into the zeroed main file.
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                _checkpoint(conn)
         return changed
+
+    def checkpoint(self) -> bool:
+        """Move the write-ahead log into the main file and empty it: the daily
+        pass retries one a reader held off. Whether it completed."""
+        if not self._db_path.exists():
+            return True
+        with _get_conn(self._db_path) as conn:
+            return _checkpoint(conn)
+
+    def has_detail(self, event_type: str, key: str) -> bool:
+        """Whether any ``event_type`` row has a true ``details[key]``, in any
+        number of rows. Raises on a database error."""
+        if not self._db_path.exists():
+            return False
+        with _get_conn(self._db_path) as conn:
+            return conn.execute(
+                "SELECT 1 FROM audit_log WHERE event_type = ? AND json_valid(details_json)"
+                " AND json_extract(details_json, '$.' || ?) = 1 LIMIT 1",
+                (event_type, key),
+            ).fetchone() is not None
 
     def vacuum(self) -> None:
         """Rewrite the file, so no free page keeps text cleared before
@@ -888,7 +923,7 @@ class AuditLogger:
         try:
             conn.execute("PRAGMA busy_timeout=30000")
             conn.execute("VACUUM")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            _checkpoint(conn)
         finally:
             conn.close()
 

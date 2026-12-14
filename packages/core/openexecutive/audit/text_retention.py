@@ -82,16 +82,35 @@ def _mark(reason: str, count: int, **extra: Any) -> None:
     )
 
 
-def clear_session(session_id: str) -> int:
+def _began(created_at: str) -> datetime | None:
+    """A session row's ``created_at`` as an aware time, a minute early (the
+    first turn's rows are written as it is created); None when unreadable."""
+    try:
+        moment = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment - timedelta(minutes=1)
+
+
+def clear_session(session_id: str, created_at: str) -> int:
     """Clear the words of the conversation ``session_id``'s rows, every
-    speaker's, unless a hold is set. Called by ``delete_session`` alone,
-    after its caller's access check, and before it deletes anything: a
-    failure raises, so the delete fails rather than leave the words."""
+    speaker's, written since it began (``created_at``, its row's), unless a
+    hold is set. Called by ``delete_session`` alone, and
+    only with ``clear_audit_text``, which ``DELETE /sessions/{id}`` alone
+    passes after its access check, before anything is deleted: a failure
+    raises, so the delete fails rather than leave the words."""
     if on_hold() or not session_id:
+        return 0
+    began = _began(created_at)
+    if began is None:
+        # Never every row under a reused id: the period clears these.
+        logger.warning("text_retention: a deleted conversation's start couldn't be read; left to the period")
         return 0
     from openexecutive.audit.logger import get_audit_logger
 
-    count = get_audit_logger().redact_session_text(session_id)
+    count = get_audit_logger().redact_session_text(session_id, since=began)
     if count:
         _mark("conversation_deleted", count)
     return count
@@ -164,12 +183,11 @@ def _slot_copies() -> list[Path]:
 
 
 def _vacuumed_before() -> bool:
-    """Whether a first run already VACUUMed the live file and cleared the
-    slot copies on disk: its marker row says so."""
+    """Whether a first run already VACUUMed the live file and cleared every
+    slot copy on disk: its marker row says so, however many others follow."""
     from openexecutive.audit.logger import get_audit_logger
 
-    rows = get_audit_logger().query(event_type=MARKER_EVENT, limit=200, include_private=True, all_owners=True)
-    return any((row.details or {}).get("first_run") for row in rows)
+    return get_audit_logger().has_detail(MARKER_EVENT, "first_run")
 
 
 def clear_old_text(now: datetime, *, force: bool = False) -> int:
@@ -192,19 +210,25 @@ def clear_old_text(now: datetime, *, force: bool = False) -> int:
         cutoff = now - timedelta(days=days)
         count = audit.redact_text(cutoff, days=days)
         removed = audit.redact_archived_text(_archived_where)
+        # Each day, even with nothing new: a checkpoint a reader held off
+        # before leaves cleared pages in the log until one completes.
+        audit.checkpoint()
         first = not _vacuumed_before()
-        slots = 0
+        slots = failed = 0
         if first:
             for copy in _slot_copies():
                 try:
                     slots += clear_file(copy, now)
                 except Exception:
+                    failed += 1
                     logger.warning("text_retention: clearing a slot copy failed", exc_info=True)
             audit.vacuum()
         if count or removed or slots or first:
+            # The first run is marked done only when every slot copy cleared:
+            # otherwise the next day's pass tries them all again.
             _mark(
                 "period", count + removed + slots, cutoff=_stamp(cutoff), days=days,
-                removed=removed, slot_rows=slots, first_run=first,
+                removed=removed, slot_rows=slots, slot_failures=failed, first_run=first and not failed,
             )
         return count + removed
     except Exception:
