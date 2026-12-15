@@ -6789,8 +6789,9 @@ audit:
     created_at (less a minute), never older ones under a reused id, and none
     when it has no row; a failure fails the delete; at once when a person is archived
     (clear_person, from people.store._after_archive: their private_to_person
-    rows and the sessions whose caller_person_id is theirs), never on a
-    suspend, which stays reversible with everything. The daily pass also
+    rows, and every speaker's rows in the sessions whose caller_person_id is
+    theirs), never on a suspend alone, which stays reversible with
+    everything. The daily pass also
     clears archived people's rows an archive missed. Clearing
     (logger.redact_text_rows) empties full_json, cuts summary to what kind
     of row it was ("User (text cleared after 90 days)", the tool's name
@@ -6808,9 +6809,12 @@ audit:
     drop_full) and clears every client slot copy on disk
     (company/_client_slots/*/state.db). Slot copies are also cleared on save
     and before a restore goes live (clients.slots, clear_file, then VACUUM).
-    CHAT_TURN_TEXT_DAYS=keep is a legal hold: nothing is cleared, by the
-    period, a delete or an archive; it is env only, never set from the web
-    app, the API, a tool or MCP, and boot logs chat_text_hold=true|false.
+    CHAT_TURN_TEXT_DAYS=keep keeps these words in the audit log: the
+    period, a delete or an archive clears none of them, there or in a slot
+    copy. It keeps nothing else, so it isn't a full legal hold: a deleted
+    conversation is still deleted, answer_check_changes rows still lose
+    their text after 30 days, and demo reset still deletes demo people's
+    chats. It is env only, never set from the web app, the API, a tool or MCP, and boot logs chat_text_hold=true|false.
     0, a number outside 7-3650 or any other word stops the API at boot;
     blank is the default 90, never keep. No grace on upgrade: the first pass
     clears everything past the cutoff, and the release notes tell an
