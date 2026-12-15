@@ -11,9 +11,8 @@ import { PageSpinner } from "@/components/ui/Spinner";
 // What a pause does and does not stop — shown before pausing so the
 // principal knows chat stays live.
 export const PAUSE_SCOPE =
-  "Pausing holds briefs, nudges, monitoring, inbox processing, workflow timers, and workflows that decide for themselves what to send or change. An alert that comes in still shows on Home, but nobody is messaged about it, then or later. " +
-  "These keep working: chat and direct messages, anything you approve or send yourself, the message someone gets when you give them a task, notices that something needs attention (a spend limit, a lost sign-in, someone new writing in), and work that had already started. " +
-  "Held work runs when you resume.";
+  "Pausing holds briefs, nudges, monitoring, inbox processing and workflow timers. Held work runs when you resume. A workflow that decides for itself what to send or change can't be started until you resume. An alert that comes in still shows on Home, but nobody is messaged about it, then or later. " +
+  "These keep working: chat and direct messages, anything you approve or send yourself, the message someone gets when you give them a task, the question a workflow you start asks its approver, notices that something needs attention (a spend limit, a lost sign-in, someone new writing in), and work that had already started.";
 
 function heldLabel(n: number): string {
   if (n <= 0) return "Nothing is waiting yet.";
