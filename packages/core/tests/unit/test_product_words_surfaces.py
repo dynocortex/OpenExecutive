@@ -110,27 +110,55 @@ def test_the_low_point_note_names_erpnext_without_a_name(unnamed: None) -> None:
     )
 
 
-def _italic_strings() -> Iterator[tuple[str, str]]:
-    """Every string in the package that opens with ``_`` and reads as words,
-    with where it is: the notes code writes in italics. An f-string's values
-    are filled with ``x``; docstrings show in no reply, but pass too."""
+# A product's part right against an italics' "_", on either side: the rewrite
+# takes it for a piece of a tool's name and leaves it.
+_AGAINST_ITALICS = re.compile(r"(?<!\w)_(?:ERPNext|Open ?Executive)|(?:ERPNext|Open ?Executive)_(?!\w)")
+
+
+def _strings(source: str) -> list[tuple[int, str]]:
+    """Every string in ``source`` with its line, an f-string's values filled
+    with ``x``."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            found.append((node.lineno, "".join(str(v.value) if isinstance(v, ast.Constant) else "x" for v in node.values)))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.append((node.lineno, node.value))
+    return found
+
+
+def _keeps_a_name(text: str) -> bool:
+    """Whether a note in italics still names a part after the rewrite."""
+    if _AGAINST_ITALICS.search(text):
+        return True
+    worded = in_product_reply(text) if text.lstrip().startswith("_") and " " in text.strip() else ""
+    return "ERPNext" in worded or "Open Executive" in worded
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'NOTE = "_ERPNext holds one note._"',
+        'PAIR = ("_ERPNext holds one note._", "_Another short note._")',
+        'NOTE = "The outlook.\\n\\n_ERPNext holds it._"',
+        'NOTE = f"{head}\\n_Open Executive wrote it._"',
+        'NOTE = "_As recorded in ERPNext_"',
+    ],
+)
+def test_the_italics_guard_sees_each_form(named: None, source: str) -> None:
+    assert any(_keeps_a_name(text) for _, text in _strings(source))
+
+
+def test_no_note_in_italics_keeps_a_parts_name(named: None) -> None:
+    kept: list[str] = []
+    seen: set[str] = set()
     for path in sorted(PACKAGE.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.JoinedStr):
-                text = "".join(str(v.value) if isinstance(v, ast.Constant) else "x" for v in node.values)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                text = node.value
-            else:
-                continue
-            if text.lstrip().startswith("_") and " " in text.strip():
-                yield f"{path.relative_to(PACKAGE).as_posix()}:{node.lineno}", text
-
-
-def test_no_note_in_italics_keeps_erpnexts_name(named: None) -> None:
-    notes = dict(_italic_strings())
-    assert {answer_check.PROJECTION_NOTE, answer_check.LOW_POINT_NOTE} <= set(notes.values())
-    kept = {where: text for where, text in notes.items() if "ERPNext" in in_product_reply(text)}
-    assert not kept, f"say it so the name doesn't follow the italics' underscore: {kept}"
+        for line, text in _strings(path.read_text(encoding="utf-8")):
+            seen.add(text)
+            if _keeps_a_name(text):
+                kept.append(f"{path.relative_to(PACKAGE).as_posix()}:{line}: {text[:120]}")
+    assert {answer_check.PROJECTION_NOTE, answer_check.LOW_POINT_NOTE} <= seen
+    assert not kept, f"say it so the name isn't against the italics' underscore: {kept}"
 
 
 def test_the_whole_reply_sentence_is_in_the_products_words(
