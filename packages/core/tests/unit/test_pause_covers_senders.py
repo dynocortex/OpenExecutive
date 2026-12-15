@@ -1,7 +1,7 @@
 """Pause stops what the Executive starts on its own (scheduler/pause.py).
 
 The guard here starts at the senders. It takes every function that reaches a
-chat app, a mailbox or a calendar, hands a model tools that can, or starts a
+chat app, a mailbox or a calendar, writes into ERPNext, hands a model tools that can, or starts a
 workflow, and follows each reference to it back, calls and background tasks
 alike, until it meets a pause check (``CHECKPOINTS``), a notice about the
 system itself (``NOTICES``) or an entry point: a route (a page load included),
@@ -143,6 +143,9 @@ _SEND_CALL = re.compile(
 )
 _SEND_PATH = re.compile(r"^(sendMessage|/drafts/send|/messages/.*/send|/send)$")
 _MAIL_TOOL = re.compile(r"^\w+__(send_gmail_message|send-mail)$")
+# The gateway lets a write into ERPNext through only under one of these
+# (orchestrator/erpnext_caller.py), so whatever opens one can write there.
+_ERPNEXT_WRITES = frozenset({"draft_executor_run", "rule_card_run", "proposal_for_job"})
 # Hand a model tools that can send, or send through a workspace backend.
 _SENDERS_BY_NAME = frozenset({
     "Executive.stream_chat", "send_from_executive", "execute_tool_calls", "run_action_step", "_post_discord_channel",
@@ -235,7 +238,7 @@ class _Trace:
                 self.senders.add(key)
 
     def _attribute(self, key: _Key, node: ast.Attribute, bound: dict[str, tuple[str, str | None]]) -> None:
-        if node.attr == "chat_postMessage":
+        if node.attr == "chat_postMessage" or node.attr in _ERPNEXT_WRITES:
             self.senders.add(key)
         hit: _Key | None = None
         if isinstance(node.value, ast.Name):
@@ -399,6 +402,28 @@ def test_an_alert_raised_while_paused_is_kept_and_pushed_to_nobody(
     assert again is not None and dispatcher.held_note(again) == ""
 
 
+def test_an_alert_pushed_before_the_pause_never_says_nobody_was_told(
+    db: Path, paused: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _spy_dispatchers(monkeypatch)
+    alert = _alert(db, "urgent")
+    monkeypatch.setattr(pause, "is_paused", lambda: False)
+    asyncio.run(dispatcher.dispatch_all(alert, [AlertChannel.WEB, AlertChannel.EMAIL], db_path=db))
+    assert sent == ["email"]
+
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    for _ in range(2):
+        again = store.get_alert(alert.id, db_path=db)
+        assert again is not None
+        asyncio.run(dispatcher.dispatch_all(again, [AlertChannel.WEB, AlertChannel.EMAIL], db_path=db))
+    assert sent == ["email"]
+    kept = store.get_alert(alert.id, db_path=db)
+    assert kept is not None and kept.channels_delivered.count("email") == 1
+    assert dispatcher.held_note(kept) == (
+        "This came in again while Acme was paused, so nobody was messaged about it that time."
+    )
+
+
 def test_a_card_that_would_not_have_been_pushed_says_nothing(db: Path, paused: None) -> None:
     alert = _alert(db, "low")
     asyncio.run(dispatcher.dispatch_all(
@@ -491,6 +516,7 @@ def test_which_workflows_act_on_their_own() -> None:
     for tool in (
         "oe__message_person", "oe__send_slack_dm", "oe__create_alert", "oe__run_workflow", "oe__send_email_as_me",
         "oe__an_extensions_tool", "google_workspace__send_gmail_message", "sheets__append_rows", "fetch__fetch_and_post",
+        "fetch__fetch", "http__get", "sqlite__query", "zapier__get_webhook", "browser__read_page",
     ):
         assert acts_on_its_own(_saved("oe__search_knowledge", tool)), tool
     assert not acts_on_its_own(_saved("oe__search_knowledge", "oe__read_file", "oe__draft_artifact", "google_workspace__list_calendars"))

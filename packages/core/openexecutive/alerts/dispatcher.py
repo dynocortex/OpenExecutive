@@ -177,12 +177,22 @@ _STAYS_HERE = frozenset({AlertChannel.WEB, AlertChannel.PERSISTED})
 
 
 def held_note(alert: Alert) -> str:
-    """What a card says when a pause kept it from being pushed, else ''."""
+    """What a card says when a pause kept it from being pushed, else ''.
+    A pause that can't be read counts as one (``pause.is_paused``): the card
+    is kept all the same."""
     if HELD_WHILE_PAUSED not in alert.channels_attempted:
         return ""
     from openexecutive.utils.product_name import product_name
 
+    if _pushed(alert.channels_delivered):
+        return f"This came in again while {product_name()} was paused, so nobody was messaged about it that time."
     return f"This came in while {product_name()} was paused, so nobody was messaged about it."
+
+
+def _pushed(delivered: list[str]) -> list[str]:
+    """The channels in ``delivered`` that reached someone."""
+    stays = {ch.value for ch in _STAYS_HERE}
+    return [ch for ch in delivered if ch not in stays]
 
 
 def _would_push(alert: Alert, channel: AlertChannel) -> bool:
@@ -421,11 +431,11 @@ async def dispatch_all(
 
     attempted: list[str] = []
     delivered: list[str] = []
+    # Once held, the card says so until it is raised again and pushed.
+    held = HELD_WHILE_PAUSED in alert.channels_attempted
     if any(ch not in _STAYS_HERE for ch in channels) and is_paused():
-        held = any(_would_push(alert, ch) for ch in channels)
+        held = held or any(_would_push(alert, ch) for ch in channels)
         channels = [ch for ch in channels if ch in _STAYS_HERE]
-        if held:
-            attempted.append(HELD_WHILE_PAUSED)
     for ch in channels:
         attempted.append(ch.value)
         ok = False
@@ -451,14 +461,12 @@ async def dispatch_all(
             ok = False
         if ok:
             delivered.append(ch.value)
-    stays = {ch.value for ch in _STAYS_HERE}
-    if (
-        HELD_WHILE_PAUSED in alert.channels_attempted
-        and HELD_WHILE_PAUSED not in attempted
-        and not any(ch not in stays for ch in delivered)
-    ):
-        # Raised again and still nobody messaged: the card keeps saying so.
-        attempted.append(HELD_WHILE_PAUSED)
+    if held and not _pushed(delivered):
+        # An earlier push stays on record, so the card never says that nobody
+        # was ever told.
+        earlier = _pushed(alert.channels_delivered)
+        attempted += [*earlier, HELD_WHILE_PAUSED]
+        delivered += earlier
     if alert.id is not None:
         update_delivery(alert.id, attempted, delivered, db_path=db_path)
     return attempted, delivered

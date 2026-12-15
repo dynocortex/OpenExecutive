@@ -202,16 +202,26 @@ _READS_ONLY_BUILTINS = frozenset({
 })
 
 
+# In a connected tool's name, anywhere: it reaches an address the model picks,
+# or runs a query as written, so even a "read" can send or change something.
+_REACHES_OUT = frozenset({
+    "browse", "browser", "crawl", "download", "fetch", "graphql", "http", "https", "link", "links", "open", "query",
+    "request", "scrape", "site", "sql", "sqlite", "uri", "url", "urls", "visit", "web", "webhook", "webhooks",
+})
+
+
 def may_act(name: str) -> bool:
     """Whether a step's tool may send or change something, from its name
     alone (a stored definition has no schemas). Fails closed: a built-in not
-    listed above, an extension's tool, and a connected tool whose name
-    doesn't plainly read (``take_the_lead.mcp_tool_acts``) all count."""
+    listed above, an extension's tool, a connected tool whose name doesn't
+    plainly read (``take_the_lead.mcp_tool_acts``), and one that may reach
+    an outside address or run a query all count."""
     if name.startswith(BUILTIN_PREFIX):
         return name.removeprefix(BUILTIN_PREFIX) not in _READS_ONLY_BUILTINS
     from openexecutive.orchestrator.take_the_lead import mcp_tool_acts
 
-    return mcp_tool_acts(name)
+    words = {w.lower() for w in _NAME_WORD_RE.findall(name)}
+    return bool(words & _REACHES_OUT) or mcp_tool_acts(name)
 
 
 def read_only_label(name: str, input_schema: dict[str, Any] | None = None) -> bool | None:
