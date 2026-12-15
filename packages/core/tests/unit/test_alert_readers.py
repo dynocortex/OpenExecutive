@@ -108,7 +108,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _dispatch(alert: Any, channels: Any, **_: Any) -> None:
         dispatched.append(list(channels))
 
-    async def _push(alert: Any, ids: list[int]) -> int:
+    async def _push(alert: Any, ids: list[int], **_: Any) -> int:
         pushed.append(list(ids))
         return len(ids)
 

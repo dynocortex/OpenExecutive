@@ -164,7 +164,7 @@ def _through_the_pipeline(
 
     pushed: list[list[int]] = []
 
-    async def push(alert: Any, ids: list[int]) -> int:
+    async def push(alert: Any, ids: list[int], **_: Any) -> int:
         if any(i in quiet for i in ids):
             return 0
         pushed.append(list(ids))
