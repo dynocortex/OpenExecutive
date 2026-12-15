@@ -9,6 +9,7 @@ string stays as it was.
 Made-up companies, customers and amounts."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import re
@@ -20,11 +21,12 @@ import pytest
 
 from openexecutive.integrations import channel_cards
 from openexecutive.memory.decision_ledger import DecisionInstance
-from openexecutive.orchestrator import answer_check, answer_correct, schedule_tools
+from openexecutive.orchestrator import answer_check, answer_correct, figure_confirm, schedule_tools
 from openexecutive.orchestrator.answer_review import CANNOT_TELL, Review
 from openexecutive.orchestrator.executive import Executive
 from openexecutive.orchestrator.session import Session
 from openexecutive.people.models import Person
+from openexecutive.prompts.connected_systems import in_product_reply
 from openexecutive.scheduler import runner
 from openexecutive.utils.product_name import product_name_override
 
@@ -89,6 +91,46 @@ def test_the_projection_note_is_unchanged_without_a_name(
     _rewrites(monkeypatch, None)
     assert _ask(OUTLOOK, PROJECTION).endswith(answer_check.PROJECTION_NOTE)
     assert "ERPNext's records" in answer_check.PROJECTION_NOTE
+
+
+LOW = figure_confirm.LowPoint(6700.0, 6, "2027-01-05", "USD")
+
+
+def test_the_low_point_note_is_in_the_products_words(named: None) -> None:
+    assert answer_check.in_product_words(answer_check.low_point_note(LOW)) == (
+        "_The Cash Outlook report in the ERP, an outlook from today's records, has its lowest week as week 6, "
+        "from 2027-01-05, at 6,700.00 USD._"
+    )
+
+
+def test_the_low_point_note_names_erpnext_without_a_name(unnamed: None) -> None:
+    assert answer_check.in_product_words(answer_check.low_point_note(LOW)) == (
+        "_The Cash Outlook report in ERPNext, an outlook from today's records, has its lowest week as week 6, "
+        "from 2027-01-05, at 6,700.00 USD._"
+    )
+
+
+def _italic_strings() -> Iterator[tuple[str, str]]:
+    """Every string in the package that opens with ``_`` and reads as words,
+    with where it is: the notes code writes in italics. An f-string's values
+    are filled with ``x``; docstrings show in no reply, but pass too."""
+    for path in sorted(PACKAGE.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.JoinedStr):
+                text = "".join(str(v.value) if isinstance(v, ast.Constant) else "x" for v in node.values)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                text = node.value
+            else:
+                continue
+            if text.lstrip().startswith("_") and " " in text.strip():
+                yield f"{path.relative_to(PACKAGE).as_posix()}:{node.lineno}", text
+
+
+def test_no_note_in_italics_keeps_erpnexts_name(named: None) -> None:
+    notes = dict(_italic_strings())
+    assert {answer_check.PROJECTION_NOTE, answer_check.LOW_POINT_NOTE} <= set(notes.values())
+    kept = {where: text for where, text in notes.items() if "ERPNext" in in_product_reply(text)}
+    assert not kept, f"say it so the name doesn't follow the italics' underscore: {kept}"
 
 
 def test_the_whole_reply_sentence_is_in_the_products_words(

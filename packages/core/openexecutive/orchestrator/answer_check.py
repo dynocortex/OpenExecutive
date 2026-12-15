@@ -133,9 +133,11 @@ PROJECTION_NOTE = (
 # Under it, when the turn worked an outlook out by hand and ERPNext's Cash
 # Outlook report could be asked (_low_point): the report's own lowest week.
 # The reply stands; code never writes the report's figure over the reply's,
-# which may hold a what-if the person stated.
+# which may hold a what-if the person stated. ERPNext is never the first word
+# after the italics' "_": the product's words (in_product_words) leave a name
+# right after "_" alone, as part of a tool's name.
 LOW_POINT_NOTE = (
-    "_ERPNext's Cash Outlook report, an outlook from today's records, has its lowest week as week {week}, "
+    "_The Cash Outlook report in ERPNext, an outlook from today's records, has its lowest week as week {week}, "
     "from {start}, at {amount}._"
 )
 

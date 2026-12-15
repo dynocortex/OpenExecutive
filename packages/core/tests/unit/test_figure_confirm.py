@@ -272,7 +272,7 @@ def test_otherwise_the_reply_stands_with_the_reports_lowest_week_under_its_note(
     out = _ahead("Cash today is $75,000. The lowest week is week 6, at $5,000.", _turn(BALANCE))
     # The reply's figure stands (it may hold a what-if); the report's is under it.
     assert "$5,000" in out and out.endswith(
-        "_ERPNext's Cash Outlook report, an outlook from today's records, has its lowest week as week 6, "
+        "_The Cash Outlook report in ERPNext, an outlook from today's records, has its lowest week as week 6, "
         "from 2027-01-05, at 6,700.00 USD._"
     )
     assert answer_check.PROJECTION_NOTE in out
