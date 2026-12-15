@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from openexecutive.alerts.dispatcher import held_note
 from openexecutive.api.zones import TzQuery, caller_zone
 from openexecutive.briefing.home_rules import (
     CardAction,
@@ -264,6 +265,9 @@ class ProposalItem(BaseModel):
     # severity (large stock move, etc.). Null for everything else; the UI
     # renders it as a small note so the promotion reads as deliberate.
     surfaced_reason: str | None = None
+    # Set on a card that came in while everything was paused and would have
+    # been messaged to someone (alerts.dispatcher.held_note): '' otherwise.
+    held_note: str = ""
     # Set when this proposal is backed by a decision_instance (a gated
     # calendar booking awaiting approval). The UI routes Approve/Reject to
     # the /decisions endpoints (which book/cancel server-side) instead of the
@@ -1604,6 +1608,7 @@ def _build_today(
             score=item_score,
             category=item_category,
             surfaced_reason=item_reason,
+            held_note=held_note(alert),
             decision_instance_id=_parse_decision_instance_id(alert.topic_tags or []),
             failed_run_id=(
                 failed_run_id(alert.topic_tags or [])

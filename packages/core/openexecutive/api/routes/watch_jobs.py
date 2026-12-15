@@ -298,7 +298,6 @@ def update_watch_job(job_id: str, body: WatchJobUpdate, request: Request) -> Wat
 # What a refused run-now answers, by code: status and our words.
 _RUN_NOW_REFUSALS: dict[str, tuple[int, str]] = {
     "job_off": (409, "Turn the job on first: only a job that's on runs."),
-    "paused": (409, "Autonomous work is paused. Resume it first."),
     "held": (409, "Jobs are on hold until the company is set up, or while it's being switched."),
     "already_running": (409, "The job is running now. Try again once it's done."),
     "run_now_cap": (429, "The job has already been run on request 3 times today."),
@@ -334,6 +333,10 @@ async def run_watch_job_now(job_id: str, request: Request) -> RunNowOut:
     )
     if outcome == "unavailable":
         raise _refuse(503, "run_now_unavailable", "The job couldn't be started. Try again in a minute.")
+    if outcome == "paused":
+        from openexecutive.scheduler.pause import refusal
+
+        raise _refuse(409, outcome, refusal())
     if outcome != "started":
         status_code, message = _RUN_NOW_REFUSALS[outcome]
         raise _refuse(status_code, outcome, message)

@@ -365,6 +365,7 @@ class ExecutiveResearchInput(BaseModel):
 
 class ExecutiveResearchWorkflow(Workflow):
     name = "executive_research"
+    decides_own_actions = True
     title = "Executive Research"
     description = (
         "Specialists research what's worth knowing for the company; "

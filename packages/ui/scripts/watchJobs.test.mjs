@@ -19,16 +19,17 @@ test("every code the run-now route answers has its own words", () => {
     "job_off", "paused", "held", "already_running", "run_now_cap",
     "unknown_job", "run_now_unavailable", "not_yours", "no_principal",
   ]) {
-    assert.equal(runNowRefusal(code), RUN_NOW_REFUSALS[code], code);
+    assert.equal(runNowRefusal(code, "Acme"), RUN_NOW_REFUSALS[code].replace("{product}", "Acme"), code);
   }
-  assert.match(runNowRefusal("job_off"), /Turn the job on first/);
-  assert.match(runNowRefusal("already_running"), /running now/);
-  assert.match(runNowRefusal("run_now_cap"), /3 times today/);
+  assert.match(runNowRefusal("job_off", "Acme"), /Turn the job on first/);
+  assert.match(runNowRefusal("already_running", "Acme"), /running now/);
+  assert.match(runNowRefusal("run_now_cap", "Acme"), /3 times today/);
+  assert.match(runNowRefusal("paused", "Acme"), /^Acme is paused/);
 });
 
 test("an unknown, missing or inherited code gets the fixed fallback, never the server's text", () => {
   for (const code of ["<b>Acme Ltd</b> isn't yours", "", null, undefined, 42, "toString", "__proto__"]) {
-    assert.equal(runNowRefusal(code), RUN_NOW_FALLBACK, String(code));
+    assert.equal(runNowRefusal(code, "Acme"), RUN_NOW_FALLBACK, String(code));
   }
 });
 

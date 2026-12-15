@@ -3662,3 +3662,17 @@ def test_a_card_that_only_names_a_held_decision_does_not_read_it(
     )
     proposals = _make_client().get("/today").json()["proposals"]
     assert [p["waiting_on"] for p in proposals] == [""]
+
+
+def test_a_card_that_came_in_while_paused_says_nobody_was_messaged(client: TestClient, tmp_path: Path) -> None:
+    from openexecutive.alerts.dispatcher import HELD_WHILE_PAUSED
+
+    db = tmp_path / "today.db"
+    _seed_live_action_alert(db, "Told while running")
+    _seed_live_action_alert(db, "Held by the pause")
+    held = next(a for a in alert_store.list_alerts(db_path=db) if a.headline == "Held by the pause")
+    assert held.id is not None
+    alert_store.mark_held(held.id, HELD_WHILE_PAUSED, db_path=db)
+    notes = {p["headline"]: p["held_note"] for p in client.get("/today").json()["proposals"]}
+    assert notes["Told while running"] == ""
+    assert notes["Held by the pause"].endswith("was paused, so nobody was messaged about it.")

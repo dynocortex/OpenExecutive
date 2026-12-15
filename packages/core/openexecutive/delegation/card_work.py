@@ -199,8 +199,14 @@ def start(person: Any, card_id: int, *, gmail: Any = None, ask: str = "") -> boo
     """Start the Executive's turn on card ``card_id``'s email, as ``person``,
     in the background. ``ask`` is what the person typed on the card, when
     they asked for it there. False when it is already running or the card
-    isn't waiting. Never raises."""
+    isn't waiting, or while the Executive is paused and nobody typed an ask:
+    the turn then picks for itself what to do and whom to message. The card
+    keeps its questions. Never raises."""
+    from openexecutive.scheduler.pause import is_paused
+
     try:
+        if not ask and is_paused():
+            return False
         if card_id in _RUNNING or not _set_work(card_id, WORKING, asked=ask):
             return False
         _RUNNING.add(card_id)

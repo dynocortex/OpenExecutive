@@ -6,7 +6,7 @@ from pathlib import Path
 
 from openexecutive.alerts import sse_bus
 from openexecutive.alerts.models import Alert, AlertChannel, body_for_people
-from openexecutive.alerts.store import DB_PATH, update_delivery
+from openexecutive.alerts.store import DB_PATH, mark_held, update_delivery
 
 logger = logging.getLogger(__name__)
 
@@ -169,14 +169,63 @@ def _violates_privacy_invariant(alert: Alert) -> bool:
     return any(tag.lower() in _PRIVACY_SENSITIVE_TAGS for tag in alert.topic_tags)
 
 
-async def push_to_named(alert: Alert, person_ids: list[int]) -> int:
+# On ``channels_attempted`` of an alert raised while the Executive was paused:
+# it would have been pushed, and wasn't. Home's card says so (``held_note``).
+HELD_WHILE_PAUSED = "held_while_paused"
+# Dispatchers that reach nobody: the card on Home and the live feed.
+_STAYS_HERE = frozenset({AlertChannel.WEB, AlertChannel.PERSISTED})
+
+
+def held_note(alert: Alert) -> str:
+    """What a card says when a pause kept it from being pushed, else ''.
+    A pause that can't be read counts as one (``pause.is_paused``): the card
+    is kept all the same."""
+    if HELD_WHILE_PAUSED not in alert.channels_attempted:
+        return ""
+    from openexecutive.utils.product_name import product_name
+
+    if _pushed(alert.channels_delivered):
+        return f"This came in again while {product_name()} was paused, so nobody was messaged about it that time."
+    return f"This came in while {product_name()} was paused, so nobody was messaged about it."
+
+
+def _pushed(delivered: list[str]) -> list[str]:
+    """The channels in ``delivered`` that reached someone."""
+    stays = {ch.value for ch in _STAYS_HERE}
+    return [ch for ch in delivered if ch not in stays]
+
+
+def _would_push(alert: Alert, channel: AlertChannel) -> bool:
+    if channel in _STAYS_HERE:
+        return False
+    from openexecutive.alerts.models import SEVERITY_RANK
+
+    # A chat DM goes for a grave one only (``dispatch_slack_dm``).
+    return channel != AlertChannel.SLACK_DM or (
+        SEVERITY_RANK.get(str(alert.severity), 0) >= SEVERITY_RANK[_CHAT_DM_MIN_SEVERITY]
+    )
+
+
+async def push_to_named(
+    alert: Alert, person_ids: list[int], *, db_path: Path = DB_PATH,
+) -> int:
     """Send a private alert to each person it names (``models.named_people``)
     in their own private chat only: their Slack or Discord DM or their own
     Telegram chat (``deliver_to_person`` with ``chat_only``, which never
     picks a group or email). Never a shared channel, a department or anyone
     else's brief. An inactive person, or one in quiet hours, gets nothing
-    here; the card still waits on their Home. Returns how many were sent.
-    Never raises."""
+    here; the card still waits on their Home. While the Executive is paused
+    nobody is messaged, and the card says so (``held_note``). Returns how
+    many were sent. Never raises."""
+    from openexecutive.scheduler.pause import is_paused
+
+    if person_ids and is_paused():
+        if alert.id is not None:
+            try:
+                mark_held(alert.id, HELD_WHILE_PAUSED, db_path=db_path)
+            except Exception:
+                logger.exception("push_to_named: couldn't mark alert=%s as held", alert.id)
+        return 0
     from openexecutive.alerts.models import named_for
     from openexecutive.people.channel import is_within_availability
     from openexecutive.people.store import get_person
@@ -373,9 +422,20 @@ async def dispatch_all(
     the integration ("slack" / "discord" / "telegram"). The triage
     agent emits these on the TriageDecision; the alerts pipeline
     threads them through.
+
+    While the Executive is paused only the card is kept: nothing is sent to
+    anyone, urgent or not, and the card says so (``held_note``). It isn't
+    sent on resume either.
     """
+    from openexecutive.scheduler.pause import is_paused
+
     attempted: list[str] = []
     delivered: list[str] = []
+    # Once held, the card says so until it is raised again and pushed.
+    held = HELD_WHILE_PAUSED in alert.channels_attempted
+    if any(ch not in _STAYS_HERE for ch in channels) and is_paused():
+        held = held or any(_would_push(alert, ch) for ch in channels)
+        channels = [ch for ch in channels if ch in _STAYS_HERE]
     for ch in channels:
         attempted.append(ch.value)
         ok = False
@@ -401,6 +461,12 @@ async def dispatch_all(
             ok = False
         if ok:
             delivered.append(ch.value)
+    if held and not _pushed(delivered):
+        # An earlier push stays on record, so the card never says that nobody
+        # was ever told.
+        earlier = _pushed(alert.channels_delivered)
+        attempted += [*earlier, HELD_WHILE_PAUSED]
+        delivered += earlier
     if alert.id is not None:
         update_delivery(alert.id, attempted, delivered, db_path=db_path)
     return attempted, delivered

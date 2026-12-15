@@ -978,6 +978,16 @@ def test_review_endpoint_runs_the_review_on_demand(monkeypatch: pytest.MonkeyPat
     assert body["routed"] == 0
     assert calls == {"reason": "manual", "ignore_interval": True}
 
+    # Paused, nothing runs: the review messages people on its own.
+    from openexecutive.scheduler import pause
+
+    calls.clear()
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    res = client.post("/alerts/review")
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "paused"
+    assert calls == {}
+
 
 def test_changed_rewrite_naming_what_the_evidence_lacks_keeps_the_old_text(
     db: Path, audit_events, monkeypatch,

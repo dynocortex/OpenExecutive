@@ -393,6 +393,11 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
     if refusal is not None:
         return refusal
 
+    from openexecutive.workflows.base import held_by_pause
+
+    if (held := held_by_pause(workflow)) is not None:
+        return _err("run_workflow", held, kind="write")
+
     from openexecutive.orchestrator.artifact_records import runs_refused_for_nobody
 
     # A run belongs to whoever starts it; with no one to own it, it would

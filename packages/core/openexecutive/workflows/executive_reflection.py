@@ -610,6 +610,7 @@ def _outreach_lines() -> list[str]:
 
 class ExecutiveReflectionWorkflow(Workflow):
     name = "executive_reflection"
+    decides_own_actions = True
     title = "Executive Reflection"
     description = (
         "OE's daily solo standup. Walks the org state — at-risk goals, "

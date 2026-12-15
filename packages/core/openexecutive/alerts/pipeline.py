@@ -459,7 +459,7 @@ async def evaluate_and_dispatch(
     if event.private and named and event.push_once_a_day:
         await _push_once_a_day(alert, named, event.push_once_a_day, path)
     elif event.private and named:
-        await dispatcher.push_to_named(alert, named)
+        await dispatcher.push_to_named(alert, named, db_path=path)
     return decision, alert_id
 
 
@@ -476,11 +476,11 @@ async def _push_once_a_day(alert: Alert, named: list[int], key: str, path: Path 
         except Exception:
             # The day can't be checked: tell them (more than once beats never).
             logger.exception("alerts.pipeline once-a-day claim failed alert=%s person=%s", alert.id, person_id)
-            await dispatcher.push_to_named(alert, [person_id])
+            await dispatcher.push_to_named(alert, [person_id], db_path=path or store.DB_PATH)
             continue
         if day is None:
             continue
-        sent = await dispatcher.push_to_named(alert, [person_id])
+        sent = await dispatcher.push_to_named(alert, [person_id], db_path=path or store.DB_PATH)
         if not sent:
             try:
                 store.release_named_message(key, person_id, day, db_path=path)
