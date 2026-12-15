@@ -255,3 +255,36 @@ def test_every_renamed_built_in_still_validates() -> None:
             continue
         scenarios.validate_scenario_yaml(yaml.safe_dump(renamed, allow_unicode=True, sort_keys=False))
         assert renamed["id"] == sid
+
+
+# Renamed companies' first words, and where one stays in the built-ins on
+# purpose: it names something else there.
+_FIRST_WORDS = sorted({old.split()[0] for old, _ in RENAMES} - {"Rick", "Jonas"})
+_STAYS = re.compile(
+    r"\b(?:(?:Rachel )?Dunmore"  # the demo's sales manager, who keeps the name
+    r"|Northgate Supply"  # a company of the scenarios' own
+    r"|Maple House)\b"  # a building in the standing-facts scenarios
+)
+
+
+def _unpaired(text: str) -> list[str]:
+    """The renamed companies' first words still in ``text`` once renamed."""
+    rest = _STAYS.sub("", renamed_text(text))
+    return re.findall(r"(?<![\w-])(?:" + "|".join(_FIRST_WORDS) + r")(?![\w-])", rest)
+
+
+def test_no_built_in_uses_a_short_form_without_a_pair() -> None:
+    # test_no_built_in_keeps_an_old_name_under_new_names knows only the short
+    # forms already paired. This one starts from the companies, so a scenario
+    # that says just "Tidewater" fails until SHORT_FORMS has it.
+    left = {
+        sid: found
+        for sid, raw in _raw_builtins().items()
+        if (found := sorted(set(_unpaired(yaml.safe_dump(raw, allow_unicode=True, width=10_000)))))
+    }
+    assert left == {}, "Add each to SHORT_FORMS, or to _STAYS when it names something else"
+
+
+def test_the_short_form_check_sees_one_without_a_pair() -> None:
+    assert _unpaired("What does Tidewater owe? And Allegheny's fleet?") == ["Tidewater", "Allegheny"]
+    assert _unpaired("Metro owes $4,700, says Rachel Dunmore of Maple House and Northgate Supply.") == []
