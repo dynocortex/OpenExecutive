@@ -1275,7 +1275,8 @@ routing:
     past-TTL row is live again, and hands a merged row's occurrence count
     back to its survivor),
     `POST /alerts/review` (on-demand review, ignores the interval but not the
-    kill switch, the caps, the lock or per-alert idempotency). `ack` applies
+    kill switch, the caps, the lock or per-alert idempotency; 409 `paused`
+    while the Executive is paused, since it messages people on its own). `ack` applies
     feedback / mute only on a real status transition; `bulk-ack` caps
     `alert_ids` at 500, requires `older_than_days >= 1`, and applies the same
     watch feedback per row; `mute_topic` must be one of the alert's own tags
@@ -5578,6 +5579,19 @@ scheduler:
     integrations.email_poller (skips the poll; mail stays unread) and
     workflows.resumer (no startup sweep, timeouts or resumes;
     apply_resolution records the reply but skips _kick_resume).
+    What starts outside the tick checks it too (held since the pause
+    audit, Dec 2026): POST /alerts/review, the inbox's check now, a watch
+    job's run now and any workflow with acts_on_its_own (research,
+    reflection, a saved one whose action step holds a tool may_act counts),
+    by route, run_workflow or run_executive_research, all refuse with
+    pause.refusal(), one sentence the desk and the guide quote. The research
+    after onboarding and right_now_ping don't start. alerts.dispatcher
+    (dispatch_all, push_to_named) keeps the card only and adds
+    HELD_WHILE_PAUSED to channels_attempted; /today shows it as held_note,
+    and it isn't pushed on resume. Why: a person's own tap that sends one
+    thing they see may work while paused, anything that decides by itself
+    what to send may not. tests/unit/test_pause_covers_senders.py holds the
+    list of senders with the reason for each exception.
     is_paused() is read-only (never creates the DB file or table). A
     missing file/table reads as running; a read ERROR reads as paused
     (fails closed — a brake must not silently release while the UI

@@ -128,6 +128,10 @@ class Workflow(ABC):
     # controls who starts a run, not who reads one: stored runs follow the
     # `/workflows/runs` rules. Empty = anyone. See `principal_only_in`.
     principal_only_modes: ClassVar[frozenset[str]] = frozenset()
+    # The run decides by itself what to send, to whom, or what to change (a
+    # model with tools that act). Never started while the Executive is
+    # paused, whoever asks (`acts_on_its_own`, scheduler/pause.py).
+    decides_own_actions: bool = False
 
     @abstractmethod
     def input_model(self) -> type[BaseModel]:
@@ -188,6 +192,22 @@ class Workflow(ABC):
     def followed_playbooks(self) -> list[str]:
         """Names of the playbooks this workflow's steps follow."""
         return list(self.playbooks)
+
+
+def acts_on_its_own(workflow: object) -> bool:
+    """Whether a run of ``workflow`` picks for itself what to send or change,
+    so it is not started while the Executive is paused. Duck-typed: an object
+    that doesn't say is taken as one that doesn't."""
+    return bool(getattr(workflow, "decides_own_actions", False))
+
+
+def held_by_pause(workflow: object) -> str | None:
+    """Why ``workflow`` can't be started now (``pause.refusal``): everything is
+    paused and its run would act on its own. None when it may start. Work
+    already running when a pause lands finishes."""
+    from openexecutive.scheduler.pause import is_paused, refusal
+
+    return refusal() if acts_on_its_own(workflow) and is_paused() else None
 
 
 def principal_only_in(workflow: object, mode: str | None) -> bool:

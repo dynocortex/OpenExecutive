@@ -4715,6 +4715,9 @@ export async function* runWorkflow(
       // for the person, so show it as is rather than as a request failure.
       if (response.status === 403 && typeof body.detail === "string") {
         refusal = body.detail;
+      } else if (response.status === 409 && typeof body.detail?.message === "string") {
+        // Paused: a run that acts on its own isn't started (scheduler/pause.py).
+        refusal = body.detail.message;
       }
     } catch {
       // body wasn't JSON
@@ -6477,6 +6480,8 @@ export interface ProposalItem {
   // external/watchlist signal was pulled into the action lane by its severity
   // (e.g. a large stock move). Null/absent for everything else.
   surfaced_reason?: string | null;
+  // It came in while everything was paused, so nobody was messaged about it.
+  held_note?: string;
   // Set when this proposal is backed by a decision_instance (a gated calendar
   // booking awaiting approval). The briefing routes Approve/Reject to the
   // /decisions endpoints (which book/cancel server-side) instead of the
@@ -7207,7 +7212,7 @@ export interface AlertReviewSummary {
 // Run the Executive's relevance review on demand ("Re-check relevance").
 export async function reviewAlerts(): Promise<AlertReviewSummary> {
   const res = await fetch(`${API_BASE}/alerts/review`, { method: "POST" });
-  if (!res.ok) throw new Error(`Failed to run alert review: ${res.statusText}`);
+  if (!res.ok) throw await delegationError(res, "Couldn't re-check these. Try again in a minute.");
   return res.json();
 }
 

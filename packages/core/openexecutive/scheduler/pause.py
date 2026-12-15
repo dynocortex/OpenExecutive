@@ -9,6 +9,17 @@ loop checks at the top of each iteration:
 - ``workflows.resumer`` — applies no ``wait_for_human`` timeouts and resumes
   no answered runs.
 
+What a person sets off but the Executive then decides by itself is held too,
+each with ``refusal()``'s sentence: Home's "Re-check relevance"
+(``api.routes.alerts``), the inbox's Check now, a watch job's run now, and a
+workflow whose steps pick for themselves what to send or change
+(``workflows.base.acts_on_its_own``), from the Workflows page or a chat. The
+research after onboarding isn't started, and an alert raised meanwhile keeps
+its card but is pushed to nobody (``alerts.dispatcher``), and Home's refresh
+pings nobody about a new point (``briefing.right_now_ping``).
+``tests/unit/test_pause_covers_senders.py`` lists every function that sends,
+with what holds it or why it may send while paused.
+
 Pausing holds work; it never cancels it. Due ``scheduled_actions`` stay
 ``pending`` and fire on the first tick after resume. Work already running
 when the pause lands finishes. Inbound conversations (web chat, Slack,
@@ -177,6 +188,18 @@ def resume(by: str) -> PauseState:
         conn.close()
     logger.warning("pause: autonomous work RESUMED by %s", by)
     return get_pause_state()
+
+
+def refusal() -> str:
+    """The one sentence every refusal while paused shows, on this app's pages,
+    a host's and in a chat: what is paused, and who can resume it."""
+    from openexecutive.api.owner_words import ACCOUNT_OWNER
+    from openexecutive.utils.product_name import product_name
+
+    return (
+        f"{product_name()} is paused, so it isn't doing anything on its own. "
+        f"Only {ACCOUNT_OWNER} can resume it."
+    )
 
 
 def count_held_actions(now: datetime | None = None) -> int:

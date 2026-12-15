@@ -29,7 +29,8 @@ import {
 // every save whatever this card offers.
 export default function WatchJobsCard() {
   // ERPNext in our own words: "the ERP" in an install with its own name.
-  const erp = erpWords(useProductName());
+  const product = useProductName();
+  const erp = erpWords(product);
   const [jobs, setJobs] = useState<WatchJobs | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -85,11 +86,11 @@ export default function WatchJobsCard() {
       if (!alive.current) return;
       setNotes((n) => ({
         ...n,
-        [job.id]: refused === null ? "Started. Its result shows here when it's done." : runNowRefusal(refused),
+        [job.id]: refused === null ? "Started. Its result shows here when it's done." : runNowRefusal(refused, product),
       }));
       if (refused === null) reread(job);
     } catch {
-      if (alive.current) setNotes((n) => ({ ...n, [job.id]: runNowRefusal("") }));
+      if (alive.current) setNotes((n) => ({ ...n, [job.id]: runNowRefusal("", product) }));
     } finally {
       if (alive.current) setBusy(null);
     }

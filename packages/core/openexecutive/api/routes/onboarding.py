@@ -195,7 +195,13 @@ async def _fire_post_onboarding_research(session_id: str) -> None:
     the job ``post-onboarding-research`` (its daily cap) and one turn of its
     own (the turn cap), so more than the month's cap holds it."""
     from openexecutive.audit import cost_caps
+    from openexecutive.scheduler.pause import is_paused
 
+    if await asyncio.to_thread(is_paused):
+        # It messages people on its own. Not queued: the scheduled research
+        # runs as usual once it is resumed.
+        logger.info("post-onboarding research not started: paused")
+        return
     with cost_caps.bind_job("post-onboarding-research"), cost_caps.bind_turn(fresh=True):
         await _post_onboarding_research(session_id)
 

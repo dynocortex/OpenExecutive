@@ -228,6 +228,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   const [olderNotice, setOlderNotice] = useState<string | null>(null);
   // "Re-check relevance" runs the Executive's review on demand.
   const [recheckBusy, setRecheckBusy] = useState(false);
+  const [recheckNotice, setRecheckNotice] = useState<string | null>(null);
   // The card just snoozed, for the "Snoozed until …" notice and its Undo.
   const [snoozed, setSnoozed] = useState<{ alertId: number; short: string } | null>(null);
   // Handled-rail rows undone this session (keyed per row, see handledKey).
@@ -403,11 +404,13 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
   // re-pull /today so the verdicts, chips and "handled" rail refresh.
   const handleRecheck = useCallback(async () => {
     setRecheckBusy(true);
+    setRecheckNotice(null);
     try {
       await reviewAlerts();
       refreshToday();
     } catch (e) {
       console.error("Alert review failed", e);
+      setRecheckNotice(e instanceof Error ? e.message : "Couldn't re-check these. Try again in a minute.");
     } finally {
       setRecheckBusy(false);
     }
@@ -850,6 +853,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     queue.length === 0 &&
     !snoozed &&
     !rerunNotice &&
+    !recheckNotice &&
     !replies.notice &&
     !showNeedsYouMenu;
   // The first week's empty queue points at the own-mailbox step only while
@@ -1014,6 +1018,11 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                     {rerunNotice}
                   </p>
                 )}
+                {recheckNotice && (
+                  <p className="mb-3 text-sm text-fg-muted" role="status">
+                    {recheckNotice}
+                  </p>
+                )}
                 {view.body}
                 {view.footer && <div className="mt-6">{view.footer}</div>}
               </>
@@ -1138,6 +1147,11 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 {rerunNotice && (
                   <p className="mb-3 text-sm text-fg-muted" role="status">
                     {rerunNotice}
+                  </p>
+                )}
+                {recheckNotice && (
+                  <p className="mb-3 text-sm text-fg-muted" role="status">
+                    {recheckNotice}
                   </p>
                 )}
                 {replies.notice && (

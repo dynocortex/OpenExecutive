@@ -1022,12 +1022,12 @@ async def check_delegation_inbox(request: Request) -> InboxOut:
     person_id = _person_id(person)
     if not inbox.get_watch(person_id).enabled:
         raise _refuse(409, "inbox_off", INBOX_FIRST)
-    from openexecutive.scheduler.pause import is_paused
+    from openexecutive.scheduler.pause import is_paused, refusal
 
     if is_paused():
         # Paused, it checks nothing on its own, a Check now included
         # (scan_person settles sends already started and nothing more).
-        raise _refuse(409, "paused", "Everything is paused. Resume it to check your inbox.")
+        raise _refuse(409, "paused", refusal())
     if inbox.scanning(person_id):
         raise _refuse(409, "in_progress", "It's checking your inbox already.")
     from openexecutive.audit import cost_caps

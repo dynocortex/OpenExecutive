@@ -4,7 +4,8 @@ Endpoints:
 - GET    /workflows                       List available workflows with metadata
 - GET    /workflows/{name}                Get one workflow's metadata + input schema
 - POST   /workflows/{name}/runs           Start a run; streams progress as SSE
-                                          (403 for a principal-only one unless the principal)
+                                          (403 for a principal-only one unless the principal,
+                                          409 while paused for one that acts on its own)
 - GET    /workflows/runs                  List recent runs across all workflows
 - GET    /workflows/runs/{run_id}         Get a specific past run (with artifact)
 - POST   /workflows/runs/{run_id}/rerun   Run a failed scheduled run again
@@ -12,6 +13,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -793,7 +795,9 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
     Each SSE event is a JSON-encoded `WorkflowEvent`. The final event in
     a successful run is `{"type": "done", "run_id": "..."}`. A workflow that
     is the principal's alone in the workspace's mode is a 403 for anyone
-    else (`refuse_principal_only_run`), before any run row is created.
+    else (`refuse_principal_only_run`), before any run row is created. One
+    that picks for itself what to send or change is a 409 ``paused`` while the
+    Executive is paused (`held_by_pause`).
     """
     try:
         workflow = get_workflow(name)
@@ -803,6 +807,12 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
     from openexecutive.memory.workspace_settings import read_stored_mode
 
     refuse_principal_only_run(request, workflow, read_stored_mode(), surface="jobs")
+
+    from openexecutive.workflows.base import held_by_pause
+
+    held = await asyncio.to_thread(held_by_pause, workflow)
+    if held is not None:
+        raise HTTPException(status_code=409, detail={"code": "paused", "message": held})
 
     try:
         payload = await request.json()

@@ -952,11 +952,19 @@ async def review_alerts(request: Request) -> ReviewResponse:
     minimum age is re-examined; the per-pass caps, the per-alert move
     idempotency, the single-flight lock and `ALERT_REVIEW_ENABLED` all
     still apply (a disabled review returns zero counts). Not a demo
-    person's: the review closes, routes and nudges the company's cards.
+    person's: the review closes, routes and nudges the company's cards. Nor
+    while the Executive is paused (409 ``paused``): it messages people on its
+    own, as the scheduled review does, and the pause holds that one.
     """
     from openexecutive.alerts.review import run_alert_review
+    from openexecutive.scheduler.pause import is_paused, refusal
 
     await asyncio.to_thread(_refuse_demo_caller, request)
+    if await asyncio.to_thread(is_paused):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "paused", "message": refusal()},
+        )
 
     summary = await run_alert_review(reason="manual", ignore_interval=True)
     return ReviewResponse(**summary.as_dict())

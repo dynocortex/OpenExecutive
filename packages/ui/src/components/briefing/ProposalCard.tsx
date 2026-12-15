@@ -358,6 +358,9 @@ export default function ProposalCard({
   const surfacedNote = proposal.surfaced_reason ? (
     <p className="text-sm text-fg-muted leading-snug">{proposal.surfaced_reason}</p>
   ) : null;
+  const heldNote = proposal.held_note ? (
+    <p className="mt-1 text-sm text-fg-muted leading-snug">{proposal.held_note}</p>
+  ) : null;
   // Shown as plain text: the unwrapped, unescaped body.
   const plainBody = proposal.body_plain || proposal.body;
   const radarBody =
@@ -396,6 +399,7 @@ export default function ProposalCard({
       >
         {proposal.headline}
       </div>
+      {heldNote}
       {description && (
         <p
           className={`mt-1.5 text-[15px] leading-relaxed text-fg-muted whitespace-pre-wrap break-words${

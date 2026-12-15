@@ -193,6 +193,27 @@ def _read_only_label(name: str, input_schema: dict[str, Any] | None = None) -> b
     return True if name.split("__", 1)[-1].lower().startswith(_READ_VERBS) else None
 
 
+# Built-ins a step can use that only read, or only write its own document.
+_READS_ONLY_BUILTINS = frozenset({
+    "ask_about_person", "draft_artifact", "find_alerts", "get_artifact", "list_artifacts",
+    "list_department_goals", "list_followups", "list_open_loops", "list_people", "list_watchlist",
+    "list_workflows", "load_skill", "lookup_person", "read_document", "read_file", "search_knowledge",
+    "search_skills", "web_search",
+})
+
+
+def may_act(name: str) -> bool:
+    """Whether a step's tool may send or change something, from its name
+    alone (a stored definition has no schemas). Fails closed: a built-in not
+    listed above, an extension's tool, and a connected tool whose name
+    doesn't plainly read (``take_the_lead.mcp_tool_acts``) all count."""
+    if name.startswith(BUILTIN_PREFIX):
+        return name.removeprefix(BUILTIN_PREFIX) not in _READS_ONLY_BUILTINS
+    from openexecutive.orchestrator.take_the_lead import mcp_tool_acts
+
+    return mcp_tool_acts(name)
+
+
 def read_only_label(name: str, input_schema: dict[str, Any] | None = None) -> bool | None:
     """True when ``name`` only reads (see ``_read_only_label``), else None."""
     return _read_only_label(name, input_schema)

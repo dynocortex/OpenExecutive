@@ -236,6 +236,20 @@ def update_delivery(
         )
 
 
+def mark_held(alert_id: int, why: str, db_path: Path | None = None) -> None:
+    """Add ``why`` to the alert's attempted channels, once."""
+    with _get_conn(db_path) as conn:
+        row = conn.execute("SELECT channels_attempted FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        if row is None:
+            return
+        attempted = json.loads(row["channels_attempted"] or "[]")
+        if why not in attempted:
+            conn.execute(
+                "UPDATE alerts SET channels_attempted = ? WHERE id = ?",
+                (json.dumps([*attempted, why]), alert_id),
+            )
+
+
 # A named reader's own state on an alert they share with its owner (a watch
 # job's notice and its reviewer, watch.cards.reviewer_notices): their dismiss
 # and snooze, which change only their own copy, never the row the principal

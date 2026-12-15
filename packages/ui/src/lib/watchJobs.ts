@@ -47,7 +47,8 @@ export interface WatchJobs {
 // What POST /watch/jobs/{id}/run answers when it won't start the run, by code.
 export const RUN_NOW_REFUSALS: Record<string, string> = {
   job_off: "Turn the job on first. Only a job that's on can run.",
-  paused: "Autonomous work is paused. Resume it first.",
+  // The sentence every refusal while paused shows (scheduler/pause.py refusal).
+  paused: "{product} is paused, so it isn't doing anything on its own. Only the account owner can resume it.",
   held: "Jobs are on hold until the company is set up.",
   already_running: "It's running now. Try again once it's done.",
   run_now_cap: "It has already been run on request 3 times today.",
@@ -61,9 +62,9 @@ export const RUN_NOW_REFUSALS: Record<string, string> = {
 export const RUN_NOW_FALLBACK = "Couldn't start it. Try again in a minute.";
 
 /** The line for a refused run, from its code alone. */
-export function runNowRefusal(code: unknown): string {
+export function runNowRefusal(code: unknown, product: string): string {
   return typeof code === "string" && Object.hasOwn(RUN_NOW_REFUSALS, code)
-    ? RUN_NOW_REFUSALS[code]
+    ? RUN_NOW_REFUSALS[code].replace("{product}", () => product)
     : RUN_NOW_FALLBACK;
 }
 

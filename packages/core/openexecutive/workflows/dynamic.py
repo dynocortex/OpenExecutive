@@ -69,7 +69,7 @@ from openexecutive.workflows.dynamic_models import (
     SynthesisStepSpec,
 )
 from openexecutive.workflows.playbooks import load_playbook, playbook_clause
-from openexecutive.workflows.tool_catalog import unavailable_step_tools
+from openexecutive.workflows.tool_catalog import may_act, unavailable_step_tools
 from openexecutive.workflows.wait_for_human import (
     CONTINUE_DECISIONS,
     DECISION_VERBS,
@@ -173,6 +173,13 @@ class DynamicWorkflow(Workflow):
         self.section = defn.section
         self.estimated_minutes = defn.estimated_minutes
         self._input_model: type[BaseModel] | None = None
+        # An action step's model picks each call's recipient and target at
+        # run time (action_step.py), so one with any tool that acts does.
+        self.decides_own_actions = any(
+            may_act(tool)
+            for step in defn.steps if isinstance(step, ActionStepSpec)
+            for tool in step.tools
+        )
 
     # -- ABC ---------------------------------------------------------------
 
