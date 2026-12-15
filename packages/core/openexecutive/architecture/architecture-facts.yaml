@@ -5585,13 +5585,15 @@ scheduler:
     reflection, a saved one whose action step holds a tool may_act counts),
     by route, run_workflow or run_executive_research, all refuse with
     pause.refusal(), one sentence the desk and the guide quote. The research
-    after onboarding and right_now_ping don't start. alerts.dispatcher
+    after onboarding, right_now_ping and card_work.start without a typed
+    ask don't start. alerts.dispatcher
     (dispatch_all, push_to_named) keeps the card only and adds
     HELD_WHILE_PAUSED to channels_attempted; /today shows it as held_note,
     and it isn't pushed on resume. Why: a person's own tap that sends one
     thing they see may work while paused, anything that decides by itself
-    what to send may not. tests/unit/test_pause_covers_senders.py holds the
-    list of senders with the reason for each exception.
+    what to send may not. tests/unit/test_pause_covers_senders.py traces every
+    sender back to its entry points and holds the reason for each
+    exception.
     is_paused() is read-only (never creates the DB file or table). A
     missing file/table reads as running; a read ERROR reads as paused
     (fails closed — a brake must not silently release while the UI

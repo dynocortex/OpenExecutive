@@ -1,16 +1,22 @@
 """Pause stops what the Executive starts on its own (scheduler/pause.py).
 
-``SENDERS`` lists every function that calls something that sends, or starts
-a workflow, with what holds it while paused or why it may send. A new one
-fails here until it is listed: give it a pause check, or say why it needs
-none. The rule: a person's own tap that sends one thing they see may work
-while paused; anything that decides by itself what to send may not."""
+The guard here starts at the senders. It takes every function that reaches a
+chat app, a mailbox or a calendar, hands a model tools that can, or starts a
+workflow, and follows each reference to it back, calls and background tasks
+alike, until it meets a pause check (``CHECKPOINTS``), a notice about the
+system itself (``NOTICES``) or an entry point: a route (a page load included),
+a module that registers it, or code nothing refers to. An entry point reached
+without a pause check must be in ``ENTRIES`` with the reason it may send.
+
+The rule: a person's own tap that sends one thing they see may work while
+paused; anything that decides by itself what to send may not."""
 from __future__ import annotations
 
 import ast
 import asyncio
 import json
 import re
+from collections import defaultdict, deque
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,118 +27,129 @@ from fastapi.testclient import TestClient
 
 from openexecutive.alerts import dispatcher, store
 from openexecutive.alerts.models import AlertChannel
+from openexecutive.delegation import card_work
 from openexecutive.scheduler import pause
 
 ROOT = Path(__file__).resolve().parents[2] / "openexecutive"
 
-_SENDS = re.compile(
-    r"^(handle_message_person|message_person|_?deliver_to_person|_?deliver_to_principal|_send_on_plan"
-    r"|handle_send_(telegram_message|slack_dm|discord_dm|department_message|company_broadcast)"
-    r"|send_from_executive|send_message|send_channel_message|send_dm|send_dm_card|send_card|chat_postMessage"
-    r"|post_notification|post_department_notice|dispatch_(all|slack_dm|email|department_channel|company_broadcast)"
-    r"|push_to_named|push_title|notify_assignee|send_draft|send_approved_reply|send_for_workflow|send_chat_draft"
-    r"|send_on_its_own|accept_on_its_own|send_email_ack|run_alert_review|_?execute_tool_calls)$"
-)
-
-# The function checks the pause itself, or the only way in does.
-CHECKS = "checks"
-# Reached from the scheduler's tick, the email poller or the workflow
-# resumer, each of which checks the pause before it starts anything.
-LOOP = "loop"
-# Carries a send for a caller that is itself listed here.
-PIPE = "pipe"
-# May send while paused, and why.
-ASKED = "answers the person who wrote in"
-TAP = "a person's own tap or request sends one thing they see"
-NOTICE = "fixed words about the system itself, to the account owner or the mailbox's owner"
-STARTED = "work that had started before the pause finishes"
-
-SENDERS: dict[str, str] = {
-    "alerts/dispatcher.py::dispatch_all": CHECKS,
-    "alerts/dispatcher.py::push_to_named": CHECKS,
-    "alerts/dispatcher.py::dispatch_slack_dm": PIPE,
-    "alerts/dispatcher.py::dispatch_department_channel": PIPE,
-    "alerts/dispatcher.py::dispatch_company_broadcast": PIPE,
-    "alerts/dispatcher.py::push_title": STARTED,
-    "alerts/pipeline.py::evaluate_and_dispatch": PIPE,
-    "alerts/pipeline.py::_push_once_a_day": PIPE,
-    "alerts/review.py::_dm": PIPE,
-    "api/routes/alerts.py::review_alerts": CHECKS,
-    "api/routes/decisions.py::_send_reply": TAP,
-    "api/routes/decisions.py::_send_reply_from_chat": TAP,
-    "api/routes/onboarding.py::_post_onboarding_research": CHECKS,
-    "api/routes/people.py::assign_person_open_loop": TAP,
-    "api/routes/people.py::create_task_route": TAP,
-    "api/routes/people.py::update_task_route": TAP,
-    "api/routes/workflows.py::start_workflow_run": CHECKS,
-    "attunement/assignment_notice.py::_notify": PIPE,
-    "audit/cost_caps.py::_alert_principal": NOTICE,
-    "briefing/right_now_ping.py::_maybe_ping": CHECKS,
-    "briefing/value_summary.py::send_monthly": LOOP,
-    "clients/rotation.py::_run_quiet_work_for_live_client": LOOP,
-    "delegation/action_cards.py::_do": TAP,  # its on-its-own path checks (on_its_own_refusal)
-    "delegation/inbox.py::_send_on_its_own": CHECKS,  # reply_send.send_on_its_own does
-    "delegation/invites.py::consider": CHECKS,  # invites.refusal does
-    "delegation/mail_watch.py::_check_one": LOOP,
-    "delegation/reminders.py::send_due": LOOP,
-    "delegation/reply_send.py::_send_checked": PIPE,
-    "delegation/reply_send.py::send_for_workflow": PIPE,
-    "delegation/reply_send.py::_send_chat_draft": TAP,
-    "delegation/sign_in_notice.py::_send": NOTICE,
-    "delegation/workflow_email.py::_write": PIPE,
-    "evals/runner.py::_make_workflow_runner": "an eval run the operator starts, on stubbed tools",
-    "integrations/channel_cards.py::_send": LOOP,
-    "integrations/discord_bot.py::_hold_unknown_sender": ASKED,
-    "integrations/discord_bot.py::_replay_held": ASKED,
-    "integrations/discord_bot.py::_send_cards": ASKED,
-    "integrations/discord_bot.py::handle_card_tap": ASKED,
-    "integrations/discord_bot.py::create_discord_bot": ASKED,
-    "integrations/email_poller.py::_hold_for_roster": LOOP,
-    "integrations/fact_confirmation.py::_send": ASKED,
-    "integrations/roster_intake.py::_notify_principal": NOTICE,
-    "integrations/roster_intake.py::_email_principal": NOTICE,
-    "integrations/roster_intake.py::_reply_to_principal": ASKED,
-    "integrations/slack_bot.py::_send_cards": ASKED,
-    "integrations/slack_bot.py::send_dm_card": PIPE,
-    "integrations/slack_bot.py::create_slack_app": ASKED,
-    "integrations/telegram_bot.py::_send_cards": ASKED,
-    "integrations/telegram_bot.py::_process_and_reply": ASKED,
-    "integrations/telegram_bot.py::_start_fresh_and_reply": ASKED,
-    "integrations/telegram_bot.py::_hold_unknown_sender": ASKED,
-    "memory/history_reminders.py::remind_due": LOOP,
-    "monitoring/research/scheduler.py::run_watchlist_research_scan": LOOP,
-    "orchestrator/broadcast_tools.py::_post_slack_channel": PIPE,
-    "orchestrator/broadcast_tools.py::_post_discord_channel": PIPE,
-    "orchestrator/broadcast_tools.py::_post_telegram_chat": PIPE,
-    "orchestrator/open_loop_tools.py::handle_assign_open_loop": TAP,
-    "orchestrator/open_loop_tools.py::handle_update_open_loop": TAP,
-    "orchestrator/research_tools.py::handle_run_executive_research": CHECKS,
-    "orchestrator/schedule_tools.py::handle_send_telegram_message": PIPE,
-    "orchestrator/schedule_tools.py::handle_send_slack_dm": PIPE,
-    "orchestrator/schedule_tools.py::handle_send_discord_dm": PIPE,
-    "orchestrator/schedule_tools.py::handle_message_person": PIPE,
-    "orchestrator/schedule_tools.py::message_person": PIPE,
-    "orchestrator/workflow_run_tools.py::handle_run_workflow": CHECKS,
-    "people/demo.py::_tell_principal": NOTICE,
-    "people/held_messages.py::release_due": LOOP,
-    "providers/refusal.py::alert_principal": NOTICE,
-    "scheduler/runner.py::_execute_action": LOOP,
-    "scheduler/runner.py::_run_teammate_followup": LOOP,
-    "scheduler/runner.py::_run_dynamic_workflow": LOOP,
-    "scheduler/runner.py::_run_principal_brief": LOOP,
-    "scheduler/runner.py::_reflect": LOOP,
-    "scheduler/runner.py::_email_principal": PIPE,
-    "scheduler/runner.py::_deliver_to_principal": PIPE,
-    "scheduler/runner.py::deliver_to_person": PIPE,
-    "scheduler/runner.py::_send_on_plan": PIPE,
-    "watch/notice_ping.py::_tell": STARTED,
-    "watch/runner.py::_readers_done": STARTED,
-    "workflows/executive_reflection.py::ExecutiveReflectionWorkflow": PIPE,
-    "workflows/executive_research.py::_executive_synthesis_loop": PIPE,
-    "workflows/executive_research.py::_watchlist_analysis_loop": PIPE,
-    "workflows/gate_delivery.py::deliver_gate_question": "a step asks the one person the workflow names",
-    "workflows/resumer.py::_deliver_artifact": LOOP,
+# Each looks at the pause before anything goes out, so the trace stops here.
+CHECKPOINTS: dict[str, str] = {
+    "alerts/dispatcher.py::dispatch_all": "keeps the card only, marked",
+    "alerts/dispatcher.py::push_to_named": "keeps the card only, marked",
+    "api/main.py::lifespan": "starts the loops, each checked below, and the chat apps, which answer whoever writes",
+    "api/routes/alerts.py::review_alerts": "refuses",
+    "api/routes/onboarding.py::_fire_post_onboarding_research": "doesn't start it",
+    "api/routes/workflows.py::start_workflow_run": "refuses a workflow that acts on its own",
+    "briefing/right_now_ping.py::_maybe_ping": "pings nobody",
+    "delegation/action_cards.py::run_on_its_own": "leaves the card for the person (_on_its_own_refusal)",
+    "delegation/card_work.py::start": "does an email's ask only when the person typed it on the card",
+    "delegation/invites.py::consider": "leaves the invitation for the person (_refusal)",
+    "delegation/reply_send.py::_send_checked": "refuses a send on its own; the person's own Send works",
+    "integrations/email_poller.py::handle_inbound": "leaves the mail with its source",
+    "integrations/email_poller.py::run_email_poller": "skips the poll",
+    "orchestrator/research_tools.py::handle_run_executive_research": "refuses",
+    "orchestrator/workflow_run_tools.py::handle_run_workflow": "refuses a workflow that acts on its own",
+    "scheduler/runner.py::run_scheduler": "skips the tick",
+    "watch/runner.py::start_now": "refuses (_held)",
+    "watch/runner.py::start_on_notice": "refuses (_held)",
+    "workflows/resumer.py::apply_resolution": "records the answer, starts nothing",
+    "workflows/resumer.py::run_resumer": "skips the pass",
 }
+# The checkpoints that call another function for the check, and which.
+CHECKED_IN = {
+    "delegation/action_cards.py::run_on_its_own": "on_its_own_refusal",
+    "delegation/invites.py::consider": "refusal",
+    "watch/runner.py::start_now": "_held",
+    "watch/runner.py::start_on_notice": "_held",
+}
+
+# Fixed words about the system itself, to the account owner or the mailbox's
+# own owner: they say something needs attention, and nothing is decided.
+NOTICES: dict[str, str] = {
+    "audit/cost_caps.py::_alert_principal": "a spend limit was reached",
+    "delegation/sign_in_notice.py::_send": "a mailbox's sign-in was lost",
+    "people/demo.py::_tell_principal": "the demo's question limit was reached",
+    "providers/refusal.py::alert_principal": "the model provider refuses the account",
+}
+
+# Only names these tools (a list, a validation), never calls one.
+LISTS_ONLY = {"workflows/tool_catalog.py::_all_builtin_specs"}
+
+CHAT = "a person writes to it, and it answers or does what they ask"
+TOOLS = "registers a chat tool: the turn that calls it is traced as a sender itself"
+TAP = "a person's own tap sends one thing they see"
+TASK = "tells the person who was just given a task, by the person who gave it"
+RUN = "a workflow's run: whoever starts it is traced as a sender itself"
+
+ENTRIES: dict[str, str] = {
+    "alerts/dispatcher.py::<module>": "the channel table dispatch_all sends through",
+    "api/routes/alerts.py::answer_alert": "a person answers a card, and a chat goes on as them with that answer",
+    "api/routes/alerts.py::approve_alert": "a person approves the step a card shows, and a chat does it as them",
+    "api/routes/chat.py::chat_background": CHAT,
+    "api/routes/chat.py::chat_stream": CHAT,
+    "api/routes/chat.py::chat_upload": CHAT,
+    "api/routes/decisions.py::<module>": TAP,
+    "api/routes/delegation.py::send_chat_draft": TAP,
+    "api/routes/people.py::assign_person_open_loop": TASK,
+    "api/routes/people.py::create_task_route": TASK,
+    "api/routes/people.py::update_task_route": TASK,
+    "api/routes/today.py::get_today": "reads what the memory service knows (its own .chat), not a chat turn",
+    "integrations/discord_bot.py::<module>": CHAT,
+    "integrations/discord_bot.py::post_notification": "nothing calls it; a caller is traced when one does",
+    "integrations/erpnext_panel.py::erpnext_panel_chat": CHAT,
+    "integrations/google_chat.py::google_chat_webhook": CHAT,
+    "integrations/slack_bot.py::<module>": CHAT,
+    "integrations/telegram_bot.py::<module>": "answers messages kept until their sender was let in",
+    "integrations/telegram_bot.py::telegram_webhook": CHAT,
+    "mcp_server/server.py::ask_executive": CHAT,
+    "orchestrator/broadcast_tools.py::<module>": TOOLS,
+    "orchestrator/broadcast_tools.py::post_department_notice": "nothing calls it; a caller is traced when one does",
+    "orchestrator/calendar_tools.py::<module>": TOOLS,
+    "orchestrator/fact_tools.py::<module>": TOOLS,
+    "orchestrator/open_loop_tools.py::<module>": TOOLS,
+    "orchestrator/people_tools.py::<module>": TOOLS,
+    "orchestrator/schedule_tools.py::<module>": TOOLS,
+    "workflows/dynamic.py::DynamicWorkflow.run": RUN,
+    "workflows/executive_reflection.py::ExecutiveReflectionWorkflow.run": RUN,
+    "workflows/executive_research.py::ExecutiveResearchWorkflow.run": RUN,
+}
+
+
+def _bound(function: ast.AST) -> dict[str, tuple[str, str | None]]:
+    """Each name an import in ``function`` binds: its module and, for
+    ``from x import y``, the name in it."""
+    out: dict[str, tuple[str, str | None]] = {}
+    for node in ast.walk(function):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            out.update({a.asname or a.name: (node.module, a.name) for a in node.names})
+        elif isinstance(node, ast.Import):
+            out.update({a.asname: (a.name, None) for a in node.names if a.asname})
+    return out
+
+
+_Key = tuple[str, str]  # (module, function or Class.method)
+# The conftest keeps tests from starting this one; here it must be the real one.
+_REAL_CARD_WORK_START = card_work.start
+
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_MODULE = "<module>"
+# Method names too common to match by name alone (``x.get()``): an object of
+# our own with one of these is followed only through ``self``.
+_ANY_OBJECT = frozenset(
+    ["_get", "_request", "add", "analyze", "append", "call", "cancel", "check", "clear", "close", "create", "delete", "emit", "execute", "get", "handle", "items", "join", "label", "list", "load", "mark", "match", "meta", "pop", "post", "put", "read", "record", "reply", "resolve", "run", "save", "search", "send", "set", "split", "start", "steps", "stop", "submit", "text", "update"]  # noqa: SIM905
+)
+_SEND_CALL = re.compile(
+    r"messages\(\)\.create$|(channel|thread|user|dm|followup)\.send$|(message|msg)\.reply$|\.create_dm$|response\.send_message$"
+)
+_SEND_PATH = re.compile(r"^(sendMessage|/drafts/send|/messages/.*/send|/send)$")
+_MAIL_TOOL = re.compile(r"^\w+__(send_gmail_message|send-mail)$")
+# Hand a model tools that can send, or send through a workspace backend.
+_SENDERS_BY_NAME = frozenset({
+    "Executive.stream_chat", "send_from_executive", "execute_tool_calls", "run_action_step", "_post_discord_channel",
+    "handle_send_discord_dm", "GoogleCalendar.create_event", "GoogleCalendar.delete_event",
+    "MicrosoftCalendar.create_event", "MicrosoftCalendar.delete_event",
+    "DelegateGmail.answer_invite", "DelegateOutlook.answer_invite",
+})
 
 
 def _starts_a_workflow(call: ast.Call) -> bool:
@@ -142,43 +159,170 @@ def _starts_a_workflow(call: ast.Call) -> bool:
     )
 
 
-def _senders(tree: ast.AST, where: str) -> set[str]:
-    found: set[str] = set()
-
-    def walk(node: ast.AST, top: str) -> None:
-        for child in ast.iter_child_nodes(node):
-            name = top
-            if not top and isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                name = child.name
-            if isinstance(child, ast.Call):
-                called = getattr(child.func, "attr", None) or getattr(child.func, "id", None) or ""
-                if _SENDS.match(called) or _starts_a_workflow(child):
-                    found.add(f"{where}::{top}")
-            walk(child, name)
-
-    walk(tree, "")
-    return found
+def _calls_the_gateway(key: _Key, function: ast.AST) -> bool:
+    """Whether a function naming a mail tool calls one, rather than compares
+    its name (the gateway's own module names them only to compare)."""
+    return not key[0].endswith(".mcp_gateway") and any(
+        isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "call_tool" for n in ast.walk(function)
+    )
 
 
-def test_every_sender_is_held_or_says_why_not() -> None:
-    found: set[str] = set()
-    for path in ROOT.rglob("*.py"):
-        found |= _senders(ast.parse(path.read_text(encoding="utf-8")), path.relative_to(ROOT).as_posix())
-    assert found - SENDERS.keys() == set(), "new ways to send: hold them while paused, or list them with a reason"
-    assert SENDERS.keys() - found == set(), "no longer send: take them off the list"
+class _Trace:
+    """Who refers to whom, in ``sources`` (path under ROOT -> text)."""
+
+    def __init__(self, sources: dict[str, str]) -> None:
+        self.paths: dict[str, str] = {}
+        self.trees: dict[str, ast.Module] = {}
+        for path, text in sources.items():
+            module = ("openexecutive." + path.removesuffix(".py").replace("/", ".")).removesuffix(".__init__")
+            self.paths[module], self.trees[module] = path, ast.parse(text)
+        self.defs: dict[_Key, ast.AST] = {}
+        self.methods: dict[str, set[_Key]] = defaultdict(set)
+        for module, tree in self.trees.items():
+            for node in tree.body:
+                if isinstance(node, _DEFS):
+                    self.defs[(module, node.name)] = node
+                elif isinstance(node, ast.ClassDef):
+                    for method in (n for n in node.body if isinstance(n, _DEFS)):
+                        key = (module, f"{node.name}.{method.name}")
+                        self.defs[key] = method
+                        self.methods[method.name].add(key)
+        self.imports = {m: _bound(ast.Module(body=t.body, type_ignores=[])) for m, t in self.trees.items()}
+        self.users: dict[_Key, set[_Key]] = defaultdict(set)
+        self.names: dict[_Key, set[str]] = defaultdict(set)
+        self.senders: set[_Key] = {k for k in self.defs if k[1] in _SENDERS_BY_NAME}
+        for key, node in self.defs.items():
+            self._scan(key, node)
+        for module, tree in self.trees.items():
+            rest = [n for n in tree.body if not isinstance(n, (*_DEFS, ast.ClassDef, ast.Import, ast.ImportFrom))]
+            self._scan((module, _MODULE), ast.Module(body=rest, type_ignores=[]))
+
+    def label(self, key: _Key) -> str:
+        return f"{self.paths[key[0]]}::{key[1]}"
+
+    def _find(self, module: str, name: str, depth: int = 0) -> _Key | None:
+        if (module, name) in self.defs:
+            return module, name
+        source = self.imports.get(module, {}).get(name)
+        if source is None or source[1] is None or depth > 5:
+            return None
+        return self._find(source[0], source[1], depth + 1)
+
+    def _scan(self, key: _Key, function: ast.AST) -> None:
+        module, name = key
+        bound = {**self.imports[module], **_bound(function)}
+        for node in ast.walk(function):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                self.names[key].add(node.id)
+                source = bound.get(node.id)
+                hit = self._find(source[0], source[1]) if source and source[1] else self._find(module, node.id)
+                if hit:
+                    self.users[hit].add(key)
+            elif isinstance(node, ast.Attribute):
+                self.names[key].add(node.attr)
+                self._attribute(key, node, bound)
+            elif isinstance(node, ast.Constant):
+                if name != _MODULE and isinstance(node.value, str) and (
+                    _SEND_PATH.match(node.value) or (_MAIL_TOOL.match(node.value) and _calls_the_gateway(key, function))
+                ):
+                    self.senders.add(key)
+            elif isinstance(node, ast.JoinedStr):
+                if isinstance(node.values[-1], ast.Constant) and str(node.values[-1].value).endswith(("/send", "/messages")):
+                    self.senders.add(key)
+            elif isinstance(node, ast.Call) and (
+                _SEND_CALL.search(ast.unparse(node.func)) or _starts_a_workflow(node)
+            ):
+                self.senders.add(key)
+
+    def _attribute(self, key: _Key, node: ast.Attribute, bound: dict[str, tuple[str, str | None]]) -> None:
+        if node.attr == "chat_postMessage":
+            self.senders.add(key)
+        hit: _Key | None = None
+        if isinstance(node.value, ast.Name):
+            source = bound.get(node.value.id)
+            if source:
+                target = source[0] if source[1] is None else f"{source[0]}.{source[1]}"
+                hit = self._find(target, node.attr) if target in self.trees else None
+            elif node.value.id in ("self", "cls"):
+                own = (key[0], f"{key[1].split('.')[0]}.{node.attr}")
+                hit = own if own in self.defs else None
+        if hit:
+            self.users[hit].add(key)
+        elif node.attr not in _ANY_OBJECT:
+            for method in self.methods.get(node.attr, ()):
+                self.users[method].add(key)
+
+    def _is_route(self, key: _Key) -> bool:
+        node = self.defs.get(key)
+        return any(
+            re.search(r"(router|app)\.", ast.unparse(d)) for d in getattr(node, "decorator_list", [])
+        )
+
+    def unheld(self, stops: set[str]) -> tuple[dict[str, str], set[str]]:
+        """Each entry point a sender is reached from without meeting one of
+        ``stops``, with the way there, and the stops that were met."""
+        came_from: dict[_Key, _Key | None] = dict.fromkeys(self.senders)
+        queue, met = deque(self.senders), set()
+        out: dict[str, str] = {}
+        while queue:
+            key = queue.popleft()
+            if self.label(key) in stops:
+                met.add(self.label(key))
+                continue
+            users = self.users[key] - {key}
+            if key[1] == _MODULE or not users or self._is_route(key):
+                way, step = [], came_from[key]
+                while step:
+                    way.append(step[1])
+                    step = came_from[step]
+                out[self.label(key)] = " <- ".join(way)
+            if key[1] == _MODULE:
+                continue
+            for user in users - came_from.keys():
+                came_from[user] = key
+                queue.append(user)
+        return out, met
 
 
-def test_the_scan_sees_a_new_sender() -> None:
-    tree = ast.parse("async def tell(p):\n    async def go():\n        await runner.deliver_to_person(p, 'x')\n")
-    assert _senders(tree, "new.py") == {"new.py::tell"}
-    assert _senders(ast.parse("async def go(w):\n    w.run(inputs=i, store=s)\n"), "new.py") == {"new.py::go"}
+def _sources() -> dict[str, str]:
+    paths = ((p, p.relative_to(ROOT).as_posix()) for p in ROOT.rglob("*.py"))
+    # Evals run against stubbed tools, when an operator starts them.
+    return {rel: p.read_text(encoding="utf-8") for p, rel in paths if not rel.startswith("evals/")}
 
 
-def test_what_is_listed_as_checking_the_pause_does() -> None:
-    """Each module listed as checking names one of the pause's checks."""
-    for key in (k for k, v in SENDERS.items() if v == CHECKS):
-        text = (ROOT / key.split("::")[0]).read_text(encoding="utf-8")
-        assert "is_paused" in text or "held_by_pause" in text, key
+@pytest.fixture(scope="module")
+def trace() -> _Trace:
+    return _Trace(_sources())
+
+
+_STOPS = CHECKPOINTS.keys() | NOTICES.keys() | LISTS_ONLY
+
+
+def test_every_way_to_send_is_held_or_says_why_not(trace: _Trace) -> None:
+    entries, met = trace.unheld(set(_STOPS))
+    new = {k: v for k, v in entries.items() if k not in ENTRIES}
+    assert not new, "sends while paused: check the pause on the way, or list it with a reason:\n" + "\n".join(
+        f"  {k}  ({v})" for k, v in sorted(new.items())
+    )
+    assert ENTRIES.keys() - entries.keys() == set(), "no longer send: take them off the list"
+    assert _STOPS - met == set(), "no longer on the way of a sender: take them off the list"
+
+
+def test_each_checkpoint_still_looks_at_the_pause(trace: _Trace) -> None:
+    names = {trace.label(k): v for k, v in trace.names.items()}
+    for label in CHECKPOINTS:
+        assert names[label] & {"is_paused", "held_by_pause", CHECKED_IN.get(label, "is_paused")}, label
+
+
+def test_the_trace_finds_a_send_behind_a_page_load() -> None:
+    entries, _ = _Trace({
+        "tell.py": "async def ping(p):\n    await app.client.chat_postMessage(channel=p)\n",
+        "page.py": (
+            "@router.get('/home')\nasync def home(tasks):\n    from openexecutive import tell\n"
+            "    tasks.add_task(tell.ping, 1)\n"
+        ),
+    }).unheld(set())
+    assert entries == {"page.py::home": "ping"}
 
 
 # --------------------------------------------------------------------------- #
@@ -315,6 +459,18 @@ def test_research_after_onboarding_is_not_started_while_paused(paused: None, mon
     monkeypatch.setattr(pause, "is_paused", lambda: False)
     asyncio.run(onboarding._fire_post_onboarding_research("s1"))
     assert ran == ["s1"]
+
+
+def test_an_emails_ask_is_not_worked_on_while_paused_unless_the_person_typed_it(
+    paused: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kept: list[Any] = []
+    monkeypatch.setattr(card_work, "_set_work", lambda *a, **k: True)
+    monkeypatch.setattr(card_work, "_run", lambda *a, **k: "turn")
+    monkeypatch.setattr(card_work, "keep", kept.append)
+    monkeypatch.setattr(card_work, "_RUNNING", set())
+    assert _REAL_CARD_WORK_START(SimpleNamespace(id=1), 5) is False and kept == []
+    assert _REAL_CARD_WORK_START(SimpleNamespace(id=1), 5, ask="Make the sheet they want") is True and kept == ["turn"]
 
 
 def _saved(*tools: str) -> Any:

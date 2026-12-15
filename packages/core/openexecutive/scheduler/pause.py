@@ -16,9 +16,11 @@ workflow whose steps pick for themselves what to send or change
 (``workflows.base.acts_on_its_own``), from the Workflows page or a chat. The
 research after onboarding isn't started, and an alert raised meanwhile keeps
 its card but is pushed to nobody (``alerts.dispatcher``), and Home's refresh
-pings nobody about a new point (``briefing.right_now_ping``).
-``tests/unit/test_pause_covers_senders.py`` lists every function that sends,
-with what holds it or why it may send while paused.
+pings nobody about a new point (``briefing.right_now_ping``). A reply asked
+for on an email is drafted, but the Executive doesn't go on to do what the
+email asks (``delegation.card_work``) unless the person typed that ask.
+``tests/unit/test_pause_covers_senders.py`` follows every sender back to its
+entry points, and lists each that may send while paused, with the reason.
 
 Pausing holds work; it never cancels it. Due ``scheduled_actions`` stay
 ``pending`` and fire on the first tick after resume. Work already running
