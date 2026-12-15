@@ -9,6 +9,7 @@ string stays as it was.
 Made-up companies, customers and amounts."""
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 import re
@@ -20,11 +21,12 @@ import pytest
 
 from openexecutive.integrations import channel_cards
 from openexecutive.memory.decision_ledger import DecisionInstance
-from openexecutive.orchestrator import answer_check, answer_correct, schedule_tools
+from openexecutive.orchestrator import answer_check, answer_correct, figure_confirm, schedule_tools
 from openexecutive.orchestrator.answer_review import CANNOT_TELL, Review
 from openexecutive.orchestrator.executive import Executive
 from openexecutive.orchestrator.session import Session
 from openexecutive.people.models import Person
+from openexecutive.prompts.connected_systems import in_product_reply
 from openexecutive.scheduler import runner
 from openexecutive.utils.product_name import product_name_override
 
@@ -89,6 +91,74 @@ def test_the_projection_note_is_unchanged_without_a_name(
     _rewrites(monkeypatch, None)
     assert _ask(OUTLOOK, PROJECTION).endswith(answer_check.PROJECTION_NOTE)
     assert "ERPNext's records" in answer_check.PROJECTION_NOTE
+
+
+LOW = figure_confirm.LowPoint(6700.0, 6, "2027-01-05", "USD")
+
+
+def test_the_low_point_note_is_in_the_products_words(named: None) -> None:
+    assert answer_check.in_product_words(answer_check.low_point_note(LOW)) == (
+        "_The Cash Outlook report in the ERP, an outlook from today's records, has its lowest week as week 6, "
+        "from 2027-01-05, at 6,700.00 USD._"
+    )
+
+
+def test_the_low_point_note_names_erpnext_without_a_name(unnamed: None) -> None:
+    assert answer_check.in_product_words(answer_check.low_point_note(LOW)) == (
+        "_The Cash Outlook report in ERPNext, an outlook from today's records, has its lowest week as week 6, "
+        "from 2027-01-05, at 6,700.00 USD._"
+    )
+
+
+# A product's part right against an italics' "_", on either side: the rewrite
+# takes it for a piece of a tool's name and leaves it.
+_AGAINST_ITALICS = re.compile(r"(?<!\w)_(?:ERPNext|Open ?Executive)|(?:ERPNext|Open ?Executive)_(?!\w)")
+
+
+def _strings(source: str) -> list[tuple[int, str]]:
+    """Every string in ``source`` with its line, an f-string's values filled
+    with ``x``."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            found.append((node.lineno, "".join(str(v.value) if isinstance(v, ast.Constant) else "x" for v in node.values)))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.append((node.lineno, node.value))
+    return found
+
+
+def _keeps_a_name(text: str) -> bool:
+    """Whether a note in italics still names a part after the rewrite."""
+    if _AGAINST_ITALICS.search(text):
+        return True
+    worded = in_product_reply(text) if text.lstrip().startswith("_") and " " in text.strip() else ""
+    return "ERPNext" in worded or "Open Executive" in worded
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'NOTE = "_ERPNext holds one note._"',
+        'PAIR = ("_ERPNext holds one note._", "_Another short note._")',
+        'NOTE = "The outlook.\\n\\n_ERPNext holds it._"',
+        'NOTE = f"{head}\\n_Open Executive wrote it._"',
+        'NOTE = "_As recorded in ERPNext_"',
+    ],
+)
+def test_the_italics_guard_sees_each_form(named: None, source: str) -> None:
+    assert any(_keeps_a_name(text) for _, text in _strings(source))
+
+
+def test_no_note_in_italics_keeps_a_parts_name(named: None) -> None:
+    kept: list[str] = []
+    seen: set[str] = set()
+    for path in sorted(PACKAGE.rglob("*.py")):
+        for line, text in _strings(path.read_text(encoding="utf-8")):
+            seen.add(text)
+            if _keeps_a_name(text):
+                kept.append(f"{path.relative_to(PACKAGE).as_posix()}:{line}: {text[:120]}")
+    assert {answer_check.PROJECTION_NOTE, answer_check.LOW_POINT_NOTE} <= seen
+    assert not kept, f"say it so the name isn't against the italics' underscore: {kept}"
 
 
 def test_the_whole_reply_sentence_is_in_the_products_words(
