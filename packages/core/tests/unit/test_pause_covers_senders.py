@@ -6,7 +6,7 @@ workflow, and follows each reference to it back, calls and background tasks
 alike, until it meets a pause check (``CHECKPOINTS``), a notice about the
 system itself (``NOTICES``) or an entry point: a route (a page load included),
 a module that registers it, or code nothing refers to. An entry point reached
-without a pause check must be in ``ENTRIES`` with the reason it may send.
+without a pause check must be in ``ENTRIES``, with what it uses to send and why it may.
 
 The rule: a person's own tap that sends one thing they see may work while
 paused; anything that decides by itself what to send may not."""
@@ -72,8 +72,11 @@ NOTICES: dict[str, str] = {
     "providers/refusal.py::alert_principal": "the model provider refuses the account",
 }
 
-# Only names these tools (a list, a validation), never calls one.
-LISTS_ONLY = {"workflows/tool_catalog.py::_all_builtin_specs"}
+# Looks like a way to a sender, and isn't one.
+NOT_A_SEND: dict[str, str] = {
+    "memory/honcho_client.py::_do_directional": "asks the memory service a question, through its own .chat",
+    "workflows/tool_catalog.py::_all_builtin_specs": "names the tools a step can have, never calls one",
+}
 
 CHAT = "a person writes to it, and it answers or does what they ask"
 TOOLS = "registers a chat tool: the turn that calls it is traced as a sender itself"
@@ -81,37 +84,72 @@ TAP = "a person's own tap sends one thing they see"
 TASK = "tells the person who was just given a task, by the person who gave it"
 RUN = "a workflow's run: whoever starts it is traced as a sender itself"
 
-ENTRIES: dict[str, str] = {
-    "alerts/dispatcher.py::<module>": "the channel table dispatch_all sends through",
-    "api/routes/alerts.py::answer_alert": "a person answers a card, and a chat goes on as them with that answer",
-    "api/routes/alerts.py::approve_alert": "a person approves the step a card shows, and a chat does it as them",
-    "api/routes/chat.py::chat_background": CHAT,
-    "api/routes/chat.py::chat_stream": CHAT,
-    "api/routes/chat.py::chat_upload": CHAT,
-    "api/routes/decisions.py::<module>": TAP,
-    "api/routes/delegation.py::send_chat_draft": TAP,
-    "api/routes/people.py::assign_person_open_loop": TASK,
-    "api/routes/people.py::create_task_route": TASK,
-    "api/routes/people.py::update_task_route": TASK,
-    "api/routes/today.py::get_today": "reads what the memory service knows (its own .chat), not a chat turn",
-    "integrations/discord_bot.py::<module>": CHAT,
-    "integrations/discord_bot.py::post_notification": "nothing calls it; a caller is traced when one does",
-    "integrations/erpnext_panel.py::erpnext_panel_chat": CHAT,
-    "integrations/google_chat.py::google_chat_webhook": CHAT,
-    "integrations/slack_bot.py::<module>": CHAT,
-    "integrations/telegram_bot.py::<module>": "answers messages kept until their sender was let in",
-    "integrations/telegram_bot.py::telegram_webhook": CHAT,
-    "mcp_server/server.py::ask_executive": CHAT,
-    "orchestrator/broadcast_tools.py::<module>": TOOLS,
-    "orchestrator/broadcast_tools.py::post_department_notice": "nothing calls it; a caller is traced when one does",
-    "orchestrator/calendar_tools.py::<module>": TOOLS,
-    "orchestrator/fact_tools.py::<module>": TOOLS,
-    "orchestrator/open_loop_tools.py::<module>": TOOLS,
-    "orchestrator/people_tools.py::<module>": TOOLS,
-    "orchestrator/schedule_tools.py::<module>": TOOLS,
-    "workflows/dynamic.py::DynamicWorkflow.run": RUN,
-    "workflows/executive_reflection.py::ExecutiveReflectionWorkflow.run": RUN,
-    "workflows/executive_research.py::ExecutiveResearchWorkflow.run": RUN,
+# Each entry point that may send while paused: what it uses to (a new one behind
+# it fails too), and why.
+ENTRIES: dict[str, tuple[str, str]] = {
+    "alerts/dispatcher.py::<module>": ("dispatch_slack_dm", "the channel table dispatch_all sends through"),
+    "api/routes/alerts.py::answer_alert": (
+        "start_background_turn",
+        "a person answers a card, and a chat goes on as them with that answer",
+    ),
+    "api/routes/alerts.py::approve_alert": (
+        "start_background_turn",
+        "a person approves the step a card shows, and a chat does it as them",
+    ),
+    "api/routes/chat.py::chat_background": ("start_background_turn", CHAT),
+    "api/routes/chat.py::chat_stream": ("_run_chat_turn", CHAT),
+    "api/routes/chat.py::chat_upload": ("_upload_turn", CHAT),
+    "api/routes/decisions.py::<module>": (
+        "_answer_invite _approve_booking _cancel_booking _carry_out_actions _create_erpnext_draft "
+        "_propose_erpnext_rule",
+        TAP,
+    ),
+    "api/routes/delegation.py::send_chat_draft": ("send_chat_draft", TAP),
+    "api/routes/people.py::assign_person_open_loop": ("notify_assignee", TASK),
+    "api/routes/people.py::create_task_route": ("notify_assignee", TASK),
+    "api/routes/people.py::update_task_route": ("notify_assignee", TASK),
+    "integrations/discord_bot.py::<module>": ("run_discord_bot", CHAT),
+    "integrations/discord_bot.py::post_notification": (
+        "itself",
+        "nothing calls it; a caller is traced when one does",
+    ),
+    "integrations/erpnext_panel.py::erpnext_panel_chat": ("_answer", CHAT),
+    "integrations/google_chat.py::google_chat_webhook": ("_process_and_reply _take_tap", CHAT),
+    "integrations/slack_bot.py::<module>": ("run_slack_bot", CHAT),
+    "integrations/telegram_bot.py::<module>": (
+        "_register_replayer",
+        "answers messages kept until their sender was let in",
+    ),
+    "integrations/telegram_bot.py::telegram_webhook": (
+        "_handle_card_tap _hold_unknown_sender _process_and_reply _start_fresh_and_reply",
+        CHAT,
+    ),
+    "mcp_server/server.py::ask_executive": ("_ask_executive", CHAT),
+    "orchestrator/broadcast_tools.py::<module>": (
+        "handle_send_company_broadcast handle_send_department_message",
+        TOOLS,
+    ),
+    "orchestrator/broadcast_tools.py::post_department_notice": (
+        "_dispatch",
+        "nothing calls it; a caller is traced when one does",
+    ),
+    "orchestrator/calendar_tools.py::<module>": (
+        "handle_cancel_calendar_event handle_create_calendar_event handle_create_instant_meeting",
+        TOOLS,
+    ),
+    "orchestrator/fact_tools.py::<module>": (
+        "handle_forget_fact handle_remember_fact handle_update_company_profile",
+        TOOLS,
+    ),
+    "orchestrator/open_loop_tools.py::<module>": ("handle_assign_open_loop handle_update_open_loop", TOOLS),
+    "orchestrator/schedule_tools.py::<module>": (
+        "handle_answer_card handle_message_person handle_send_discord_dm handle_send_slack_dm "
+        "handle_send_telegram_message",
+        TOOLS,
+    ),
+    "workflows/dynamic.py::DynamicWorkflow.run": ("DynamicWorkflow._run_steps", RUN),
+    "workflows/executive_reflection.py::ExecutiveReflectionWorkflow.run": ("execute_tool_calls", RUN),
+    "workflows/executive_research.py::ExecutiveResearchWorkflow.run": ("ExecutiveResearchWorkflow._run_events", RUN),
 }
 
 
@@ -218,6 +256,8 @@ class _Trace:
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 self.names[key].add(node.id)
                 source = bound.get(node.id)
+                if source and source[1] in _ERPNEXT_WRITES:
+                    self.senders.add(key)
                 hit = self._find(source[0], source[1]) if source and source[1] else self._find(module, node.id)
                 if hit:
                     self.users[hit].add(key)
@@ -261,12 +301,12 @@ class _Trace:
             re.search(r"(router|app)\.", ast.unparse(d)) for d in getattr(node, "decorator_list", [])
         )
 
-    def unheld(self, stops: set[str]) -> tuple[dict[str, str], set[str]]:
+    def unheld(self, stops: set[str]) -> tuple[dict[str, dict[str, str]], set[str]]:
         """Each entry point a sender is reached from without meeting one of
-        ``stops``, with the way there, and the stops that were met."""
+        ``stops``: what it uses on the way (itself when it sends), each with
+        the way on from there. And the stops that were met."""
         came_from: dict[_Key, _Key | None] = dict.fromkeys(self.senders)
-        queue, met = deque(self.senders), set()
-        out: dict[str, str] = {}
+        queue, met, entries = deque(self.senders), set(), []
         while queue:
             key = queue.popleft()
             if self.label(key) in stops:
@@ -274,16 +314,26 @@ class _Trace:
                 continue
             users = self.users[key] - {key}
             if key[1] == _MODULE or not users or self._is_route(key):
-                way, step = [], came_from[key]
-                while step:
-                    way.append(step[1])
-                    step = came_from[step]
-                out[self.label(key)] = " <- ".join(way)
+                entries.append(key)
             if key[1] == _MODULE:
                 continue
             for user in users - came_from.keys():
                 came_from[user] = key
                 queue.append(user)
+
+        def way(key: _Key | None) -> str:
+            names = []
+            while key:
+                names.append(key[1])
+                key = came_from[key]
+            return " <- ".join(names)
+
+        out: dict[str, dict[str, str]] = {}
+        for entry in entries:
+            used = {k for k in came_from if entry in self.users[k] and k != entry and self.label(k) not in stops}
+            out[self.label(entry)] = {k[1]: way(k) for k in used} | (
+                {"itself": entry[1]} if entry in self.senders else {}
+            )
         return out, met
 
 
@@ -298,16 +348,16 @@ def trace() -> _Trace:
     return _Trace(_sources())
 
 
-_STOPS = CHECKPOINTS.keys() | NOTICES.keys() | LISTS_ONLY
+_STOPS = CHECKPOINTS.keys() | NOTICES.keys() | NOT_A_SEND.keys()
 
 
 def test_every_way_to_send_is_held_or_says_why_not(trace: _Trace) -> None:
     entries, met = trace.unheld(set(_STOPS))
-    new = {k: v for k, v in entries.items() if k not in ENTRIES}
-    assert not new, "sends while paused: check the pause on the way, or list it with a reason:\n" + "\n".join(
-        f"  {k}  ({v})" for k, v in sorted(new.items())
-    )
-    assert ENTRIES.keys() - entries.keys() == set(), "no longer send: take them off the list"
+    listed = {(entry, used) for entry, (uses, _) in ENTRIES.items() for used in uses.split()}
+    found = {(entry, used): way for entry, uses in entries.items() for used, way in uses.items()}
+    new = [f"  {entry}: {way}" for (entry, used), way in sorted(found.items()) if (entry, used) not in listed]
+    assert not new, "sends while paused: check the pause on the way, or list it with a reason:\n" + "\n".join(new)
+    assert listed - found.keys() == set(), "no longer send: take them off the list"
     assert _STOPS - met == set(), "no longer on the way of a sender: take them off the list"
 
 
@@ -325,7 +375,17 @@ def test_the_trace_finds_a_send_behind_a_page_load() -> None:
             "    tasks.add_task(tell.ping, 1)\n"
         ),
     }).unheld(set())
-    assert entries == {"page.py::home": "ping"}
+    assert entries == {"page.py::home": {"ping": "ping"}}
+
+
+def test_the_trace_finds_a_write_into_erpnext_however_it_is_imported() -> None:
+    entries, _ = _Trace({
+        "job.py": (
+            "from openexecutive.orchestrator.erpnext_caller import draft_executor_run\n"
+            "async def write():\n    with draft_executor_run('t', {}, 'a'):\n        pass\n"
+        ),
+    }).unheld(set())
+    assert entries == {"job.py::write": {"itself": "write"}}
 
 
 # --------------------------------------------------------------------------- #
@@ -517,9 +577,20 @@ def test_which_workflows_act_on_their_own() -> None:
         "oe__message_person", "oe__send_slack_dm", "oe__create_alert", "oe__run_workflow", "oe__send_email_as_me",
         "oe__an_extensions_tool", "google_workspace__send_gmail_message", "sheets__append_rows", "fetch__fetch_and_post",
         "fetch__fetch", "http__get", "sqlite__query", "zapier__get_webhook", "browser__read_page",
+        "curl__get", "db__read", "issues__get_issue",
     ):
         assert acts_on_its_own(_saved("oe__search_knowledge", tool)), tool
     assert not acts_on_its_own(_saved("oe__search_knowledge", "oe__read_file", "oe__draft_artifact", "google_workspace__list_calendars"))
+
+
+def test_a_tool_its_server_lists_as_read_only_is_a_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import url_gate
+    from openexecutive.workflows.tool_catalog import may_act
+
+    policy = url_gate.ServerPolicy(name="issues", mode="listed", tools=frozenset({"get_issue"}))
+    monkeypatch.setattr(url_gate, "snapshot", lambda: (True, {"issues": policy, "db": None}, (), False))
+    assert not may_act("issues__Get-Issue")
+    assert may_act("issues__close_issue") and may_act("db__read")
 
 
 @pytest.mark.parametrize("name", ["executive_research", "executive_reflection", "mine"])
