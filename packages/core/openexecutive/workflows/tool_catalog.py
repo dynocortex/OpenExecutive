@@ -202,11 +202,12 @@ _READS_ONLY_BUILTINS = frozenset({
 })
 
 
-# In a connected tool's name, anywhere: it reaches an address the model picks,
-# or runs a query as written, so even a "read" can send or change something.
+# In a connected tool's name, anywhere: it reaches a person or an address the
+# model picks, or runs a query as written, so even a "read" can send or change
+# something.
 _REACHES_OUT = frozenset({
-    "browse", "browser", "crawl", "download", "fetch", "graphql", "http", "https", "link", "links", "open", "query",
-    "request", "scrape", "site", "sql", "sqlite", "uri", "url", "urls", "visit", "web", "webhook", "webhooks",
+    "browse", "browser", "call", "crawl", "download", "email", "fetch", "graphql", "http", "https", "link", "links",
+    "notify", "open", "query", "request", "scrape", "site", "sql", "sqlite", "uri", "url", "urls", "visit", "web", "webhook", "webhooks",
 })
 
 

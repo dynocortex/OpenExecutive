@@ -39,7 +39,7 @@ CHECKPOINTS: dict[str, str] = {
     "api/main.py::lifespan": "starts the loops, each checked below, and the chat apps, which answer whoever writes",
     "api/routes/alerts.py::review_alerts": "refuses",
     "api/routes/onboarding.py::_fire_post_onboarding_research": "doesn't start it",
-    "api/routes/workflows.py::start_workflow_run": "refuses a workflow that acts on its own",
+    "api/routes/workflows.py::start_workflow_run": "refuses one that acts on its own; another may still ask its approver",
     "briefing/right_now_ping.py::_maybe_ping": "pings nobody",
     "delegation/action_cards.py::run_on_its_own": "leaves the card for the person (_on_its_own_refusal)",
     "delegation/card_work.py::start": "does an email's ask only when the person typed it on the card",
@@ -48,7 +48,7 @@ CHECKPOINTS: dict[str, str] = {
     "integrations/email_poller.py::handle_inbound": "leaves the mail with its source",
     "integrations/email_poller.py::run_email_poller": "skips the poll",
     "orchestrator/research_tools.py::handle_run_executive_research": "refuses",
-    "orchestrator/workflow_run_tools.py::handle_run_workflow": "refuses a workflow that acts on its own",
+    "orchestrator/workflow_run_tools.py::handle_run_workflow": "as start_workflow_run",
     "scheduler/runner.py::run_scheduler": "skips the tick",
     "watch/runner.py::start_now": "refuses (_held)",
     "watch/runner.py::start_on_notice": "refuses (_held)",
@@ -578,6 +578,7 @@ def test_which_workflows_act_on_their_own() -> None:
         "oe__an_extensions_tool", "google_workspace__send_gmail_message", "sheets__append_rows", "fetch__fetch_and_post",
         "fetch__fetch", "http__get", "sqlite__query", "zapier__get_webhook", "browser__read_page",
         "curl__get", "db__read", "issues__get_issue",
+        "google_workspace__get_and_email_doc", "google_workspace__list_and_notify",
     ):
         assert acts_on_its_own(_saved("oe__search_knowledge", tool)), tool
     assert not acts_on_its_own(_saved("oe__search_knowledge", "oe__read_file", "oe__draft_artifact", "google_workspace__list_calendars"))
