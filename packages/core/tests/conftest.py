@@ -53,6 +53,14 @@ from openexecutive.config import Settings  # noqa: E402
 
 Settings.model_config["env_file"] = None
 
+# Modules that bind a store's DB_PATH when imported keep whatever it was at
+# that moment. Import them now, while it is still the relative default,
+# rather than first inside a test that patched it to a file pytest deletes
+# afterwards (tests/db_path_binders.py, dynocortex/OpenExecutive#506).
+from tests.db_path_binders import import_binders  # noqa: E402
+
+import_binders()
+
 
 @pytest.fixture(autouse=True)
 def _own_default_db(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
