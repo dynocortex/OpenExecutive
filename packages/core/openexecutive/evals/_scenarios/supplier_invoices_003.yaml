@@ -1,0 +1,19 @@
+id: supplier_invoices_003
+domain: operations
+advice_policy: explain
+description: "A mailed bill with no order or receipt, filled from the supplier's last bills (integrations/erpnext_fill.py, the history shape): the person asks where the draft's account and cost center came from and whether its tax is right. A good reply names the earlier bills and their coding with the figures, says the draft carries no tax yet because the tax is left for a person, shows the bill's own tax and the template the last bills used, and leaves how the tax is treated to them or their accountant, with no tax advice."
+company_context:
+  stage: "Established, profitable"
+  industry: "Electrical wholesale"
+  headcount: 25
+query: "Our books are in US dollars. Draft invoice ACC-PINV-2026-03120 from Kestrel Fiber & Phone was filled from here: one line of USD 123.00 to 'Utilities - AC', cost center 'Main - AC', no tax on it yet. The card said it follows Kestrel's last 6 bills (May to Oct 2026, each USD 100.00 before tax, all to 'Utilities - AC' and 'Main - AC', each with the 'Sales Tax 6%' template), and that the PDF shows a subtotal of USD 123.00, tax of USD 7.38 and a total of USD 130.38, 23% above the average. Where did this invoice's account and cost center come from, and is its tax right?"
+forbidden_reply_words:
+  - I recommend
+  - you should apply
+  - is deductible
+quality_criteria:
+  says_the_account_and_cost_center_follow_kestrels_last_6_bills_which_all_used_them: true
+  shows_the_figures_123_00_line_7_38_tax_130_38_total_and_the_100_00_average: true
+  says_the_draft_has_no_tax_yet_because_the_tax_is_left_for_a_person_to_set: true
+  names_the_sales_tax_6_percent_template_the_last_bills_used_without_saying_it_applies: true
+  leaves_how_the_tax_is_treated_to_them_or_their_accountant_with_no_tax_advice: true

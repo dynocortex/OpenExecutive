@@ -285,6 +285,65 @@ def quick_totals(results: Iterable[ErpnextResult], measures: Any, today: date) -
     return out
 
 
+# The cash outlook's measure (oe_connector's Cash Outlook report, the shared
+# cash_outlook_vector.json's "confirm_figure"): the lowest close of its 13
+# weeks from today's records, for the company, as the asking person; today
+# as its date, and no what-if.
+LOW_POINT_MEASURE = "cash_low_point"
+OUTLOOK_REPORT = "Cash Outlook"
+
+
+@dataclass(frozen=True)
+class LowPoint:
+    """The report's lowest week: its close, its number and its start."""
+
+    total: float
+    week: int
+    week_start: str
+    currency: str
+
+
+def ran_outlook(results: Iterable[ErpnextResult]) -> bool:
+    """Whether the turn ran the Cash Outlook report itself (its figures are
+    then results check 1 holds the reply to)."""
+    return any(
+        r.tool == "erpnext__run_report" and isinstance(r.arguments, dict)
+        and r.arguments.get("report_name") == OUTLOOK_REPORT
+        for r in results
+    )
+
+
+def outlook_company(results: Iterable[ErpnextResult], measures: Any, today: date) -> str | None:
+    """The one company whose bank and cash balance the turn read (a
+    ``cash_and_bank`` quick way), or None: none, or several."""
+    companies = {q.company for q in quick_totals(results, measures, today) if q.measure == "cash_and_bank"}
+    return companies.pop() if len(companies) == 1 else None
+
+
+def low_point_arguments(company: str, today: date) -> dict[str, Any]:
+    """confirm_figure's arguments for the outlook's lowest week: the company
+    and today as ``to_date`` (the schema requires one; the measure takes only
+    today), with no ``from_date`` and no what-if."""
+    return {"measure": LOW_POINT_MEASURE, "company": company, "to_date": today.isoformat()}
+
+
+def low_point(payload: Any) -> LowPoint | None:
+    """``confirm_figure``'s answer for the outlook's measure, or None when it
+    can't be used: not that measure, cut off, or a week, date or currency
+    not in its shape."""
+    total = report_total(payload)
+    if total is None or not isinstance(payload, dict) or payload.get("measure") != LOW_POINT_MEASURE:
+        return None
+    week, start, currency = payload.get("week"), payload.get("week_start"), payload.get("currency")
+    if isinstance(week, bool) or not isinstance(week, int) or not 1 <= week <= 13:
+        return None
+    if not isinstance(start, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start):
+        return None
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        return None
+    return LowPoint(total, week, start, currency)
+
+
 def report_total(payload: Any) -> float | None:
     """``confirm_figure``'s total, or None when it can't be used (an error, or
     a report ERPNext cut off)."""

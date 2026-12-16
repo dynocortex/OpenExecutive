@@ -177,13 +177,19 @@ def test_the_withheld_set_starts_from_the_private_and_unattended_sets() -> None:
 
 
 def test_every_withheld_name_is_a_real_tool() -> None:
+    from openexecutive.orchestrator.erp_file_tools import (
+        ERP_FILE_TOOL_HANDLERS,
+        ERP_FILE_TOOL_NAMES,
+    )
     from openexecutive.orchestrator.executive import _ALL_SKILL_HANDLERS, _ALL_SKILL_TOOLS
     from openexecutive.orchestrator.mcp_gateway import MCP_TOOL_NAMES
     from openexecutive.workflows.step_script import LIST_SAVED_TOOLS_TOOL, RUN_SCRIPT_TOOL
 
+    # erp_file has its own registry (orchestrator.erp_file_tools), never in
+    # _ALL_SKILL_TOOLS; it is withheld here too.
     gateway_side = MCP_TOOL_NAMES | {RUN_SCRIPT_TOOL, LIST_SAVED_TOOLS_TOOL}
-    assert {t["name"] for t in _ALL_SKILL_TOOLS} | gateway_side >= MCP_CLIENT_WITHHELD_TOOLS
-    assert set(_ALL_SKILL_HANDLERS) | gateway_side >= MCP_CLIENT_WITHHELD_TOOLS
+    assert {t["name"] for t in _ALL_SKILL_TOOLS} | ERP_FILE_TOOL_NAMES | gateway_side >= MCP_CLIENT_WITHHELD_TOOLS
+    assert set(_ALL_SKILL_HANDLERS) | set(ERP_FILE_TOOL_HANDLERS) | gateway_side >= MCP_CLIENT_WITHHELD_TOOLS
 
 
 def test_every_tool_left_offered_only_reads() -> None:
@@ -334,7 +340,7 @@ def test_an_mcp_client_turn_reaches_gateway_reads_only(roster: SimpleNamespace) 
     # A search shows every tool; the one check decides at dispatch.
     assert results["tu-1"] == _SEARCH_TEXT
     # Another AI app's words are someone else's: even mail only to the owner
-    # waits on a card (the owner, Nov 9, 2026), as do the draft and the Slack post.
+    # waits on a card, as do the draft and the Slack post.
     for held in ("tu-2", "tu-3", "tu-4"):
         assert _held(results[held])
     called = [args["tool_name"] for name, args in reached if name == "call_tool"]

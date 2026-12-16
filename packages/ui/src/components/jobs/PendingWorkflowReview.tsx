@@ -9,6 +9,9 @@ import WorkflowDraftReview from "./WorkflowDraftReview";
  * A custom workflow that is switched off — typically one chat saved with
  * tool steps. It can't run until someone turns it on here, after seeing the
  * same review card (steps, tools, what may change things) the wizard shows.
+ * Only its creator or the account owner may (``can_change``, from
+ * GET /workflows/custom/{name}); anyone else sees it as it is, with no
+ * "Turn on", since the server would refuse it.
  */
 export default function PendingWorkflowReview({
   definition,
@@ -18,6 +21,7 @@ export default function PendingWorkflowReview({
   onActivated: () => void;
 }) {
   const [people, setPeople] = useState<Person[]>([]);
+  const canChange = definition.can_change === true;
 
   useEffect(() => {
     // Names only (for sign-off and delivery rows); ids still show without them.
@@ -33,13 +37,14 @@ export default function PendingWorkflowReview({
           ← Back to workflows
         </Link>
         <p className="text-sm text-fg-muted">
-          This workflow is off. Review what it does and which tools it uses, then
-          turn it on to run it or start its schedule.
+          {canChange
+            ? "This workflow is off. Review what it does and which tools it uses, then turn it on to run it or start its schedule."
+            : "This workflow is off. Only the person who created it or the account owner can turn it on."}
         </p>
         <WorkflowDraftReview
           draft={{ definition, summary: "", assumptions: [] }}
           people={people}
-          pending={{ onActivated }}
+          {...(canChange ? { pending: { onActivated } } : { readOnly: true })}
         />
       </div>
     </div>

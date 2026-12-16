@@ -1097,10 +1097,15 @@ def _sees_private(client: TestClient, headers: dict[str, str], seeded: SimpleNam
     # Every route agrees with the list.
     one = client.get(f"/audit/logs/{seeded.private_ids[0]}", headers=headers)
     session = client.get("/audit/sessions/email:t1", headers=headers)
-    usage = client.get("/audit/usage", headers=headers).json()
+    usage = client.get("/audit/usage", headers=headers)
     assert (one.status_code == 200) is sees
     assert (session.status_code == 200) is sees
-    assert (usage["totals"]["input_tokens"] == 7100) is sees
+    # The totals are the principal's alone once there is one: anyone else is
+    # refused them. Before, everyone reads those of the rows private to no one.
+    claimed = people_store.find_principal_person() is not None
+    assert usage.status_code == (200 if sees or not claimed else 403)
+    if usage.status_code == 200:
+        assert (usage.json()["totals"]["input_tokens"] == 7100) is sees
     return sees
 
 
@@ -1388,6 +1393,7 @@ def test_every_withheld_name_is_a_real_tool() -> None:
         ERPNEXT_DRAFT_TOOL_HANDLERS,
         draft_tools,
     )
+    from openexecutive.orchestrator.erp_file_tools import ERP_FILE_TOOL_HANDLERS, ERP_FILE_TOOLS
     from openexecutive.orchestrator.executive import _ALL_SKILL_HANDLERS, _ALL_SKILL_TOOLS
     from openexecutive.orchestrator.mcp_gateway import MCP_TOOL_NAMES
     from openexecutive.orchestrator.schedule_tools import PRIVATE_TURN_WITHHELD_TOOLS
@@ -1396,11 +1402,18 @@ def test_every_withheld_name_is_a_real_tool() -> None:
     # run_script and list_saved_tools are dispatched beside the gateway's
     # meta-tools (step_script).
     gateway_side = MCP_TOOL_NAMES | {RUN_SCRIPT_TOOL, LIST_SAVED_TOOLS_TOOL}
-    # propose_erpnext_draft has its own registry, offered per turn
-    # (integrations.erpnext_drafts), never in _ALL_SKILL_TOOLS.
-    names = {t["name"] for t in _ALL_SKILL_TOOLS} | {t["name"] for t in draft_tools()} | gateway_side
+    # propose_erpnext_draft and erp_file have their own registries, offered
+    # per turn (integrations.erpnext_drafts, orchestrator.erp_file_tools),
+    # never in _ALL_SKILL_TOOLS.
+    names = (
+        {t["name"] for t in _ALL_SKILL_TOOLS} | {t["name"] for t in draft_tools()}
+        | {t["name"] for t in ERP_FILE_TOOLS} | gateway_side
+    )
     assert names >= PRIVATE_TURN_WITHHELD_TOOLS
-    assert set(_ALL_SKILL_HANDLERS) | set(ERPNEXT_DRAFT_TOOL_HANDLERS) | gateway_side >= PRIVATE_TURN_WITHHELD_TOOLS
+    assert (
+        set(_ALL_SKILL_HANDLERS) | set(ERPNEXT_DRAFT_TOOL_HANDLERS) | set(ERP_FILE_TOOL_HANDLERS) | gateway_side
+        >= PRIVATE_TURN_WITHHELD_TOOLS
+    )
 
 
 def test_a_private_turn_has_its_cache_marker_on_its_last_tool(roster: SimpleNamespace) -> None:
@@ -1449,7 +1462,10 @@ def test_a_private_turn_puts_a_send_to_others_on_an_approve_card(
 
 
 @pytest.mark.parametrize("mode", ["trust"])
-def test_hands_off_runs_a_private_turns_send(roster: SimpleNamespace, mode: str) -> None:
+def test_hands_off_still_cards_a_private_turns_send(roster: SimpleNamespace, mode: str) -> None:
+    """A hard rule (orchestrator.hard_rules, mail_read_and_private_turns): on
+    Hands-off too, a private turn's post to everyone goes on the owner's card
+    through the dispatch guard (levels.decide PRIVATE), never runs alone."""
     from openexecutive.orchestrator import executive as executive_module
     from openexecutive.orchestrator import outside_mode
 
@@ -1460,7 +1476,7 @@ def test_hands_off_runs_a_private_turns_send(roster: SimpleNamespace, mode: str)
         patch.dict(executive_module._ALL_SKILL_HANDLERS, {"send_company_broadcast": handler}),
     ):
         _run_loop(_private_turn(roster), [tool_use])
-    handler.assert_awaited_once()
+    handler.assert_not_awaited()
 
 
 def test_load_mcp_server_on_a_private_turn_is_told_not_dropped(roster: SimpleNamespace) -> None:
@@ -1777,7 +1793,8 @@ def test_a_normal_turn_offers_and_runs_them_unchanged(roster: SimpleNamespace) -
     handler.assert_awaited_once()
     offered = _offered(provider)
     # A teammate's turn is offered every tool; the one check decides at dispatch.
-    assert set(offered) >= PRIVATE_TURN_WITHHELD_TOOLS - {"run_python_job"}
+    # erp_file joins only where ERPNEXT_FILES and its pin let it (erp_file_tools.offered).
+    assert set(offered) >= PRIVATE_TURN_WITHHELD_TOOLS - {"run_python_job", "erp_file"}
     from openexecutive.workflows.step_script import (
         CHAT_TOOL_DEFINITION,
         LIST_SAVED_TOOLS_DEFINITION,
@@ -1940,3 +1957,17 @@ def test_sent_by_principal_on_an_adapter_verified_channel(roster: SimpleNamespac
     owner = people_store.get_person(roster.principal)
     assert sent_by_principal("otherchat", "x", owner) is False
     assert sent_by_principal("otherchat", "x", owner, speaker_verified=True) is True
+
+
+@pytest.mark.parametrize("params", [{}, {"erpnext": 1}])
+def test_the_usage_totals_are_the_principals_alone(
+    roster: SimpleNamespace, seeded: SimpleNamespace, params: dict[str, int]
+) -> None:
+    """Once a principal is on the roster, a teammate gets no company-wide
+    token or cost totals, with or without the ERPNext figures."""
+    client = _audit_client()
+    refused = client.get("/audit/usage", params=params, headers=_as(TEAM_EMAIL))
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": "Only the owner sees what the AI has cost."}
+    for headers in (_as(OWNER_EMAIL), _as(None)):
+        assert client.get("/audit/usage", params=params, headers=headers).status_code == 200

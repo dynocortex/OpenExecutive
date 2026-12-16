@@ -48,6 +48,10 @@ export function approvalLine(approval: AlertApproval, headline: string): Approva
       canRetry: false,
     };
   }
+  if (approval.status === "done" && approval.outcome === "Noted." && !href) {
+    // A card that proposed no action, closed with "Got it": nothing was done.
+    return { tone: "muted", text: `Noted: ${headline}`, chatHref: null, chatLabel: null, canRetry: false };
+  }
   if (approval.status === "done") {
     return {
       tone: "emerald",

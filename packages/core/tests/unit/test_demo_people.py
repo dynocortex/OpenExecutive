@@ -249,10 +249,10 @@ def test_every_surface_holds_a_demo_speaker_to_the_narrow_tools() -> None:
     source = inspect.getsource(executive)
     marked = "session.demo_caller = session.demo_caller or await asyncio.to_thread(is_demo_person, speaker)"
     # Both chat paths (the stream and committee review) mark it after binding
-    # the speaker, Google Chat's gate sender included.
+    # the speaker, the turn's caller when no person is named.
     assert source.count("session.caller_person_id = person_id\n" + " " * 8 + "# A demo person's turn") == 2
     assert source.count(marked) == 2
-    assert source.count('getattr(session, "gate_sender_person_id", None)') == 2
+    assert source.count('getattr(session, "caller_person_id", None)') >= 2
 
 
 def test_a_demo_person_approves_none_of_anyone_elses_cards(monkeypatch: pytest.MonkeyPatch) -> None:

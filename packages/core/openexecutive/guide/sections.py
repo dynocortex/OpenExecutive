@@ -94,7 +94,7 @@ GUIDE_SECTIONS: list[GuideSection] = [
     ),
     GuideSection(
         id="custom_tools",
-        title="Custom Tools",
+        title="Tools I Built",
         sub="When no tool fits, one is built — and kept when it will be needed again.",
     ),
     GuideSection(

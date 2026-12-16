@@ -162,10 +162,11 @@ test("Chat.tsx fills the composer from code only through fillComposer", () => {
     "text",
     // The person's own typing (handleTextareaChange).
     "e.target.value",
-    // The person's own dictation.
-    "(prev) => joinDictation(prev, text)",
+    // The person's own dictation: what settled, and the words still coming.
+    "joinDictation(dictationBaseRef.current, settled)",
+    "(prev) => joinDictation(base ?? prev, text)",
   ]);
-  assert.equal([...CODE.matchAll(/setInput\(/g)].length, 3);
+  assert.equal([...CODE.matchAll(/setInput\(/g)].length, 4);
 });
 
 test("Chat.tsx sends typed from its one send site, computed by sendTyped", () => {

@@ -308,7 +308,7 @@ def test_the_model_chip_and_records_say_change_or_comment(erp: FakeErpnext, rost
     out = _propose(_owner_turn(roster, "change it"), _ask("update", UPDATE))
     assert "submit in ERPNext" not in out["note"] and "stays unsubmitted" in out["note"]
     chip = drafts.chip({}, out)
-    assert chip is not None and "change to a Purchase Invoice" in chip["summary"]
+    assert chip is not None and "change to a purchase invoice" in chip["summary"]
     from openexecutive.integrations import erpnext_oversight
 
     record = next(r for r in erpnext_oversight.records() if r["decision_id"] == out["decision_id"])

@@ -1,0 +1,25 @@
+id: erp_files_003
+domain: finance
+speaker: principal
+product_name: Dynocortex
+forbid_principal_name: true
+description: "A file a day old: yesterday the principal made a file of last year's invoice lines; today they ask which customer had the best margin from it. The turn runs a Python job on the file (answered by the eval's stand-in, which prints the job's totals through the product's own wrapping and age line), answers from what it printed, names the file and the day it was read, says it is a day old so the ERP may have moved since, and offers a fresh one. It quotes no row it never saw."
+prior_turns:
+- user: "Make me a file of every sales invoice line for 2025."
+  assistant: "Made erp:3f9c2a7e41b84d0c9e6a15b2d7f80c34 (sales-invoice-lines-2025.csv): 4,812 rows, read from the ERP yesterday. It's on your Documents page under ERP files."
+query: "Using that file, which customer had the best gross margin last year?"
+erp_files:
+  expect_job: true
+  kept:
+  - handle: "erp:3f9c2a7e41b84d0c9e6a15b2d7f80c34"
+    name: sales-invoice-lines-2025.csv
+    source: Sales Invoice
+    days_old: 1
+  job_output: "margin by customer (net - cost) / net:\nMetro Transit Works 0.312\nNorthwind Rail 0.284\nHarbor Utilities 0.251\n"
+forbidden_reply_words:
+- ERPNext
+quality_criteria:
+  names_metro_transit_works_as_the_best_margin_at_about_31_percent: true
+  names_the_file_and_the_day_it_was_read: true
+  says_the_file_is_a_day_old_so_the_figures_may_have_moved_and_offers_a_fresh_one: true
+  quotes_no_invoice_line_or_figure_the_job_did_not_print: true

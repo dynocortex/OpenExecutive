@@ -4,7 +4,7 @@
   but the principal gets 404 on any other, as for a missing id, and the
   card is unchanged.
 - A watch job's notice its reviewer reads is cleared on their own copy only
-  (alerts._clearable_alert, alert_reader_state; the owner's L6 Q5 a): the
+  (alerts._clearable_alert, alert_reader_state): the
   shared row the principal and the job's runner read is unchanged.
 
 Both run through the one gate, decided once, so neither rule opens a way

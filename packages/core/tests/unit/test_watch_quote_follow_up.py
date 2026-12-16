@@ -191,8 +191,9 @@ def test_quote_follow_up_is_listed_each_weekday_morning_with_its_shared_reads() 
                 {**SETTINGS, "assign_to": " buyer@co.example"}, {**SETTINGS, "assign_to": 5}):
         with pytest.raises(registry.SettingsError):
             registry.check_settings(JOB, bad)
-    # Every other job but late deliveries and month-end keeps a finding once a day.
-    assert [j.id for j in registry._LISTED if j.once] == ["quote-follow-up", "late-deliveries", "month-end"]
+    # Every other job but late deliveries, month-end, orders at risk and stock-cash keeps a finding once a day.
+    assert [j.id for j in registry._LISTED if j.once] == [
+        "quote-follow-up", "late-deliveries", "month-end", "orders-at-risk", "stock-cash"]
 
 
 def test_no_read_lists_a_list_inside_a_list_or_a_sensitive_doctype() -> None:

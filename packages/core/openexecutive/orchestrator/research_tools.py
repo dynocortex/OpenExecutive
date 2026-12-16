@@ -64,6 +64,12 @@ async def handle_run_executive_research(
     if (refused := outside_reach_refusal('run_executive_research')) is not None:
         return refused
 
+    from openexecutive.scheduler.pause import is_paused, refusal
+
+    if is_paused():
+        # It picks who to message itself (workflows.base.acts_on_its_own).
+        return _err(refusal())
+
     from openexecutive.orchestrator.artifact_records import runs_refused_for_nobody
 
     # A run belongs to whoever starts it; with no one to own it, it would

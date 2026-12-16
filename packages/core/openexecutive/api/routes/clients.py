@@ -19,6 +19,7 @@ from openexecutive.api.intake_uploads import (
     _INTAKE_MAX_DOC_CHARS,
     _gather_intake_attachments,
 )
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 
 router = APIRouter()
@@ -26,7 +27,7 @@ router = APIRouter()
 # Creating, drafting, saving, switching, editing and deleting a client slot
 # swaps or changes the live company context every turn reads: only the
 # principal does it (api.principal_gate), refused before any work.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can manage client companies."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can manage client companies."
 _principal_only = principal_only(PRINCIPAL_ONLY_DETAIL)
 
 
@@ -71,8 +72,10 @@ def _raise_for(exc: Exception) -> None:
     raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/clients")
+@router.get("/clients", dependencies=[Depends(_principal_only)])
 async def list_clients() -> dict:
+    """Every client slot with its engagement fields (fees, contacts, notes):
+    the principal's alone, like the slot writes."""
     from openexecutive.cli.fixture_loader import get_fixture_status
     from openexecutive.clients.rotation import rotation_in_progress
     from openexecutive.clients.slots import get_active_client, list_client_slots

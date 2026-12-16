@@ -38,6 +38,7 @@ _THOROUGH_MODELS: tuple[str, ...] = ("claude-opus-5-5", "claude-opus-5")
 class PresetSpec:
     id: PresetId
     label: str
+    # May carry "{product}", the product's name, written in where it is served.
     description: str
 
 
@@ -59,7 +60,7 @@ PRESETS: dict[PresetId, PresetSpec] = {
         id="thorough",
         label="Thorough",
         description=(
-            "The largest model for the Executive and the specialists, with "
+            "The largest model for {product} and the specialists, with "
             "deep reasoning on where the model supports it. Background "
             "helpers keep their built-in settings."
         ),

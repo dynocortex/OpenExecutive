@@ -4,17 +4,19 @@ import Link from "next/link";
 
 import Icon from "@/components/Icon";
 import SettingsSubpage from "@/components/settings/SettingsSubpage";
-import { advancedItemsByGroup } from "@/components/shell/navConfig";
+import { useAdvancedItems } from "@/components/settings/useAdvancedItems";
 
 // Settings → Advanced: the admin and power-user pages (ADVANCED_ITEMS),
-// grouped by what you'd use them for. Each opens its own screen.
+// grouped by what you'd use them for, as this viewer sees them
+// (useAdvancedItems). Each opens its own screen.
 export default function AdvancedSettingsPage() {
+  const groups = useAdvancedItems();
   return (
     <SettingsSubpage
       title="Advanced"
       description="Diagnostics, configuration and reference pages. Each opens its own screen."
     >
-      {advancedItemsByGroup().map((group) => (
+      {groups.map((group) => (
         <section key={group.key} aria-labelledby={`tools-${group.key}`}>
           <h2
             id={`tools-${group.key}`}

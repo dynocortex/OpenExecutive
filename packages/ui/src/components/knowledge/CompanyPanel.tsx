@@ -8,15 +8,23 @@ import {
   deleteDocument,
   getDocument,
   getSyncedDocument,
-  listDocuments,
+  linkDocument,
+  listDocumentsWithTags,
   listSyncSources,
   listSyncedDocuments,
+  listUnansweredQuestions,
+  markQuestionDocumented,
+  releaseHiddenLinks,
+  searchRecords,
   syncSourceNow,
+  unlinkDocument,
   uploadDocument,
+  type RecordTagsInfo,
   type SyncSourceStatus,
   type SyncedDoc,
   type SyncedSourceId,
   type CompanyDoc,
+  type UnansweredQuestion,
 } from "@/lib/api";
 import {
   SOURCE_LABELS,
@@ -24,6 +32,8 @@ import {
   formatInterval,
   formatSize,
   mergeDocs,
+  recordLabel,
+  recordSearchText,
   type DocRow,
   type DocSource,
 } from "@/lib/companyDocs";
@@ -32,6 +42,8 @@ import Icon from "@/components/Icon";
 import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu, { type OverflowItem } from "@/components/ui/OverflowMenu";
 import SidePanel from "@/components/ui/SidePanel";
+import { Spinner } from "@/components/ui/Spinner";
+import UnansweredQuestions from "./UnansweredQuestions";
 
 interface CompanyPanelProps {
   /** Reports how many documents are listed, for the tab's count. */
@@ -43,7 +55,20 @@ interface Viewing {
   name: string;
   url: string | null;
   content: string;
+  /** "Linked to Customer …", for an uploaded document linked to an ERP record. */
+  record: string | null;
 }
+
+/** A record chosen in the picker. */
+interface PickedRecord {
+  doctype: string;
+  name: string;
+}
+
+/** What the record picker is choosing for: a document, or the next uploads. */
+type Picking = { kind: "doc"; row: DocRow } | { kind: "uploads" };
+
+const NO_TAGS: RecordTagsInfo = { enabled: false, doctypes: [] };
 
 const ACCEPT = ".pdf,.docx,.doc,.xlsx,.xlsm,.csv,.md,.txt";
 const POLL_MS = 3000;
@@ -76,7 +101,33 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
   const [viewing, setViewing] = useState<Viewing | null>(null);
   const [viewLoading, setViewLoading] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<Partial<Record<SyncedSourceId, string>>>({});
+  const [recordTags, setRecordTags] = useState<RecordTagsInfo>(NO_TAGS);
+  const [uploadRecord, setUploadRecord] = useState<PickedRecord | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // What people asked that no document covered (GET /knowledge/questions:
+  // the principal's list; empty for anyone else). Adding a document for one
+  // marks it covered once the upload lands.
+  const [questions, setQuestions] = useState<UnansweredQuestion[]>([]);
+  const [addingFor, setAddingFor] = useState<number | null>(null);
+  const addingForRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    listUnansweredQuestions()
+      .then((page) => setQuestions(page.questions))
+      .catch(() => {});
+  }, []);
+
+  function addDocumentFor(id: number) {
+    addingForRef.current = id;
+    fileInputRef.current?.click();
+  }
+
+  const loadUploads = useCallback(async () => {
+    const list = await listDocumentsWithTags();
+    setUploads(list.documents);
+    setRecordTags(list.record_tags);
+  }, []);
 
   const loadSynced = useCallback(async (ids: SyncedSourceId[]) => {
     const lists = await Promise.all(
@@ -91,8 +142,7 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
 
   const loadAll = useCallback(async () => {
     try {
-      const [docs, srcs] = await Promise.all([listDocuments(), listSyncSources()]);
-      setUploads(docs);
+      const [, srcs] = await Promise.all([loadUploads(), listSyncSources()]);
       setSources(srcs);
       // A source that was connected once keeps its files listed until the
       // next sync purges them, so list any source with a run on record.
@@ -102,7 +152,7 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     } finally {
       setLoaded(true);
     }
-  }, [loadSynced]);
+  }, [loadSynced, loadUploads]);
 
   useEffect(() => {
     loadAll();
@@ -140,15 +190,18 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
   }, [syncingKey, loadSynced]);
 
   async function handleFiles(files: File[]) {
+    const forQuestion = addingForRef.current;
+    addingForRef.current = null;
     if (!files.length) return;
     setError(null);
+    setAddingFor(forQuestion);
     const failed: string[] = [];
     for (const [i, file] of files.entries()) {
       setUploadProgress(
         files.length > 1 ? `Adding ${i + 1} of ${files.length}: ${file.name}…` : `Adding ${file.name}…`
       );
       try {
-        await uploadDocument(file);
+        await uploadDocument(file, "general", recordTags.enabled ? uploadRecord : null);
       } catch (e) {
         failed.push(e instanceof Error ? e.message : `Failed to upload ${file.name}`);
       }
@@ -156,10 +209,64 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     setUploadProgress(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (failed.length) setError(failed.join(" · "));
+    if (forQuestion !== null && failed.length < files.length) {
+      try {
+        setQuestions((await markQuestionDocumented(forQuestion)).questions);
+      } catch {
+        // The document is in; the question stays listed and can be dismissed.
+      }
+    }
+    setAddingFor(null);
     try {
-      setUploads(await listDocuments());
+      await loadUploads();
     } catch {
       setError("Failed to refresh documents");
+    }
+  }
+
+  async function handlePicked(record: PickedRecord) {
+    const target = picking;
+    setPicking(null);
+    if (!target) return;
+    if (target.kind === "uploads") {
+      setUploadRecord(record);
+      return;
+    }
+    setError(null);
+    try {
+      await linkDocument(target.row.ref, record.doctype, record.name);
+      await loadUploads();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The document couldn't be linked.");
+    }
+  }
+
+  async function handleUnlink(row: DocRow) {
+    if (!confirm(`Remove the link from "${row.name}"? Everyone will find it in search again.`)) return;
+    setError(null);
+    try {
+      await unlinkDocument(row.ref);
+      await loadUploads();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The link couldn't be removed.");
+    }
+  }
+
+  async function handleReleaseHidden() {
+    const count = recordTags.hidden ?? 0;
+    if (
+      !confirm(
+        `Remove the links of ${count} ${count === 1 ? "document" : "documents"} you can't open? ` +
+          "They go back into everyone's search."
+      )
+    )
+      return;
+    setError(null);
+    try {
+      await releaseHiddenLinks();
+      await loadUploads();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The links couldn't be removed.");
     }
   }
 
@@ -180,10 +287,16 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     try {
       if (row.source === "upload") {
         const doc = await getDocument(row.ref);
-        setViewing({ source: "upload", name: doc.filename, url: null, content: doc.content });
+        setViewing({
+          source: "upload",
+          name: doc.filename,
+          url: null,
+          content: doc.content,
+          record: recordLabel(row.record),
+        });
       } else {
         const doc = await getSyncedDocument(row.source, row.ref);
-        setViewing({ source: row.source, name: doc.name, url: doc.url, content: doc.content });
+        setViewing({ source: row.source, name: doc.name, url: doc.url, content: doc.content, record: null });
       }
     } catch {
       setError("Failed to load document");
@@ -211,11 +324,22 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
 
   return (
     <div className="space-y-6 max-w-4xl">
+      <UnansweredQuestions
+        questions={questions}
+        onChange={(page) => setQuestions(page.questions)}
+        onAddDocument={addDocumentFor}
+        addingFor={addingFor}
+      />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <p className="text-[15px] text-fg-muted max-w-xl">
           Your own files, plus anything synced from a connected source.
         </p>
         <label
+          // Adding documents from here is not for a listed question.
+          // (A click forwarded to the input bubbles here too: keep that one.)
+          onClick={(e) => {
+            if (e.target !== fileInputRef.current) addingForRef.current = null;
+          }}
           className={buttonClass(
             "primary",
             "md",
@@ -248,6 +372,45 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
         onSyncNow={handleSyncNow}
       />
 
+      {(recordTags.hidden ?? 0) > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-line bg-surface-overlay/50 px-5 py-4">
+          <p className="flex-1 text-[15px] text-fg-muted">
+            {recordTags.hidden === 1
+              ? "1 document is linked to an ERP record you can't open, so it isn't listed."
+              : `${recordTags.hidden} documents are linked to ERP records you can't open, so they aren't listed.`}
+          </p>
+          <Button className="self-start sm:self-auto" onClick={handleReleaseHidden}>
+            Remove their links
+          </Button>
+        </div>
+      )}
+
+      {recordTags.enabled && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+          {uploadRecord ? (
+            <>
+              <span>
+                New uploads will be linked to {uploadRecord.doctype} {uploadRecord.name}, and shown only to
+                people who can see it in the ERP.
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => setPicking({ kind: "uploads" })}>
+                Change
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setUploadRecord(null)}>
+                Don&apos;t link
+              </Button>
+            </>
+          ) : (
+            <>
+              <span>New uploads are for everyone.</span>
+              <Button size="sm" variant="ghost" onClick={() => setPicking({ kind: "uploads" })}>
+                Link them to an ERP record
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -257,6 +420,7 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
         onDrop={(e) => {
           e.preventDefault();
           setDragOver(false);
+          addingForRef.current = null; // a drop is never for a listed question
           handleFiles(Array.from(e.dataTransfer.files));
         }}
         className={`rounded-2xl border-2 border-dashed transition-colors text-center ${
@@ -314,8 +478,11 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
                 key={row.key}
                 row={row}
                 loading={viewLoading === row.key}
+                tagsEnabled={recordTags.enabled}
                 onView={() => handleView(row)}
                 onDelete={() => handleDelete(row)}
+                onLink={() => setPicking({ kind: "doc", row })}
+                onUnlink={() => handleUnlink(row)}
               />
             ))}
             {shown.length === 0 && (
@@ -328,7 +495,133 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
       )}
 
       <Viewer doc={viewing} onClose={() => setViewing(null)} />
+      <RecordPicker
+        open={picking !== null}
+        doctypes={recordTags.doctypes}
+        forUploads={picking?.kind === "uploads"}
+        onClose={() => setPicking(null)}
+        onPick={handlePicked}
+      />
     </div>
+  );
+}
+
+/**
+ * Choose an ERP record to link a document to: its kind, then a search of the
+ * records whose names start with what was typed, as the ERP shows them to
+ * the person (so only what they may see there).
+ */
+function RecordPicker({
+  open,
+  doctypes,
+  forUploads,
+  onClose,
+  onPick,
+}: {
+  open: boolean;
+  doctypes: string[];
+  forUploads: boolean;
+  onClose: () => void;
+  onPick: (record: PickedRecord) => void;
+}) {
+  const [doctype, setDoctype] = useState("");
+  const [typed, setTyped] = useState("");
+  const [found, setFound] = useState<string[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setDoctype((d) => (d && doctypes.includes(d) ? d : (doctypes[0] ?? "")));
+      setTyped("");
+      setFound(null);
+      setProblem(null);
+    }
+  }, [open, doctypes]);
+
+  async function search() {
+    const text = recordSearchText(typed);
+    if (!doctype || !text) return;
+    setSearching(true);
+    setProblem(null);
+    try {
+      setFound(await searchRecords(doctype, text));
+    } catch (e) {
+      setFound(null);
+      setProblem(e instanceof Error ? e.message : "The ERP couldn't be searched just now.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  return (
+    <SidePanel
+      open={open}
+      onClose={onClose}
+      title="Link to an ERP record"
+      subtitle={
+        forUploads
+          ? "New uploads will be shown only to people who can see this record in the ERP."
+          : "The document will be shown only to people who can see this record in the ERP."
+      }
+    >
+      <div className="space-y-4">
+        <label className="block text-sm font-medium text-fg">
+          Kind of record
+          <select
+            value={doctype}
+            onChange={(e) => {
+              setDoctype(e.target.value);
+              setFound(null);
+            }}
+            className="mt-1.5 block w-full h-10 rounded-xl border border-line bg-surface-elevated px-3 text-sm text-fg focus:outline-none focus:ring-2 focus:ring-accent/40"
+          >
+            {doctypes.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            search();
+          }}
+        >
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="Its name starts with…"
+            aria-label="The record's name starts with"
+            maxLength={60}
+            className="flex-1 h-10 rounded-xl border border-line bg-surface-elevated px-3 text-sm text-fg placeholder-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/40"
+          />
+          <Button size="sm" className="!h-10" type="submit" disabled={searching || !recordSearchText(typed)}>
+            {searching ? "Searching…" : "Search"}
+          </Button>
+        </form>
+        {problem && <p className="text-sm text-red-500">{problem}</p>}
+        {found !== null &&
+          (found.length === 0 ? (
+            <p className="text-sm text-fg-muted">No {doctype} you can see in the ERP starts with that.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {found.map((name) => (
+                <li key={name}>
+                  <button
+                    onClick={() => onPick({ doctype, name })}
+                    className="block w-full text-left px-4 py-3 text-[15px] text-fg hover:bg-surface-overlay"
+                  >
+                    {name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ))}
+      </div>
+    </SidePanel>
   );
 }
 
@@ -415,13 +708,19 @@ function SourcesStrip({
 function DocListRow({
   row,
   loading,
+  tagsEnabled,
   onView,
   onDelete,
+  onLink,
+  onUnlink,
 }: {
   row: DocRow;
   loading: boolean;
+  tagsEnabled: boolean;
   onView: () => void;
   onDelete: () => void;
+  onLink: () => void;
+  onUnlink: () => void;
 }) {
   const details: string[] = [];
   if (row.source === "upload") {
@@ -440,6 +739,13 @@ function DocListRow({
   const menu: OverflowItem[] = [];
   if (row.url) menu.push({ label: `Open in ${source} ↗`, href: row.url, external: true });
   if (row.source === "upload") {
+    if (tagsEnabled && row.mayTag) {
+      menu.push({
+        label: row.record ? "Link to another ERP record…" : "Link to an ERP record…",
+        onSelect: onLink,
+      });
+      if (row.record) menu.push({ label: "Remove the link", onSelect: onUnlink });
+    }
     menu.push({ label: "Delete", danger: true, onSelect: onDelete });
   } else {
     // Synced files are removed at their source; say so where Delete would be.
@@ -464,6 +770,14 @@ function DocListRow({
           {row.domain && (
             <span className="hidden sm:inline flex-shrink-0 capitalize text-fg-subtle">· {row.domain}</span>
           )}
+          {row.record && (
+            <span
+              className="truncate flex-shrink text-fg-subtle"
+              title="Shown only to people who can see this record in the ERP, and never in the general search."
+            >
+              · {recordLabel(row.record)}
+            </span>
+          )}
           {row.standing && (
             <span
               className="flex-shrink-0 text-fg-subtle"
@@ -478,7 +792,10 @@ function DocListRow({
       <div className="flex items-center gap-1 flex-shrink-0">
         {row.indexed && (
           <Button size="sm" className="!h-10" onClick={onView} disabled={loading}>
-            {loading ? "Loading…" : "View"}
+            <span className="inline-flex items-center gap-2">
+              {loading && <Spinner />}
+              View
+            </span>
           </Button>
         )}
         <OverflowMenu items={menu} label={`More actions for ${row.name}`} />
@@ -497,7 +814,9 @@ function Viewer({ doc, onClose }: { doc: Viewing | null; onClose: () => void }) 
       subtitle={
         doc
           ? doc.source === "upload"
-            ? "Uploaded document"
+            ? doc.record
+              ? `Uploaded document · ${doc.record}`
+              : "Uploaded document"
             : `From ${SOURCE_LABELS[doc.source]}`
           : undefined
       }

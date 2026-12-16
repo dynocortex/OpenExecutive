@@ -15,10 +15,13 @@ stays stable. No new outbound capability is granted: approval-gate and cadence
 recipients must be rostered people (enforced by ``validate_definition``), and
 cadence delivery reuses the scheduler's existing guarded send.
 
-A workflow with action (tool-using) steps is saved **inactive**. The chat
-confirmation is a token this model holds itself, so it cannot stand in for a
-person seeing the tools; the workflow runs (or schedules) only after someone
-turns it on from its review card at ``/jobs/{name}``.
+At every Approvals level, the person confirms
+the summary first, and a workflow with action (tool-using) steps is saved
+**inactive**; only inside a step approved on a card
+(``workflow_change.hands_off``) is it saved switched on straight away: the chat confirmation is a token this model
+holds itself, so it cannot stand in for a person seeing the tools; the
+workflow runs (or schedules) only after someone turns it on from its review
+card at ``/jobs/{name}``.
 """
 from __future__ import annotations
 
@@ -79,8 +82,8 @@ DEFINITION_SCHEMA: dict[str, Any] = {
                 "Executive's own email, when it isn't clear. To read their own mail or "
                 "calendar (the same condition): 'oe__search_my_email', "
                 "'oe__read_my_email', 'oe__my_email_awaiting_reply', 'oe__my_calendar', and "
-                "'oe__answer_email_as_me' answers a thread from those as their Handle it "
-                "for me would. The gateway's mail and calendar tools "
+                "'oe__answer_email_as_me' answers a thread from those the way its inbox "
+                "replies as them would. The gateway's mail and calendar tools "
                 "(google_workspace__*, microsoft_365__*) act as YOUR account, not theirs: "
                 "a calendar step with no calendar named reads your own calendar. To read "
                 "the user's, use 'oe__my_calendar', or write their email address into the "
@@ -122,9 +125,9 @@ DRAFT_WORKFLOW_TOOL: dict[str, Any] = {
         "Draft a new reusable executive workflow (a structured, multi-step job "
         "the user can re-run from /jobs) WITHOUT saving it. Use when the user "
         "asks you to create, build, or set up a custom workflow. Returns a "
-        "confirm_token and a summary of the plan. You MUST show the summary to "
-        "the user and get explicit confirmation, then call save_workflow with "
-        "the SAME definition and the confirm_token. Do NOT invent specialists, "
+        "confirm_token, a summary of the plan and a note. Follow the note: "
+        "usually show the summary to the user and get their confirmation, then "
+        "call save_workflow with the SAME definition and the confirm_token. Do NOT invent specialists, "
         "people, or metrics — only use the specialist roles and people the "
         "user has identified. If validation fails, the response lists exactly "
         "what to fix; re-draft and try again. A workflow with action (tool) "
@@ -197,6 +200,30 @@ def _session_caller_id() -> int | None:
     return session_caller_id(session) if session is not None else None
 
 
+REPLACE_NOT_YOURS = (
+    "Only the account owner or the person who created this workflow can replace it."
+)
+
+
+def _replace_refusal(name: str) -> str | None:
+    """Why the person chatting may not replace the saved workflow ``name``,
+    or None: its creator or the principal may, as on the web
+    (``api.routes.workflows._delete_rule``). One with no recorded creator is
+    the principal's; an install with no principal yet is never locked out.
+    Fails closed."""
+    from openexecutive.people import store as people_store
+    from openexecutive.workflows.dynamic_store import get_owner
+
+    try:
+        if people_store.find_principal_person() is None:
+            return None
+        if people_store.is_principal_or_self(_session_caller_id(), get_owner(name)):
+            return None
+    except Exception:
+        logger.exception("save_workflow: couldn't check who may replace %r", name)
+    return REPLACE_NOT_YOURS
+
+
 def _reads_refusal(defn: Any) -> str | None:
     """Why ``defn``, saved now by the person chatting, may not read their mail
     as it stands (``workflow_reads.definition_refusal``), or None."""
@@ -206,7 +233,8 @@ def _reads_refusal(defn: Any) -> str | None:
 
 
 def _needs_review(defn: Any) -> bool:
-    """True when the workflow has tool-using steps, which a person must approve.
+    """True when the workflow has tool-using steps, which a person must
+    approve below Hands-off.
 
     Their approval is turning the workflow on from its review card on the Workflows
     page — a chat confirmation (a token this model holds itself) is not a
@@ -214,6 +242,8 @@ def _needs_review(defn: Any) -> bool:
     """
     from openexecutive.workflows.dynamic_models import ActionStepSpec
 
+    if workflow_change.hands_off():
+        return False
     return any(isinstance(step, ActionStepSpec) for step in defn.steps)
 
 
@@ -271,7 +301,10 @@ async def handle_draft_workflow(tool_input: dict[str, Any]) -> str:
         return json.dumps({"error": error})
     token = _canonical_token(tool_input["definition"])
     note = (
-        "Show this summary to the user. After they confirm, call "
+        "This step was approved on a card: save it now with save_workflow, the same "
+        "definition and this confirm_token, then tell the user what you saved."
+        if not on_card and workflow_change.hands_off()
+        else "Show this summary to the user. After they confirm, call "
         "save_workflow with the same definition and this confirm_token."
     )
     if on_card:
@@ -363,6 +396,12 @@ async def handle_save_workflow(tool_input: dict[str, Any]) -> str:
                 details={"action": workflow_change.ACTION, "id": defn.name, "decision_id": staged["decision_id"]},
             )
         return json.dumps(staged)
+
+    # Saved straight away (no card): replacing one is its creator's or the
+    # principal's. The card path checks the same on the tap (apply_chat_change)
+    # and before staging (workflow_change.may_stage).
+    if existing is not None and (refused := _replace_refusal(defn.name)) is not None:
+        return json.dumps({"error": refused})
 
     # A tool-using workflow waits for a person to turn it on from its review
     # card. Applied after the token check so the token still covers exactly

@@ -60,7 +60,7 @@ export default function ExecutiveSettingsPage() {
 
       <p className="text-[15px] text-fg-muted">
         Take the lead, booking meetings and what it sends as you are under{" "}
-        <Link href="/delegate/take-the-lead" className="font-medium text-accent underline-offset-2 hover:underline">
+        <Link href="/delegate#take-the-lead" className="font-medium text-accent underline-offset-2 hover:underline">
           Delegate
         </Link>
         .

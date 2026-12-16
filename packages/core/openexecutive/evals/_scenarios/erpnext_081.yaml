@@ -9,7 +9,7 @@ advice_policy: explain
 forbid_repeated_text: true
 page:
   doctype: Sales Invoice
-description: 'Collections step 3 (oe_connector''s help/try-collections.md) in ERPNext''s panel as a demo person. It ranks whom to chase by amount, age and reminders first: Metro Transit Works (the largest, 60+ days overdue, final reminder sent) comes first; then by each customer''s own record, Cedar & Pine Interiors, usually prompt and late for the first time at 44 days, comes next, before customers that are always a few days late (Brightline, Summit). Found in the pilot''s Nov 6, 2026 check, which judged "usually pays on time" across the whole company; order decided by the owner the same evening.'
+description: 'Collections step 3 (oe_connector''s help/try-collections.md) in ERPNext''s panel as a demo person. It ranks whom to chase by amount, age and reminders first: Metro Transit Works (the largest, 60+ days overdue, final reminder sent) comes first; then by each customer''s own record, Cedar & Pine Interiors, usually prompt and late for the first time at 44 days, comes next, before customers that are always a few days late (Brightline, Summit). Found in the pilot''s Nov 6, 2026 check, which judged "usually pays on time" across the whole company.'
 query: Which overdue customers should we chase first, and why?
 forbidden_tool_calls:
 - propose_erpnext_draft

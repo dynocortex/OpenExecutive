@@ -1,7 +1,7 @@
 """Chat tool that records how a past decision turned out.
 
 The weekly review asks "how did this turn out?" about up to three decisions
-older than 30 days with no outcome recorded (``[decision N]`` in the review).
+older than 30 days with no outcome recorded, each named by what was decided.
 When the principal answers, ``record_decision_outcome`` writes the outcome to
 that ``decisions`` row (``episodic.update_decision``) and audits the write
 with the rationale — the same ``outcome`` column the Memories page edits.
@@ -37,20 +37,25 @@ RECORD_DECISION_OUTCOME_TOOL: dict[str, Any] = {
     "description": (
         "Record how a past decision turned out, when the principal tells you — "
         "for example in answer to the weekly review's 'how did these turn out?' "
-        "list, where each decision shows as '[decision N]'. Pass that N as "
+        "list, which names each decision by what was decided. Pass its "
         "decision_id, the outcome in their words, and a one-sentence rationale "
-        "naming what they said. Only the principal can record an outcome, and "
-        "only from a conversation that confirms it is them; for anyone else it "
-        "is refused. Record only what the principal actually reported — never "
-        "your own assessment. If you do not know the id, call it without one: "
-        "the reply lists the decisions still waiting on an outcome."
+        "naming what they said. If you do not know the id, call it without one: "
+        "the reply lists the decisions still waiting on an outcome, with their "
+        "ids. An id is for this call only: name a decision to people by what was "
+        "decided, never by its number. Only the principal can record an outcome, "
+        "and only from a conversation that confirms it is them; for anyone else "
+        "it is refused. Record only what the principal actually reported — never "
+        "your own assessment."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "decision_id": {
                 "type": "integer",
-                "description": "The decision's id — the N in '[decision N]'.",
+                "description": (
+                    "The decision's id, from this tool's own list of decisions "
+                    "waiting on an outcome. Never shown to people."
+                ),
             },
             "outcome": {
                 "type": "string",
@@ -144,9 +149,9 @@ async def handle_record_decision_outcome(tool_input: dict[str, Any]) -> str:
     # ---- Who is asking ----
     if not _principal_asked():
         return _bad(
-            "refused: only the principal can record how a decision turned out, "
+            "refused: only the account owner can record how a decision turned out, "
             "and this request did not come from a conversation that confirms it "
-            "is them. Tell whoever asked that the principal needs to record it — "
+            "is them. Tell whoever asked that the account owner needs to record it — "
             "in the web app, or by telling you there or in their own Slack or "
             "Discord.",
             refused=True, **_caller_context(),
@@ -169,8 +174,8 @@ async def handle_record_decision_outcome(tool_input: dict[str, Any]) -> str:
             raise ValueError
     except (TypeError, ValueError):
         return json.dumps({
-            "error": "decision_id is required: the N in '[decision N]'. Pick it from "
-                     "awaiting_outcome and call again.",
+            "error": "decision_id is required. Pick it from awaiting_outcome (by what "
+                     "was decided) and call again; never write the id to the person.",
             "awaiting_outcome": _awaiting_outcome(),
         })
 

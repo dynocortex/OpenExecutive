@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.people.models import (
     DETAIL_KINDS,
     PERSON_KINDS,
@@ -130,7 +131,7 @@ def _check_kind(kind: str, is_principal: bool) -> None:
     if kind not in PERSON_KINDS:
         raise ValueError(f"kind must be one of {list(PERSON_KINDS)}, got {kind!r}")
     if is_principal and kind != "team":
-        raise PrincipalContactError("the principal is always on the team, never a contact")
+        raise PrincipalContactError(f"{ACCOUNT_OWNER.capitalize()} is always on the team, never a contact")
 
 
 # --------------------------------------------------------------------------- #
@@ -450,7 +451,7 @@ def upsert_person(
             # principal would leave no active principal, which opens the
             # roster to anyone (``_require_roster_owner``). Restore first.
             if is_principal and row is not None and _optional(row, "suspended") is not None:
-                raise PrincipalSuspendError("restore this person before making them the principal")
+                raise PrincipalSuspendError(f"restore this person before making them {ACCOUNT_OWNER}")
             # Same reading as _row_to_person: an unknown stored kind is a contact.
             stored_kind = (
                 (row["kind"] if row["kind"] in PERSON_KINDS else "contact")
@@ -485,8 +486,8 @@ def upsert_person(
                 # Suspended or archived since it was read, or someone else holds it.
                 now_row = conn.execute("SELECT suspended FROM people WHERE id = ?", (person_id,)).fetchone()
                 if now_row is not None and now_row["suspended"]:
-                    raise PrincipalSuspendError("restore this person before making them the principal")
-                raise PrincipalExistsError("someone else is the principal")
+                    raise PrincipalSuspendError(f"restore this person before making them {ACCOUNT_OWNER}")
+                raise PrincipalExistsError(f"someone else is {ACCOUNT_OWNER}")
         else:
             new_kind: str = kind or "team"
             _check_kind(new_kind, is_principal)
@@ -509,7 +510,7 @@ def upsert_person(
                 ),
             )
             if cursor.rowcount != 1:
-                raise PrincipalExistsError("someone else is the principal")
+                raise PrincipalExistsError(f"someone else is {ACCOUNT_OWNER}")
             if is_principal:
                 # Inserted only while nobody was the principal: claimed from none.
                 conn.execute(_STRIP_OTHERS_SCOPES_SQL)
@@ -1145,8 +1146,17 @@ def archive_person(person_id: int, db_path: Path | None = None) -> bool:
 
 
 def _after_archive(person_id: int, db_path: Path | None) -> None:
-    """What archiving someone frees: their aliases, open loops, working style."""
+    """What archiving someone frees: their aliases, open loops, working
+    style, promises, and the replies kept as sent to their addresses."""
     with _get_conn(db_path) as conn:
+        # Their addresses, read before the aliases go, for the replies kept as
+        # sent to them (integrations.email_replies).
+        addresses = [str(r[0]) for r in conn.execute("SELECT email FROM people WHERE id = ?", (person_id,)) if r[0]]
+        if _table_exists(conn, "person_emails"):
+            addresses += [
+                str(r[0]) for r in conn.execute("SELECT email FROM person_emails WHERE person_id = ?", (person_id,))
+                if r[0]
+            ]
         # Free the aliases: the addresses are unique across the roster, and an
         # archived person must not keep someone else from using them.
         if _table_exists(conn, "person_emails"):
@@ -1155,6 +1165,49 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+        # Their conversations, for the audit log's words below.
+        session_ids = (
+            [str(r[0]) for r in conn.execute("SELECT session_id FROM sessions WHERE caller_person_id = ?", (person_id,))]
+            if _table_exists(conn, "sessions") else []
+        )
+        # The rows of watch notices they dismissed (watch.dismissals): theirs
+        # alone, and no use once they're gone.
+        from openexecutive.watch.dismissals import forget_person
+
+        try:
+            forget_person(conn, person_id)
+        except Exception:
+            # Never a reason to fail the archive itself.
+            logger.warning("archive_person: dropping their watch notices' rows failed", exc_info=True)
+    # The words of their conversations and their own rows leave the audit
+    # log, unless a legal hold is set (audit/text_retention.py). Never a
+    # reason to fail the archive: the daily run clears what this missed.
+    try:
+        from openexecutive.audit.text_retention import clear_person
+
+        clear_person(person_id, session_ids)
+    except Exception:
+        logger.warning("archive_person: clearing their conversations' words failed", exc_info=True)
+    # The mail the Executive sent them, kept to show the next mail from them
+    # (integrations.email_replies). In its own store: a caller passing its own
+    # db_path owns that one too.
+    try:
+        from openexecutive.integrations import email_replies
+
+        email_replies.forget(addresses, db_path=db_path)
+    except Exception:
+        logger.warning("archive_person: dropping the replies kept for them failed", exc_info=True)
+    # Their promises from customers and suppliers, and what was proposed to
+    # them: theirs alone, with no use once they're gone. After the archive's
+    # own transaction, since each proposal's card is closed first. A failure
+    # here never stops the archive: the promises' sweep deletes archived
+    # people's rows too.
+    try:
+        from openexecutive.integrations.erpnext_promises import forget_archived
+
+        forget_archived(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: deleting promises failed; the next sweep retries", exc_info=True)
     if db_path is None:
         # An archived person can no longer be chased, so their open loops
         # would otherwise sit in /today forever. Only on the live store: a
@@ -1177,6 +1230,23 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the contact note failed", exc_info=True)
+        try:
+            from openexecutive.people import party_links
+
+            party_links.forget(person_id)
+        except Exception:
+            logger.warning("archive_person: dropping the party links failed", exc_info=True)
+        # Their files of ERP rows (orchestrator.erp_files): deleted at once,
+        # as anyone who leaves keeps none. Never raises; the sweep retries.
+        from openexecutive.orchestrator.erp_files import delete_for_person
+
+        delete_for_person(person_id, "erp-file-owner-archived")
+        try:
+            from openexecutive.people import party_cards
+
+            party_cards.forget(person_id)
+        except Exception:
+            logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
 
 
 
@@ -1270,7 +1340,7 @@ def transfer_principal(person_id: int, db_path: Path | None = None) -> list[int]
             (person_id, now, person_id, person_id),
         )
         if cursor.rowcount == 0:
-            raise PrincipalExistsError("they can't be the principal")
+            raise PrincipalExistsError(f"they can't be {ACCOUNT_OWNER}")
         if claimed_from_none:
             # Nobody held it: the install is claimed now.
             conn.execute(_STRIP_OTHERS_SCOPES_SQL)
@@ -1305,7 +1375,7 @@ def suspend_person(
     if person is None or person.archived or person.suspended:
         return False
     if person.is_principal:
-        raise PrincipalSuspendError("the principal can't be suspended")
+        raise PrincipalSuspendError(f"{ACCOUNT_OWNER.capitalize()} can't be suspended")
     now = _now()
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
@@ -1314,7 +1384,15 @@ def suspend_person(
             " AND is_principal = 0",
             (by, now, now, person_id),
         )
-        return cursor.rowcount > 0
+        suspended = cursor.rowcount > 0
+    if suspended and db_path is None:
+        # Their files of ERP rows go at once (orchestrator.erp_files): a
+        # restore gives back their access, never a copy of the ERP's rows.
+        # Never raises; the sweep retries.
+        from openexecutive.orchestrator.erp_files import delete_for_person
+
+        delete_for_person(person_id, "erp-file-owner-suspended")
+    return suspended
 
 
 def restore_person(

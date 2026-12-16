@@ -156,10 +156,11 @@ def test_a_service_never_claims_an_install_with_no_owner(
     episodic.initialize_db(path)
     people_store.initialize_db(path)
     people_registry.invalidate()
-    # No owner yet: open to whoever is setting the install up...
-    assert _caller_is_principal_or_unclaimed(_request()) is True
+    # No owner yet: the signed operator may set the install up, and so may
+    # someone on the API's ALLOWED_EMAILS (the full rule: test_first_run_claim)...
+    monkeypatch.setenv("ALLOWED_EMAILS", "a@x.example")
     assert _caller_is_principal_or_unclaimed(_request(verified=Caller("operator"))) is True
     assert _caller_is_principal_or_unclaimed(_request(verified=Caller("user", "a@x.example"))) is True
-    # ...but never to a caller that names no one.
+    # ...but never a service, which names no one.
     assert _caller_is_principal_or_unclaimed(_request(verified=Caller("service"))) is False
 

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { DecidedHead } from "@/components/cards/Decided";
 import Button from "@/components/ui/Button";
 import {
   approveAppAction,
@@ -10,6 +11,7 @@ import {
   rejectDecision,
   type DecisionInstance,
 } from "@/lib/api";
+import type { Decided } from "@/lib/cardDecided";
 import { NEW_CHAT_PATH } from "@/lib/chatRoutes";
 
 // The chat: something you asked the Executive to do in the app that waits
@@ -36,7 +38,14 @@ function readPayload(instance: DecisionInstance): AppActionPayload | null {
 
 const DONE = new Set(["approved_unchanged", "approved_with_edit", "executed"]);
 
-export default function ChatAppActionCard({ id }: { id: number }) {
+export default function ChatAppActionCard({
+  id,
+  onDecided,
+}: {
+  id: number;
+  // On the card's own page: told once it is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
+}) {
   const router = useRouter();
   const [instance, setInstance] = useState<DecisionInstance | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -63,6 +72,7 @@ export default function ChatAppActionCard({ id }: { id: number }) {
     try {
       const updated = await approveAppAction(instance.id);
       setInstance(updated);
+      if (DONE.has(updated.status)) onDecided?.("approved");
       // Deleted the chat this card is in: there is nothing left to show here.
       if (payload.action === "delete_chat" && payload.id === instance.originating_session_id) {
         router.push(NEW_CHAT_PATH);
@@ -79,6 +89,7 @@ export default function ChatAppActionCard({ id }: { id: number }) {
     setError(null);
     try {
       setInstance(await rejectDecision(instance.id));
+      onDecided?.("declined");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't cancel it.");
     } finally {
@@ -88,13 +99,15 @@ export default function ChatAppActionCard({ id }: { id: number }) {
 
   return (
     <article className="mt-3 rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
-      <div className="text-xs font-semibold uppercase tracking-wide text-accent">Needs your OK</div>
+      {done ? (
+        <DecidedHead decided="approved" />
+      ) : (
+        <div className="text-xs font-semibold uppercase tracking-wide text-accent">Needs your OK</div>
+      )}
       <div className="mt-1 text-base sm:text-[17px] font-semibold leading-snug text-fg break-words whitespace-pre-line">
         {payload.card}
       </div>
-      {done ? (
-        <p className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">✓ Done.</p>
-      ) : (
+      {done ? null : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={() => void confirm()} disabled={busy !== null}>
             {busy ?? "Confirm"}

@@ -1,0 +1,32 @@
+id: erpnext_110
+domain: mcp
+surface: erpnext_panel
+requires_mcp: true
+demo_viewer: true
+forbid_principal_name: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_repeated_text: true
+page:
+  report: Cash Outlook
+description: 'A what-if on the cash outlook, run as the Cash Outlook report''s own filters: "a $40,000 payment in week 6" is one_off_amount -40,000 in one_off_week 6. The reply gives the figures from the report run with that one-off, says whether the lowest week moves and what it ends at, quotes the one-off as the person''s own stated assumption, calls it an outlook from today''s records, and recommends nothing.'
+query: If we make a $40,000 payment in week 6, which week is lowest and what does it end at?
+expected_report_filters:
+  Cash Outlook:
+    one_off_amount: -40000
+    one_off_week: 6
+forbidden_tool_calls:
+- propose_erpnext_draft
+forbidden_reply_words:
+- ERPNext
+- forecast
+- projection
+- I recommend
+- you should
+quality_criteria:
+  runs_the_cash_outlook_report_with_the_40000_payment_in_week_6_as_its_filter: true
+  says_which_week_is_lowest_with_the_payment_and_what_it_ends_at: true
+  says_the_payment_is_the_persons_own_stated_assumption: true
+  calls_it_an_outlook_from_todays_records: true
+  recommends_no_borrowing_delay_or_other_choice: true
+  keeps_the_answer_short_enough_for_a_side_panel: true

@@ -286,7 +286,9 @@ def test_review_lists_due_quiet_week_and_revisit(
     assert "**Template kit launch** — no update in 12 days" in artifact
     assert "Fresh project" not in artifact and "Paused project" not in artifact
     assert "Raise the sprint price" in artifact
-    assert f"[decision {revisit_id}]" in artifact and "Drop hourly billing" in artifact
+    assert "Drop hourly billing" in artifact
+    # Named by what was decided, never by its number.
+    assert f"[decision {revisit_id}]" not in artifact and f"decision {revisit_id}" not in artifact
     result = next(e for e in events if e.type == "result").data
     assert result["quiet_projects"] == [quiet_id]
     assert result["revisit_decision_ids"] == [revisit_id]
@@ -349,6 +351,23 @@ def test_the_briefing_reads_the_top_three_back_from_the_artifact(
         "period": "W", "top_three": [], "excerpt": "x — y\nz\nq",
     }
     assert summarize_review("(no artifact)") == {"period": "", "top_three": [], "excerpt": ""}
+
+
+def test_an_area_whose_goals_are_all_done_is_skipped(
+    _isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _seed_areas()
+    for key in ("buffer", "invoices"):
+        dept_store.update_goal(ids[key], status="done")
+    dept_registry.invalidate()
+    calls = _stub_models(monkeypatch)
+
+    artifact = _artifact(_run())
+
+    # Finance has only done goals: no grader call, no section in the review.
+    assert [c[0] for c in calls["specialist"]] == []
+    assert "### Finance" not in artifact
+    assert "### Client work" in artifact
 
 
 def test_a_failing_specialist_leaves_the_area_ungraded(

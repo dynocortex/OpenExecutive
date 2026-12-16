@@ -48,7 +48,8 @@ def test_every_write_route_is_gated() -> None:
     }
     writes = {(m, r.path) for r in clients_route.router.routes
               for m in getattr(r, "methods", set()) if m != "GET"}
-    assert gated == writes
+    # The list too: it carries every slot's fees, contacts and notes.
+    assert gated == writes | {("GET", "/clients")}
     assert len(writes) == len(ROUTES)
 
 

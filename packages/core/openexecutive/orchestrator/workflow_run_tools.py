@@ -29,6 +29,7 @@ from typing import Any
 
 from openexecutive.audit import log_event as audit_log
 from openexecutive.audit.redaction import ERROR_DETAIL_LEN
+from openexecutive.workflows import run_control
 
 logger = logging.getLogger(__name__)
 
@@ -392,6 +393,11 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
     if refusal is not None:
         return refusal
 
+    from openexecutive.workflows.base import held_by_pause
+
+    if (held := held_by_pause(workflow)) is not None:
+        return _err("run_workflow", held, kind="write")
+
     from openexecutive.orchestrator.artifact_records import runs_refused_for_nobody
 
     # A run belongs to whoever starts it; with no one to own it, it would
@@ -459,7 +465,7 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
 
     with private_run(name):
         try:
-            async for event in workflow.run(inputs=wf_inputs, store=store):
+            async for event in run_control.watch(run_id, workflow.run(inputs=wf_inputs, store=store)):
                 # An approval-gate step yields a WaitForHumanEvent (not a
                 # WorkflowEvent): checkpoint the run and stop. Mirrors
                 # api/routes/workflows.py — the resumer applies the timeout policy
@@ -491,6 +497,18 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
                     private_to_principal = True
                 elif event.type == "error" and event.message:
                     last_error = event.message
+        except run_control.RunStopped:
+            _audit(
+                "run_workflow", "write", False,
+                f"run_workflow {name} stopped run_id={run_id}",
+                {"workflow": name, "run_id": run_id, "status": "stopped"},
+            )
+            return json.dumps({
+                "status": "stopped",
+                "workflow": name,
+                "run_id": run_id,
+                "presentation_hint": "Someone pressed Stop on this run. Say it was stopped; do not re-run it.",
+            })
         except Exception as exc:
             logger.exception("run_workflow: workflow.run crashed")
             from openexecutive.workflows.persistence import run_failure_text

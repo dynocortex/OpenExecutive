@@ -509,6 +509,8 @@ def search_past_messages(
     progress, whose history the turn already has). Each row: ``session_id``,
     ``title``, ``said_at`` (the message's time), ``role``, ``excerpt``
     around the first match, and ``mail_private`` (``mark_mail_private``)."""
+    from openexecutive.orchestrator.content_trust import unwrapped
+
     words = [w for w in " ".join(query.split()).lower().split(" ") if len(w) > 1][:_PAST_CHAT_WORDS]
     if not words or not db_path.exists():
         return []
@@ -538,7 +540,9 @@ def search_past_messages(
             "title": row["title"],
             "said_at": row["created_at"],
             "role": row["role"],
-            "excerpt": _excerpt(row["content"], words, _PAST_CHAT_EXCERPT_CHARS),
+            # Our own block labels left out: cut by the excerpt, they read
+            # as text trying to give orders (content_trust.unwrapped).
+            "excerpt": _excerpt(unwrapped(row["content"]), words, _PAST_CHAT_EXCERPT_CHARS),
             "mail_private": bool(row["mail_private"]),
         })
         if len(out) >= _PAST_CHAT_LIMIT:
@@ -546,9 +550,28 @@ def search_past_messages(
     return out
 
 
-def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
+def delete_session(session_id: str, db_path: Path = DB_PATH, *, clear_audit_text: bool = False) -> bool:
+    """Delete the conversation ``session_id`` and what is kept with it.
+
+    ``clear_audit_text`` also clears its words from the audit log, every
+    speaker's since the conversation began, unless a legal hold is set
+    (audit/text_retention.py): only for
+    a person deleting their own chat (``DELETE /sessions/{id}``, after its
+    access check), never for a clean-up on an id a caller named. It runs
+    first: a failure raises before anything is deleted, so the delete can be
+    tried again rather than leave the words."""
     from openexecutive.orchestrator import conversation_files
 
+    if clear_audit_text and db_path.exists():
+        from openexecutive.audit.text_retention import clear_session
+
+        # Only rows written since this conversation began: an id can be
+        # claimed again once nothing owns it, and what was written under it
+        # before is not this conversation's to clear.
+        with _get_conn(db_path) as conn:
+            row = conn.execute("SELECT created_at FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        if row is not None:
+            clear_session(session_id, str(row["created_at"] or ""))
     conversation_files.forget(session_id)
     if not db_path.exists():
         return False
@@ -561,6 +584,9 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
     from openexecutive.memory.chat_review import forget_session
 
     forget_session(session_id, db_path=db_path)
+    from openexecutive.workflows.repeat_asks import forget_session as forget_asks
+
+    forget_asks(session_id, db_path=db_path)
     return deleted
 
 

@@ -13,9 +13,10 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 
-PRINCIPAL_ONLY_DETAIL = "Only the principal can manage fixtures."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can manage fixtures."
 
 router = APIRouter(dependencies=[Depends(principal_only(PRINCIPAL_ONLY_DETAIL))])
 

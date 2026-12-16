@@ -201,11 +201,33 @@ def test_run_workflow_chip_suppressed_on_error() -> None:
 def test_create_alert_chip() -> None:
     chip = summarize_action(
         tool_name="create_alert",
-        tool_input={"headline": "Burn trending high", "severity": "high"},
-        tool_result=json.dumps({"alert_id": 9}),
+        tool_input={"subject": "Burn trending high", "body": "Runway under 9 months."},
+        tool_result=json.dumps({"status": "alert_scheduled", "subject": "Burn trending high"}),
     )
     assert chip is not None
-    assert "Burn trending high" in chip["summary"]
+    assert chip["summary"] == "Flagged for review: Burn trending high"
+    assert chip["target"] == "Burn trending high"
+    assert chip["link"] == "/"
+
+
+def test_create_alert_chip_without_subject_still_says_what_it_is() -> None:
+    chip = summarize_action(
+        tool_name="create_alert",
+        tool_input={"body": "Something to look at."},
+        tool_result=json.dumps({"status": "alert_scheduled"}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Flagged for review"
+
+
+@pytest.mark.parametrize("status", ["ask_in_reply", "sender_has_open_card"])
+def test_create_alert_that_raised_nothing_gets_no_chip(status: str) -> None:
+    chip = summarize_action(
+        tool_name="create_alert",
+        tool_input={"subject": "Which plan?", "body": "Two plans.", "needs": "answer"},
+        tool_result=json.dumps({"status": status, "message": "Nothing was raised."}),
+    )
+    assert chip is None
 
 
 def test_remind_me_chip_shows_what_will_be_sent() -> None:
@@ -322,7 +344,7 @@ def test_failed_schedule_suppresses_chip() -> None:
 def test_non_json_result_still_surfaces() -> None:
     chip = summarize_action(
         tool_name="create_alert",
-        tool_input={"headline": "Hello"},
+        tool_input={"subject": "Hello", "body": "Hi"},
         tool_result="alert created successfully",  # raw text, not JSON
     )
     assert chip is not None
@@ -371,6 +393,7 @@ _KNOWN_READ_ONLY_TOOLS: frozenset[str] = frozenset({
     "read_my_email_attachment",
     "my_email_awaiting_reply",
     "my_email_read_before",
+    "my_dealings_with",
     # app_control — a list of what the person may change
     "find_in_app",
 })
@@ -504,3 +527,51 @@ def test_a_cancelled_meeting_says_so() -> None:
         tool_result=json.dumps({"status": "cancelled", "decision_instance_id": 3}),
     )
     assert chip is not None and chip["summary"] == "Cancelled the meeting"
+
+
+# ---------------------------------------------------------------------------
+# A card is named by what it is about, never by its number.
+# ---------------------------------------------------------------------------
+
+_CARD_NUMBER = r"(?:#\d|(?:card|proposal|decision|alert)\s*#?\s*\d)"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "result", "named"),
+    [
+        ("ack_alert", {"alert_id": 74, "status": "ack"},
+         {"status": "ack", "alert_id": 74, "prior_status": "unread", "headline": "Renew the Northwind contract"},
+         "Approved: Renew the Northwind contract"),
+        ("ack_alert", {"alert_id": 74, "status": "dismissed"},
+         {"status": "dismissed", "alert_id": 74, "prior_status": "read", "headline": "Renew the Northwind contract"},
+         "Dismissed: Renew the Northwind contract"),
+        ("answer_card", {"alert_id": 74, "reply": "approve"},
+         {"alert_id": 74, "headline": "Match bank line ACC-BTN-2026-06024", "reply": "approve", "status": "queued"},
+         "Approved: Match bank line ACC-BTN-2026-06024"),
+        ("record_decision_outcome", {"decision_id": 12, "outcome": "Worked", "rationale": "They said so."},
+         {"decision_id": 12, "decision": "Drop hourly billing"},
+         "Recorded how it turned out: Drop hourly billing"),
+    ],
+)
+def test_a_card_chip_names_the_card_never_its_number(
+    tool_name: str, tool_input: dict, result: dict, named: str,
+) -> None:
+    import re
+
+    chip = summarize_action(tool_name=tool_name, tool_input=tool_input, tool_result=json.dumps(result))
+    assert chip is not None
+    assert chip["summary"] == named
+    for text in (chip["summary"], str(chip.get("target") or "")):
+        assert not re.search(_CARD_NUMBER, text, re.IGNORECASE), text
+        assert "74" not in text and "12" not in text
+
+
+def test_a_card_chip_without_a_headline_still_shows_no_number() -> None:
+    chip = summarize_action(
+        tool_name="ack_alert", tool_input={"alert_id": 74, "status": "ack"},
+        tool_result=json.dumps({"status": "ack", "alert_id": 74, "prior_status": "unread"}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Approved a card"
+    assert chip.get("target") is None
+

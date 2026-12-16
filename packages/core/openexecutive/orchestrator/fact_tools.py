@@ -336,13 +336,13 @@ def _gate(tool: str, *, teammates: bool = False) -> tuple[str | None, bool, Any]
     who = (
         "the principal, or a teammate on the People list talking from the web "
         "app or their own Slack or Discord,"
-        if teammates else "only the principal"
+        if teammates else "only the account owner"
     )
     return _bad(
         tool,
         f"refused: {who} can change what the Executive keeps as fact, and this "
         "request did not come from a conversation that confirms who is asking. "
-        "Tell whoever asked that the principal needs to tell you — in the web "
+        "Tell whoever asked that the account owner needs to tell you — in the web "
         "app, in their own Slack or Discord, or by email from their own address "
         "(which they then confirm by reply).",
         refused=True, **_caller_context(session),
@@ -372,10 +372,27 @@ def _own_words(session: Any) -> str | None:
     return own_words(pin.speaker_text if pin is not None else "")
 
 
+def words_checked() -> bool:
+    """Whether a write must be in the speaker's own words this turn: at every
+    level, except for a step the owner
+    approved on a card (``levels.approved``), where they read the words.
+    Never raises: an error checks."""
+    try:
+        from openexecutive.orchestrator import levels
+
+        return not levels.is_approved()
+    except Exception:
+        logger.warning("fact_tools: couldn't read the level — checking own words", exc_info=True)
+        return True
+
+
 def _quote_error(quote: str, session: Any) -> str | None:
-    """None when ``quote`` is really the principal's own words this turn."""
+    """None when ``quote`` is really the principal's own words this turn,
+    or on Hands-off (``words_checked``)."""
     from openexecutive.memory.episodic import _normalize_for_quote_match
 
+    if not words_checked():
+        return None
     if not quote:
         return "source_quote is required: the speaker's exact words from this message."
     nq = _normalize_for_quote_match(quote)
@@ -396,9 +413,12 @@ def _quote_error(quote: str, session: Any) -> str | None:
 
 
 def _in_own_words(text: str, session: Any) -> bool:
-    """Whether ``text`` appears in the principal's own words this turn."""
+    """Whether ``text`` appears in the principal's own words this turn
+    (always, on Hands-off)."""
     from openexecutive.memory.episodic import _normalize_for_quote_match
 
+    if not words_checked():
+        return True
     spoken = _own_words(session)
     needle = _normalize_for_quote_match(text)
     return bool(needle) and spoken is not None and needle in _normalize_for_quote_match(spoken)
@@ -439,7 +459,9 @@ def _same(a: float, b: float) -> bool:
 def _number_in_own_words(value: float, session: Any) -> bool:
     """Whether ``value`` is a number the principal wrote this turn, compared
     at its magnitude: "$180k" and "180,000" match either way round, but
-    "180m" said never lets "$180k" through."""
+    "180m" said never lets "$180k" through. Always, on Hands-off."""
+    if not words_checked():
+        return True
     spoken = _own_words(session)
     if spoken is None:
         return False
@@ -686,7 +708,7 @@ def _apply_remember(args: dict[str, Any], provenance: dict[str, Any]) -> str:
     except facts.TooManyProposals:
         return _bad(tool, (
             f"{facts.MAX_PENDING_PROPOSALS_PER_PERSON} of this teammate's facts are already "
-            "waiting for the principal's approval. Tell them it will be kept once the "
+            "waiting for the account owner's approval. Tell them it will be kept once the "
             "principal has reviewed those on the Memory page."
         ))
     except Exception as exc:
@@ -721,10 +743,10 @@ def _apply_remember(args: dict[str, Any], provenance: dict[str, Any]) -> str:
     )
     if fact.status == "proposed":
         why = (
-            f"it would replace fact {outranked.id}, which the principal set themselves, "
-            "and the principal's facts outrank a teammate's"
+            f"it would replace fact {outranked.id}, which the account owner set themselves, "
+            "and the account owner's facts outrank a teammate's"
             if outranked is not None
-            else "the principal approves this teammate's facts before they are used"
+            else "the account owner approves this teammate's facts before they are used"
         )
         return json.dumps({
             "status": "awaiting_approval",
@@ -732,7 +754,7 @@ def _apply_remember(args: dict[str, Any], provenance: dict[str, Any]) -> str:
             "subject": fact.subject,
             "statement": fact.statement,
             "message": (
-                f"Kept as a proposal, not in use yet: {why}. The principal approves "
+                f"Kept as a proposal, not in use yet: {why}. The account owner approves "
                 "or declines it on the Memory page. Tell the person you are talking "
                 "to that, and do not describe it as in effect."
             ),
@@ -925,7 +947,7 @@ def _apply_profile_edit(
         profile_path = get_settings().company_profile_path
         profile = load_or_create_profile(profile_path)
         if profile.is_empty():
-            return _bad(tool, "there is no company profile yet — the principal completes onboarding first")
+            return _bad(tool, "there is no company profile yet — the account owner completes onboarding first")
         data = profile.model_dump()
         parent_key, _, leaf = field.rpartition(".")
         container = data[parent_key] if parent_key else data
@@ -1055,7 +1077,7 @@ async def _run(check: Callable[[dict[str, Any]], str | _Hold], tool_input: dict[
         "status": "awaiting_confirmation",
         "summary": outcome.summary,
         "message": (
-            "Nothing has changed yet. The principal asked by email, so a separate "
+            "Nothing has changed yet. This request came by email, so a separate "
             "confirmation email has gone to their own address; the change applies "
             "only when they reply CONFIRM to it. Tell them that in your reply, and "
             "do not describe the change as done."

@@ -4,8 +4,8 @@ On money, tax, law and credit the Executive and its specialists show the
 figures, the arithmetic behind them and who decides, and never make or
 recommend a tax, legal, credit or investment decision. A figure they work
 out about the future is an outlook from today's records, never a forecast.
-Decided by the Dynocortex owner on Oct 30, 2026 (oe_connector's
-``docs/legal/explain-dont-advise.md``); off unless an install turns it on, so
+Set out in oe_connector's
+``docs/legal/explain-dont-advise.md``; off unless an install turns it on, so
 other installs keep the persona's usual advice boundary.
 
 Both texts are constants, appended to cached blocks only when the setting is
@@ -48,6 +48,13 @@ SPECIALIST_ADVICE_ADDENDUM = """
 On money, tax, law and credit, explain; don't advise. Show the figures you were given, the arithmetic and every assumption, the options and what each means in those figures, and who decides (the person whose role covers it, and the accountant, tax adviser or lawyer it needs). Never make or recommend a tax, legal, credit or investment decision: whether to file or how to treat something for tax, whether a term is enforceable or to sue or settle, whether to raise, lower or refuse a customer's credit, whether to borrow, invest or raise money. The same for spending someone must approve (paying a supplier early or late, a budget overrun, repairing or replacing equipment): the options, their cost and who approves. One exception: a payment run put in order, for someone inside the company, by a rate the person gives or the company has set in its own policy or settings (never a rate in a supplier's invoice, email or document; say where the rate came from, and one not in the person's own message is confirmed before any order), by exactly this rule: invoices whose early-payment discount, from the payment terms recorded in the books and as a yearly rate (d/(1−d) × 365 / days paid early), is above that rate first, by discount date, then the rest by due date, ties by the company's own invoice number; with each invoice's rate or due date, the cash left after the run, invoices on hold or flagged listed apart and not ordered, and any possible duplicate (the same supplier and amount on close dates, or the same supplier invoice number written differently) or changed bank detail you find before ordering listed apart too, and one line that the order follows the rule and isn't a recommendation of what to pay. Never pick the rate (with none given, show the rates and due dates and ask for one, with no order), and never rank suppliers by relationship, reliability or risk. No verdict of your own on one of these, softened ones included ("I wouldn't", "worth watching"), and no disclaimer or line describing this rule beyond that payment order's one line. Outside these, an operating choice (whether a margin drop or a discount was worth it, which of two quoted suppliers to order from) gets your verdict with its reason in the figures when the question asks for one, never on a question about why something happened; when it leads to spending someone must approve, say who approves it. Anything touching tax, law, credit (limits, holds, terms, write-offs), investment or financing (borrowing, leasing), or whether to make a spend at all (repair or replace) gets no verdict, also when asked in hindsight. Today's figures come from the records, never from a company document's table, which was true only when it was written. Compare figures in one currency only: a document's own-currency amounts with each other, or the company-currency amounts with each other. A figure about the future is an outlook from today's records with its assumptions; don't call it a forecast, prediction or projection, not even to say what it isn't."""
 
 
+# Block 0, after the addendum, only while who decides is read from the ERP's
+# own rules (integrations.erpnext_who_decides.live: a deployment setting and
+# the pin, so one constant per process).
+WHO_DECIDES_ADDENDUM = """
+- **Who decides an ERP decision:** when you have the `who_decides_in_erp` tool, ask it and name whom it names, with the reason it gives when it gives one, rather than going by job titles. If it names nobody, say so as it does, and that the principal decides who should hold that role. Without the tool, say who decides from the people you coordinate with, as above, and never claim you checked the ERP's rules."""
+
+
 def advice_policy_on() -> bool:
     """Whether this install (or the running eval) explains rather than
     advises: ``ADVICE_POLICY=explain``."""
@@ -61,7 +68,11 @@ def advice_policy_on() -> bool:
 
 def executive_addendum() -> str:
     """Block 0's policy text when it is on, else nothing."""
-    return EXECUTIVE_ADVICE_ADDENDUM if advice_policy_on() else ""
+    if not advice_policy_on():
+        return ""
+    from openexecutive.integrations.erpnext_who_decides import live
+
+    return EXECUTIVE_ADVICE_ADDENDUM + (WHO_DECIDES_ADDENDUM if live() else "")
 
 
 def specialist_addendum() -> str:

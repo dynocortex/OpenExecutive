@@ -700,7 +700,7 @@ async def test_the_briefs_model_calls_share_a_turn_of_their_own(
 async def test_the_narratives_erp_figures_are_held_to_the_reports(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Decided Nov 4, 2026 (oe_connector's docs/answer-check-plan.md, question 7):
+    # By design (oe_connector's docs/answer-check-plan.md, question 7):
     # the brief's narrative is checked against the ERP NUMBERS reports' results
     # and corrected before it goes, never saying so.
     import json

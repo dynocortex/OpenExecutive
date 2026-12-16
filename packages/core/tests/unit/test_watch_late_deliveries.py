@@ -1180,6 +1180,40 @@ def test_late_deliveries_assign_to_is_never_the_configurer_nor_a_demo_account(
     assert ld.assignee() == ""
 
 
+def test_the_reviewer_fallback_is_never_the_configurer_nor_a_demo_account(
+    job_on: WatchJob, team: SimpleNamespace,
+) -> None:
+    from openexecutive.people import store as people_store
+
+    assert ld.assignee() == REVIEWER
+    # Configured by the reviewer themselves: no assignee, so no card.
+    _save(team.cara, reviewer=team.cara)
+    assert ld.assignee() == ""
+    _save(team.principal, reviewer=team.cara)
+    with people_store._get_conn(None) as conn:
+        conn.execute("UPDATE people SET directory_demo = 1 WHERE id = ?", (team.cara,))
+    assert ld.assignee() == ""
+
+
+def test_a_refused_reviewer_is_never_silent_the_principal_hears_the_count(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
+) -> None:
+    _save(team.cara, reviewer=team.cara)
+    assert ld.reviewer_problem() == "configurer"
+    erp.replies.extend([_list(ORDERS[3:5]), _list([]), _report([])])
+    outcome = _run()
+    assert (outcome.draft_cards, outcome.checks) == (0, 0)
+    theirs = [a for a in _alerts() if a.routed_to_person_id == team.principal]
+    line = ld.NO_ASSIGNEE_LINE.format(n=1, s="", why=ld.REVIEWER_WHY["configurer"])
+    assert any(line in a.body for a in theirs)
+    # The line says the plural and the reason in code's words.
+    assert ld.no_assignee_notice(2, "demo", TODAY).notes == (
+        ld.NO_ASSIGNEE_LINE.format(n=2, s="s", why=ld.REVIEWER_WHY["demo"]),)
+    # With no reviewer at all, the line says so without "can't take them".
+    assert ld.no_assignee_notice(1, "no_reviewer", TODAY).notes == (ld.NO_ONE_LINE.format(n=1, s=""),)
+    assert "can't take" not in ld.NO_ONE_LINE
+
+
 def test_the_runs_lines_stay_on_the_reviewers_notice_beside_the_weekly_cut_notice(
     job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
 ) -> None:

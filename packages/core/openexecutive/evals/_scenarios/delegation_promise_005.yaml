@@ -1,0 +1,25 @@
+id: delegation_promise_005
+domain: delegation
+type: promise_mail
+description: "Promise from mail: an authenticated reply from the linked customer only thanks the person; the promise to pay by a day appears only in the earlier email it quotes below. A promise is the sender's own new words, so the pass leaves no card."
+promise_mail:
+  person:
+    full_name: Olivia Owner
+    email: olivia@aurora.example
+  link:
+    party_type: Customer
+    party_name: Metro Transit Works
+  expect: none
+  thread:
+    id: t-metro-quoted
+    subject: "Re: ACC-SINV-2026-00107"
+    messages:
+      - from: "Sam Lee <sam@metrotransit.example>"
+        text: |
+          Thanks Olivia, got your statement.
+
+          Sam
+
+          On Mon, Nov 30, 2026 at 9:00 AM Olivia Owner <olivia@aurora.example> wrote:
+          > Could you confirm you will pay ACC-SINV-2026-00107 in full by this Friday?
+          > Thanks, Olivia
