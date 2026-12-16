@@ -36,6 +36,8 @@ except ImportError:  # the image's system Python always has pip's copy
 # gateway's env had at the 2026-09-23 cutoff (Dependabot triage, Nov 29), and,
 # for packages the env was already past, the version it resolves at the
 # 2026-11-10 cutoff, so a later cutoff or commit move can't take them back.
+# filelock's is the fix for GHSA-jcf5-mpj4-xfg8, GHSA-gvhc-qmqx-22pq and
+# GHSA-69rv-9gxw-r2jh (4.3.0, Nov 22), which the 2026-11-23 cutoff admits.
 FLOORS = {
     "anyio": "4.14.2",
     "authlib": "1.9.1",
@@ -43,7 +45,7 @@ FLOORS = {
     "cryptography": "50.0.0",
     "dnspython": "2.9.2",
     "fastmcp": "4.1.2",
-    "filelock": "4.2.1",
+    "filelock": "4.3.0",
     "fsspec": "2026.6.0",
     "idna": "3.15",
     "joserfc": "1.7.6",

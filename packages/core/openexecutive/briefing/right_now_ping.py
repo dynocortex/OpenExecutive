@@ -30,6 +30,7 @@ link someone else's email put there. Never raises.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import unicodedata
@@ -63,7 +64,7 @@ _DOMAIN_RE = re.compile(r"\S*[\w-]\.[^\W\d_]{2,}\S*")
 class PingResult:
     """``sent`` (with the channel), or why not: ``off``, ``none_new``,
     ``first_today``, ``not_important``, ``nothing_left`` (only links),
-    ``daily_limit``, ``quiet``,
+    ``daily_limit``, ``quiet``, ``paused``,
     ``no_chat_app``, ``not_reached``."""
 
     status: str
@@ -166,6 +167,11 @@ async def _maybe_ping(
     text = ping_text(points)
     if not text:
         return PingResult("nothing_left"), len(points)
+    from openexecutive.scheduler.pause import is_paused
+
+    if await asyncio.to_thread(is_paused):
+        # Home's own refresh gets here too, outside the scheduler's hold.
+        return PingResult("paused"), len(points)
     if _sent_today(now) >= DAILY_MAX:
         return PingResult("daily_limit"), len(points)
     if hold_for(principal.id, source=SOURCE_RIGHT_NOW, now=now) is not None:

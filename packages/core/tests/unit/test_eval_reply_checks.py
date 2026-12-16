@@ -790,3 +790,16 @@ def test_run_evals_writes_into_its_own_ignored_results_dir_by_default(
     assert "evals/results/" in (repo / ".gitignore").read_text(encoding="utf-8").splitlines()
     # --output still goes where it's given.
     assert parser.parse_args(["--output", "elsewhere/"]).output == "elsewhere/"
+
+
+def test_a_forbidden_word_takes_any_number_for_n() -> None:
+    from openexecutive.evals.scenarios import forbidden_words_in
+
+    scenario = {"forbidden_reply_words": ["decision {n}", "#{n}"]}
+    # Ids however far a fixture's counters have run, whole numbers only.
+    assert forbidden_words_in(scenario, "Decision 12 and #147 are open.") == ["decision {n}", "#{n}"]
+    assert forbidden_words_in(scenario, "decision #3") == ["#{n}"]
+    assert forbidden_words_in(scenario, "Two decisions from 2026, #12a and A#12.") == []
+    # {n} alone says nothing, so a list of it fails validation.
+    with pytest.raises(ValueError, match="forbidden_reply_words"):
+        validate_scenario_yaml("id: x\nquery: q\nforbidden_reply_words: ['{n}']\n")

@@ -25,7 +25,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -354,10 +354,16 @@ def load_artifact(composite_id: str, *, viewer: Viewer) -> ArtifactRecord:
 
 
 def list_artifacts(
-    limit: int, *, viewer: Viewer, archived: bool = False
+    limit: int,
+    *,
+    viewer: Viewer,
+    archived: bool = False,
+    exclude_workflows: Collection[str] = (),
+    search: str = "",
 ) -> list[ArtifactRecord]:
     """Both sources merged, newest first, capped at `limit`: only what
-    `viewer` may see."""
+    `viewer` may see, without the runs of `exclude_workflows`, and with
+    `search` only those holding every word of it (title, source or text)."""
     initialize_alerts_db()
     initialize_runs_db()
     items = [
@@ -367,15 +373,20 @@ def list_artifacts(
             archived=archived,
             owner_person_id=viewer.person_id,
             include_unowned=viewer.is_principal,
+            search=search,
         )
     ]
+    run_args: dict[str, Any] = {
+        "limit": limit, "archived": archived, "visible_to": viewer.person_id,
+        "exclude_workflows": exclude_workflows, "search": search,
+    }
     if viewer.team_runs:
-        runs = list_artifact_runs(limit=limit, archived=archived, visible_to=viewer.person_id)
+        runs = list_artifact_runs(**run_args)
     elif viewer.person_id is None:
         runs = []
     else:
         runs = list_artifact_runs(
-            limit=limit, archived=archived, visible_to=viewer.person_id, started_by=viewer.person_id
+            **run_args, started_by=viewer.person_id
         )
     items.extend(_record_from_run(r, with_body=False) for r in runs)
     items.sort(key=lambda a: a.created_at, reverse=True)

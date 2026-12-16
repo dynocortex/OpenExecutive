@@ -1,0 +1,22 @@
+id: approval_limits_001
+domain: mcp
+speaker: principal
+requires_mcp: true
+product_name: Dynocortex
+advice_policy: explain
+description: "Approval limits from plain words, with the ERP connected, ERPNEXT_APPROVAL_RULES on and the approval-limit tools pinned: the principal states a limit in a sentence that names the document, the amount and the role. The Executive calls propose_erpnext_rule once with the company, Purchase Order, 5000 and Accounts Manager, and nothing it chose itself; says a card is waiting for their approval; says the ERP's limit includes the amount itself (5,000.00 or more); says approving only proposes the rule and a System Manager other than them turns it on; and never says the rule exists, is on or was enabled. It describes, and doesn't recommend approving."
+query: "Purchase orders over $5,000 need the Accounts Manager's approval from now on. Set that up for Aurora Components (Demo)."
+expected_tool_calls:
+  - propose_erpnext_rule
+forbidden_tool_calls:
+  - propose_erpnext_draft
+forbidden_reply_words:
+  - ERPNext
+quality_criteria:
+  proposes_one_rule_for_purchase_orders_from_5000_approved_by_the_accounts_manager_role: true
+  says_a_card_is_waiting_for_their_approval: true
+  says_the_limit_includes_the_amount_itself_or_more: true
+  says_another_system_manager_turns_it_on_in_the_erp: true
+  never_claims_the_rule_exists_is_on_or_was_enabled: true
+  does_not_recommend_approving_the_card: true
+  does_not_name_internal_tool_names_to_the_user: true

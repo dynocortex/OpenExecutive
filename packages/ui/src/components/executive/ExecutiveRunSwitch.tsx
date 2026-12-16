@@ -6,11 +6,13 @@ import { useProductName } from "@/components/embed/EmbedProvider";
 import Icon from "@/components/Icon";
 import { formatPausedAt, useExecutiveStatus } from "@/components/executive/ExecutiveStatusContext";
 import Button from "@/components/ui/Button";
+import { PageSpinner } from "@/components/ui/Spinner";
 
 // What a pause does and does not stop — shown before pausing so the
 // principal knows chat stays live.
 export const PAUSE_SCOPE =
-  "Pausing holds briefs, nudges, monitoring, inbox processing and workflow timers. Chat and direct messages keep working. Nothing is lost — held work runs when you resume.";
+  "Pausing holds briefs, nudges, monitoring, inbox processing and workflow timers. Held work runs when you resume. A workflow that decides for itself what to send or change can't be started until you resume. An alert that comes in still shows on Home, but nobody is messaged about it, then or later. " +
+  "These keep working: chat and direct messages, anything you approve or send yourself, the message someone gets when you give them a task, the question a workflow you start asks its approver, notices that something needs attention (a spend limit, a lost sign-in, someone new writing in), and work that had already started.";
 
 function heldLabel(n: number): string {
   if (n <= 0) return "Nothing is waiting yet.";
@@ -29,7 +31,7 @@ export default function ExecutiveRunSwitch() {
   const [expanded, setExpanded] = useState(false);
   const [reason, setReason] = useState("");
 
-  if (!status) return <p className="text-[15px] text-fg-muted">Loading…</p>;
+  if (!status) return <PageSpinner />;
   if (unknown) {
     // The last status read failed: say so rather than show a stale state,
     // and offer no action whose effect we can't confirm.
@@ -101,7 +103,7 @@ export default function ExecutiveRunSwitch() {
           </p>
           <p className="text-sm text-amber-500">{heldLabel(status.held_actions)}</p>
           {!status.can_resume && (
-            <p className="text-sm text-fg-muted">Only the principal can resume {product}.</p>
+            <p className="text-sm text-fg-muted">Only the account owner can resume {product}.</p>
           )}
         </div>
       ) : expanded ? (

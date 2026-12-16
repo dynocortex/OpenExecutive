@@ -149,3 +149,18 @@ def test_is_registered_on_the_executive_and_withheld_on_private_turns() -> None:
     assert executive._ALL_SKILL_HANDLERS["read_document"] is handle_read_document
     assert "read_document" in PRIVATE_TURN_WITHHELD_TOOLS
     assert private_turn_withholds("read_document", {"path": "/x"})
+
+
+async def test_a_busy_reader_says_to_try_again(dirs, monkeypatch) -> None:
+    from openexecutive.knowledge.isolated import ParserBusy
+
+    async def busy(_path):
+        raise ParserBusy("busy")
+
+    monkeypatch.setattr("openexecutive.knowledge.loader.read_document_text", busy)
+    downloads, _ = dirs
+    (downloads / "scan.pdf").write_bytes(b"%PDF")
+
+    out = await handle_read_document({"path": str(downloads / "scan.pdf")})
+
+    assert "busy" in _error(out)

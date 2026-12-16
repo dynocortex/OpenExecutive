@@ -4,7 +4,7 @@ import { contentSecurityPolicy, makeNonce } from "@/lib/csp";
 import { deskTarget } from "@/lib/deskRedirect";
 import { DESK_BASE, HOST_CALLS, HOST_ORIGINS } from "@/lib/hostConfig";
 import { backendSegments, corsHeaders, frameAncestors, hostPreflight, judgeHostRequest } from "@/lib/hostOrigins";
-import { SESSION_FREE_PATH } from "@/lib/middlewarePaths";
+import { iconAlias, SESSION_FREE_PATH } from "@/lib/middlewarePaths";
 
 // Every request but static assets comes through here, in this order:
 //
@@ -76,6 +76,8 @@ async function backend(req: NextRequest, ev: NextFetchEvent, segments: string[])
 
 export async function middleware(req: NextRequest, ev: NextFetchEvent): Promise<Response> {
   const { pathname } = req.nextUrl;
+  // Only /icon.svg itself serves the icon, with its own policy (lib/middlewarePaths.ts).
+  if (iconAlias(pathname)) return new Response(null, { status: 404 });
   const segments = backendSegments(pathname);
   if (segments !== null) return backend(req, ev, segments);
 
@@ -138,11 +140,13 @@ export async function middleware(req: NextRequest, ev: NextFetchEvent): Promise<
   return response;
 }
 
-// Everything but Next's static files and the favicon. An entry with no
-// terminator would exclude every path that merely starts with it, so the
-// favicon is an exact match: a future `/favicon.icoX` still runs here.
-// Checked against Next's own matcher compiler in
-// scripts/middleware-matcher.test.mjs.
+// Everything but Next's static files, the favicon and the app's icon
+// (app/icon.svg, served at /icon.svg): every page links the icon, the
+// sign-in page included, so a signed-out tab must get it, not a redirect to
+// /signin. An entry with no terminator would exclude every path that merely
+// starts with it, so both are exact matches: a future `/favicon.icoX` or
+// `/icon.svg/x` still runs here. Checked against Next's own matcher compiler
+// in scripts/middleware-matcher.test.mjs.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$|icon\\.svg$).*)"],
 };

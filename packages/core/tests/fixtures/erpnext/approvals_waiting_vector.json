@@ -1,0 +1,141 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for approvals_waiting: a job-only read of the approvals waiting in ERPNext's workflows, for the stalled-approvals watch job alone, as its own user. Both repos' tests read this file; a change here changes both. Emails are .example addresses, reserved and reaching no one. A refusal arrives as a tool error whose text is exactly its words; words not listed here never mean anything but a failed read. The result's keys are exactly company, truncated, waiting and readers.",
+	"tool": "approvals_waiting",
+	"caller": {
+		"kind": "watch",
+		"job": "stalled-approvals",
+		"_note": "the job's own caller only, through its listing with as_job_user; refused to every other caller and job, and behind the role-reads switch"
+	},
+	"arguments": {
+		"type": "object",
+		"properties": {
+			"company": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 140
+			},
+			"limit": {
+				"type": "integer",
+				"minimum": 1,
+				"maximum": 50
+			}
+		},
+		"required": [
+			"company",
+			"limit"
+		],
+		"additionalProperties": false
+	},
+	"doctypes": [
+		"Purchase Order",
+		"Purchase Invoice",
+		"Purchase Receipt",
+		"Sales Order",
+		"Sales Invoice",
+		"Quotation",
+		"Delivery Note",
+		"Material Request",
+		"Dunning"
+	],
+	"people_max": 10,
+	"parts": [
+		"requester",
+		"assigned",
+		"may_act"
+	],
+	"result": {
+		"company": "Aurora Components (Demo)",
+		"truncated": false,
+		"waiting": [
+			{
+				"doctype": "Purchase Order",
+				"name": "PUR-ORD-2026-00912",
+				"currency": "USD",
+				"amount": 6000.0,
+				"party": "Orion Switchgear",
+				"state": "Pending Approval",
+				"action": "8f1c2e9a7b",
+				"opened": "2026-11-25 10:02:11",
+				"assigned_since": "2026-11-25 10:02:12",
+				"people": [
+					{
+						"email": "nina@aurora.example",
+						"part": "requester"
+					},
+					{
+						"email": "morgan@aurora.example",
+						"part": "assigned",
+						"role": "Purchase Manager"
+					},
+					{
+						"email": "ellen@aurora.example",
+						"part": "may_act",
+						"role": "Purchase Manager"
+					}
+				]
+			},
+			{
+				"doctype": "Material Request",
+				"name": "MAT-MR-2026-00311",
+				"currency": "USD",
+				"amount": null,
+				"party": null,
+				"state": "Pending Approval",
+				"action": "3d9e71b0c4",
+				"opened": "2026-11-26 15:40:02",
+				"assigned_since": null,
+				"people": [
+					{
+						"email": "nina@aurora.example",
+						"part": "requester"
+					},
+					{
+						"email": "ellen@aurora.example",
+						"part": "may_act",
+						"role": "Purchase Manager"
+					}
+				]
+			}
+		],
+		"readers": "approvers"
+	},
+	"fields": {
+		"doctype": "one of doctypes",
+		"name": "the document's name; maxLength 140",
+		"currency": "the company's currency, three capital letters; a document whose currency isn't is left out of waiting",
+		"amount": "base_grand_total, a number, or null where the DocType has none (Material Request)",
+		"party": "the supplier or customer as ERPNext names it, or \"a lead\" or \"a prospect\" for a Quotation to one; null when there is none, never an empty string; maxLength 140",
+		"state": "the document's workflow state, as the workflow names it; maxLength 140",
+		"action": "the open Workflow Action's name",
+		"opened": "when the action opened, YYYY-MM-DD HH:MM:SS in the site's time zone",
+		"assigned_since": "the newest open assignment to someone who may act, or null",
+		"people": "at most people_max, ordered requester, then assigned, then may_act, then by email; one entry per email: a person both assigned and able to act appears once, as assigned; each {email (maxLength 320), part}, with role on assigned and may_act only: the one allowed role of a transition out of this state that the person holds, sent only if it matches [\\w &/.-]{1,140}; a person whose role doesn't is left out of people; requester at most once, never also assigned or may_act",
+		"text": "every other text value is cut to its maxLength and masked server-side as alert cells are, before it is sent; currency and role are never masked, since what doesn't match their pattern isn't sent",
+		"readers": "\"approvers\" when the site's oe_connector_alert_readers[\"stalled-approvals\"] is exactly \"approvers\", else null (a malformed setting reads as null). OpenExecutive tells anyone but the principal only when this is \"approvers\" and its own readers switch is on; people are sent either way, for the principal's notice"
+	},
+	"never": [
+		"anyone's other roles",
+		"a reason, a remark, a comment or the document's text",
+		"a line of the document",
+		"anyone outside the three parts",
+		"Administrator, Guest, the service user or a job's user"
+	],
+	"refusals": [
+		{
+			"case": "role_reads_off",
+			"words": "approvals_waiting reads who may act, so it needs role reads on this site (oe_connector_role_reads).",
+			"_note": "a failed read: nothing is left"
+		},
+		{
+			"case": "not_the_job",
+			"words": "approvals_waiting is the stalled-approvals job's own read; it runs for no other caller.",
+			"_note": "a failed read"
+		},
+		{
+			"case": "unknown_company",
+			"words": "approvals_waiting: no company of that name on this site.",
+			"_note": "a failed read"
+		}
+	],
+	"refusals_pinned": "oe_connector's tests assert each refusal's words exactly"
+}

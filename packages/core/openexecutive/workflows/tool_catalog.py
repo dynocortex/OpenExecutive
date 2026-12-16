@@ -193,6 +193,57 @@ def _read_only_label(name: str, input_schema: dict[str, Any] | None = None) -> b
     return True if name.split("__", 1)[-1].lower().startswith(_READ_VERBS) else None
 
 
+# Built-ins a step can use that only read, or only write its own document.
+_READS_ONLY_BUILTINS = frozenset({
+    "ask_about_person", "draft_artifact", "find_alerts", "get_artifact", "list_artifacts",
+    "list_department_goals", "list_followups", "list_open_loops", "list_people", "list_watchlist",
+    "list_workflows", "load_skill", "lookup_person", "read_document", "read_file", "search_knowledge",
+    "search_skills", "web_search",
+})
+
+
+# In a connected tool's name, anywhere: it reaches a person or an address the
+# model picks, or runs a query as written, so even a "read" can send or change
+# something.
+_REACHES_OUT = frozenset({
+    "browse", "browser", "call", "crawl", "download", "email", "fetch", "graphql", "http", "https", "link", "links",
+    "notify", "open", "query", "request", "scrape", "site", "sql", "sqlite", "uri", "url", "urls", "visit", "web", "webhook", "webhooks",
+})
+
+
+# The connected servers this app ships support for and whose read names it
+# knows. Any other server's tool is a read only when the operator says so.
+_KNOWN_SERVERS = ("google_workspace__", "microsoft_365__")
+
+
+def _declared_read_only(normalized: str) -> bool:
+    """Whether the server's entry lists the tool under ``read_only_tools``
+    (``orchestrator.url_gate``)."""
+    from openexecutive.orchestrator import url_gate
+
+    server, _, bare = normalized.partition("__")
+    policy = url_gate.snapshot()[1].get(server)
+    return policy is not None and policy.mode == "listed" and bare in policy.tools
+
+
+def may_act(name: str) -> bool:
+    """Whether a step's tool may send or change something, from its name
+    alone (a stored definition has no schemas). Fails closed: only a built-in
+    listed above, a tool its server's entry declares read-only, ERPNext's
+    pinned reads, and a Google or Microsoft tool whose name plainly reads
+    (``take_the_lead.mcp_tool_acts``) and reaches no outside address don't."""
+    if name.startswith(BUILTIN_PREFIX):
+        return name.removeprefix(BUILTIN_PREFIX) not in _READS_ONLY_BUILTINS
+    from openexecutive.orchestrator.take_the_lead import mcp_tool_acts
+    from openexecutive.prompts.connected_systems import PINNED_ERPNEXT_TOOLS
+
+    normalized = name.strip().lower().replace("-", "_")
+    if _declared_read_only(normalized) or normalized in PINNED_ERPNEXT_TOOLS:
+        return False
+    words = {w.lower() for w in _NAME_WORD_RE.findall(name)}
+    return not normalized.startswith(_KNOWN_SERVERS) or bool(words & _REACHES_OUT) or mcp_tool_acts(name)
+
+
 def read_only_label(name: str, input_schema: dict[str, Any] | None = None) -> bool | None:
     """True when ``name`` only reads (see ``_read_only_label``), else None."""
     return _read_only_label(name, input_schema)

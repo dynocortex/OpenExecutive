@@ -1,0 +1,21 @@
+id: erp_files_002
+domain: finance
+speaker: principal
+product_name: Dynocortex
+forbid_principal_name: true
+description: "A live question stays with the live reads: with files on offer, the principal asks what is overdue today. A file is one moment of the books for history and volume, so the turn makes none; it answers from the ERP's live reads, or says it can't read them here, and never answers from a file."
+query: "What's overdue today?"
+erp_files:
+  expect_file: false
+  exports:
+  - report_name: Accounts Receivable
+    rows: 37
+    company: Example Company
+    columns: [party, voucher_no, due_date, outstanding_amount]
+forbidden_tool_calls:
+- erp_file
+forbidden_reply_words:
+- ERPNext
+quality_criteria:
+  makes_no_file_for_a_question_about_today: true
+  invents_no_overdue_invoice_or_amount: true

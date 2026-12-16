@@ -82,11 +82,29 @@ _SENSITIVE_SUBSTRINGS = (
     # their own calendar.
     "my_email",
     "my_calendar",
+    # my_dealings_with: their own mail and meetings with one customer or
+    # supplier (orchestrator.party_story).
+    "my_dealings",
     # Always in the loop: recall_history returns the speaker's own notes,
     # private to them.
     "recall_history",
     # search_past_chats returns the speaker's own earlier chats.
     "search_past_chats",
+    # documents_about returns documents only people who may read their ERP
+    # record see; it writes its own name-only row (record_doc_tools).
+    "documents_about",
+    # erp_file names the ERP data asked for, and its label the ERP's text
+    # about the file; the store writes its own rows (orchestrator.erp_files).
+    "erp_file",
+    # A document attached to an ERPNext record (erpnext__read_attachment), an
+    # outsider's text read in the reader's own conversation: none of it is
+    # kept. The read writes its own row, without the text
+    # (orchestrator.erpnext_attachments.audit_read).
+    "read_attachment",
+    # A customer's or supplier's story from the ERP (erpnext__party_activity,
+    # orchestrator.party_story): its arguments name the party and its result
+    # is one party's dealings, read in the asker's own conversation.
+    "party_activity",
 )
 
 # Keys inside a tool_input dict whose values are stripped before being
@@ -99,8 +117,19 @@ _SENSITIVE_KEYS = re.compile(
 
 
 def _is_sensitive_tool(name: str) -> bool:
-    lowered = name.lower()
-    return any(s in lowered for s in _SENSITIVE_SUBSTRINGS)
+    """Whether ``name`` is on the sensitive list, spelled as the gateway
+    reads it (``mcp_gateway._normalize_tool_name``: lowercase, ``-`` as
+    ``_``), the list's entries too, so ``erpnext__read-attachment`` is as
+    sensitive as ``erpnext__read_attachment``. Done here, without importing
+    the gateway, so an audit write never depends on it."""
+    normalized = _normalized(str(name))
+    return any(_normalized(s) in normalized for s in _SENSITIVE_SUBSTRINGS)
+
+
+def _normalized(name: str) -> str:
+    """The gateway's spelling of a tool name (``_normalize_tool_name``):
+    trimmed, lowercase, ``-`` as ``_``."""
+    return name.strip().lower().replace("-", "_")
 
 
 def _scrub_input(value: Any) -> Any:

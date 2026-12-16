@@ -26,7 +26,11 @@ while ``erpnext_block.unavailable`` says nothing; a bank match only while
 the job's order: none while the same finding's card waits or once one was
 left that day (for a ``once`` job, ever); at most ``card_cap_day`` a day across the job's slots
 (``settings.take_day_cards``), ``erpnext_drafts.JOB_OPEN_MAX`` waiting for
-the job, and never the reviewer past ``OPEN_CARDS_MAX`` less the headroom.
+the job, and never the reviewer past ``OPEN_CARDS_MAX`` less the headroom,
+except one card for a job with none waiting for that reviewer while fewer
+than ``OPEN_CARDS_MAX - JOB_RESERVE`` (8) wait in all, so another job's
+cards never starve it, and the last ``JOB_RESERVE`` of the reviewer's
+``OPEN_CARDS_MAX`` (10) stay for their own asks (``erpnext_drafts.job_room``).
 The fields are the job's ``check_fields`` output; ERPNext checks them as the
 reviewer (``erpnext_caller.draft_check_for_job``, audited ``watch_job_check``
 with a reason code, never ERPNext's text); the check must read back the card
@@ -39,14 +43,22 @@ give a fingerprint; a bank match must also fit what is left of the job's
 ``erpnext_drafts.leave_job_card`` leaves the card. A check ERPNext refuses
 leaves no card, and the notice says how many in code's words. A finding no
 card was left for is told as its ``DraftSpec.notice``, when the job gave one.
+
+**Readers** (``readers_on``): a job with readers (``WatchJob.readers``)
+also leaves each of its readers a notice of their own (``CardSpec.reader``),
+whatever the route, once it is listed in ``ERPNEXT_NAMED_KINDS``; until
+then its notices are the principal's alone. A reader's notice is never a
+reviewer's (``reviewer_notice_ids`` leaves it out): its reader reads it as
+their own copy (``alerts.readers``).
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from openexecutive.watch import registry
@@ -65,14 +77,14 @@ ROUTE_LINES: dict[str, str] = {
         "The ERP didn't run every read as the job's own user, so no {noun} were prepared. They go only "
         "to a named reviewer of a job the ERP runs as its own user."
     ),
-    "no_reviewer": "Name a reviewer in Settings → Watch jobs to get the {noun}.",
+    "no_reviewer": "Name a reviewer in Settings → Watch jobs (the account owner sets it there) to get the {noun}.",
     "reviewer_unavailable": (
         "The job's reviewer can't receive them (no longer active on the team, or without an email), so "
-        "no {noun} were prepared. Name another in Settings → Watch jobs."
+        "no {noun} were prepared. Name another in Settings → Watch jobs (the account owner sets it there)."
     ),
     "reviewer_is_configurer": (
         "The job's reviewer also set it up, and can't approve its cards, so no {noun} were prepared. "
-        "Name another reviewer in Settings → Watch jobs."
+        "Name another reviewer in Settings → Watch jobs (the account owner sets it there)."
     ),
     "teammates_off": "Teammates' drafts are off on this server, so no {noun} were prepared for the reviewer.",
     "signing_off": "Signed sign-ins are off on this server, so no {noun} were prepared for the reviewer.",
@@ -86,7 +98,7 @@ CHECK_CODES = frozenset({
     "job-check-reviewer", "job-check-cap",
     "check_currency", "check_not_whole", "check_reviewer_sod", "check_amount_cap",
     "check_fill_currency", "check_fill_total", "check_fill_sod", "check_fill_assignee", "check_fill_collides",
-    "check_fill_sender", "check_already_open",
+    "check_fill_sender", "check_fill_tax", "check_already_open",
 })
 # What a run's notice says of the findings no card was left for, by code,
 # when the code says more than "ERPNext didn't accept them" (``{n}`` how
@@ -114,6 +126,9 @@ CHECK_LINES: dict[str, str] = {
     ),
     "check_fill_collides": "{n} {noun} weren't prepared: the supplier already has an invoice with that number.",
     "check_fill_sender": "{n} {noun} weren't prepared: the ERP can't trust the mail's sender to fill an invoice.",
+    "check_fill_tax": (
+        "{n} {noun} weren't prepared: the ERP would put a tax on the filled draft, and the tax is a person's to set."
+    ),
     "check_already_open": "{n} {noun} weren't prepared: a task for each is already open in the ERP.",
 }
 
@@ -137,6 +152,164 @@ class Route:
     person_id: int | None
     reviewer: Any | None = None
     reason: str = ""
+
+
+# A notice's dedupe key as runner._leave_notice stores it: "private:" and
+# runner.dedup_key's "watch:<job id>:<24 hex>".
+_NOTICE_KEY_PREFIX = "private:watch:"
+_DIGEST = re.compile(r"[0-9a-f]{24}")
+
+
+def notice_job(alert: Any) -> str | None:
+    """The job a watch notice was left by, from its dedupe key; None for any
+    other alert (another source, a failed run's notice, another key)."""
+    from openexecutive.watch.runner import SOURCE
+
+    key = getattr(alert, "dedup_key", None)
+    if getattr(alert, "source", None) != SOURCE or not isinstance(key, str) or not key.startswith(_NOTICE_KEY_PREFIX):
+        return None
+    job_id, _, digest = key[len(_NOTICE_KEY_PREFIX):].rpartition(":")
+    if not _DIGEST.fullmatch(digest) or registry.get(job_id) is None:
+        return None
+    return job_id
+
+
+def reviewer_notice_ids(alerts: Iterable[Any], person_id: int | None) -> set[int]:
+    """The ids of the notices among ``alerts`` that a watch job left for
+    ``person_id`` as its reviewer (``route``): private, routed to them, left
+    by a job whose reviewer they are now and who didn't set it up, they an
+    active teammate who isn't a demo person or the principal (who sees them
+    anyway), and teammates' drafts and signed callers on, as ``route``
+    requires. For their
+    own Home and the alert's own routes; never anyone else's. Fails closed:
+    a roster or settings read that fails names nothing."""
+    from openexecutive.alerts.models import is_private_alert
+    from openexecutive.api.caller import signing_on
+    from openexecutive.integrations.erpnext_drafts import teammates_on
+    from openexecutive.people.store import get_person
+    from openexecutive.watch.settings import get_row
+
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        return set()
+    from openexecutive.alerts.models import is_readers_only
+
+    mine = [
+        (a, job) for a in alerts
+        # A reader's own notice is theirs as a reader (alerts.readers), never as reviewer.
+        if is_private_alert(a) and not is_readers_only(a) and getattr(a, "routed_to_person_id", None) == person_id
+        and isinstance(getattr(a, "id", None), int) and (job := notice_job(a)) is not None
+    ]
+    if not mine:
+        return set()
+    try:
+        # As ``route`` decides: with teammates' drafts or signed callers off,
+        # a job's notices are the principal's alone, those left before too.
+        if not teammates_on() or not signing_on():
+            return set()
+        person = get_person(person_id)
+        if (
+            person is None or not person.active or person.kind != "team" or person.demo or person.is_principal
+        ):
+            return set()
+        rows = {job: get_row(job) for job in {job for _, job in mine}}
+        reviews = {
+            job: row.reviewer_person_id == person_id and row.configured_by_person_id != person_id
+            for job, row in rows.items()
+        }
+    except Exception:
+        logger.warning("watch: couldn't read whether person %s reviews a job; their notices stay hidden", person_id)
+        return set()
+    return {int(a.id) for a, job in mine if reviews[job]}
+
+
+# The most of a reviewer's notices read for their Home at once.
+REVIEWER_NOTICES_LIMIT = 200
+
+
+def reviewer_notices(person_id: int | None, now: datetime | None = None) -> list[Any]:
+    """``person_id``'s own copies of the notices watch jobs left for them as
+    reviewer (``reviewer_notice_ids``), for their Home: the newest notice per
+    finding, when it was routed to them and is still open (unread, or read,
+    acked or dismissed by the principal; never one code resolved or one past
+    its TTL), whatever the principal did to it, less the ones they dismissed
+    or snoozed themselves
+    (``alerts.store.reader_states``). Each comes back unread with their own
+    snooze, as their Home shows it; the stored row, which the principal and
+    the job's runner read, is never changed here (by design: a
+    named reader's ack, snooze and reopen are their own). Fails closed."""
+    from openexecutive.alerts import store
+    from openexecutive.alerts.lifecycle import _is_snoozed, is_expired
+    from openexecutive.watch.runner import SOURCE
+
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        return []
+    when = now or datetime.now(UTC)
+    try:
+        if not store._resolve_db_path(None).exists():
+            return []
+        with store._get_conn() as conn:
+            # The newest row per finding, whoever it went to; then only
+            # those routed to them (a newer one the principal got, its rows
+            # kept from them, hides the older one too).
+            rows = conn.execute(
+                "SELECT * FROM alerts WHERE id IN (SELECT MAX(id) FROM alerts WHERE source = ? "
+                "AND dedup_key LIKE ? GROUP BY dedup_key) AND routed_to_person_id = ? "
+                "AND status IN ('unread', 'read', 'ack', 'dismissed') ORDER BY id DESC LIMIT ?",
+                (SOURCE, _NOTICE_KEY_PREFIX + "%", person_id, REVIEWER_NOTICES_LIMIT),
+            ).fetchall()
+        alerts = [store._row_to_alert(r) for r in rows]
+        mine = reviewer_notice_ids(alerts, person_id)
+        states = store.reader_states(person_id, mine)
+    except Exception:
+        logger.warning("watch: couldn't read person %s's notices as reviewer; none shown", person_id)
+        return []
+    out: list[Any] = []
+    for alert in alerts:
+        if alert.id not in mine:
+            continue
+        state = states.get(alert.id, {})
+        if state.get("dismissed_at"):
+            continue
+        own = alert.model_copy(update={"status": "unread", "snoozed_until": state.get("snoozed_until")})
+        if is_expired(own, when) or _is_snoozed(own, when):
+            continue
+        out.append(own)
+    return out
+
+
+def readers_on(job: registry.WatchJob) -> bool:
+    """Whether ``job``'s notices may reach its readers: a job with readers
+    (``WatchJob.readers``) whose id this install lists in
+    ``ERPNEXT_NAMED_KINDS``, the list that lets an ERPNext alert kind name
+    its readers. Off until listed; settings that can't be read: off."""
+    from openexecutive.config import get_settings
+
+    if not job.readers:
+        return False
+    try:
+        listed = get_settings().erpnext_named_kinds
+    except Exception:
+        logger.warning("watch: couldn't read ERPNEXT_NAMED_KINDS; job %s's notices are the principal's", job.id)
+        return False
+    return job.id in listed
+
+
+def reader_notice_on(alert: Any) -> bool:
+    """Whether a reader's notice (``alert``) of a watch job still reaches
+    its reader: its job has readers and is listed (``readers_on``), and is
+    on, under the master switch (``settings.job_enabled``), and a run
+    stamped it within ``settings.READER_NOTICE_STALE_DAYS`` of the job's run
+    days (``settings.notice_fresh``), so a notice no run keeps current isn't
+    shown."""
+    from openexecutive.watch.settings import job_enabled, notice_fresh
+
+    job_id = notice_job(alert)
+    job = registry.get(job_id) if job_id is not None else None
+    key = str(getattr(alert, "dedup_key", "") or "")
+    return (
+        job is not None and readers_on(job) and job_enabled(job.id) and key.startswith("private:")
+        and notice_fresh(key[len("private:"):], job)
+    )
 
 
 def _principal_id() -> int | None:
@@ -212,15 +385,38 @@ class DraftOutcome:
         return self.checks > 0 and self.permission_refused == self.checks
 
 
-def _audit_check(job: registry.WatchJob, day: str, operation: str, person_id: int, code: str) -> None:
+# The most of ERPNext's refusal kept on a check's audit row.
+REFUSAL_REASON_MAX = 200
+
+
+def _refusal_reason(said: str) -> str:
+    """ERPNext's refusal as the audit keeps it: one line, printable, at most
+    ``REFUSAL_REASON_MAX`` characters. ERPNext's own words: kept on the
+    private audit row only, never in a summary, a notice or what a model
+    reads."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(said or ""))
+    text = " ".join(text.split())
+    return text if len(text) <= REFUSAL_REASON_MAX else text[: REFUSAL_REASON_MAX - 1] + "…"
+
+
+def _audit_check(
+    job: registry.WatchJob, day: str, operation: str, person_id: int, code: str, reason: str = "",
+) -> None:
     from openexecutive.audit import log_event
 
+    details: dict[str, Any] = {
+        "job": job.id, "day": day, "operation": operation, "person_id": person_id, "result": code,
+    }
+    if reason:
+        # Why ERPNext refused, so it needn't be reproduced by hand: on this
+        # private row only, never in its summary.
+        details["reason"] = _refusal_reason(reason)
     try:
         log_event(
             "watch_job_check",
             f"Watch job {job.id} checked a card as person {person_id}: {code}",
             actor=f"watch:{job.id}",
-            details={"job": job.id, "day": day, "operation": operation, "person_id": person_id, "result": code},
+            details=details,
             private=True,
         )
     except Exception:
@@ -281,7 +477,8 @@ async def _check(
     job: registry.WatchJob, day: str, spec: registry.DraftSpec, fields: dict[str, Any], reviewer: Any, email: str,
 ) -> tuple[str, dict[str, Any]]:
     """ERPNext's check of one card as the reviewer: ("ok", the result) or a
-    reason code with {}."""
+    reason code with {}, or, for ERPNext's own refusal, with
+    ``{"refused": what it said}`` for the private audit row only."""
     from openexecutive.integrations import erpnext_drafts as drafts
     from openexecutive.orchestrator import erpnext_caller
 
@@ -307,8 +504,8 @@ async def _check(
         said = drafts._refusal_text(raw)
         if spec.doctype == "ToDo" and spec.operation == "create" and drafts.already_open(said):
             # oe_connector's duplicate-ToDo guard: one is already open.
-            return "check_already_open", {}
-        return ("check_permission" if _permission(said) else "check_refused"), {}
+            return "check_already_open", {"refused": said}
+        return ("check_permission" if _permission(said) else "check_refused"), {"refused": said}
     why = _echo_refusal(spec, fields, checked, email)
     if why is not None:
         return why, {}
@@ -726,7 +923,10 @@ async def _leave_one(
         again = job.check_fields(spec.operation, spec.doctype, pinned, spec.name) if isinstance(pinned, dict) else "no"
         if isinstance(pinned, str) or again != pinned:
             code = "check_fields"
-    _audit_check(job, day, spec.operation, reviewer.id, code)
+    _audit_check(
+        job, day, spec.operation, reviewer.id, code,
+        reason=str(checked.get("refused") or "") if code != "ok" else "",
+    )
     if code != "ok":
         _count_refusal(out, code)
         if code in KEPT_CODES:

@@ -14,6 +14,8 @@ import {
 import Icon from "@/components/Icon";
 import OversightExport from "@/components/audit/OversightExport";
 import { buttonClass } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 const PAGE_SIZE = 100;
 
@@ -173,6 +175,8 @@ export default function AuditPage() {
 
 function AuditPageInner() {
   const searchParams = useSearchParams();
+  // Token usage is the owner's alone (GET /audit/usage).
+  const isPrincipal = useIsPrincipal() === true;
   const [items, setItems] = useState<AuditEvent[]>([]);
   const [total, setTotal] = useState(0);
   const [eventTypes, setEventTypes] = useState<string[]>([]);
@@ -421,7 +425,7 @@ function AuditPageInner() {
 {JSON.stringify(evt.details, null, 2)}
               </pre>
               {detailLoadingId === evt.id && !details[evt.id] && (
-                <div className="mt-3 text-xs text-fg-muted">Loading full payload…</div>
+                <div className="mt-3 text-xs text-fg-muted"><Spinner label="Loading full payload" /></div>
               )}
               {detailError && expandedId === evt.id && !details[evt.id] && (
                 <div className="mt-3 text-xs text-rose-300">
@@ -460,12 +464,14 @@ function AuditPageInner() {
             <div className="min-w-0">
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-fg">Audit log</h1>
               <p className="mt-1 text-[15px] text-fg-muted">
-                Each chat, each question passed to an expert, each tool used and each scheduled job, newest first.
+                Each chat, each question passed to an expert, each tool used and each thing it did on a schedule, newest first.
               </p>
             </div>
-            <Link href="/audit/usage" className={buttonClass("secondary", "sm")}>
-              Token usage
-            </Link>
+            {isPrincipal && (
+              <Link href="/audit/usage" className={buttonClass("secondary", "sm")}>
+                Token usage
+              </Link>
+            )}
           </div>
           <OversightExport />
           <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-4">
@@ -529,7 +535,7 @@ function AuditPageInner() {
               />
             </label>
             <div className="text-xs text-fg-muted self-end pb-1">
-              {loading ? "Loading…" : `${total.toLocaleString()} events`}
+              {loading ? <Spinner /> : `${total.toLocaleString()} events`}
             </div>
             {/* Segmented view switcher — communicates "these are distinct
                 surfaces" rather than the checkbox's "annotation on top".
@@ -710,7 +716,7 @@ function AuditPageInner() {
 {JSON.stringify(evt.details, null, 2)}
                                 </pre>
                                 {detailLoadingId === evt.id && !details[evt.id] && (
-                                  <div className="mt-3 text-xs text-fg-muted">Loading full payload…</div>
+                                  <div className="mt-3 text-xs text-fg-muted"><Spinner label="Loading full payload" /></div>
                                 )}
                                 {detailError && expandedId === evt.id && !details[evt.id] && (
                                   <div className="mt-3 text-xs text-rose-300">

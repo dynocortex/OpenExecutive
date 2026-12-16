@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatDate } from "@/components/memories/shared";
 import SettingsCard from "@/components/settings/SettingsCard";
@@ -13,6 +13,7 @@ import {
   type PersonMemory,
 } from "@/lib/api";
 import { cardEntry, noteAboutYou } from "@/lib/aboutYou";
+import { PageSpinner, Spinner } from "@/components/ui/Spinner";
 
 // Memory → About you: what peer memory has learned about the signed-in
 // person, derived server-side from their conversations. GET /memories/people
@@ -32,7 +33,15 @@ const NOTES_SCROLL_SLACK_PX = 48;
 export default function AboutYouCard({
   title = "Your profile",
   description = "Learned from your chats and replies. Only you see this.",
-}: { title?: string; description?: string } = {}) {
+  footer,
+}: {
+  title?: string;
+  description?: string;
+  /** Shown in the same card, under what it learned: the Memory page puts
+   * "What you said" there. With a footer the card stays even when there is
+   * no profile to show. */
+  footer?: ReactNode;
+} = {}) {
   const [data, setData] = useState<PeopleMemory | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -56,7 +65,13 @@ export default function AboutYouCard({
     };
   }, []);
 
-  if (data?.status === "disabled") return null;
+  if (data?.status === "disabled") {
+    return footer ? (
+      <SettingsCard title={title} description={description}>
+        {footer}
+      </SettingsCard>
+    ) : null;
+  }
 
   const me = data?.status === "ok" ? data.people[0] : undefined;
   const learned = me?.last_observed_at ? `Last learned ${formatDate(me.last_observed_at)}.` : null;
@@ -67,7 +82,7 @@ export default function AboutYouCard({
       description={[description, learned].filter(Boolean).join(" ")}
     >
       {loading ? (
-        <p className="text-[15px] text-fg-muted">Loading…</p>
+        <PageSpinner />
       ) : failed || !data || data.status === "error" || me?.error ? (
         <p className="text-[15px] text-fg-muted">Couldn&apos;t load what it knows about you right now.</p>
       ) : !me || (me.card.length === 0 && me.conclusion_count === 0) ? (
@@ -78,6 +93,7 @@ export default function AboutYouCard({
           {me.recent.length > 0 && <Notes item={me} />}
         </div>
       )}
+      {footer && <div className="mt-5">{footer}</div>}
     </SettingsCard>
   );
 }
@@ -219,7 +235,7 @@ function Notes({ item }: { item: PersonMemory }) {
         {(loading || failed || (hasMore && nextPage === null)) && (
           <div className="px-3 py-2 text-sm text-fg-muted border-t border-line/60">
             {loading ? (
-              "Loading…"
+              <Spinner />
             ) : failed ? (
               <button onClick={() => void load(nextPage ?? 1)} className="min-h-touch hover:text-fg">
                 Couldn&apos;t load more — retry

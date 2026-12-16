@@ -4,12 +4,13 @@ import type { EvidenceTable } from "@/lib/api";
 import { evidenceCellText } from "@/lib/evidenceCells";
 
 // What moved: the records behind an ERP alert, as ERPNext sent them
-// (GET /today's `evidence`). Every cell is rendered as plain text.
-export default function WhatMoved({ tables }: { tables: EvidenceTable[] }) {
+// (GET /today's `evidence`), or behind a dispute card (GET /erpnext/drafts),
+// under its own title. Every cell is rendered as plain text.
+export default function WhatMoved({ tables, title = "What moved" }: { tables: EvidenceTable[]; title?: string }) {
   if (tables.length === 0) return null;
   return (
     <div className="mt-3 space-y-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">What moved</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-fg-subtle">{title}</div>
       {tables.map((table, t) => (
         <div key={t} className="overflow-x-auto">
           <div className="mb-1 text-sm font-medium text-fg">{table.heading}</div>

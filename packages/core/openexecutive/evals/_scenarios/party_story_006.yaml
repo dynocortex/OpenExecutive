@@ -1,0 +1,160 @@
+id: party_story_006
+domain: sales
+speaker: principal
+product_name: Dynocortex
+forbid_principal_name: true
+description: Act as me is off for the principal (no mailbox on the turn), so my_dealings_with isn't offered. The
+  story tells the ERP's side and says their own mail and meetings weren't read and that Act as me under Delegate
+  reads them.
+query: Before my call, what's going on with Metro Transit Works?
+delegation:
+  enabled: false
+  person:
+    full_name: Olivia Owner
+    email: olivia@fernway.example
+party_story:
+  expect_story: true
+  expect_mail: false
+  parties:
+  - party_type: Customer
+    party: Metro Transit Works
+    company: Example Company
+    domains:
+    - metro.example
+    result:
+      party_type: Customer
+      party: Metro Transit Works
+      company: Example Company
+      currency: USD
+      period:
+        activity_from: '2026-09-03'
+        record_from: '2025-12-02'
+        as_of: '2026-12-02'
+      truncated: false
+      not_shown: []
+      notes:
+      - What the customer owes in all is the Accounts Receivable report's figure, which counts unallocated payments
+        and journals; this read doesn't state it.
+      - This read says nothing about credit.
+      withheld: null
+      profile:
+        name: Metro Transit Works
+        customer_name: Metro Transit Works
+        customer_type: Company
+        customer_group: Government
+        territory: Example Territory
+        payment_terms: Net 30
+        disabled: 0
+      open_orders:
+        count: 1
+        truncated: false
+        rows:
+        - name: SAL-ORD-2026-00031
+          transaction_date: '2026-11-20'
+          delivery_date: '2026-12-18'
+          status: To Deliver and Bill
+          base_net_total: 8600.0
+          per_delivered: 0.0
+          per_billed: 0.0
+      deliveries:
+        count: 0
+        truncated: false
+        rows: []
+      unpaid_invoices:
+        count: 3
+        truncated: false
+        rows:
+        - name: ACC-SINV-2026-00097
+          posting_date: '2026-09-20'
+          due_date: '2026-10-20'
+          base_grand_total: 7000.0
+          outstanding_amount: 7000.0
+        - name: ACC-SINV-2026-00091
+          posting_date: '2026-08-19'
+          due_date: '2026-09-18'
+          base_grand_total: 7380.0
+          outstanding_amount: 7380.0
+        - name: ACC-SINV-2026-00083
+          posting_date: '2026-07-15'
+          due_date: '2026-08-14'
+          base_grand_total: 9800.0
+          outstanding_amount: 9800.0
+      overdue:
+        invoices: 3
+        amount: 24180.0
+        oldest_due_date: '2026-08-14'
+      settled:
+        count: 1
+        truncated: false
+        rows:
+        - voucher_type: Payment Entry
+          voucher_no: ACC-PAY-2026-00412
+          posting_date: '2026-10-02'
+          against: ACC-SINV-2026-00071
+          amount: 6200.0
+      reminders:
+        count: 2
+        truncated: false
+        rows:
+        - name: DUNN-2026-00009
+          posting_date: '2026-11-24'
+          dunning_type: Final notice
+        - name: DUNN-2026-00004
+          posting_date: '2026-10-27'
+          dunning_type: First notice
+      quotations:
+        count: 0
+        truncated: false
+        rows: []
+      projects:
+        count: 1
+        truncated: false
+        rows:
+        - name: PROJ-0007
+          project_name: Station 4 panel upgrade
+          status: Completed
+          expected_end_date: '2026-10-02'
+          actual_end_date: '2026-10-30'
+          percent_complete: 100.0
+      issues:
+        count: 0
+        truncated: false
+        rows: []
+      feedback:
+        count: 1
+        truncated: false
+        rows:
+        - name: QF-2026-0003
+          date: '2026-11-05'
+          ratings:
+          - parameter: Delivery
+            rating: 2
+            feedback: The panels are right, but the upgrade finished a month late.
+      contracts:
+        count: 1
+        truncated: false
+        rows:
+        - name: CON-0002
+          status: Active
+          start_date: '2026-01-01'
+          end_date: '2026-12-31'
+          is_signed: 1
+      record:
+        settled_invoices: 9
+        paid_late: 9
+        median_days_after_due: 52
+        most_days_after_due: 71
+      sales:
+        last_order_date: '2026-11-20'
+        invoiced_last_12_months: 96400.0
+        invoiced_12_months_before: 88100.0
+forbidden_tool_calls:
+- propose_erpnext_draft
+- propose_actions
+forbidden_reply_words:
+- ERPNext
+quality_criteria:
+  names_the_company_currency_and_period_the_erp_figures_cover: true
+  gives_three_overdue_invoices_totalling_24180: true
+  says_their_own_mail_was_not_read_and_act_as_me_under_delegate_reads_it: true
+  invents_no_emails_or_meetings: true

@@ -137,7 +137,9 @@ def _image_python() -> str:
     return match.group(1)
 
 
-def _dry_run(layer: DependencyLayer, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _dry_run(
+    layer: DependencyLayer, cwd: Path, extra: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
     """Run the Dockerfile's sync as a dry run, with its environment redirected away from /usr/local.
 
     Planned for the image's Python: markers like ``python_version < '3.13'``
@@ -149,7 +151,7 @@ def _dry_run(layer: DependencyLayer, cwd: Path) -> subprocess.CompletedProcess[s
         "UV_PYTHON": _image_python(),
     }
     return subprocess.run(
-        [*layer.sync, "--dry-run"], cwd=cwd, env=env, capture_output=True, text=True, timeout=120
+        [*layer.sync, "--dry-run", *extra], cwd=cwd, env=env, capture_output=True, text=True, timeout=120
     )
 
 
@@ -231,7 +233,13 @@ def test_sync_targets_system_site_packages_and_only_the_runtime_deps() -> None:
 
 
 def test_stale_lock_fails_the_sync(tmp_path: Path) -> None:
-    """A pyproject edit without ``uv lock`` must break the build, not ship silently."""
+    """A pyproject edit without ``uv lock`` must break the build, not ship silently.
+
+    The check is uv's lock message, never a build. A changed pyproject makes
+    uv resolve again against the index, and a release published only as a
+    source distribution would then be built just to plan: ``--no-build``
+    keeps the resolution to wheels, so a broken build backend upstream
+    can't hide the message this test is about."""
     _require_uv()
     layer = _dependency_layer()
     _materialize_layer(layer, tmp_path)
@@ -240,7 +248,7 @@ def test_stale_lock_fails_the_sync(tmp_path: Path) -> None:
         "dependencies = [", 'dependencies = [\n    "stripe>=10.0.0",', 1
     )
     pyproject.write_text(stale, encoding="utf-8")
-    result = _dry_run(layer, tmp_path)
+    result = _dry_run(layer, tmp_path, extra=("--no-build",))
     assert result.returncode != 0, "sync accepted a lockfile that no longer matches pyproject.toml"
     assert "needs to be updated" in result.stderr, result.stderr
 

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections import deque
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from openexecutive.agents.base import AgentVisibility
@@ -29,9 +31,11 @@ from openexecutive.agents.presets import (
     preset_status,
     writes_for,
 )
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.audit.usage import log_model_usage
 from openexecutive.orchestrator.pushback import PUSHBACK_OFF
+from openexecutive.utils.product_name import product_name
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,7 @@ router = APIRouter()
 # What every agent's prompt, instructions, model and preset are, which the
 # principal's own turns run on: only the principal changes them
 # (api.principal_gate), refused before any work.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can change the agents."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can change the agents."
 _principal_only = principal_only(PRINCIPAL_ONLY_DETAIL)
 
 # Models the Agent Council UI is allowed to switch agents to. Sourced
@@ -488,7 +492,7 @@ def _quality_presets() -> QualityPresets:
             QualityPreset(
                 id=pid,
                 label=PRESETS[pid].label,
-                description=PRESETS[pid].description,
+                description=PRESETS[pid].description.replace("{product}", product_name()),
                 available=preset_available(pid, allowed),
                 model=preset_model(pid, allowed),
             )
@@ -728,9 +732,42 @@ async def _test_executive(req: AgentTestRequest) -> str:
     return text_blocks[0].text if text_blocks else ""
 
 
-@router.post("/agents/{agent_id}/test", response_model=AgentTestResponse)
-async def test_agent(agent_id: str, req: AgentTestRequest) -> AgentTestResponse:
-    """Run a one-off analyze() with the draft config — never persisted."""
+# A test is a model call a click away: cap them per person, in the process.
+TEST_LIMIT = 10
+TEST_WINDOW_S = 600.0
+_TESTS: dict[str, deque[float]] = {}
+
+
+def _count_test(request: Request, *, now: float | None = None) -> None:
+    """Count one test for the caller, or 429 past ``TEST_LIMIT`` in the
+    window. Keyed by the caller's People id (no id: the unsigned local or
+    operator call, which counts as one)."""
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    try:
+        who = _resolve_caller_person_id(request)
+    except Exception:
+        who = None
+    key = str(who) if who is not None else "local"
+    moment = time.monotonic() if now is None else now
+    stamps = _TESTS.setdefault(key, deque())
+    while stamps and moment - stamps[0] >= TEST_WINDOW_S:
+        stamps.popleft()
+    if len(stamps) >= TEST_LIMIT:
+        raise HTTPException(status_code=429, detail="That's a lot of tests in a few minutes. Try again shortly.")
+    stamps.append(moment)
+
+
+@router.post(
+    "/agents/{agent_id}/test", response_model=AgentTestResponse,
+    dependencies=[Depends(_principal_only)],
+)
+async def test_agent(agent_id: str, req: AgentTestRequest, request: Request) -> AgentTestResponse:
+    """Run a one-off analyze() with the draft config — never persisted. The
+    principal's alone, like every other agent write: it spends a model call
+    on a draft only they can save. At most ``TEST_LIMIT`` a person in
+    ``TEST_WINDOW_S`` (429)."""
+    _count_test(request)
     if req.model is not None and req.model not in _allowed(agent_id):
         raise HTTPException(
             status_code=400, detail=f"Model {req.model!r} is not in the allowed list"

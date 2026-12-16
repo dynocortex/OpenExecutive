@@ -4,25 +4,28 @@ import { redirect } from "next/navigation";
 import { GOOGLE_SIGN_IN, LOCAL_LOGIN, OIDC, auth, sessionStillAllowed, signIn } from "@/auth";
 import { PRODUCT_NAME } from "@/lib/hostConfig";
 import { LOCAL_LOGIN_PROVIDER_ID } from "@/lib/localLogin";
-import { DEFAULT_PRODUCT_NAME } from "@/lib/productName";
 import { OIDC_PROVIDER_ID } from "@/lib/oidc";
+import { safeCallbackUrl } from "@/lib/callbackUrl";
 import { RETURN_COOKIE } from "@/lib/signinReturn";
 import { describeError } from "@/lib/signinError";
-import BrandMark from "@/components/BrandMark";
+import ProductMark from "@/components/ProductMark";
+import { brandIconUrl } from "@/lib/brandIcon.server";
 import EmbedSignIn, { EmbedProductName } from "@/components/embed/EmbedSignIn";
+import { firstParam } from "@/lib/searchParam";
 
-type SearchParams = Promise<{ callbackUrl?: string; error?: string; reason?: string }>;
-
-// Only same-origin paths allowed — a leading `/` followed by anything other
-// than another `/` (which would be protocol-relative, e.g. `//evil.com`).
-function safeCallbackUrl(raw: string | undefined): string {
-  if (!raw) return "/";
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/";
-  return raw;
-}
+type SearchParams = Promise<{
+  callbackUrl?: string | string[];
+  error?: string | string[];
+  reason?: string | string[];
+}>;
 
 export default async function SignInPage({ searchParams }: { searchParams: SearchParams }) {
-  const { callbackUrl, error, reason } = await searchParams;
+  const query = await searchParams;
+  // A repeated callbackUrl is no destination: safeCallbackUrl sends an
+  // array home. The first value of the rest wins (firstParam).
+  const callbackUrl = query.callbackUrl;
+  const error = firstParam(query.error);
+  const reason = firstParam(query.reason);
   const safeDest = safeCallbackUrl(callbackUrl);
 
   // If already signed in, bounce straight to the destination — but only with a
@@ -49,8 +52,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
       <div className="w-full max-w-sm rounded-2xl border border-line bg-surface/60 p-8 shadow-xl">
         <h1 className="flex items-center gap-2.5 font-display text-2xl font-extrabold tracking-tight text-fg">
           <EmbedProductName>
-            {/* This app's own mark only under its own name (OE_PRODUCT_NAME). */}
-            {PRODUCT_NAME === DEFAULT_PRODUCT_NAME && <BrandMark size="sm" />}
+            {/* The deployment's icon (OE_BRAND_ICON_PATH), or this app's own mark under its own name. */}
+            <ProductMark product={PRODUCT_NAME} brandIconUrl={brandIconUrl()} />
             {PRODUCT_NAME}
           </EmbedProductName>
         </h1>
@@ -117,7 +120,10 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
               <form
                 action={async () => {
                   "use server";
-                  await signIn("google", { redirectTo: safeDest });
+                  // Always Google's account picker: a browser already signed in
+                  // to one account would otherwise go straight through as it,
+                  // so another account could never be chosen.
+                  await signIn("google", { redirectTo: safeDest }, { prompt: "select_account" });
                 }}
                 className={OIDC ? "mt-3" : "mt-6"}
               >

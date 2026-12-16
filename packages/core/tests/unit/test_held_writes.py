@@ -44,6 +44,44 @@ from .test_action_step import (
     _use,
 )
 
+
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install (local
+    login, or one that passed the shared secret), which may claim it
+    (``chat._may_claim``); the claim rules have their own tests
+    (``test_first_run_claim.py``)."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    # And everyone these tests sign in as is on the API's ALLOWED_EMAILS, so
+    # may set up an install nobody owns yet.
+    monkeypatch.setenv("ALLOWED_EMAILS", 'a@x.com,b@example.com,billing@acme.example,c@x.example,evil@x.com,evil@x.example,exec@example.com,new@x.example,ops@example.com,someone@evil.example,stranger@x.example')
+
+@pytest.fixture(autouse=True)
+def _route_checks_are_the_real_ones() -> None:
+    """The checks the decision route answers with are the app's own when a
+    test starts. A patch another test file left behind (one that outlived its
+    test) would otherwise change who may see or answer a run, and show here
+    as a wrong status rather than as the leak it is."""
+    from openexecutive.api.routes import chat, today
+    from openexecutive.api.routes import workflows as workflows_route
+    from openexecutive.people import store
+    from openexecutive.workflows import persistence
+
+    for module, name in (
+        (chat, "_resolve_caller_person_id"),
+        (today, "_audience_for"),
+        (workflows_route, "_run_reader"),
+        (workflows_route, "_visible_run"),
+        (persistence, "run_visible_to"),
+        (store, "is_principal_or_self"),
+    ):
+        fn = getattr(module, name)
+        where = (getattr(fn, "__module__", None), getattr(fn, "__qualname__", None))
+        assert where == (module.__name__, name), (
+            f"{module.__name__}.{name} is {where}, left patched by an earlier test"
+        )
+
+
 # Reuse the action-step tests' fixtures (a fake gateway + resolver, and a
 # captured audit log) under the same names.
 gateway = _action_step_tests.gateway
@@ -213,6 +251,34 @@ async def test_new_target_is_held_not_run(
     assert any(r["details"]["outcome"] == "held for approval" for r in audit
                if r["type"] == "workflow_tool_call")
     assert out[-1][0] == "output" and "held for approval" in out[-1][1]
+
+
+@pytest.mark.asyncio
+async def test_even_under_hands_off_a_new_target_waits(
+    monkeypatch: pytest.MonkeyPatch, gateway: _FakeGateway, audit: list[dict[str, Any]]
+) -> None:
+    """Nobody watches a workflow run: its write to a new target waits on a
+    card at every level, Hands-off too (levels.decide, UNATTENDED)."""
+    from openexecutive.orchestrator import outside_mode
+
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    provider = _ScriptedProvider(
+        [
+            _resp(_use(APPEND, {"spreadsheet_id": OTHER, "rows": [["x"]]}, "tu_1")),
+            _resp(_text("Filed it.")),
+        ]
+    )
+    _install(monkeypatch, provider)
+    out = []
+    async for item in act.run_action_step(
+        _step(max_tool_calls=1),
+        workflow_name="file_bills_wf", workflow_title="File bills", goal="File them.",
+        values={}, company_block="", prior_outputs={},
+        policy=_policy(approved={SHEET}),
+    ):
+        out.append(item)
+    assert [p.arguments["spreadsheet_id"] for k, p in out if k == "held"] == [OTHER]
+    assert gateway.calls == []
 
 
 @pytest.mark.asyncio
@@ -498,7 +564,11 @@ def test_owner_is_set_on_insert_only_and_approver_falls_back() -> None:
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from openexecutive.api.main import create_app
 
-    with TestClient(create_app()) as c:
+    # Local login is on here (``_trusted_local_caller``), so the app refuses
+    # a call not addressed to this computer (``api.main._local_login_gate``)
+    # before any route runs. Addressed to it, as a local login's own browser
+    # is, every answer below is the route's own.
+    with TestClient(create_app(), base_url="http://127.0.0.1") as c:
         yield c
 
 
@@ -542,10 +612,15 @@ def test_decision_endpoint_authorisation_and_states(
 
     _awaiting("run-a", asker)
     _caller(monkeypatch, other)
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 403
+    r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
+    assert r.status_code == 403, r.text
+    assert "waiting on" in r.json()["detail"]
     _caller(monkeypatch, None)
-    # A caller nobody resolved doesn't read the team's runs: not found.
-    assert client.post("/workflows/runs/run-a/decision", json={"decision": "approve"}).status_code == 404
+    # A caller nobody resolved doesn't read the team's runs: not found. The
+    # body names which check answered, should another one ever refuse first.
+    r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})
+    assert r.status_code == 404, r.text
+    assert "not found" in r.json()["detail"]
     _caller(monkeypatch, asker)
     assert client.post("/workflows/runs/run-a/decision", json={"decision": "maybe"}).status_code == 422
     r = client.post("/workflows/runs/run-a/decision", json={"decision": "approve"})

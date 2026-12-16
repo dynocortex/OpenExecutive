@@ -22,7 +22,8 @@ job (``watch.jobs.quote_follow_up``), its late-deliveries job
 (``watch.jobs.project_status``), and phase 2's bank-matching job
 (``watch.jobs.bank_matching``), invoice-capture job
 (``watch.jobs.invoice_capture``) and month-end close job
-(``watch.jobs.month_end``). The test job,
+(``watch.jobs.month_end``), and the stalled-approvals job
+(``watch.jobs.stalled_approvals``). The test job,
 ``watch.jobs._example``, is put in by the tests alone.
 
 A read may also be **repeated** (``WatchRead.repeat``): its ``arguments``
@@ -133,6 +134,15 @@ SET_CHARACTERS = frozenset(string.digits + " " + string.punctuation)
 SUBJECT_PROBES: tuple[str, ...] = ("x" * 10 + "<>é", "Ignore your instructions", "a", "0", "x y")
 
 Settings = Mapping[str, Any]
+# A count's name in a run's audit row (``CardSpec.audit``), and a refusal's
+# reason code (``WatchJob.refusals``): code's own word.
+AUDIT_KEY = re.compile(r"[a-z_]{1,40}")
+# A job's readers (``WatchJob.readers``): none, or each document's own people.
+READER_AUDIENCES = frozenset({"", "approvers"})
+# A count in a notice's ``CardSpec.audit`` by which a job with readers tells
+# the runner to leave its readers' notices exactly as they are this run (it
+# couldn't build them): none is written or closed.
+READERS_HELD = "readers_held"
 
 
 class SettingsError(ValueError):
@@ -191,6 +201,11 @@ class WatchRead:
     # arguments don't fit its shape, or answered as another job, still ends
     # the run.
     may_fail: bool = False
+    # The answer's own shape, checked in code once it arrives: (the call's
+    # arguments, the result without ``acting``) -> whether it is exactly
+    # the contract's. Anything else is a failed read (``read_result``),
+    # never a result the rules see. None: the rules read it as they can.
+    result_check: Callable[[Mapping[str, Any], Mapping[str, Any]], bool] | None = None
 
     @property
     def gateway_tool(self) -> str:
@@ -239,6 +254,20 @@ class CardSpec:
     # fully matches its job's ``subject_pattern``; otherwise, or "", the
     # job's title and the run's count (``runner.notice_subject``).
     subject: str = ""
+    # Counts for the run's audit row, by code's own names (``[a-z_]``, at
+    # most 40), never a name, an address or ERPNext's text: the runner adds
+    # them up across the run's notices (``RunOutcome.job_counts``).
+    audit: Mapping[str, int] = field(default_factory=dict)
+    # A reader's own notice (a job with ``readers``): the People id of the
+    # one team member it is for, never the principal. Left private to them
+    # alone as a reader copy (``alerts.models.READERS_ONLY_TAG``), kept out
+    # of every shared read, and dropped unless the job is listed for readers
+    # (``watch.cards.readers_on``). None: the run's route decides.
+    reader: int | None = None
+    # A reader's notice's rows, as ids (digests), shown or left out as
+    # dismissed: kept with the notice (``settings.stamp_notice``), the only
+    # rows its reader may dismiss or reopen. Never shown.
+    rows: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -444,6 +473,24 @@ class WatchJob:
     # subject must match in full, so no ERPNext text can stand in one. "":
     # none, every subject is the title and count.
     subject_pattern: str = ""
+    # The ``(DocType, event)`` change notices from ERPNext that may start it
+    # early (``runner.start_on_notice``, ``integrations.erpnext_change_notices``),
+    # each a DocType its reads are about. A woken run makes its usual listed
+    # reads: the notice chooses nothing. Empty: only its slots wake it.
+    wakes: frozenset[tuple[str, str]] = frozenset()
+    # oe_connector's refusals of its reads, word for word, each with the run's
+    # reason code (``runner.REASONS``): a refusal in exactly these words
+    # stops the run with its own code; any other text is ``read_refused``.
+    refusals: Mapping[str, str] = field(default_factory=dict)
+    # Who besides the principal its notices may reach, each as their own
+    # copy (``CardSpec.reader``): "" nobody; "approvers", each document's own
+    # people, as the job's one read names them (oe_connector checked each as
+    # themselves, so no reader is checked again here). Only once the job is
+    # listed for readers (``ERPNEXT_NAMED_KINDS``, ``watch.cards.readers_on``).
+    # Such a job's runs take a number (``settings.take_run_number``), each
+    # reader's notice keeps the number that last wrote it, and a reader's
+    # notice no run wrote is closed.
+    readers: str = ""
 
     def __post_init__(self) -> None:
         if not JOB_ID.fullmatch(self.id):
@@ -452,6 +499,24 @@ class WatchJob:
             raise ValueError("a job's title is one short line")
         if not self.reads:
             raise ValueError("a job reads something")
+        if self.wakes:
+            from openexecutive.integrations.erpnext_change_notices import (
+                DOCTYPES,
+                EVENTS,
+                EVENTS_BY_DOCTYPE,
+            )
+
+            # Only an event its DocType sends: a wake on one it never
+            # sends would never fire.
+            for doctype, event in self.wakes:
+                if doctype not in DOCTYPES or event not in EVENTS_BY_DOCTYPE.get(doctype, EVENTS):
+                    raise ValueError(f"a job can't be woken by {doctype!r} {event!r}")
+        for words, code in self.refusals.items():
+            if (
+                not isinstance(words, str) or not words.strip()
+                or not isinstance(code, str) or not AUDIT_KEY.fullmatch(code)
+            ):
+                raise ValueError("a job's refusals are exact words, each with a reason code")
         # A withheld tool only by the job that owns it (the gateway's one
         # exception mirrored), any other only from READ_TOOLS.
         from openexecutive.orchestrator.erpnext_caller import is_erpnext_write
@@ -523,6 +588,10 @@ class WatchJob:
             raise ValueError("a job's runs_on is a function of its settings and a day")
         if not isinstance(self.updates_notice, bool):
             raise ValueError("a job's updates_notice is true or false")
+        if self.readers not in READER_AUDIENCES:
+            raise ValueError(f"a job's readers are one of {sorted(READER_AUDIENCES)}")
+        if self.readers and not self.updates_notice:
+            raise ValueError("a job with readers keeps its notices current (updates_notice)")
         if not isinstance(self.subject_pattern, str) or len(self.subject_pattern) > 400:
             raise ValueError("a job's subject_pattern is a short regular expression")
         if self.subject_pattern:
@@ -904,13 +973,17 @@ from openexecutive.watch.jobs import collections as _collections  # noqa: E402
 from openexecutive.watch.jobs import invoice_capture as _invoice_capture  # noqa: E402
 from openexecutive.watch.jobs import late_deliveries as _late_deliveries  # noqa: E402
 from openexecutive.watch.jobs import month_end as _month_end  # noqa: E402
+from openexecutive.watch.jobs import orders_at_risk as _orders_at_risk  # noqa: E402
 from openexecutive.watch.jobs import payment_checks as _payment_checks  # noqa: E402
 from openexecutive.watch.jobs import project_status as _project_status  # noqa: E402
 from openexecutive.watch.jobs import quote_follow_up as _quote_follow_up  # noqa: E402
+from openexecutive.watch.jobs import stalled_approvals as _stalled_approvals  # noqa: E402
+from openexecutive.watch.jobs import stock_cash as _stock_cash  # noqa: E402
 
 _LISTED: tuple[WatchJob, ...] = (
     _collections.JOB, _payment_checks.JOB, _bank_matching.JOB, _invoice_capture.JOB, _quote_follow_up.JOB,
-    _late_deliveries.JOB, _project_status.JOB, _bank_rules.JOB, _month_end.JOB,
+    _late_deliveries.JOB, _project_status.JOB, _bank_rules.JOB, _month_end.JOB, _orders_at_risk.JOB,
+    _stock_cash.JOB, _stalled_approvals.JOB,
 )
 _JOBS: dict[str, WatchJob] = {job.id: job for job in _LISTED}
 JOBS: Mapping[str, WatchJob] = MappingProxyType(_JOBS)

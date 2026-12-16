@@ -14,6 +14,20 @@ export interface UploadedDocIn {
   domain?: string | null;
   /** A standing rule: in every chat turn (front matter `always: true`). */
   standing?: boolean;
+  /** The ERP record it is linked to, shown only to people who may read it. */
+  record?: DocRecord | null;
+  /** Whether the viewer may link it to a record or remove its link. */
+  may_tag?: boolean;
+}
+
+/** The ERP record a document is linked to. */
+export interface DocRecord {
+  doctype: string;
+  name: string;
+  /** The record's company, "" for a customer or supplier. */
+  company: string;
+  tagged_at: string;
+  source?: string;
 }
 
 export interface SyncedDocIn {
@@ -47,6 +61,10 @@ export interface DocRow {
   unreadableReason: string | null;
   /** A standing rule: in every chat turn. */
   standing: boolean;
+  /** Upload: the ERP record it is linked to, if any. */
+  record: DocRecord | null;
+  /** Upload: whether the viewer may link it or remove its link. */
+  mayTag: boolean;
 }
 
 export const SOURCE_LABELS: Record<DocSource, string> = {
@@ -81,6 +99,8 @@ export function mergeDocs(
       indexed: true,
       unreadableReason: null,
       standing: d.standing === true,
+      record: d.record ?? null,
+      mayTag: d.may_tag === true,
     })),
     ...[
       ["drive", drive] as const,
@@ -100,6 +120,8 @@ export function mergeDocs(
         indexed: f.indexed,
         unreadableReason: f.indexed ? null : (f.unreadable_reason ?? null),
         standing: false,
+        record: null,
+        mayTag: false,
       })),
     ),
   ];
@@ -122,6 +144,22 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** "Linked to Customer Metro Transit Works" — a row's record, in words. */
+export function recordLabel(record: DocRecord | null): string | null {
+  if (!record) return null;
+  const company = record.company ? ` (${record.company})` : "";
+  return `Linked to ${record.doctype} ${record.name}${company}`;
+}
+
+/**
+ * The tag picker's search text: what a person typed, trimmed, without the
+ * characters the ERP's search treats as wildcards. null when nothing is left.
+ */
+export function recordSearchText(typed: string): string | null {
+  const text = typed.replace(/[%_\\]/g, "").trim().slice(0, 60);
+  return text ? text : null;
+}
+
 /** "every 60 min" / "every 2 h" — how often a connected source re-syncs. */
 export function formatInterval(minutes: number): string {
   if (minutes % 60 === 0 && minutes >= 60) {
@@ -129,4 +167,43 @@ export function formatInterval(minutes: number): string {
     return h === 1 ? "every hour" : `every ${h} hours`;
   }
   return `every ${minutes} min`;
+}
+
+/** The bit of a DOM node the drop rules need, so they test without a DOM. */
+export interface NodeLike {
+  contains(other: unknown): boolean;
+}
+
+/**
+ * Files can be dropped anywhere on the documents panel. React bubbles events
+ * from a portal to this panel too, so a drop counts only when its target is
+ * inside the panel's own DOM. (The side panels are rendered outside it.)
+ */
+export function dropLandsOnPanel(panel: NodeLike, target: unknown): boolean {
+  return target != null && panel.contains(target);
+}
+
+/** A drag leaves the panel only when the pointer goes outside it, not when it crosses a child. */
+export function dragLeavesPanel(panel: NodeLike, relatedTarget: unknown): boolean {
+  return relatedTarget == null || !panel.contains(relatedTarget);
+}
+
+/** One upload batch at a time: a drop while files are still being added is ignored. */
+export function acceptsDrop(uploading: boolean, fileCount: number): boolean {
+  return !uploading && fileCount > 0;
+}
+
+/** The big "Add your first documents" box: only with no documents, and not mid-upload. */
+export function showEmptyDropBox({
+  loaded,
+  count,
+  uploading,
+  canAdd = true,
+}: {
+  loaded: boolean;
+  count: number;
+  uploading: boolean;
+  canAdd?: boolean;
+}): boolean {
+  return loaded && count === 0 && !uploading && canAdd;
 }

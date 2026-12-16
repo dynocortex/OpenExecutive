@@ -350,3 +350,18 @@ def test_the_same_draft_waiting_untied_is_tied_to_the_alert(
     assert _prepare(alert) == (model_card, False)
     assert alert_drafts.open_suggestions() == []
     assert json.loads(get_decision_instance(model_card).proposed_payload_json)["from_alert"] == alert.id
+
+
+def test_under_separation_of_duties_all_a_tap_leaves_no_todo_of_ones_own(
+    alerts_db: Path, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.integrations import erpnext_sod_all
+
+    monkeypatch.setenv("ERPNEXT_ROLE_READS", "true")
+    monkeypatch.setenv("ERPNEXT_DRAFT_SOD", "all")
+    alert_drafts.remember("overdue_receivable", OVERDUE["key"], FOLLOW_UP_SUGGESTION)
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _prepare(_alert("overdue_receivable", OVERDUE["key"]))
+    assert (refused.value.code, refused.value.message) == ("sod_own", erpnext_sod_all.OWN_TODO)
+    assert erp.calls == []

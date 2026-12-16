@@ -131,7 +131,10 @@ async def submit_answer(body: OnboardAnswerRequest, request: Request) -> Onboard
     state = process_answer(state, body.answer)
 
     if state.completed:
-        from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+        from openexecutive.api.routes.chat import (
+            _caller_is_principal_or_unclaimed,
+            unclaimed_refusal,
+        )
         from openexecutive.onboarding.profile_builder import build_and_save_profile
 
         # Saving adds people with their emails (the web sign-in allow-list)
@@ -142,7 +145,9 @@ async def submit_answer(body: OnboardAnswerRequest, request: Request) -> Onboard
             _wizard_sessions[body.session_id] = snapshot
             raise HTTPException(
                 status_code=403,
-                detail="Only the owner can save this form, because it adds people and their emails.",
+                detail=unclaimed_refusal(
+                    "Only the owner can save this form, because it adds people and their emails."
+                ),
             )
         try:
             build_and_save_profile(state)
@@ -190,7 +195,13 @@ async def _fire_post_onboarding_research(session_id: str) -> None:
     the job ``post-onboarding-research`` (its daily cap) and one turn of its
     own (the turn cap), so more than the month's cap holds it."""
     from openexecutive.audit import cost_caps
+    from openexecutive.scheduler.pause import is_paused
 
+    if await asyncio.to_thread(is_paused):
+        # It messages people on its own. Not queued: the scheduled research
+        # runs as usual once it is resumed.
+        logger.info("post-onboarding research not started: paused")
+        return
     with cost_caps.bind_job("post-onboarding-research"), cost_caps.bind_turn(fresh=True):
         await _post_onboarding_research(session_id)
 
@@ -400,10 +411,10 @@ def _refuse_unless_owner_or_unclaimed(request: Request) -> None:
     applies on save): a teammate, a demo person or a signed-in email on
     nobody's entry may not start or save the interview once there is an
     owner, and a service never may."""
-    from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+    from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed, unclaimed_refusal
 
     if not _caller_is_principal_or_unclaimed(request):
-        raise HTTPException(status_code=403, detail=OWNER_ONLY_SETUP)
+        raise HTTPException(status_code=403, detail=unclaimed_refusal(OWNER_ONLY_SETUP))
 
 
 def _persist_interview(session_id: str, session: InterviewSession) -> None:

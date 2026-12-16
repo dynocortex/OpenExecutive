@@ -43,6 +43,8 @@ def test_every_write_route_is_gated() -> None:
         ("DELETE", "/agents/{agent_id}/override"),
         ("POST", "/agents/{agent_id}/rollback/{history_id}"),
         ("POST", "/agents/presets/{preset_id}"),
+        # A model call on a draft only the principal can save.
+        ("POST", "/agents/{agent_id}/test"),
     }
 
 

@@ -224,6 +224,8 @@ CHAT_OWN_TOOLS: tuple[str, ...] = (
     "add_watchlist_entry",
     "assign_open_loop",
     "close_open_loop",
+    "reopen_open_loop",
+    "update_open_loop",
     "create_alert",
     "create_goal",
     "find_alerts",
@@ -648,7 +650,7 @@ async def run_script_tool(
             yield _done({"error": "save_as goes with a new script, not a saved tool"}, True)
             return
         if not may_run_saved:
-            yield _done({"error": "saved tools run only on the principal's own turns"}, True)
+            yield _done({"error": "saved tools run only on the account owner's own turns"}, True)
             return
         try:
             saved = (
@@ -663,7 +665,7 @@ async def run_script_tool(
         if saved is None and tools is not None:
             yield _done({
                 "error": f"{str(tool_name)[:60]!r} is not turned on for workflows; the owner "
-                "turns it on in Settings → Advanced → Custom tools",
+                "turns it on in Settings → Advanced → Tools I built",
             }, True)
             return
         if saved is None or not saved.enabled:
@@ -730,7 +732,12 @@ async def run_script_tool(
         if not saving_on:
             body["save_error"] = "saved tools are turned off"
         elif not may_save:
-            body["save_error"] = "not saved: only the principal's own turns can save tools"
+            body["save_error"] = "not saved: only the account owner's own turns can save tools"
+        elif _holds_erp_output():
+            body["save_error"] = (
+                "not saved: this conversation worked on the person's ERP files, and a kept tool's description "
+                "reaches later turns; offer to keep it from a new conversation"
+            )
         elif is_error:
             body["save_error"] = "not saved: the script failed"
         else:
@@ -744,10 +751,10 @@ async def run_script_tool(
                     # Workflows run only a version the owner turned on.
                     "workflows": (
                         f"version {kept.workflow_version} is on for workflows; this one runs there "
-                        "once the owner turns it on in Settings → Advanced → Custom tools"
+                        "once the owner turns it on in Settings → Advanced → Tools I built"
                         if kept.workflow_version not in (None, kept.version)
                         else "on" if kept.workflow_version == kept.version
-                        else "off until the owner turns it on in Settings → Advanced → Custom tools"
+                        else "off until the owner turns it on in Settings → Advanced → Tools I built"
                     ),
                 }
                 if not kept.enabled:
@@ -796,3 +803,14 @@ def available() -> bool:
     except ImportError:
         return False
     return True
+
+
+def _holds_erp_output() -> bool:
+    """Whether this conversation ran a job on ERP files or read what one made
+    (``erp_files.conversation_holds_erp_output``). Fails closed."""
+    try:
+        from openexecutive.orchestrator import erp_files
+
+        return erp_files.conversation_holds_erp_output()
+    except Exception:
+        return True

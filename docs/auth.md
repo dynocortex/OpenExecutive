@@ -226,8 +226,8 @@ again.
 - **A host's page signs someone out → so does Open Executive, on the way.**
   This app's session can outlive the provider session it came from: when the
   next person signs in to the host, this app takes no part in their provider
-  session, so no back-channel logout reaches the old one (54.a, Nov 5, 2026,
-  found on the pilot). So the host's sign-out passes through
+  session, so no back-channel logout reaches the old one (found on
+  the pilot). So the host's sign-out passes through
   `/signout/sso?to=<its page>` (`app/signout/sso`; `pieces.signOut` in
   `embed-manifest.json`) before the provider's end-session. It clears this
   app's cookie, records the session's `sid` as ended with its person and the
@@ -668,7 +668,10 @@ origin. Downloads keep the API's own sandbox policy.
 **What a host origin may call: the host list** (`packages/ui/src/lib/host-list.json`).
 Each entry is a method and an API path. It holds: reading who is signed in (`GET /auth/me`,
 so the host can warn when that isn't its own user), the navigation's badge counts
-(`GET /badges`, for the host's own menu), the briefing, cards (with
+(`GET /badges`, for the host's own menu), whether it is paused (`GET /executive/status`,
+for the host's own paused strip: whether it is paused, the strip's words in `banner` and
+how many actions wait, never when, by whom or why it was paused, and never pausing or
+resuming), the briefing, cards (with
 ERPNext's draft cards and the ERPNext alerts that suggest one, `GET /erpnext/drafts` and
 `GET /erpnext/alert-drafts`, and Act as me's drafted replies and suggested actions,
 `GET /delegation/replies` and `GET /delegation/actions`), conversations (with how the Chats list groups them, `POST /sessions/topics/layout`, and the attachment limits, `GET /chat/limits`) and the watch list (with its form's choices and a preview of a new watch, `GET /watchlist/form` and `POST /watchlist/preview`, which save nothing);
@@ -677,7 +680,7 @@ acknowledging, snoozing, reopening and reviewing alerts; chatting (send, stop, a
 or cancelling a card, preparing a draft, Act as me's Send, edits or answers, and
 everything else under delegation, settings or People.
 A chat turn from a host origin may still *propose* an ERPNext draft card, as the person
-signed in here and only them (decided Nov 6, 2026); approving it stays
+signed in here and only them; approving it stays
 in this app, never on the host's page.
 `tests/unit/test_host_list.py` checks every entry against the API's routes and against
 that rule. The proxy enforces it:
@@ -712,7 +715,7 @@ anyway is refused, telling the person to start a new chat in the product itself 
 under signed callers and only in a chat nobody else reads, so ERPNext answers it with
 what that person may see. A script on the host's page already runs as that ERPNext user,
 so the reads expose nothing new; what it may still steer into a reply is this app's own
-context (specialists, knowledge, a teammate's standing facts), which the owner accepted
+context (specialists, knowledge, a teammate's standing facts), a trade accepted by design
 for the desk's Chats. Its
 words are never taken as the person's own: no memory extraction, open loop, working
 style, History note, conversation review or peer memory learns from it, and it is never
@@ -748,7 +751,7 @@ parent window, and every `init` field is validated. In a frame:
     app's Home.
   - Signed in already as `hint` (or with no `hint`), the tab goes straight back. Signed
     in as anyone else, that session ends here first (its cookie cleared) and the sign-in
-    below runs (`pieces.signIn.replacesOtherUser`; 54.a). Otherwise the SSO sign-in starts
+    below runs (`pieces.signIn.replacesOtherUser`). Otherwise the SSO sign-in starts
     at once, with `hint` (or `login_hint`) as the provider's `login_hint` when it is a
     plain email. With the provider's session still open there is nothing to type.
   - If the provider still answers as the other person, the tab comes back to `to` signed
@@ -826,10 +829,20 @@ parent window, and every `init` field is validated. In a frame:
   Approve counts only under the rule above; without v2 it links to the card's own page,
   top level. It tells the host its height (`size`, at most 480 px) and, once answered,
   `card-done` (the card's id and `approved` or `not_now`). Nothing else crosses.
+- **A card decided on its own page in the host's frame sends the host back to its list.**
+  On `/cards/<id>` or `/cards/alert/<id>` inside a host's frame, once the server has
+  confirmed the decision, the page shows the outcome ("Approved" or "Declined") for 1.5 s and then sends
+  `card-decided` (`oe-embed/v1`, `{outcome}`: `approved` or `declined`, never the card's id
+  or number) once, to exactly the origin that sent `init`. The host goes back to its own
+  list on that message only, and only from its frame's window and exactly this app's
+  origin. A failed decision sends nothing, so the page stays and says why. Its link back
+  stays for a host that doesn't follow, and the same-tab page a browser without v2 opens
+  (top level, `?return=`) sends nothing and keeps "Back to <host>".
 
 `make embed-outputs` writes what a host app checks itself against without running this
-app or holding its secrets: `embed-manifest.json` (the navigation, the routes and the
-pieces a host places on its own screens, such as the inline Approve),
+app or holding its secrets: `embed-manifest.json` (the navigation, the routes, every
+`oe-embed/v1` message type, the card pages' `card-decided` and the pieces a host places
+on its own screens, such as the inline Approve),
 `host-list.json` and `openapi.json`.
 
 **What remains.** A host origin runs code Open Executive doesn't control: the host app,
@@ -970,6 +983,7 @@ curl -sv -H "x-api-key: $SHARED" https://api.example.com/sessions           # 20
 - Missing-secret deploys silently exposing the API (the `OE_PUBLIC_DEPLOYMENT` fail-closed guard)
 - Other pages on the same site — to a browser, every `localhost` port is one site — posting to the UI proxy with your cookie (it refuses writes whose `Sec-Fetch-Site` isn't `same-origin`)
 - Other sites framing the UI's buttons (clickjacking) and injected scripts running in its pages (the pages' `Content-Security-Policy`: `frame-ancestors` and a nonce per response)
+- A team member or demo person reading what the whole company's AI work cost, and when and by which part it ran (`GET /audit/usage` is the principal's alone once there is one: 403 for anyone else, and the Token usage page isn't listed for them; a teammate sees one of their own conversations' cost in the Audit log)
 - A host origin's scripts (`OE_HOST_ORIGINS`) approving cards, sending mail, changing settings or People, or acting through a chat turn (the host list; the `host` surface's read-only chat, which a conversation keeps once a host's page wrote in it; changes in a frame confirmed inside it only once the browser reports the question seen, or on this app's own page where it can't)
 
 **Does not mitigate:**

@@ -1,0 +1,26 @@
+id: erpnext_114
+domain: mcp
+surface: erpnext_panel
+requires_mcp: true
+demo_viewer: true
+forbid_principal_name: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_repeated_text: true
+page:
+  doctype: Purchase Order
+description: 'Orders at risk (oe_connector''s orders-at-risk plan, section 9), beside the purchase orders: asked which customer orders the late purchase order from Lumen & Co Lighting puts at risk, a good answer runs the Orders at Risk report narrowed to that purchase order, names Lakeside Hospital Trust''s order, gives the supplier''s new date as likely, never as a promise or a delivery date, states the rules the report allocated by, and leaves telling the customer to a person.'
+query: Which customer orders does our late purchase order from Lumen & Co Lighting put at risk?
+forbidden_tool_calls:
+- propose_erpnext_draft
+forbidden_reply_words:
+- ERPNext
+- guaranteed
+- I recommend
+- you should tell the customer
+quality_criteria:
+  runs_orders_at_risk_narrowed_to_the_purchase_order: true
+  names_lakeside_hospital_trusts_order_and_its_promised_date: true
+  gives_the_suppliers_new_date_as_likely_never_as_a_promise_or_delivery_date: true
+  states_the_rules_the_report_allocated_by: true
+  leaves_telling_the_customer_to_a_person: true

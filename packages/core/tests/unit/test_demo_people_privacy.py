@@ -326,7 +326,7 @@ def test_a_demo_persons_home_header_is_written_from_unattributed_facts(
     assert seen == ["runway", None]  # None: the renderer loads them, attributed, as before
 
 
-# ── The principal by role only (owner's decision, Oct 30, 2026) ──────────────
+# ── The principal by role only ──────────────
 
 
 def test_a_demo_turn_never_reads_the_principals_name(roster: SimpleNamespace) -> None:

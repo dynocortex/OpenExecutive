@@ -256,6 +256,37 @@ def test_a_run_someone_started_is_theirs_alone(
     assert get_run("sams", db_path=temp_db) is not None
 
 
+def test_the_person_a_run_waits_on_may_open_it_while_it_waits(
+    client: TestClient, temp_db: Path
+) -> None:
+    """A sign-off card on their Home opens the run: they may see it while it
+    waits on them, as they may answer it, and not once it stops waiting."""
+    from datetime import UTC, datetime, timedelta
+
+    from openexecutive.workflows.persistence import save_checkpoint, stop_run
+
+    create_run("sams", "board_prep", "Sam's", {}, db_path=temp_db, owner_person_id=7)
+    save_checkpoint("sams", "{}", 9, datetime.now(UTC) + timedelta(hours=1), db_path=temp_db)
+    caller: dict[str, int | None] = {"id": 9}
+    # A reader of their own runs only (not the team's), like a demo person.
+    # A patch scoped to this block, not monkeypatch: ``client`` already
+    # patched _run_reader, and monkeypatch (set up first, by conftest's
+    # autouse fixtures) is undone after it, so it would put ``client``'s
+    # team reader back for every later test in the process.
+    with patch(
+        "openexecutive.api.routes.workflows._run_reader",
+        lambda request: (caller["id"], False),
+    ):
+        assert client.get("/workflows/runs/sams").status_code == 200
+        caller["id"] = 8
+        assert client.get("/workflows/runs/sams").status_code == 404
+        assert stop_run("sams", db_path=temp_db)
+        caller["id"] = 9
+        assert client.get("/workflows/runs/sams").status_code == 404
+        caller["id"] = 7
+        assert client.get("/workflows/runs/sams").status_code == 200
+
+
 def test_run_visible_to_the_person_it_waits_on(temp_db: Path) -> None:
     from openexecutive.workflows.persistence import run_visible_to
 
@@ -878,3 +909,36 @@ def test_http_run_keeps_a_private_artifact_out_of_run_history(temp_db: Path) -> 
     run = get_run(run_id, db_path=temp_db)
     assert run is not None and run["status"] == "done"
     assert run["artifact"] == PRIVATE_RUN_ARTIFACT
+
+
+@pytest.mark.parametrize(("outcome", "status"), [("answered", 409), ("unrecorded", 503)])
+def test_a_decision_tells_an_answered_run_from_one_it_couldnt_record(
+    client: TestClient, temp_db: Path, monkeypatch: pytest.MonkeyPatch, outcome: str, status: int,
+) -> None:
+    """A run answered already is 409; an answer that couldn't be recorded as
+    a possible ERPNext read is 503, try again, not "answered already"."""
+    import sqlite3
+
+    from openexecutive.api.routes import workflows as workflows_route
+    from openexecutive.workflows import persistence, resumer
+
+    create_run("w", "board_prep", "Waits", {}, db_path=temp_db, owner_person_id=7)
+    with sqlite3.connect(temp_db) as conn:
+        conn.execute(
+            "UPDATE workflow_runs SET status = 'awaiting_human', awaiting_person_id = 7, state_json = '{}' "
+            "WHERE run_id = 'w'"
+        )
+    monkeypatch.setattr(workflows_route, "_caller_person_id", lambda request: 7)
+    monkeypatch.setattr("openexecutive.api.routes.chat._resolve_caller_person_id", lambda request: 7)
+
+    async def apply(run_id: str, resolution: object, db_path: object = None) -> bool:
+        if outcome == "unrecorded":
+            raise persistence.RunInputNotRecorded("the answer couldn't be recorded")
+        return False
+
+    monkeypatch.setattr(resumer, "apply_resolution", apply)
+    answer = client.post("/workflows/runs/w/decision", json={"decision": "approve"})
+    assert answer.status_code == status
+    if status == 503:
+        assert "Try again" in answer.json()["detail"]
+

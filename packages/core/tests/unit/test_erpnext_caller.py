@@ -344,3 +344,20 @@ def test_a_teammates_own_erpnext_read_counts_on_their_chats_next_message(
             session_id="telegram:42", private_to_person=5)
     assert _conversation_read_erpnext(SimpleNamespace(session_id="telegram:42", read_erpnext=False)) is True
     assert _conversation_read_erpnext(SimpleNamespace(session_id="telegram:43", read_erpnext=False)) is False
+
+
+@pytest.mark.parametrize("kind", ["hands_off", "approved_card"])
+def test_every_erpnext_call_is_signed_whatever_the_level(kind: str, phase2: Any) -> None:
+    """A hard rule (orchestrator.hard_rules, erpnext_signed_caller): the
+    asker's assertion goes with every call, Hands-off or approved alike."""
+    from openexecutive.orchestrator import levels
+
+    from ._relaxed import relaxed
+
+    phase2.roster["principal_speaking"] = True
+    gateway, forwarded = _gateway(['{"rows": []}'])
+    with relaxed(kind, phase2.monkeypatch):
+        assert levels.relaxed()
+        asyncio.run(gateway.call_tool({"name": "erpnext__run_report", "arguments": {"report_name": "Gross Profit"}}))
+    sent = forwarded.await_args.args[1]["arguments"]
+    assert _claims(sent[ASSERTION_ARG])["sub"] == "boss@example.com"

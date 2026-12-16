@@ -1,7 +1,7 @@
 """Names in a reply held to the turn's ERPNext results (oe_connector's
 ``docs/answer-check-plan.md``, section 2, "Names"; PR (b)).
 
-Decided Nov 4, 2026 (the owner): "just the numbers and names must be exact".
+By design, just the numbers and names must be exact.
 Every name of a record the reply gives (a customer, supplier, item, project,
 account, warehouse, or a document's own name such as ``SINV-00042``) must
 match a name in the turn's results exactly.
@@ -53,7 +53,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from openexecutive.orchestrator.figure_check import ErpnextResult
+from openexecutive.orchestrator.figure_check import PARTY_ACTIVITY_TOOL, ErpnextResult
 
 NameStatus = Literal["confirmed", "given", "from_text", "near", "unconfirmed"]
 NameKind = Literal["document", "cell", "bold", "phrase"]
@@ -258,6 +258,33 @@ def _rows(
                 _rows(src, value, _name_fields(doctypes, doctype, key), doctypes, None)
 
 
+# A customer's or supplier's story (``figure_check.PARTY_ACTIVITY_TOOL``):
+# the fields of its parts that hold a name (a document's, a project's, the
+# party's own and its group's), as the shared contract gives them.
+_STORY_NAME_FIELDS = frozenset({
+    "name", "customer_name", "supplier_name", "customer_group", "supplier_group", "territory", "country",
+    "payment_terms", "project_name", "voucher_no", "against",
+})
+
+
+def _story_names(src: NameSources, payload: dict[str, Any]) -> None:
+    """The names a story's result gives: the party, the company, the
+    profile's names and each list part's rows' names."""
+    for key in ("party", "company"):
+        if isinstance(payload.get(key), str):
+            src.add(payload[key])
+    for part, value in payload.items():
+        if not isinstance(value, dict):
+            continue
+        rows = [value] if part == "profile" else value.get("rows")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            for key, item in row.items():
+                if key in _STORY_NAME_FIELDS and isinstance(item, str):
+                    src.add(item)
+
+
 def name_sources_for(
     results: Iterable[ErpnextResult],
     *,
@@ -272,6 +299,9 @@ def name_sources_for(
     for result in results:
         payload = result.payload
         if not isinstance(payload, dict):
+            continue
+        if result.tool == PARTY_ACTIVITY_TOOL:
+            _story_names(src, payload)
             continue
         doctype = payload.get("doctype") or result.arguments.get("doctype")
         if not isinstance(doctype, str):

@@ -6,7 +6,7 @@ import { HOST_ORIGINS } from "@/lib/hostConfig";
 import { ownNavigation, signOutTarget } from "@/lib/signinReturn";
 
 // A host origin's page signs its user out of this app too, on its way to its
-// own sign-out (54.a, Nov 5, 2026). This app's session can outlive the
+// own sign-out. This app's session can outlive the
 // identity provider's session it came from, and when the next person signs in
 // to the host, this app takes no part in their provider session, so no
 // back-channel logout reaches the old one:

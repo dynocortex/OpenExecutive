@@ -530,6 +530,29 @@ def principal_command(email: str, name: str | None, role: str | None) -> None:
         raise SystemExit(1) from None
 
 
+@cli.command("erp-files")
+@click.option("--delete-all", "delete_all", is_flag=True, help="Delete every person's files of ERP rows now.")
+def erp_files_command(delete_all: bool) -> None:
+    """Files of ERP rows (orchestrator/erp_files.py): with --delete-all,
+    delete every one of them at once, their bytes and their rows, with one
+    audit row of counts. Without it, say how many there are."""
+    from openexecutive.orchestrator import erp_files
+
+    if delete_all:
+        count = erp_files.delete_all("erp-file-operator-delete-all")
+        console.print(f"Deleted {count} ERP file(s).", markup=False)
+        if erp_files.root_is_link():
+            console.print(
+                f"{erp_files.root()} is a link, so nothing under it was removed or followed: "
+                "look at what it points to and remove it by hand.",
+                markup=False,
+            )
+            raise SystemExit(1)
+        return
+    count = erp_files.count()
+    console.print(f"{count} ERP file(s) kept. --delete-all deletes them all.", markup=False)
+
+
 @cli.command("draft-seals")
 def draft_seals_command() -> None:
     """Print the seals this app recorded for the ERPNext drafts it made,
