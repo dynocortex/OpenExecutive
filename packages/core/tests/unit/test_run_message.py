@@ -50,6 +50,26 @@ def test_a_run_with_nothing_for_the_reader_sends_nothing(monkeypatch: pytest.Mon
     assert prompt["system"] == run_message.RUN_MESSAGE_SYSTEM
 
 
+def test_the_readers_address_never_goes_to_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.briefing.reader import Reader
+
+    provider = _Provider("Nothing to prepare.")
+    monkeypatch.setattr("openexecutive.providers.get_provider", lambda _m: provider)
+    monkeypatch.setattr("openexecutive.agents.utility_fast.get_fast_model", lambda: "claude-test")
+    monkeypatch.setattr("openexecutive.audit.usage.log_model_usage", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "openexecutive.briefing.reader.person_reader",
+        lambda pid: Reader(name="Pat Owner", emails=("pat@x.com", "pat@home.example")),
+    )
+    # The second address straddles the cut: no half of it is left.
+    report = "Sent to Pat Owner <pat@x.com>. " + "x" * (run_message._MAX_REPORT_CHARS - 40) + " pat@home.example"
+    asyncio.run(run_message.message_for_run(title="Prep", description="", artifact=report, person_id=3))
+    sent = provider.calls[0]["messages"][0]["content"]
+    assert "THE READER" in sent and "Pat Owner" in sent
+    assert "Sent to the reader <the reader>." in sent
+    assert "@" not in sent
+
+
 def test_the_message_is_what_the_model_wrote_with_tool_names_in_plain_words(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
