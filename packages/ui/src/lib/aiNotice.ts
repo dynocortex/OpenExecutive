@@ -5,3 +5,6 @@ export const AI_NOTICE = "You're talking to AI. It can make mistakes, so check w
 export const AI_NOTICE_ID = "chat-ai-notice";
 // Home's own box, which starts a chat.
 export const HOME_AI_NOTICE_ID = "home-ai-notice";
+// The Help panel, which opens beside any page, and first-time setup.
+export const HELP_AI_NOTICE_ID = "help-ai-notice";
+export const SETUP_AI_NOTICE_ID = "setup-ai-notice";

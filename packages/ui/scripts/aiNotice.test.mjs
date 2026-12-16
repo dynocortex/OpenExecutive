@@ -25,11 +25,19 @@ test("a screen reader hears it at the box", () => {
   assert.match(box, /aria-describedby=\{AI_NOTICE_ID\}/);
 });
 
-test("Home's box, which starts a chat, says it too", () => {
-  const home = read("components/Briefing.tsx");
-  assert.equal(home.split("{AI_NOTICE}").length - 1, 1);
-  assert.match(home, /aria-describedby=\{HOME_AI_NOTICE_ID\}/);
-  const line = home.slice(home.indexOf("<p id={HOME_AI_NOTICE_ID}"), home.indexOf("{AI_NOTICE}"));
-  assert.ok(line.length > 0 && line.length < 200);
-  assert.doesNotMatch(line, /hidden|sr-only|aria-hidden|opacity/);
-});
+// Home's box starts a chat; the Help panel and first-time setup are talks too.
+for (const [file, id] of [
+  ["components/Briefing.tsx", "HOME_AI_NOTICE_ID"],
+  ["components/askoe/AskOEPanel.tsx", "HELP_AI_NOTICE_ID"],
+  ["components/onboard/OnboardConversation.tsx", "SETUP_AI_NOTICE_ID"],
+  ["components/onboard/OnboardDescribe.tsx", "SETUP_AI_NOTICE_ID"],
+]) {
+  test(`${file} says it too, once, tied to its box`, () => {
+    const source = read(file);
+    assert.equal(source.split("{AI_NOTICE}").length - 1, 1);
+    assert.ok(source.includes(`aria-describedby={${id}}`));
+    const line = source.slice(source.indexOf(`<p id={${id}}`), source.indexOf("{AI_NOTICE}"));
+    assert.ok(line.length > 0 && line.length < 200);
+    assert.doesNotMatch(line, /hidden|sr-only|aria-hidden|opacity/);
+  });
+}
