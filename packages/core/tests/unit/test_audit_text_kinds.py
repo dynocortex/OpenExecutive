@@ -454,3 +454,31 @@ def test_a_legal_hold_changes_no_row_and_its_end_starts_the_clearing(
     assert _rows_with_the_word(copy) == set(kept)
     assert not [row for row in _everything(db) if "robin@" in str(row)]
     assert not [row for row in _everything(copy) if "robin@" in str(row)]
+
+
+def test_a_removed_persons_card_taps_and_chat_messages_are_cleared_at_once(db: Path) -> None:
+    """They name the person but belong to no conversation of theirs."""
+    gone = people_store.upsert_person(full_name="Robin Leaver", email="robin@fernway.example")
+    sam = people_store.upsert_person(full_name="Sam Stays", email="sam@fernway.example")
+    audit = AuditLogger(db)
+
+    def tap(person: int) -> int:
+        return int(audit.log(
+            "integration_inbound", f"Slack card 7: tapped Approve: {QUESTION}", actor="slack",
+            details={"channel": "slack", "decision_id": 7, "choice": "approve", "person_id": person},
+        ) or 0)
+
+    def message(person: int) -> int:
+        return int(audit.log(
+            "integration_inbound", f"Inbound google_chat from someone: {QUESTION}", actor="google_chat",
+            details={"channel": "google_chat", "sender_person_id": person, "preview": QUESTION},
+        ) or 0)
+
+    theirs, others = (tap(gone), message(gone)), (tap(sam), message(sam))
+    assert people_store.archive_person(gone)
+    for row_id in theirs:
+        event = audit.get(row_id)
+        assert event is not None and WORD not in f"{event.summary}{event.details}"
+    for row_id in others:
+        event = audit.get(row_id)
+        assert event is not None and WORD in event.summary

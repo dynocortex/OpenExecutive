@@ -530,11 +530,13 @@ WITHDRAWABLE = frozenset({"meeting_brief_prepared"})
 # conversation is deleted and when a person is removed
 # (audit/text_retention.py).
 
-# The cleared rows whose ``details.person_id`` says whose words they hold:
+# The cleared rows whose ``details.person_id`` (a Google Chat message's is
+# ``sender_person_id``) says whose words they hold, or who tapped the card:
 # cleared with that person, though no conversation of theirs is named. Never
 # a turn's rows, where it can be someone the conversation was about.
 PERSON_TEXT_EVENT_TYPES: tuple[str, ...] = (
-    "attunement", "chat_review", "delegation_inbox_mail", "human_resolution", "peer_memory",
+    "attunement", "chat_review", "delegation_inbox_mail", "human_resolution", "integration_inbound",
+    "peer_memory",
 )
 
 # What a cleared row keeps of its details: numbers, flags and these few
@@ -619,11 +621,13 @@ def cleared_details(event_type: str, details: dict[str, Any], reason: str) -> di
 def person_text_where(people: str) -> str:
     """The rows a person's own words are in, for ``redact_text_rows``: those
     private to them and those naming them as whose words they are. ``people``
-    is SQL for the ids (a ``?`` or a select), used twice."""
+    is SQL for the ids (a ``?`` or a select), used three times."""
     kinds = ",".join(f"'{t}'" for t in PERSON_TEXT_EVENT_TYPES)
     return (
         f"private_to_person IN ({people}) OR (event_type IN ({kinds}) AND "
-        f"CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.person_id') END IN ({people}))"
+        f"(CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.person_id') END IN ({people})"
+        f" OR CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.sender_person_id') END"
+        f" IN ({people})))"
     )
 
 
@@ -977,7 +981,7 @@ class AuditLogger:
         raises on a database error."""
         ids = [s for s in session_ids if s]
         changed = self._redact(
-            person_text_where("?"), (int(person_id), int(person_id)), why=": person removed", reason="removed",
+            person_text_where("?"), (int(person_id),) * 3, why=": person removed", reason="removed",
         )
         for start in range(0, len(ids), 500):
             chunk = ids[start:start + 500]

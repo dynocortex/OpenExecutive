@@ -6816,7 +6816,8 @@ audit:
     created_at (less a minute), never older ones under a reused id, and none
     when it has no row; a failure fails the delete; at once when a person is archived
     (clear_person, from people.store._after_archive: their private_to_person
-    rows, the PERSON_TEXT_EVENT_TYPES rows whose details.person_id is theirs,
+    rows, the PERSON_TEXT_EVENT_TYPES rows whose details.person_id or
+    sender_person_id is theirs (card taps in a chat app among them),
     and every speaker's rows in the sessions whose caller_person_id is
     theirs), never on a suspend alone, which stays reversible with
     everything. The daily pass also

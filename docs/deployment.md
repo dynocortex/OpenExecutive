@@ -577,18 +577,31 @@ their times, codes and counts. Records of decisions keep their wording: changed
 company facts, alert and approval cards, what was done from a card, goals and
 watches, document and workflow names, and the reason typed when pausing. The
 email address of whoever acted or signed in becomes their person number after
-the same period (never on a delete or a removal). An
-email from someone outside the team belongs to no conversation and no person
-here, so only the period clears it. There is no grace period: the first daily run after the upgrade clears
-every row older than the period, in the live database and in every client
-slot's saved copy, then compacts the database file once. An installation that
+the same period (never on a delete or a removal). An email from someone outside
+the team belongs to no conversation and no person here, so only the period
+clears it. There is no grace period: the first daily run after the upgrade
+clears every row older than the period, and at any age those of people already
+archived, in the live database and in every client slot's saved copy, then
+compacts the database file once. An installation that
 must keep these words, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
 **before upgrading**: the audit log then keeps them through the period, a
 delete and a removal. It isn't a full legal hold: deleting a conversation still
 deletes the conversation itself, and the answer check's record of changed
 sentences still loses its text after 30 days. It can be set only here, never
 from the web app; the API logs `chat_text_hold=true|false` at boot. Backups
-keep older copies until they expire, so keep them no longer than the period.
+keep older copies until they expire, so keep them no longer than the period. A
+conversation deleted while `keep` is set keeps its words in the audit log until
+they reach the period, also after `keep` is taken off.
+
+**What the audit log keeps with no end date, for an erasure request.** Look in
+these places for a person's name or address:
+- Records of decisions (the kinds in `audit/kept_text.py`): a card's headline
+  or text, a company fact, a goal or a document's name can name a person, and
+  "may go on its own" rows a recipient's address.
+- `session_id`: a conversation in a chat app carries an id from outside (a
+  Slack, Discord or Telegram user, a Google Chat space), and a mail
+  conversation without a thread id the sender's address (`email:<address>`).
+- Rows about mail that keep a message's or a thread's id.
 
 ---
 
