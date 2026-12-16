@@ -6793,8 +6793,19 @@ audit:
   redaction: openexecutive.audit.redaction strips secrets and bounds detail blobs (`_DETAILS_MAX_LEN`) so a runaway tool input never bloats the index.
   text_retention: |
     openexecutive.audit.text_retention.
-    The rows that carry a conversation's words, logger.TEXT_EVENT_TYPES
-    (chat_turn, tool_invocation, specialist_consult), have them cleared:
+    Every row's words are cleared but those of the types audit/kept_text.py
+    lists: DECISION_RECORDS (a company fact, an alert or approval card, what
+    was done from a card, a goal, a watch, a document's or workflow's name,
+    the reason typed when pausing) and CODES_ONLY (ids, codes and counts). So
+    a new type is cleared unless listed, and test_audit_text_kinds.py fails
+    until it is classified. Cleared, then: turns, tool calls, specialist
+    consults, incoming and outgoing message rows, turn entries
+    (memory_snapshot), knowledge searches, the reply checks, the passes over a
+    finished conversation, scheduled actions. An address in actor (any type,
+    the kept ones too) and in a sign-in row's summary becomes person:<id>,
+    every id when several people have had it, unknown when nobody has
+    (logger.replace_addresses), by the period alone, never on a delete or an
+    archive. When:
     after CHAT_TURN_TEXT_DAYS (default 90, 7 to 3650) by a daily scheduler
     pass (clear_old_text, from scheduler.runner._maybe_clear_conversation_text);
     at once when a conversation is deleted (clear_session, from
@@ -6805,7 +6816,8 @@ audit:
     created_at (less a minute), never older ones under a reused id, and none
     when it has no row; a failure fails the delete; at once when a person is archived
     (clear_person, from people.store._after_archive: their private_to_person
-    rows, and every speaker's rows in the sessions whose caller_person_id is
+    rows, the PERSON_TEXT_EVENT_TYPES rows whose details.person_id is theirs,
+    and every speaker's rows in the sessions whose caller_person_id is
     theirs), never on a suspend alone, which stays reversible with
     everything. The daily pass also
     clears archived people's rows an archive missed. Clearing
@@ -6819,7 +6831,7 @@ audit:
     leaves the file: the clearing connection runs PRAGMA secure_delete=ON
     and a wal_checkpoint(TRUNCATE) follows (a reader holding the log makes
     it busy: logged, and the daily pass checkpoints again); the first daily
-    pass after the upgrade, found by its first_run marker in SQL, and marked
+    pass after the upgrade, found by its first_run_all_kinds marker in SQL, and marked
     only when every slot copy cleared (else retried the next day),
     VACUUMs the live file once (for text freed earlier, e.g. by
     drop_full) and clears every client slot copy on disk

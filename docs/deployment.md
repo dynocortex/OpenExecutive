@@ -569,10 +569,17 @@ them, once per database (each is recorded by name in `delegation_upgrades`):
   `SELECT COUNT(*) FROM delegation_handle_it WHERE chosen_at = (SELECT done_at FROM delegation_upgrades WHERE name = 'handle_it_kept_on');`
 
 **Conversation words in the audit log.** From this release the audit log
-keeps a conversation's words (the text of each turn, tool call and specialist
-consult) for `CHAT_TURN_TEXT_DAYS`, 90 days by default, and clears them at once
-when a conversation is deleted or a person is removed; the rows themselves
-stay. There is no grace period: the first daily run after the upgrade clears
+keeps people's words (the text of each turn, tool call, specialist consult,
+incoming message and knowledge search, and of the checks and passes over them)
+for `CHAT_TURN_TEXT_DAYS`, 90 days by default, and clears them at once when a
+conversation is deleted or a person is removed; the rows themselves stay, with
+their times, codes and counts. Records of decisions keep their wording: changed
+company facts, alert and approval cards, what was done from a card, goals and
+watches, document and workflow names, and the reason typed when pausing. The
+email address of whoever acted or signed in becomes their person number after
+the same period (never on a delete or a removal). An
+email from someone outside the team belongs to no conversation and no person
+here, so only the period clears it. There is no grace period: the first daily run after the upgrade clears
 every row older than the period, in the live database and in every client
 slot's saved copy, then compacts the database file once. An installation that
 must keep these words, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
