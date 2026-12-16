@@ -1,0 +1,560 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for customer disputes: three draft kinds (an OE Dispute, a credit note and a return delivery), the DISPUTED refusal, and what the reads add. Both repos' tests read this file; a change here changes both. The kinds are drafts like every other (propose_erpnext_draft, draft_check, then the card's approval through draft_create), each off until listed in oe_connector_draft_doctypes, fingerprints required. draft_dispute's evidence is a list of tables in the alerts' shape, exactly {heading, currency, columns, rows} each, at most evidence_caps; a cut table is said in the card's notes (truncated_note), never by a key. A summary with base_ figures carries company_currency beside currency. draft_check answers {ok, doctype, summary, fingerprint, docstatus 0}, and for draft_dispute also evidence, not_shown and notes (plain-text lines, held as untrusted) beside the summary, none of them in it; the fingerprint is the summary's, so evidence and anything the invoice still owes never move it. Amounts are in the document's currency with base_ figures in the company's. A refusal arrives as a tool error with exactly its words ({...} filled as plain text). Dates are the site's local date. A dispute's note and the documents' text are ERPNext text, held as untrusted. No result names who recorded or closed a dispute (a User), and none holds a contact, email or phone.",
+	"kinds": {
+		"OE Dispute": {
+			"tool": "draft_dispute",
+			"fields": {
+				"type": "object",
+				"properties": {
+					"sales_invoice": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"reason": {
+						"enum": [
+							"Short shipped",
+							"Damaged",
+							"Wrong price",
+							"Not received",
+							"Wrong item",
+							"Other"
+						]
+					},
+					"lines": {
+						"type": "array",
+						"minItems": 1,
+						"maxItems": 20,
+						"items": {
+							"type": "object",
+							"properties": {
+								"row": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"qty": {
+									"type": "number",
+									"exclusiveMinimum": 0
+								},
+								"rate": {
+									"type": "number",
+									"minimum": 0
+								}
+							},
+							"required": [
+								"row",
+								"qty"
+							],
+							"additionalProperties": false
+						}
+					},
+					"note": {
+						"type": "string",
+						"maxLength": 300
+					}
+				},
+				"required": [
+					"sales_invoice",
+					"reason",
+					"lines"
+				],
+				"additionalProperties": false
+			},
+			"summary": {
+				"sales_invoice": "ACC-SINV-2026-00107",
+				"customer": "Example Customer Ltd",
+				"company": "Example Company",
+				"currency": "USD",
+				"reason": "Damaged",
+				"lines": [
+					{
+						"row": 2,
+						"item_code": "EXAMPLE-ITEM",
+						"qty": 4,
+						"invoiced_qty": 10,
+						"invoiced_rate": 41.5,
+						"rate": null,
+						"amount": 166.0
+					}
+				],
+				"disputed_amount": 166.0,
+				"note": "Four units arrived with cracked housings.",
+				"company_currency": "USD"
+			},
+			"fingerprint_excludes": [
+				"evidence",
+				"not_shown",
+				"outstanding"
+			],
+			"evidence": [
+				{
+					"heading": "Delivered and invoiced",
+					"currency": null,
+					"columns": [
+						{
+							"key": "item",
+							"label": "Row and item",
+							"type": "text"
+						},
+						{
+							"key": "invoiced",
+							"label": "Invoiced",
+							"type": "number"
+						},
+						{
+							"key": "delivery_note",
+							"label": "Delivery note",
+							"type": "doc"
+						},
+						{
+							"key": "shipped",
+							"label": "Shipped",
+							"type": "number"
+						},
+						{
+							"key": "returned",
+							"label": "Returned",
+							"type": "number"
+						},
+						{
+							"key": "credited",
+							"label": "Credited",
+							"type": "number"
+						}
+					],
+					"rows": [
+						{
+							"item": "2: EXAMPLE-ITEM",
+							"invoiced": 10,
+							"delivery_note": {
+								"doctype": "Delivery Note",
+								"name": "MAT-DN-2026-00001"
+							},
+							"shipped": 10,
+							"returned": 0,
+							"credited": 0
+						}
+					]
+				},
+				{
+					"heading": "Prices",
+					"currency": "USD",
+					"columns": [
+						{
+							"key": "item",
+							"label": "Row and item",
+							"type": "text"
+						},
+						{
+							"key": "list_rate",
+							"label": "List rate",
+							"type": "money"
+						},
+						{
+							"key": "order_rate",
+							"label": "Order rate",
+							"type": "money"
+						},
+						{
+							"key": "invoiced_rate",
+							"label": "Invoiced rate",
+							"type": "money"
+						},
+						{
+							"key": "difference",
+							"label": "Difference",
+							"type": "money"
+						}
+					],
+					"rows": [
+						{
+							"item": "2: EXAMPLE-ITEM",
+							"list_rate": 41.5,
+							"order_rate": 41.5,
+							"invoiced_rate": 41.5,
+							"difference": 0.0
+						}
+					]
+				},
+				{
+					"heading": "Inspections",
+					"currency": null,
+					"columns": [
+						{
+							"key": "item",
+							"label": "Item",
+							"type": "text"
+						},
+						{
+							"key": "inspection",
+							"label": "Inspection",
+							"type": "doc"
+						},
+						{
+							"key": "type",
+							"label": "Type",
+							"type": "text"
+						},
+						{
+							"key": "status",
+							"label": "Status",
+							"type": "text"
+						},
+						{
+							"key": "date",
+							"label": "Date",
+							"type": "date"
+						}
+					],
+					"rows": []
+				}
+			],
+			"evidence_notes_example": [
+				"MAT-DN-2026-00001: delivered 2026-11-20, status Completed, transport receipt LR-123 of 2026-11-19 by Example Carrier.",
+				"ACC-SINV-2026-00001 delivered its own goods; there is no separate delivery note.",
+				"No inspection is recorded.",
+				"A proof of delivery is read in the person's own conversation.",
+				"Only the first 10 rows of Delivered and invoiced are shown."
+			],
+			"not_shown_example": [
+				{
+					"doctype": "Quality Inspection",
+					"reason": "cannot_read"
+				}
+			],
+			"refusals": [
+				{
+					"case": "invoice_not_disputable",
+					"words": "{sales_invoice} can't be disputed here: it must be a submitted invoice, not a return, that this ERPNext user can read."
+				},
+				{
+					"case": "already_open",
+					"words": "{sales_invoice} already has an open dispute ({dispute})."
+				},
+				{
+					"case": "no_such_row",
+					"words": "{sales_invoice} has no row {row}."
+				},
+				{
+					"case": "too_much",
+					"words": "Row {row} invoiced {invoiced}; a dispute can't be about more."
+				},
+				{
+					"case": "rate_not_lower",
+					"words": "Row {row}'s expected rate must be below the invoiced {rate}."
+				},
+				{
+					"case": "bad_reason",
+					"words": "reason is one of: Short shipped, Damaged, Wrong price, Not received, Wrong item, Other."
+				},
+				{
+					"case": "note_not_plain",
+					"words": "The note is plain text of at most 300 characters."
+				}
+			],
+			"evidence_caps": {
+				"tables": 3,
+				"rows": 10,
+				"columns": 6,
+				"heading_chars": 120,
+				"label_chars": 40,
+				"cell_chars": 140
+			},
+			"truncated_note": "Only the first {rows} rows of {heading} are shown."
+		},
+		"Sales Invoice": {
+			"tool": "draft_credit_note",
+			"is_return_only": true,
+			"fields": {
+				"type": "object",
+				"properties": {
+					"sales_invoice": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"dispute": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"lines": {
+						"type": "array",
+						"minItems": 1,
+						"maxItems": 20,
+						"items": {
+							"type": "object",
+							"properties": {
+								"row": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"qty": {
+									"type": "number",
+									"exclusiveMinimum": 0
+								},
+								"rate": {
+									"type": "number",
+									"minimum": 0
+								}
+							},
+							"required": [
+								"row",
+								"qty"
+							],
+							"additionalProperties": false
+						}
+					},
+					"posting_date": {
+						"type": "string",
+						"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+					}
+				},
+				"required": [
+					"sales_invoice",
+					"dispute",
+					"lines"
+				],
+				"additionalProperties": false
+			},
+			"summary": {
+				"return_against": "ACC-SINV-2026-00107",
+				"dispute": "DSP-2026-0003",
+				"customer": "Example Customer Ltd",
+				"company": "Example Company",
+				"currency": "USD",
+				"company_currency": "USD",
+				"posting_date": "2026-12-03",
+				"lines": [
+					{
+						"row": 2,
+						"item_code": "EXAMPLE-ITEM",
+						"qty": -4,
+						"rate": 41.5,
+						"amount": -166.0
+					}
+				],
+				"taxes": [
+					{
+						"description": "Sales tax",
+						"rate": 8.0,
+						"tax_amount": -13.28
+					}
+				],
+				"totals": {
+					"net_total": -166.0,
+					"grand_total": -179.28,
+					"base_grand_total": -179.28
+				},
+				"settles_invoice": true,
+				"stays_billed": true,
+				"remarks": "Credit for dispute DSP-2026-0003 on ACC-SINV-2026-00107"
+			},
+			"pins": [
+				"posting_date"
+			],
+			"settings": {
+				"update_outstanding_for_self": 0,
+				"update_billed_amount_in_delivery_note": 0
+			},
+			"card_words_example": "Once submitted, it lowers what ACC-SINV-2026-00107 owes by $179.28. Nothing comes back, so the delivery stays billed.",
+			"cap": {
+				"setting": "oe_connector_draft_max_value",
+				"key": "Sales Invoice",
+				"on": "abs(base_grand_total)"
+			},
+			"changed_at_approval": [
+				"the dispute was closed since",
+				"a row is now beyond what may be credited"
+			],
+			"refusals": [
+				{
+					"case": "dispute_not_open",
+					"words": "{dispute} isn't an open dispute on {sales_invoice}."
+				},
+				{
+					"case": "row_not_disputed",
+					"words": "Row {row} isn't one {dispute} names."
+				},
+				{
+					"case": "beyond_creditable",
+					"words": "Row {row} can be credited at most {left} more."
+				},
+				{
+					"case": "rate_above_invoiced",
+					"words": "Row {row}'s credit rate can't be above the invoiced {rate}."
+				},
+				{
+					"case": "credit_waiting",
+					"words": "A draft credit note on {sales_invoice} already waits ({name}).",
+					"name_when_unreadable": "one you can't open"
+				},
+				{
+					"case": "no_dispute_named",
+					"words": "No open dispute was named."
+				}
+			]
+		},
+		"Delivery Note": {
+			"tool": "draft_return_delivery",
+			"is_return_only": true,
+			"fields": {
+				"type": "object",
+				"properties": {
+					"delivery_note": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"dispute": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 140
+					},
+					"lines": {
+						"type": "array",
+						"minItems": 1,
+						"maxItems": 20,
+						"items": {
+							"type": "object",
+							"properties": {
+								"row": {
+									"type": "integer",
+									"minimum": 1
+								},
+								"qty": {
+									"type": "number",
+									"exclusiveMinimum": 0
+								}
+							},
+							"required": [
+								"row",
+								"qty"
+							],
+							"additionalProperties": false
+						}
+					},
+					"posting_date": {
+						"type": "string",
+						"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+					}
+				},
+				"required": [
+					"delivery_note",
+					"dispute",
+					"lines"
+				],
+				"additionalProperties": false
+			},
+			"summary": {
+				"return_against": "MAT-DN-2026-00001",
+				"dispute": "DSP-2026-0003",
+				"customer": "Example Customer Ltd",
+				"company": "Example Company",
+				"currency": "USD",
+				"company_currency": "USD",
+				"posting_date": "2026-12-03",
+				"warehouse": "Sales Returns - EX",
+				"lines": [
+					{
+						"row": 1,
+						"item_code": "EXAMPLE-ITEM",
+						"qty": -4,
+						"rate": 41.5,
+						"amount": -166.0,
+						"warehouse": "Sales Returns - EX"
+					}
+				],
+				"totals": {
+					"grand_total": -166.0,
+					"base_grand_total": -166.0
+				}
+			},
+			"pins": [
+				"posting_date"
+			],
+			"cap": {
+				"setting": "oe_connector_draft_max_value",
+				"key": "Delivery Note",
+				"on": "abs(base_grand_total)"
+			},
+			"refusals": [
+				{
+					"case": "delivery_not_returnable",
+					"words": "{delivery_note} can't be returned here: it must be a submitted delivery note, not a return, that this ERPNext user can read."
+				},
+				{
+					"case": "dispute_not_open",
+					"words": "{dispute} isn't an open dispute."
+				},
+				{
+					"case": "row_not_disputed",
+					"words": "Row {row} of {delivery_note} isn't behind a row {dispute} names."
+				},
+				{
+					"case": "beyond_returnable",
+					"words": "Row {row} can come back at most {left} more."
+				},
+				{
+					"case": "return_waiting",
+					"words": "A draft return of {delivery_note} already waits ({name}).",
+					"name_when_unreadable": "one you can't open"
+				},
+				{
+					"case": "no_dispute_named",
+					"words": "No open dispute was named."
+				}
+			]
+		}
+	},
+	"demo_refusal": {
+		"words": "A demo account doesn't record disputes, credit notes or returns."
+	},
+	"disputed": {
+		"prefix": "DISPUTED",
+		"words": "DISPUTED: This invoice has an open dispute ({dispute}), so no reminder is made for it.",
+		"_note": "build_dunning's refusal for an invoice with an open dispute; the executor matches the prefix, as it matches CHANGED_SINCE_PROPOSED"
+	},
+	"customer_payment_record": {
+		"disputed_max": 20,
+		"row_adds": {
+			"disputed": [
+				{
+					"sales_invoice": "ACC-SINV-2026-00107",
+					"dispute": "DSP-2026-0003",
+					"opened_on": "2026-12-01",
+					"days_open": 12
+				}
+			]
+		},
+		"_note": "per customer, the overdue invoices with an open dispute, oldest first; present only while oe_connector_disputes is 1, otherwise the row is as today"
+	},
+	"get_record_history": {
+		"max": 5,
+		"adds": {
+			"disputes": [
+				{
+					"name": "DSP-2026-0003",
+					"status": "Open",
+					"reason": "Damaged",
+					"opened_on": "2026-12-01",
+					"days_open": 12,
+					"closed_on": null,
+					"outcome": null,
+					"outcome_doctype": null,
+					"outcome_name": null,
+					"note": "Four units arrived with cracked housings."
+				}
+			]
+		},
+		"outcomes": [
+			"Credited",
+			"Paid",
+			"Withdrawn by the customer",
+			"Not upheld",
+			"Recorded in error",
+			"Canceled"
+		],
+		"_note": "open first, then the latest closed; a caller who can't read disputes gets \"OE Dispute (this ERPNext user cannot read it)\" in not_shown, a string like the history's other entries; present only while oe_connector_disputes is 1"
+	}
+}

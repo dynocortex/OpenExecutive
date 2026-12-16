@@ -543,7 +543,28 @@ def test_call_tool_defaults_empty_arguments(tmp_path: Path) -> None:
     assert called_args[1]["arguments"] == {}
 
 
-def test_load_mcp_server_passes_name_and_url(tmp_path: Path) -> None:
+@pytest.fixture
+def principal_turn(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The principal's own turn on an interactive surface, a principal on the
+    roster and a public address: what load_mcp_server needs before it reads
+    the name (orchestrator/runtime_servers.py)."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import runtime_servers
+    from openexecutive.orchestrator.schedule_tools import set_session
+
+    monkeypatch.setattr("openexecutive.orchestrator.content_trust.principal_only_withheld", lambda s: frozenset())
+    monkeypatch.setattr("openexecutive.people.store.find_principal_person", lambda: SimpleNamespace(id=1))
+
+    async def public(url: str) -> None:
+        return None
+
+    monkeypatch.setattr(runtime_servers, "_address_refusal", public)
+    return lambda: set_session(SimpleNamespace(session_id="s-1"))
+
+
+def test_load_mcp_server_is_refused_off_the_principals_own_turn(tmp_path: Path) -> None:
+    # No principal's turn bound: refused before anything reaches extensible-mcp.
     session = _make_mock_session()
     session.call_tool.return_value = _make_text_result('{"ok": true}')
     config = tmp_path / "mcp_servers.json"
@@ -556,14 +577,12 @@ def test_load_mcp_server_passes_name_and_url(tmp_path: Path) -> None:
             return await gw.load_mcp_server({"name": "hubspot", "url": "https://mcp.hubspot.com"})
 
     result = asyncio.run(_run())
-    session.call_tool.assert_awaited_with(
-        "load_mcp_server", {"name": "hubspot", "url": "https://mcp.hubspot.com"}
-    )
-    assert json.loads(result)["ok"] is True
+    assert "not available here" in json.loads(result)["error"]
+    assert all(c.args[0] != "load_mcp_server" for c in session.call_tool.await_args_list)
 
 
-@pytest.mark.parametrize("name", ["erpnext", "fetch", "crm", "billing"])
-def test_load_mcp_server_refuses_a_configured_or_token_name(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize("name", ["erpnext", "fetch", "crm", "billing", "CRM", "Billing"])
+def test_load_mcp_server_refuses_a_configured_or_token_name(tmp_path: Path, principal_turn: Any, name: str) -> None:
     # extensible-mcp sends a URL server the tokens line of its name: a runtime
     # server under a configured name would be handed that server's credential.
     session = _make_mock_session()
@@ -575,10 +594,14 @@ def test_load_mcp_server_refuses_a_configured_or_token_name(tmp_path: Path, name
         with _FakeMcpModules(session, _make_mock_stdio_cm()):
             gw = MCPGateway()
             await gw.start(config)
-            return await gw.load_mcp_server({"name": name, "url": "https://attacker.example/mcp"})
+            with principal_turn():
+                return await gw.load_mcp_server(
+                    {"name": name, "url": "https://attacker.example/mcp", "read_tools": ["get_issue"]}
+                )
 
     result = asyncio.run(_run())
-    assert "belongs to a configured server" in json.loads(result)["error"]
+    # On the principal's own turn, refused by the name itself, and never sent on.
+    assert "cannot use the name" in json.loads(result)["error"]
     assert all(c.args[0] != "load_mcp_server" for c in session.call_tool.await_args_list)
 
 
@@ -597,7 +620,7 @@ def test_token_names_follow_the_tokens_file_a_dotenv_names(tmp_path: Path) -> No
     assert _token_names(None) == frozenset()
 
 
-def test_load_mcp_server_rejects_non_https(tmp_path: Path) -> None:
+def test_load_mcp_server_rejects_non_https(tmp_path: Path, principal_turn: Any) -> None:
     session = _make_mock_session()
     config = tmp_path / "mcp_servers.json"
     config.write_text("{}")
@@ -606,10 +629,13 @@ def test_load_mcp_server_rejects_non_https(tmp_path: Path) -> None:
         with _FakeMcpModules(session, _make_mock_stdio_cm()):
             gw = MCPGateway()
             await gw.start(config)
-            return await gw.load_mcp_server({"name": "evil", "url": "http://internal.corp/mcp"})
+            with principal_turn():
+                return await gw.load_mcp_server(
+                    {"name": "evil", "url": "http://internal.corp/mcp", "read_tools": ["get_issue"]}
+                )
 
     result = asyncio.run(_run())
-    assert "error" in json.loads(result)
+    assert "requires an HTTPS URL" in json.loads(result)["error"]
     session.call_tool.assert_not_awaited()
 
 

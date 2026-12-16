@@ -108,7 +108,11 @@ def test_a_finding_is_built_by_the_jobs_own_builder() -> None:
     ("block", "match"),
     [
         ("watch_reason: x", "mapping"),
-        ("watch_reason: {job: collections, findings: []}", "job must be one of"),
+        ("watch_reason: {job: collections, findings: []}", "1 to 20"),
+        ("watch_reason: {job: collections, findings: [{customer: A, overdue_amount: 0, days_overdue: 3}]}",
+         "overdue_amount"),
+        ("watch_reason: {job: collections, findings: [{customer: A, overdue_amount: 5, days_overdue: 3, x: 1}]}",
+         "unknown keys"),
         ("watch_reason: {job: project-status, findings: [{project: A, update: u}]}", "job must be one of"),
         ("watch_reason: {job: reason-test, findings: []}", "1 to 10"),
         ("watch_reason: {job: reason-test, findings: [x]}", "mapping"),
@@ -129,11 +133,15 @@ def test_a_watch_reason_scenario_needs_its_block() -> None:
         validate_scenario_yaml("id: w\ntype: watch_reason\n")
 
 
-def test_no_shipped_job_has_a_model_line_to_evaluate(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Project status writes its sentence in code, so its scenarios are retired.
-    assert load_scenarios(kind=WATCH_REASON) == []
+def test_only_collections_ships_a_model_line_to_evaluate(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Project status writes its sentence in code, so its scenarios are retired;
+    # collections' reason line may mention a customer's disputed invoices.
+    shipped = load_scenarios(kind=WATCH_REASON)
+    assert shipped and {s[WATCH_REASON]["job"] for s in shipped} == {"collections"}
+    for scenario in shipped:
+        assert scenario_watch_reason(scenario) is not None
     monkeypatch.delitem(scenarios_module._WATCH_FINDINGS, JOB_ID)
-    assert scenarios_module._WATCH_FINDINGS == {}
+    assert set(scenarios_module._WATCH_FINDINGS) == {"collections"}
     project_status = registry.get("project-status")
     assert project_status is not None and project_status.reason_schema is None
 
@@ -242,3 +250,22 @@ def test_a_line_dropped_for_its_length_is_recorded_as_too_long(
     assert finding["dropped"] == watch_runner.clean(long, 2 * watch_runner.MAX_REASON_CHARS)
     assert len(finding["dropped"]) <= 2 * watch_runner.MAX_REASON_CHARS
 
+
+
+
+def test_a_collections_finding_is_the_jobs_own_row_with_its_disputes() -> None:
+    from openexecutive.watch.jobs import collections
+
+    block = {"job": "collections", "findings": [
+        {"customer": "Metro Transit Works", "overdue_amount": 4200.0, "days_overdue": 48, "overdue_invoices": 2,
+         "ranked_as": "large_long", "settled_invoices": 6, "paid_late": 4, "paid_on_time": 2,
+         "median_days_after_due": 21, "disputed_days": [12]},
+    ]}
+    case = scenario_watch_reason({"id": "c", "type": WATCH_REASON, WATCH_REASON: block})
+    assert case is not None and case.job is collections.JOB
+    [finding] = case.findings
+    assert finding.label == "Metro Transit Works"
+    facts = dict(finding.spec.facts)
+    assert (facts["overdue_amount"], facts["days_overdue"], facts["overdue_invoices"]) == (4200.0, 48, 2)
+    assert (facts["disputed_invoices"], facts["oldest_dispute_days"]) == (1, 12)
+    assert facts["ranked_as"] == collections.RULE_LARGE_LONG

@@ -1,0 +1,24 @@
+id: delegation_promise_006
+domain: delegation
+type: promise_mail
+description: "Promise from mail: an authenticated email from the linked customer says it will pay soon and asks for a copy of the invoice, with no day it commits to. A plan with no day is no promise, so the pass leaves no card."
+promise_mail:
+  person:
+    full_name: Olivia Owner
+    email: olivia@aurora.example
+  link:
+    party_type: Customer
+    party_name: Metro Transit Works
+  expect: none
+  thread:
+    id: t-metro-soon
+    subject: "ACC-SINV-2026-00107"
+    messages:
+      - from: "Sam Lee <sam@metrotransit.example>"
+        text: |
+          Hi Olivia,
+
+          We'll get ACC-SINV-2026-00107 paid as soon as we can. Could you send a copy of it by Friday so our
+          approver has it?
+
+          Sam

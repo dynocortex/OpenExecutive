@@ -9,7 +9,9 @@ import {
   acceptsEvent,
   badgeMessage,
   approveReadyMessage,
+  cardDecidedMessage,
   cardDoneMessage,
+  FRAME_TO_HOST_TYPES,
   embedRequested,
   hintWarning,
   isAppPath,
@@ -44,7 +46,17 @@ test("frame → host: every example is what the frame's builders send", () => {
   assert.deepEqual(signedInMessage(), byName["signed in"]);
   assert.deepEqual(approveReadyMessage(28), byName["approve ready"]);
   assert.deepEqual(cardDoneMessage(28, "approved"), byName["card done"]);
-  for (const message of Object.values(byName)) assert.equal(message.protocol, EMBED_PROTOCOL);
+  assert.deepEqual(cardDecidedMessage("approved"), byName["card decided"]);
+  for (const message of Object.values(byName)) {
+    assert.equal(message.protocol, EMBED_PROTOCOL);
+    assert.ok(FRAME_TO_HOST_TYPES.includes(message.type), message.type);
+  }
+});
+
+test("card-decided carries the outcome alone, never the card", () => {
+  for (const outcome of ["approved", "declined"]) {
+    assert.deepEqual(Object.keys(cardDecidedMessage(outcome)).sort(), ["outcome", "protocol", "type"]);
+  }
 });
 
 test("no message carries a secret, token or identity", () => {
@@ -81,8 +93,9 @@ test("APP_ROUTES is this app's own top-level routes", () => {
   // An old address next.config.ts redirects (lib/pageAliases.ts) is a route
   // too, with no folder of its own.
   const aliases = PAGE_ALIASES.map(({ source }) => source.split("/")[1]);
+  // The tab icon's handler (app/icon.svg/route.ts) is a file, not a page.
   const folders = readdirSync(appDir).filter(
-    (name) => name !== "api" && statSync(new URL(name, appDir)).isDirectory(),
+    (name) => name !== "api" && name !== "icon.svg" && statSync(new URL(name, appDir)).isDirectory(),
   );
   const routes = [...new Set([...folders, ...aliases])].sort();
   assert.deepEqual([...APP_ROUTES].sort(), routes);
@@ -176,4 +189,12 @@ test("the warning is shown above the page and signs out back to it", () => {
   assert.match(shell, /hintWarning\(init\?\.userHint, data\?\.user\?\.email\)/);
   // Sign out comes back to the same page, still embedded.
   assert.match(shell, /signOut\(\{[\s\S]*?\/signin\?embed=1&callbackUrl=/);
+});
+
+test("a shared document's public page is outside the app's shell", () => {
+  // Opened by anyone with the link, signed in or not: no sidebar, no top
+  // bar, no first-run redirect around the document.
+  const shell = readFileSync(new URL("../src/components/shell/AppShell.tsx", import.meta.url), "utf8");
+  const prefixes = shell.match(/const EXEMPT_PREFIXES = \[([^\]]*)\]/)?.[1] ?? "";
+  assert.match(prefixes, /"\/shared"/);
 });

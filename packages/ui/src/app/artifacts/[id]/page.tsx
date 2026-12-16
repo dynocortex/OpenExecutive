@@ -13,9 +13,12 @@ import {
   restoreArtifact,
 } from "@/lib/api";
 import { newChatPath } from "@/lib/chatRoutes";
+import { FROM_ERP_FILES_NOTE, artifactErpFileLine } from "@/lib/erpFiles";
 import ArtifactViewer from "@/components/ArtifactViewer";
+import { usePageCrumb } from "@/components/shell/PageCrumb";
 import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
+import { Spinner } from "@/components/ui/Spinner";
 
 // Seed for "Revise in chat": opens a fresh chat with the id pre-filled so the
 // Executive can get_artifact → draft_artifact(supersedes=…).
@@ -36,6 +39,8 @@ export default function ArtifactDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The breadcrumb names the document, never its id from the URL.
+  usePageCrumb(art ? art.title : "Document");
 
   useEffect(() => {
     if (!id) return;
@@ -113,8 +118,8 @@ export default function ArtifactDetailPage() {
 
   if (!art) {
     return (
-      <div className="flex flex-col h-full bg-surface text-fg-muted items-center justify-center text-sm">
-        Loading…
+      <div className="flex flex-col h-full bg-surface items-center justify-center">
+        <Spinner size="md" />
       </div>
     );
   }
@@ -189,6 +194,20 @@ export default function ArtifactDetailPage() {
                 Why this is worth your time
               </div>
               <div className="text-[15px] text-fg">{art.rationale}</div>
+            </div>
+          )}
+
+          {art.from_erp_files && (
+            <div className="rounded-2xl border border-line bg-surface-elevated px-5 py-4">
+              <div className="text-sm font-semibold text-fg mb-1">From your ERP files</div>
+              <div className="text-[15px] text-fg-muted">{FROM_ERP_FILES_NOTE}</div>
+              {(art.erp_files ?? []).length > 0 && (
+                <ul className="mt-2 space-y-1 text-[15px] text-fg">
+                  {(art.erp_files ?? []).map((f) => (
+                    <li key={f.handle}>{artifactErpFileLine(f)}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

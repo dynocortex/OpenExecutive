@@ -1,0 +1,605 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive: the Stock Cover report as run_report serves it, the job's first read and its role, and the Stock Entry (Material Transfer) draft type's arguments, card summary and refusals. Both repos' tests read this file; a change here changes both. The figures are illustrative but consistent row by row.",
+	"report": {
+		"name": "Stock Cover",
+		"filters": [
+			{
+				"fieldname": "company",
+				"fieldtype": "Link",
+				"required": true
+			},
+			{
+				"fieldname": "as_of",
+				"fieldtype": "Date",
+				"default": "today",
+				"_note": "today only for now; another date is refused, naming today"
+			},
+			{
+				"fieldname": "cover_months",
+				"fieldtype": "Int",
+				"default": 6,
+				"range": [
+					1,
+					24
+				]
+			},
+			{
+				"fieldname": "slow_days",
+				"fieldtype": "Int",
+				"default": 90,
+				"range": [
+					30,
+					365
+				]
+			},
+			{
+				"fieldname": "dead_days",
+				"fieldtype": "Int",
+				"default": 365,
+				"range": [
+					90,
+					400
+				]
+			},
+			{
+				"fieldname": "warehouse",
+				"fieldtype": "Link",
+				"required": false
+			},
+			{
+				"fieldname": "item_group",
+				"fieldtype": "Link",
+				"required": false
+			},
+			{
+				"fieldname": "findings_only",
+				"fieldtype": "Check",
+				"default": 0
+			}
+		],
+		"_findings_note": "findings_only keeps a row with a class, a short row, and a row with spare of an item another warehouse is short of. Rows come largest value_beyond_cover first, then item_code, then warehouse.",
+		"columns": [
+			{
+				"fieldname": "item_code",
+				"label": "Item",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "item_name",
+				"label": "Item Name",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "warehouse",
+				"label": "Warehouse",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "on_hand",
+				"label": "On Hand",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "reserved",
+				"label": "Reserved",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "projected",
+				"label": "Projected",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "reorder_level",
+				"label": "Reorder Level",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "reorder_qty",
+				"label": "Reorder Qty",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "valuation_rate",
+				"label": "Valuation Rate",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "stock_value",
+				"label": "Stock Value",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "months_history",
+				"label": "Months of History",
+				"fieldtype": "Int"
+			},
+			{
+				"fieldname": "monthly_use",
+				"label": "Monthly Use",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "months_cover",
+				"label": "Months of Cover",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "days_since_out",
+				"label": "Days Since Out",
+				"fieldtype": "Int"
+			},
+			{
+				"fieldname": "value_beyond_cover",
+				"label": "Value Beyond Cover",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "short",
+				"label": "Short",
+				"fieldtype": "Check"
+			},
+			{
+				"fieldname": "spare",
+				"label": "Spare",
+				"fieldtype": "Float"
+			},
+			{
+				"fieldname": "tracked",
+				"label": "Tracked By",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "class",
+				"label": "Class",
+				"fieldtype": "Data"
+			},
+			{
+				"fieldname": "last_supplier",
+				"label": "Last Supplier",
+				"fieldtype": "Link"
+			},
+			{
+				"fieldname": "last_purchase_rate",
+				"label": "Last Purchase Rate",
+				"fieldtype": "Currency"
+			},
+			{
+				"fieldname": "selling_price",
+				"label": "Selling Price",
+				"fieldtype": "Currency"
+			}
+		],
+		"_columns_note": "class is excess, slow, dead or null (no class: none holds, or too new, months_history < 3). Each row counts once, under the first that holds: dead, then slow, then excess. Misplaced is never a row's class: it is a pairing the job makes (pairing). months_cover is null when monthly_use is 0. days_since_out is null when nothing went out in dead_days. tracked is \"batch\", \"serial\" or null. last_supplier, last_purchase_rate and selling_price are set on dead rows only, null on the rest. short is ERPNext's rule: projected below reorder_level. spare is on_hand less reserved less the larger of cover_months of use and the warehouse's reorder_level, never below 0. Quantities are in the stock unit. run_report leaves out a column with no value in any row unless it is named in `columns`: name the ones you read.",
+		"run_report": {
+			"report_name": "Stock Cover",
+			"company": "Aurora Components (Demo)",
+			"currency": "USD",
+			"filters": {
+				"company": "Aurora Components (Demo)",
+				"as_of": "2026-12-01",
+				"cover_months": 6,
+				"slow_days": 90,
+				"dead_days": 270,
+				"findings_only": 1
+			},
+			"rows": [
+				{
+					"item_code": "DEMO-LED-40",
+					"item_name": "LED panel 40W",
+					"warehouse": "Stores - ACD",
+					"on_hand": 880.0,
+					"reserved": 20.0,
+					"projected": 1060.0,
+					"reorder_level": 200.0,
+					"reorder_qty": 400.0,
+					"valuation_rate": 21.0,
+					"stock_value": 18480.0,
+					"months_history": 12,
+					"monthly_use": 92.0,
+					"months_cover": 9.6,
+					"days_since_out": 2,
+					"value_beyond_cover": 6888.0,
+					"short": 0,
+					"spare": 308.0,
+					"tracked": null,
+					"class": "excess",
+					"last_supplier": null,
+					"last_purchase_rate": null,
+					"selling_price": null
+				},
+				{
+					"item_code": "DEMO-LED-40",
+					"item_name": "LED panel 40W",
+					"warehouse": "Denver Branch - ACD",
+					"on_hand": 12.0,
+					"reserved": 0.0,
+					"projected": 12.0,
+					"reorder_level": 40.0,
+					"reorder_qty": 30.0,
+					"valuation_rate": 21.0,
+					"stock_value": 252.0,
+					"months_history": 3,
+					"monthly_use": 27.0,
+					"months_cover": 0.4,
+					"days_since_out": 5,
+					"value_beyond_cover": 0.0,
+					"short": 1,
+					"spare": 0.0,
+					"tracked": null,
+					"class": null,
+					"last_supplier": null,
+					"last_purchase_rate": null,
+					"selling_price": null
+				},
+				{
+					"item_code": "DEMO-HAL-500",
+					"item_name": "Halogen floodlight 500W (discontinued)",
+					"warehouse": "Stores - ACD",
+					"on_hand": 38.0,
+					"reserved": 0.0,
+					"projected": 38.0,
+					"reorder_level": 0.0,
+					"reorder_qty": 0.0,
+					"valuation_rate": 22.0,
+					"stock_value": 836.0,
+					"months_history": 12,
+					"monthly_use": 0.0,
+					"months_cover": null,
+					"days_since_out": null,
+					"value_beyond_cover": 836.0,
+					"short": 0,
+					"spare": 38.0,
+					"tracked": null,
+					"class": "dead",
+					"last_supplier": "Lumen & Co Lighting",
+					"last_purchase_rate": 22.0,
+					"selling_price": 35.0
+				},
+				{
+					"item_code": "DEMO-CBL-50",
+					"item_name": "Cable reel 50m",
+					"warehouse": "Stores - ACD",
+					"on_hand": 140.0,
+					"reserved": 0.0,
+					"projected": 140.0,
+					"reorder_level": 60.0,
+					"reorder_qty": 120.0,
+					"valuation_rate": 38.0,
+					"stock_value": 5320.0,
+					"months_history": 12,
+					"monthly_use": 16.0,
+					"months_cover": 8.8,
+					"days_since_out": 1,
+					"value_beyond_cover": 1672.0,
+					"short": 0,
+					"spare": 44.0,
+					"tracked": "batch",
+					"class": "excess",
+					"last_supplier": null,
+					"last_purchase_rate": null,
+					"selling_price": null
+				}
+			],
+			"row_count": 4,
+			"truncated": false,
+			"summary": [
+				{
+					"fieldname": "stock_value",
+					"label": "Stock value",
+					"value": 412300.0,
+					"currency": "USD"
+				},
+				{
+					"fieldname": "value_beyond_cover",
+					"label": "Beyond cover",
+					"value": 84300.0,
+					"currency": "USD"
+				},
+				{
+					"fieldname": "value_dead",
+					"label": "Nothing out in the dead days",
+					"value": 12900.0,
+					"currency": "USD"
+				},
+				{
+					"fieldname": "value_slow",
+					"label": "Nothing out in the slow days",
+					"value": 3100.0,
+					"currency": "USD"
+				},
+				{
+					"fieldname": "short_with_spare",
+					"label": "Short where another warehouse has spare",
+					"value": 3
+				},
+				{
+					"fieldname": "rows_too_new",
+					"label": "Too new to judge",
+					"value": 7
+				},
+				{
+					"fieldname": "rows",
+					"label": "Rows",
+					"value": 186
+				}
+			]
+		},
+		"_summary_note": "The totals are over every row, before findings_only and the row cap, so they stay whole when rows are cut. Read them by fieldname: oe_connector's run_report passes a summary item's fieldname (new with this report; labels may be translated)."
+	},
+	"pairing": {
+		"_note": "The job pairs, from the rows: a short row (target) and a row of the same item_code with spare > 0 in another warehouse of the company (source); never a tracked row. A line's quantity is what ERPNext's reorder asks for the target, max(reorder_qty, reorder_level - projected), at most the source's spare, rounded down to a whole unit. One card per (source, target) pair, up to 20 lines.",
+		"example": {
+			"source": "Stores - ACD",
+			"target": "Denver Branch - ACD",
+			"item_code": "DEMO-LED-40",
+			"qty": 30.0,
+			"_arithmetic": "max(30, 40 - 12) = 30, at most 308 spare"
+		}
+	},
+	"job": {
+		"id": "stock-cash",
+		"read_1": {
+			"tool": "run_report",
+			"report_name": "Stock Cover",
+			"filters": {
+				"company": "$company",
+				"as_of": "$date",
+				"cover_months": "$int",
+				"slow_days": "$int",
+				"dead_days": "$int",
+				"findings_only": 1
+			},
+			"limit": "$int"
+		},
+		"_read_1_note": "Your listing() is the source of truth for the exact listing; this is the shape oe_connector's report takes. as_of is today. columns may be added to name the fields read.",
+		"job_access": {
+			"read": [
+				"Bin",
+				"Stock Ledger Entry",
+				"Item",
+				"Item Price",
+				"Warehouse",
+				"Purchase Order",
+				"Purchase Receipt",
+				"Stock Entry",
+				"Supplier",
+				"Company"
+			],
+			"reports": [
+				"Stock Cover"
+			]
+		},
+		"listing": {
+			"as_job_user": true,
+			"reads": [
+				{
+					"tool": "run_report",
+					"report_name": "Stock Cover",
+					"filters": {
+						"company": "$company",
+						"as_of": "$date",
+						"cover_months": "$int",
+						"slow_days": "$int",
+						"dead_days": "$int",
+						"findings_only": 1
+					},
+					"columns": [
+						"item_code",
+						"item_name",
+						"warehouse",
+						"on_hand",
+						"reserved",
+						"projected",
+						"reorder_level",
+						"reorder_qty",
+						"valuation_rate",
+						"stock_value",
+						"months_history",
+						"monthly_use",
+						"months_cover",
+						"days_since_out",
+						"value_beyond_cover",
+						"short",
+						"spare",
+						"tracked",
+						"class",
+						"last_supplier",
+						"last_purchase_rate",
+						"selling_price"
+					],
+					"limit": "$int"
+				},
+				{
+					"tool": "list_records",
+					"doctype": "Purchase Order",
+					"fields": [
+						"name",
+						"supplier",
+						"status",
+						"items.item_code",
+						"items.qty",
+						"items.received_qty",
+						"items.conversion_factor",
+						"items.warehouse"
+					],
+					"filters": {
+						"company": "$company",
+						"docstatus": 1,
+						"status": "To Receive and Bill",
+						"per_received": [
+							"<",
+							100
+						]
+					},
+					"limit": "$int"
+				},
+				{
+					"tool": "list_records",
+					"doctype": "Purchase Order",
+					"fields": [
+						"name",
+						"supplier",
+						"status",
+						"items.item_code",
+						"items.qty",
+						"items.received_qty",
+						"items.conversion_factor",
+						"items.warehouse"
+					],
+					"filters": {
+						"company": "$company",
+						"docstatus": 1,
+						"status": "To Receive",
+						"per_received": [
+							"<",
+							100
+						]
+					},
+					"limit": "$int"
+				},
+				{
+					"tool": "list_records",
+					"doctype": "Stock Entry",
+					"fields": [
+						"name",
+						"from_warehouse",
+						"to_warehouse",
+						"items.item_code",
+						"items.t_warehouse"
+					],
+					"filters": {
+						"company": "$company",
+						"docstatus": 0,
+						"purpose": "Material Transfer"
+					},
+					"limit": "$int"
+				}
+			]
+		},
+		"_listing_note": "OpenExecutive's listing() for oe_connector_watch_jobs[\"stock-cash\"], exactly; an operator sets it as given. check_scope matches a listed list exactly (same items, same order) except `fields`, where a call may send a subset: so send `columns` exactly as listed. Literal filters (docstatus, status, purpose, per_received [\"<\", 100], findings_only) must be sent as listed. Child rows (items.*) are read through their parent's permission: JOB_ACCESS reads Purchase Order and Stock Entry, with no grant on their item tables."
+	},
+	"draft": {
+		"doctype": "Stock Entry",
+		"tool": "draft_stock_transfer",
+		"fields": {
+			"company": "Aurora Components (Demo)",
+			"from_warehouse": "Stores - ACD",
+			"to_warehouse": "Denver Branch - ACD",
+			"items": [
+				{
+					"item_code": "DEMO-LED-40",
+					"qty": 30.0
+				}
+			],
+			"remarks": "Transfer proposed by the stock-cash job: Denver Branch - ACD is short of LED panel 40W."
+		},
+		"_fields_note": "Exactly these; remarks optional (plain text, up to 1,000 characters). 1 to 20 lines, one line per item. Through draft_check {doctype: \"Stock Entry\", fields} and draft_stock_transfer {idempotency_key, asked_by, configured_by, expected_fingerprint, **fields}, as every draft type.",
+		"summary": {
+			"doctype": "Stock Entry",
+			"company": "Aurora Components (Demo)",
+			"purpose": "Material Transfer",
+			"from_warehouse": "Stores - ACD",
+			"to_warehouse": "Denver Branch - ACD",
+			"lines": [
+				{
+					"item_code": "DEMO-LED-40",
+					"item_name": "LED panel 40W",
+					"qty": 30.0,
+					"uom": "Nos"
+				}
+			],
+			"remarks": "Transfer proposed by the stock-cash job: Denver Branch - ACD is short of LED panel 40W.",
+			"valuation": {
+				"currency": "USD",
+				"lines": [
+					{
+						"item_code": "DEMO-LED-40",
+						"rate": 21.0,
+						"amount": 630.0
+					}
+				],
+				"total": 630.0
+			},
+			"stock": [
+				{
+					"item_code": "DEMO-LED-40",
+					"from_on_hand": 880.0,
+					"from_free": 860.0,
+					"to_on_hand": 12.0,
+					"to_projected": 12.0
+				}
+			]
+		},
+		"_summary_note": "The fingerprint is drafts.fingerprint of the summary without `valuation` and `stock` (both in _NOT_IN_DRAFT): a receipt that moves the valuation or the stock doesn't refuse an approval; a changed line, warehouse or remark does. The valuation is ERPNext's own, from its validation, at the moment of the check; the transfer posts at the valuation of its submit.",
+		"refusals": [
+			{
+				"case": "a batch or serial item",
+				"words": "is tracked by batch or serial number, so it is moved by hand"
+			},
+			{
+				"case": "more than the source's free stock",
+				"words": "has only"
+			},
+			{
+				"case": "no Stock Entry cap",
+				"words": "no transfer while oe_connector_draft_max_value has no Stock Entry cap"
+			},
+			{
+				"case": "the same warehouse twice",
+				"words": "from and to the same warehouse"
+			},
+			{
+				"case": "over the cap",
+				"words": "over the cap of"
+			},
+			{
+				"case": "a group, disabled or transit warehouse",
+				"words": "isn't a warehouse stock can move to or from"
+			},
+			{
+				"case": "a fraction of a whole unit",
+				"words": "is counted in whole"
+			},
+			{
+				"case": "another field",
+				"words": "takes only"
+			}
+		],
+		"_refusals_note": "Each refusal's text contains these words; the rest names the item, warehouse or figure. Match on the words, never the whole text."
+	},
+	"measure": {
+		"name": "stock_beyond_cover",
+		"report": "Stock Cover",
+		"figure": "the summary item value_beyond_cover, read by fieldname, in company currency",
+		"filters": {
+			"company": "$company",
+			"as_of": "$today",
+			"cover_months": 6,
+			"slow_days": 90,
+			"dead_days": 365,
+			"findings_only": 0
+		},
+		"arguments": {
+			"measure": "stock_beyond_cover",
+			"company": "Aurora Components (Demo)",
+			"to_date": "2026-12-01"
+		},
+		"result": {
+			"measure": "stock_beyond_cover",
+			"total": 84300.0,
+			"currency": "USD"
+		},
+		"refusals": [
+			{
+				"case": "to_date other than today",
+				"words": "today"
+			},
+			{
+				"case": "not registered yet (in PENDING_MEASURES until its pin pair)",
+				"words": "measure"
+			}
+		],
+		"_note": "Over the whole company with the report's defaults, as of today only (today_only, as cash_low_point). The answer check confirms only a turn whose Stock Cover ran with these filters: findings_only 0, cover_months 6, slow_days 90, dead_days 365, as of today. A turn whose Stock Cover call differs confirms nothing, since its figures differ from the measure's. In confirm.PENDING_MEASURES until its pin pair, which moves it into confirm_figure's enum and the catalog's MEASURES with draft_stock_transfer."
+	}
+}

@@ -236,7 +236,7 @@ def test_the_note_names_why_a_card_closed_in_our_words(roster: SimpleNamespace) 
     note = _note(session, roster.principal)
     assert note.startswith(drafts.DECIDED_CARDS_NOTE)
     assert (
-        "- Purchase Order draft, " in note
+        "- Purchase order draft, " in note
         and "closed when they approved it: it changed in the ERP after the card was left "
         "(a price, a rate or a source document), so nothing was made." in note
     )
@@ -267,7 +267,7 @@ def test_only_this_conversations_and_this_persons_cards_within_three_days_newest
     note = _note(_web(roster.principal), roster.principal)
     lines = [ln for ln in note.splitlines() if ln.startswith("- ")]
     assert len(lines) == 5
-    assert all(ln.startswith("- ToDo draft, ") and ln.endswith("dismissed: nothing was made.") for ln in lines)
+    assert all(ln.startswith("- Task draft, ") and ln.endswith("dismissed: nothing was made.") for ln in lines)
     assert "Quotation" not in note and "Purchase Order" not in note
 
 
@@ -276,7 +276,7 @@ def test_cards_are_listed_oldest_first(roster: SimpleNamespace) -> None:
     _card(roster.principal, "web-1", status=STATUS_REJECTED, doctype="ToDo", resolved_ago=timedelta(hours=5),
           created_ago=timedelta(hours=6))
     lines = [ln for ln in _note(_web(roster.principal), roster.principal).splitlines() if ln.startswith("- ")]
-    assert [ln.split(",")[0] for ln in lines] == ["- ToDo draft", "- Purchase Order draft"]
+    assert [ln.split(",")[0] for ln in lines] == ["- Task draft", "- Purchase order draft"]
 
 
 @pytest.mark.parametrize(("code", "reason", "status", "says"), [
@@ -310,7 +310,7 @@ def test_a_replacing_proposal_closes_the_old_card_as_replaced(
     session.session_id = str(card.originating_session_id)
     _propose(session, {"why": "Restock ITEM-1", "doctype": "Material Request", "fields": RESTOCK})
     note = _note(_web(roster.principal, str(card.originating_session_id)), roster.principal)
-    assert "Material Request draft" in note and "replaced by a newer card" in note
+    assert "Material request draft" in note and "replaced by a newer card" in note
 
 
 def test_an_approved_drafts_name_shows_only_in_a_strict_shape_and_as_untrusted(roster: SimpleNamespace) -> None:
@@ -345,7 +345,7 @@ def test_an_expired_card_counts_from_when_it_expired_and_nothing_is_tidied(
     _card(roster.principal, "web-1", doctype="Quotation", status=STATUS_CLOSED_EXTERNALLY, reason="expired",
           created_ago=timedelta(days=7), resolved_ago=timedelta(minutes=1))
     note = _note(_web(roster.principal), roster.principal)
-    assert "- ToDo draft, " in note and "expired before it was approved: nothing was made." in note
+    assert "- Task draft, " in note and "expired before it was approved: nothing was made." in note
     assert "Quotation" not in note
     # The lapsed row is left as it was.
     left = get_decision_instance(lapsed)
@@ -382,7 +382,7 @@ def test_the_panel_goes_by_its_signed_email_and_ignores_the_other_ids(roster: Si
     _closed(roster.principal, session.session_id, doctype="Purchase Order")
     _closed(roster.teammate, session.session_id, doctype="Quotation")
     note = _note(session, roster.teammate)
-    assert "Purchase Order draft" in note and "Quotation" not in note
+    assert "Purchase order draft" in note and "Quotation" not in note
     # An email that is no team member's gets nothing.
     stranger = _panel_turn("nobody@else.example")
     _closed(roster.principal, stranger.session_id)
@@ -575,7 +575,7 @@ def test_a_web_chat_turn_ignores_the_panel_email(roster: SimpleNamespace) -> Non
     _closed(roster.teammate, "web-1", doctype="Quotation")
     session = _web(roster.principal, erpnext_panel_email=TEAM)
     note = _note(session, roster.principal)
-    assert "Purchase Order draft" in note and "Quotation" not in note
+    assert "Purchase order draft" in note and "Quotation" not in note
 
 
 # --------------------------------------------------------------------------- #
@@ -728,7 +728,7 @@ def test_a_scenarios_decided_cards_reach_the_turn_and_the_judge() -> None:
         note = drafts.decided_cards_note(session, None)
     finally:
         drafts.decided_cards_override.reset(token)
-    assert "Purchase Order draft" in note and session.read_erpnext is True
+    assert "Purchase order draft" in note and session.read_erpnext is True
 
 
 @pytest.mark.parametrize("bad", [

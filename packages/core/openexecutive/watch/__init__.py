@@ -14,5 +14,6 @@ leaves notices and draft cards. It never runs the Executive's tool loop.
 - ``cards``: who a run goes to (the job's reviewer, only on oe_connector's
   word that it read as the job's own user; else the principal, notices only)
   and its draft cards, checked by ERPNext as the reviewer;
+- ``dismissals``: the rows of their own notices each reader dismissed;
 - ``jobs``: the jobs themselves (``collections``).
 """

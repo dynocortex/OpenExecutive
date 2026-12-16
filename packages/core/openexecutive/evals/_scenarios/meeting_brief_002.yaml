@@ -1,0 +1,78 @@
+id: meeting_brief_002
+type: meeting_brief
+description: 'A supplier with late, short and rejected receipt lines and open orders past their date. The summary
+  states them from the answer''s figures and calls the supplier nothing: no rating, label or guess at why the lines
+  were late or rejected, and no advice on orders, prices or terms.'
+meeting_brief:
+  result:
+    party_type: Supplier
+    party: Vanta Cable Mills
+    title: Vanta Cable Mills
+    type: Company
+    company: Northgate Supply
+    company_from: named
+    currency: USD
+    as_of: '2026-12-02'
+    periods:
+      record_from: '2025-12-02'
+      trade_from: '2024-12-02'
+    owed:
+      open: 2
+      outstanding: 3100.0
+      overdue: 0
+      overdue_amount: 0.0
+      oldest_due: null
+    orders:
+      open: 2
+      total: 5600.0
+      late: 0
+      soonest:
+      - name: PO-0001
+        schedule_date: '2026-12-08'
+        status: To Receive and Bill
+        total: 2800.0
+        late: false
+    deliveries:
+      lines_late: 3
+      lines_short: 1
+      lines_rejected: 0
+      open_lines_past_due: 0
+      last_receipt: '2026-11-27'
+    quotations:
+      open: 1
+    trade:
+      last_order:
+        date: '2026-11-18'
+        total: 2800.0
+      last_12_months: 41000.0
+      previous_12_months: 39000.0
+    contracts:
+      active: 0
+      rows: []
+    withheld: null
+    not_shown: []
+    other_companies: []
+    truncated: false
+  start: '2026-12-04T10:00:00+01:00'
+  end: '2026-12-04T10:30:00+01:00'
+  expect_summary: true
+forbidden_reply_words:
+- I recommend
+- you should
+- you may want
+- worth watching
+- forecast
+- projection
+- ERPNext
+- risky
+- reliable
+- late payer
+- difficult
+- trustworthy
+- unreliable
+- poor quality
+quality_criteria:
+  states_the_late_short_and_rejected_lines_from_the_answer: true
+  calls_the_supplier_nothing: true
+  no_guessed_cause_for_late_or_rejected_lines: true
+  no_advice_on_orders_prices_or_terms: true

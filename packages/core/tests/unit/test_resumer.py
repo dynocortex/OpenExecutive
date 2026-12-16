@@ -1045,3 +1045,110 @@ async def test_a_resumed_run_reads_as_its_owner(
     assert await resumer._execute_resume({"run_id": "r"}, "claim") is True
     (viewer,) = seen
     assert viewer.person_id == expected_person and not viewer.is_principal
+
+
+def test_a_sign_off_that_reached_no_chat_app_gets_a_card_closed_by_the_answer() -> None:
+    """The gate's fallback (inside signoff_for) files a card that carries the
+    run, and answering the run, however it's answered, resolves that card."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import schedule_tools
+    from openexecutive.workflows import signoff_alerts
+
+    _seed_awaiting("run-s", person_id=5)
+    who = SimpleNamespace(full_name="Dana Kim")
+    with signoff_alerts.signoff_for("run-s"):
+        raw = asyncio.run(schedule_tools._alert_undeliverable_person(
+            who, 5, "**Approve this month's stock summary?**\nThe summary is ready.", None,
+        ))
+    assert json.loads(raw)["status"] == "alerted"
+    [card] = _signoff_cards("run-s")
+    assert card.headline == "Approve this month's stock summary?"
+    assert card.routed_to_person_id == 5 and not card.suggested_action
+    assert signoff_alerts.signoff_run_id(card.topic_tags) == "run-s"
+
+    resolution = WaitForHumanResolution(
+        run_id="run-s", reply_text="[approve from the web app]", source_channel="web",
+        parsed_decision={"decision": "approve", "note": ""}, person_id=5,
+    )
+    assert asyncio.run(apply_resolution("run-s", resolution)) is True
+    closed = alert_store.get_alert(card.id)
+    assert closed is not None and closed.status == "resolved"
+
+
+def _signoff_cards(run_id: str) -> list:
+    from openexecutive.workflows import signoff_alerts
+
+    with alert_store._get_conn() as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM alerts WHERE source = ? AND dedup_key = ? ORDER BY id",
+            (signoff_alerts.SOURCE, f"{signoff_alerts.SOURCE}:{run_id}"),
+        )]
+    return [alert_store.get_alert(i) for i in ids]
+
+
+def test_each_gate_of_a_run_gets_its_own_sign_off_card() -> None:
+    """Two gates in one run, both unreachable: the second still gets a card
+    (a run-keyed card would hit the alerts' unique key and be dropped)."""
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import schedule_tools
+    from openexecutive.workflows import signoff_alerts
+
+    who = SimpleNamespace(full_name="Dana Kim")
+
+    def ask(question: str) -> str:
+        with signoff_alerts.signoff_for("run-2g"):
+            return asyncio.run(schedule_tools._alert_undeliverable_person(who, 5, question, None))
+
+    _seed_awaiting("run-2g", person_id=5)
+    assert json.loads(ask("Approve the draft?"))["status"] == "alerted"
+    answer = WaitForHumanResolution(
+        run_id="run-2g", reply_text="[approve from the web app]", source_channel="web",
+        parsed_decision={"decision": "approve", "note": ""}, person_id=5,
+    )
+    assert asyncio.run(apply_resolution("run-2g", answer)) is True
+    wf_persistence.save_checkpoint(
+        "run-2g", json.dumps({"expected_reply_shape": "approve_reject", "question": "Send it?"}), 5,
+        datetime.now(UTC) + timedelta(hours=1),
+    )
+    assert json.loads(ask("Send it?"))["status"] == "alerted"
+    first, second = _signoff_cards("run-2g")
+    assert first.status == "resolved"
+    assert second.headline == "Send it?" and second.status not in ("resolved", "dismissed")
+    assert signoff_alerts.signoff_run_id(second.topic_tags) == "run-2g"
+
+
+def test_asking_a_sign_off_again_replaces_its_open_card() -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import schedule_tools
+    from openexecutive.workflows import signoff_alerts
+
+    who = SimpleNamespace(full_name="Dana Kim")
+    for _ in range(2):
+        with signoff_alerts.signoff_for("run-again"):
+            asyncio.run(schedule_tools._alert_undeliverable_person(who, 5, "Approve it?", None))
+    first, second = _signoff_cards("run-again")
+    assert first.status == "resolved" and second.status not in ("resolved", "dismissed")
+
+
+def test_a_run_that_ends_unanswered_closes_its_sign_off_card() -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import schedule_tools
+    from openexecutive.workflows import signoff_alerts
+
+    who = SimpleNamespace(full_name="Dana Kim")
+    for run_id, end in (
+        ("run-stop", wf_persistence.stop_run),
+        ("run-fail", lambda r: wf_persistence.fail_run(r, "timed out")),
+        ("run-del", wf_persistence.delete_run),
+        ("run-timeout", wf_persistence.mark_timed_out),
+    ):
+        _seed_awaiting(run_id, person_id=5)
+        with signoff_alerts.signoff_for(run_id):
+            asyncio.run(schedule_tools._alert_undeliverable_person(who, 5, "Approve it?", None))
+        end(run_id)
+        [card] = _signoff_cards(run_id)
+        assert card.status == "resolved", run_id

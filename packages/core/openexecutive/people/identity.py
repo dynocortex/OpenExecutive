@@ -157,6 +157,23 @@ def resolve_email_sender(addr: str | None, *, include_contacts: bool = False) ->
     return _company_match(norm, list_people(), domains)
 
 
+def unowned_demo_address(addr: str | None) -> bool:
+    """On a demo install (``DEMO_RESET_COMPANY`` set), whether ``addr`` is on
+    a ``.example`` domain: the demo's fictional correspondents have such
+    addresses, which belong to no one, so anyone can write one in From and
+    it never stands for a known contact. Never raises."""
+    parts = split_address(addr)
+    if parts is None or not (parts[1] == "example" or parts[1].endswith(".example")):
+        return False
+    try:
+        from openexecutive.config import get_settings
+
+        return bool((get_settings().demo_reset_company or "").strip())
+    except Exception:
+        # Unknown reads as unowned: the mail is held as a stranger's.
+        return True
+
+
 def is_company_address(addr: str | None) -> bool:
     """Whether ``addr`` is on one of the company's own domains."""
     return company_local(addr, company_domains()) is not None

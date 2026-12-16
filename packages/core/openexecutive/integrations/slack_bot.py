@@ -517,12 +517,13 @@ async def _read_shared_files(
 # card's id and choice in the button's value.
 _CARD_ACTION_APPROVE = "oe_card_approve"
 _CARD_ACTION_SKIP = "oe_card_skip"
-_CARD_ACTION_RE = re.compile(rf"^({_CARD_ACTION_APPROVE}|{_CARD_ACTION_SKIP})$")
+_CARD_ACTION_ALLOW = "oe_card_allow"
+_CARD_ACTION_RE = re.compile(rf"^({_CARD_ACTION_APPROVE}|{_CARD_ACTION_SKIP}|{_CARD_ACTION_ALLOW})$")
 _MAX_CARD_TEXT = 2900
 
 
 def _card_blocks(
-    text: str, decision_id: int | None = None, labels: tuple[str, str] = ("Approve", "Skip"),
+    text: str, decision_id: int | None = None, labels: tuple[str, ...] = ("Approve", "Skip"),
 ) -> list[dict[str, Any]]:
     """A card as Slack blocks: its text as plain text (it may quote what
     someone else wrote, so never mrkdwn), with the two buttons while it waits."""
@@ -539,6 +540,9 @@ def _card_blocks(
             {"type": "button", "action_id": _CARD_ACTION_SKIP,
              "text": {"type": "plain_text", "text": labels[1]},
              "value": channel_cards.callback_data(decision_id, channel_cards.SKIP)},
+            *([{"type": "button", "action_id": _CARD_ACTION_ALLOW,
+                "text": {"type": "plain_text", "text": labels[2]},
+                "value": channel_cards.callback_data(decision_id, channel_cards.ALLOW)}] if len(labels) > 2 else []),
         ]})
     return blocks
 
@@ -562,7 +566,7 @@ async def _send_cards(client: Any, channel: str, cards: list[int]) -> None:
             logger.exception("Slack: couldn't send card %d", decision_id)
 
 
-async def send_dm_card(slack_user_id: str, decision_id: int, text: str, labels: tuple[str, str]) -> None:
+async def send_dm_card(slack_user_id: str, decision_id: int, text: str, labels: tuple[str, ...]) -> None:
     """Post a card waiting outside any chat to ``slack_user_id``'s DM with the
     bot (``channel_cards.push_waiting``). Raises when it couldn't."""
     from slack_sdk.web.async_client import AsyncWebClient
@@ -674,6 +678,7 @@ async def handle_card_tap(body: dict[str, Any], client: Any) -> None:
     ts = str((body.get("container") or {}).get("message_ts") or message.get("ts") or "")
     actions = body.get("actions") or []
     parsed = channel_cards.parse_callback(actions[0].get("value") if actions else None)
+    allow = channel_cards.tapped_allow(actions[0].get("value") if actions else None)
     person = await asyncio.to_thread(find_person_by_slack_id, user_id) if user_id else None
     if parsed is None or person is None or not await _is_own_dm(client, user_id, channel_id):
         logger.warning("Slack: ignored a card tap that isn't from its own DM")
@@ -685,8 +690,8 @@ async def handle_card_tap(body: dict[str, Any], client: Any) -> None:
                 logger.warning("Slack: couldn't answer an ignored card tap", exc_info=True)
         return
     decision_id, approve = parsed
-    line = await channel_cards.resolve(decision_id, person, approve=approve)
-    choice = "approve" if approve else "skip"
+    line = await channel_cards.resolve(decision_id, person, approve=approve, allow=allow)
+    choice = "allow" if allow else "approve" if approve else "skip"
     await asyncio.to_thread(
         audit_log,
         "integration_inbound",
@@ -1155,7 +1160,7 @@ async def create_slack_app():
                 attach_briefing_context,
                 build_channel_context_block,
             )
-            from openexecutive.knowledge.retriever import retrieve
+            from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
             from openexecutive.memory.episodic import format_for_prompt
             from openexecutive.memory.session_store import load_messages
             from openexecutive.onboarding.profile_builder import load_or_create_profile
@@ -1220,7 +1225,7 @@ async def create_slack_app():
                 from openexecutive.mcp_server.server import get_store
 
                 retrieved_context, episodic_context = await asyncio.gather(
-                    asyncio.to_thread(retrieve, query=cleaned, store=get_store()),
+                    asyncio.to_thread(retrieve, query=cleaned, store=get_store(), n_builtin=chat_builtin_results()),
                     # session_id-scoped, matching discord_bot: an unscoped
                     # call mixes every other conversation's episodes into
                     # this turn.

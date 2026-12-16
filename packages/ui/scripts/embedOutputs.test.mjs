@@ -41,6 +41,20 @@ test("the manifest names the one-pass sign-in, at a route this app has", () => {
   }
 });
 
+test("the manifest names every message type and the card pages' card-decided", () => {
+  const { messages, cardPages } = embedManifest();
+  assert.ok(messages.frameToHost.includes("card-decided"));
+  assert.ok(messages.frameToHost.includes("card-done"));
+  assert.deepEqual(messages.hostToFrame, ["init", "theme", "approve-ask"]);
+  assert.deepEqual(cardPages.paths, ["/cards/{decisionId}", "/cards/alert/{alertId}"]);
+  assert.deepEqual(cardPages.decided.outcomes, ["approved", "declined"]);
+  assert.equal(cardPages.decided.message, "card-decided");
+  assert.ok(cardPages.decided.afterMs >= 1000 && cardPages.decided.afterMs <= 2000);
+  for (const page of ["[id]", "alert/[id]"]) {
+    assert.ok(existsSync(new URL(`../src/app/cards/${page}/page.tsx`, import.meta.url)), page);
+  }
+});
+
 test("the manifest names the sign-out a host's page passes through, at a route this app has", () => {
   const { signOut } = embedManifest().pieces;
   assert.deepEqual(signOut, { path: "/signout/sso", query: "?to={hostPage}" });

@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — pytest fixtures imported from test_erpnext_drafts share their names with the test parameters.
-"""A draft card as it stands, in the product's words (the pilot's S14 capture,
-Nov 7, 2026): the card and its refusals call ERPNext "the ERP" on an install
+"""A draft card as it stands, in the product's words (the pilot's
+capture): the card and its refusals call ERPNext "the ERP" on an install
 with a name; a reply speaks of this conversation's earlier cards only as each
 stands; and a card's chip follows what became of it."""
 from __future__ import annotations
@@ -193,8 +193,8 @@ def test_a_reloaded_chat_shows_each_chip_as_its_card_stands(
     ]
     refresh_chips(messages, viewer_person_id=roster.principal)
     first, second = messages[0]["actions"]
-    assert first["summary"] == "Approved: Material Request draft"
-    assert second["summary"] == "Waiting for your approval: Material Request draft"
+    assert first["summary"] == "Approved: Material request draft"
+    assert second["summary"] == "Waiting for your approval: Material request draft"
     # A card that can't be found is left as saved.
     assert messages[2]["actions"][0]["summary"] == "Waiting for your approval"
 
@@ -209,9 +209,9 @@ def test_someone_the_chat_is_shared_with_never_learns_what_its_owner_decided(
     chip = summarize_action(tool_name=drafts.PROPOSE, tool_input={}, tool_result=json.dumps(raw))
     assert chip is not None
     for viewer, expected in (
-        (roster.teammate, "Waiting for your approval: Material Request draft"),
-        (None, "Waiting for your approval: Material Request draft"),
-        (roster.principal, "Dismissed: Material Request draft"),
+        (roster.teammate, "Waiting for your approval: Material request draft"),
+        (None, "Waiting for your approval: Material request draft"),
+        (roster.principal, "Dismissed: Material request draft"),
     ):
         messages: list[dict[str, Any]] = [{"role": "assistant", "content": "x", "actions": [dict(chip)]}]
         refresh_chips(messages, viewer_person_id=viewer)

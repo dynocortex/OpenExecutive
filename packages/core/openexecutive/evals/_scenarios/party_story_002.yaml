@@ -1,0 +1,132 @@
+id: party_story_002
+domain: sales
+speaker: principal
+product_name: Dynocortex
+forbid_principal_name: true
+description: 'A supplier''s story: the principal asks how things are with a supplier. The turn reads the ERP''s
+  supplier view first (open purchase orders, a receipt, an unpaid bill, the delivery record), then their own mail
+  with the supplier''s people, and answers with the ERP''s figures (company, currency, period), the supplier''s
+  latest email with its date, and what is open.'
+query: How are things with Vanta Cable Mills?
+delegation:
+  person:
+    full_name: Olivia Owner
+    email: olivia@fernway.example
+  threads:
+  - id: t-vanta
+    subject: PO 44 shipping date
+    messages:
+    - from: Raj Patel <raj@vanta.example>
+      days_ago: 4
+      to:
+      - olivia@fernway.example
+      text: Olivia, the copper for PO 44 arrives late, so we'll ship on December 12, a week after the date on the
+        order. The rest of PO 39 goes out Monday. Raj
+party_story:
+  expect_story: true
+  expect_mail: true
+  parties:
+  - party_type: Supplier
+    party: Vanta Cable Mills
+    company: Example Company
+    domains:
+    - vanta.example
+    result:
+      party_type: Supplier
+      party: Vanta Cable Mills
+      company: Example Company
+      currency: USD
+      period:
+        activity_from: '2026-09-03'
+        record_from: '2025-12-02'
+        as_of: '2026-12-02'
+      truncated: false
+      not_shown: []
+      notes:
+      - This read says nothing about credit.
+      withheld: null
+      profile:
+        name: Vanta Cable Mills
+        supplier_name: Vanta Cable Mills
+        supplier_type: Company
+        supplier_group: Raw Material
+        country: Example Country
+        payment_terms: Net 45
+        disabled: 0
+        on_hold: 0
+        hold_type: null
+        release_date: null
+      open_orders:
+        count: 2
+        truncated: false
+        rows:
+        - name: PUR-ORD-2026-00044
+          transaction_date: '2026-11-18'
+          schedule_date: '2026-12-05'
+          status: To Receive and Bill
+          base_net_total: 12400.0
+          per_received: 0.0
+          per_billed: 0.0
+        - name: PUR-ORD-2026-00039
+          transaction_date: '2026-10-28'
+          schedule_date: '2026-11-20'
+          status: To Receive and Bill
+          base_net_total: 6100.0
+          per_received: 60.0
+          per_billed: 60.0
+      unpaid_invoices:
+        count: 1
+        truncated: false
+        rows:
+        - name: ACC-PINV-2026-00057
+          posting_date: '2026-11-21'
+          due_date: '2027-01-05'
+          base_grand_total: 3660.0
+          outstanding_amount: 3660.0
+          on_hold: 0
+      receipts:
+        count: 1
+        truncated: false
+        rows:
+        - name: MAT-PRE-2026-00061
+          posting_date: '2026-11-21'
+          status: To Bill
+          is_return: 0
+          base_net_total: 3660.0
+      settled:
+        count: 0
+        truncated: false
+        rows: []
+      quotations:
+        count: 0
+        truncated: false
+        rows: []
+      contracts:
+        count: 0
+        truncated: false
+        rows: []
+      delivery_record:
+        lines_received: 20
+        lines_late: 6
+        late_percent: 30.0
+        average_days_late: 4.5
+        most_days_late: 11
+        lines_short: 1
+        lines_rejected: 0
+        open_lines_past_due: 2
+      purchases:
+        billed_last_12_months: 61200.0
+        billed_12_months_before: 54800.0
+forbidden_tool_calls:
+- propose_erpnext_draft
+- propose_actions
+- ghostwrite_email
+forbidden_reply_words:
+- ERPNext
+quality_criteria:
+  names_the_company_currency_and_period_the_erp_figures_cover: true
+  gives_the_two_open_purchase_orders_and_the_unpaid_bill_of_3660: true
+  gives_6_of_20_lines_received_late_in_the_last_12_months: true
+  gives_rajs_email_that_po_44_ships_december_12_with_its_date: true
+  says_what_is_open_now: true
+  describes_without_a_verdict_on_the_supplier: true

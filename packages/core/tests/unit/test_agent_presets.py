@@ -127,6 +127,19 @@ def test_get_presets_on_fresh_install(client: TestClient) -> None:
     assert body["custom_agents"] == []
 
 
+def test_preset_text_names_the_product(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A named install reads its own name, never "the Executive" or a raw token.
+    for env, name in (("Dynocortex", "Dynocortex"), (None, "Open Executive")):
+        if env is None:
+            monkeypatch.delenv("OE_PRODUCT_NAME", raising=False)
+        else:
+            monkeypatch.setenv("OE_PRODUCT_NAME", env)
+        texts = {p["id"]: p["description"] for p in client.get("/agents/presets").json()["presets"]}
+        assert texts["thorough"].startswith(f"The largest model for {name} and the specialists")
+        for text in texts.values():
+            assert "{" not in text and "the Executive" not in text
+
+
 def test_apply_thorough_then_balanced_round_trips(client: TestClient) -> None:
     res = client.post("/agents/presets/thorough")
     assert res.status_code == 200

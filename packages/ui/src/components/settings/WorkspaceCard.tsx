@@ -6,21 +6,17 @@ import { useEffect, useMemo, useState } from "react";
 
 import AdvancedFold from "@/components/settings/AdvancedFold";
 import SettingsCard from "@/components/settings/SettingsCard";
-import Switch from "@/components/Switch";
 import Button from "@/components/ui/Button";
 import RoleFields from "@/components/workspace/RoleFields";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import {
-  getDecisionClassMode,
   getPeopleViewer,
   getWorkspace,
-  MEETING_SCHEDULING_CLASS,
-  setDecisionClassMode,
   updateWorkspace,
-  type DecisionClassMode,
   type WorkspaceMode,
 } from "@/lib/api";
 import { roleFormErrors, roleFormFrom, roleUpdate, type RoleForm } from "@/lib/principalRole";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // Settings → Workspace: who Open Executive is for (personal, or for your
 // team), your role when it's just you, and the time zone its briefs run in,
@@ -36,9 +32,9 @@ export const MODE_LABEL: Record<WorkspaceMode, string> = {
 // What changes, shown before the switch is made.
 const SWITCH_EFFECT: Record<WorkspaceMode, string> = {
   team:
-    "Departments and their check-ins come back, and the sidebar shows Departments and People again.",
+    "Departments and their check-ins come back, and this app's sidebar shows Departments and People again.",
   solo:
-    "Department check-ins are paused and the sidebar shows your goals instead of departments. Nothing is deleted: your departments stay, as the areas your goals are grouped by, and switching back brings their check-ins back.",
+    "Department check-ins are paused and this app's sidebar shows your goals instead of departments. Nothing is deleted: your departments stay, as the areas your goals are grouped by, and switching back brings their check-ins back.",
 };
 
 function browserTimeZone(): string | null {
@@ -60,6 +56,8 @@ function allTimeZones(): string[] {
 export default function WorkspaceCard() {
   const product = useProductName();
   const { mode, timezone, effectiveTimezone, loading, refresh } = useWorkspace();
+  // Only the owner saves these (PUT /workspace); anyone else sees them as set.
+  const locked = useIsPrincipal() !== true;
   const [pendingMode, setPendingMode] = useState<WorkspaceMode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +99,11 @@ export default function WorkspaceCard() {
       <SettingsCard
         title={`Using ${product}`}
         titleId="ws-mode-label"
-        description="Just for you, or for you and your team."
+        description={
+          locked
+            ? "Just for you, or for you and your team. Only the owner changes this and the time zone."
+            : "Just for you, or for you and your team."
+        }
       >
         <div
           role="radiogroup"
@@ -116,7 +118,7 @@ export default function WorkspaceCard() {
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                disabled={loading || busy}
+                disabled={loading || busy || locked}
                 onClick={() => {
                   setError(null);
                   setPendingMode(selected ? null : m);
@@ -173,11 +175,11 @@ export default function WorkspaceCard() {
         <select
           id="ws-timezone"
           value={timezone ?? ""}
-          disabled={loading || busy}
+          disabled={loading || busy || locked}
           onChange={(e) => void save({ timezone: e.target.value || null })}
           className={select}
         >
-          <option value="">Follow server default</option>
+          <option value="">Use the default</option>
           {browserZone && (
             <optgroup label="Suggested">
               <option value={browserZone}>{browserZone} (this browser)</option>
@@ -194,7 +196,7 @@ export default function WorkspaceCard() {
         {browserZone && timezone !== browserZone && (
           <button
             type="button"
-            disabled={loading || busy}
+            disabled={loading || busy || locked}
             onClick={() => void save({ timezone: browserZone })}
             className="mt-2 min-h-touch text-left text-[15px] font-medium text-accent hover:underline cursor-pointer disabled:opacity-50"
           >
@@ -295,6 +297,7 @@ function CompanyDomainsSection() {
 // Edits stay local until saved; Save sends only the fields that changed.
 function RoleSection() {
   const { role, loading, refresh } = useWorkspace();
+  const locked = useIsPrincipal() !== true;
   const [form, setForm] = useState<RoleForm>(() => roleFormFrom(role));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -337,7 +340,7 @@ function RoleSection() {
           setSaved(false);
           setForm(next);
         }}
-        disabled={loading || busy}
+        disabled={loading || busy || locked}
         idPrefix="ws-role"
       />
       {problems.map((p) => (
@@ -349,7 +352,7 @@ function RoleSection() {
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
-          disabled={!dirty || busy || problems.length > 0}
+          disabled={!dirty || busy || locked || problems.length > 0}
           onClick={() => void save()}
         >
           {busy ? "Saving…" : "Save role"}
@@ -362,71 +365,5 @@ function RoleSection() {
         {saved && !dirty && <span className="text-sm text-fg-muted">Saved.</span>}
       </div>
     </SettingsCard>
-  );
-}
-
-// Meetings someone asks for in chat, as a row of Take the lead's Always asks
-// first list: the meeting_scheduling decision class between "propose" (asks
-// first: each booking waits for a yes on Today) and "auto_execute". Hidden
-// when this backend has no such setting (404). It covers only bookings
-// someone asks for in chat: both meeting gates need a person on a verified
-// surface in the turn, so a booking Take the lead thinks of always waits
-// (calendar_tools), and with a team Operations must act on its own too.
-export function MeetingAskFirstRow() {
-  const [mode, setMode] = useState<DecisionClassMode | null>(null);
-  const [state, setState] = useState<"loading" | "ready" | "absent" | "error">("loading");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    getDecisionClassMode(MEETING_SCHEDULING_CLASS, controller.signal)
-      .then((setting) => {
-        if (!setting) {
-          setState("absent");
-          return;
-        }
-        setMode(setting.mode);
-        setState("ready");
-      })
-      .catch((err) => {
-        if ((err as Error)?.name === "AbortError") return;
-        setState("error");
-      });
-    return () => controller.abort();
-  }, []);
-
-  if (state === "absent" || state === "loading") return null;
-  const asks = mode !== "auto_execute";
-  const toggle = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await setDecisionClassMode(MEETING_SCHEDULING_CLASS, asks ? "auto_execute" : "propose");
-      setMode(next.mode);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the setting.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <li className="flex min-h-touch items-center justify-between gap-3 px-4 py-2">
-      <span className="min-w-0">
-        <span id="ask-first-meetings" className="block text-[15px]">
-          Meetings asked for in chat
-        </span>
-        <span className="mt-0.5 block text-[13px] leading-snug text-fg-muted">
-          {state === "error"
-            ? "Couldn't load this setting."
-            : error ??
-              "Meetings you or a teammate ask it to book (with a team, Operations must also act on its own). A meeting it thinks of itself always waits."}
-        </span>
-      </span>
-      {state === "ready" && (
-        <Switch checked={asks} onChange={() => void toggle()} disabled={busy} labelledBy="ask-first-meetings" />
-      )}
-    </li>
   );
 }

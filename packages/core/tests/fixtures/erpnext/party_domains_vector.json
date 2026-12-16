@@ -1,0 +1,261 @@
+{
+	"_comment": "The contract between oe_connector and OpenExecutive for party_domains: a person's own read of the web domains of the Customers or Suppliers they may read, which OpenExecutive matches mail and meeting senders against. Both repos' tests read this file; a change here changes both. Domains are .example names, reserved and resolving nowhere. A refusal arrives as a tool error with exactly its words (a template fills {start} and {party_type}); ends_links says whether it ends the person's links. Words marked with_pin_pair come from the caller layer once the tool is served.",
+	"tool": "party_domains",
+	"caller": {
+		"kind": "user",
+		"_note": "a person's own caller only; refused for phase 1 and every other caller kind"
+	},
+	"arguments": {
+		"type": "object",
+		"properties": {
+			"party_type": {
+				"enum": [
+					"Customer",
+					"Supplier"
+				]
+			},
+			"start": {
+				"type": "integer",
+				"minimum": 0
+			}
+		},
+		"required": [
+			"party_type"
+		],
+		"additionalProperties": false
+	},
+	"page": 2000,
+	"max_website": 500,
+	"max_values": 3,
+	"left_out_keys": [
+		"public_mail",
+		"platform",
+		"not_a_domain"
+	],
+	"result": {
+		"party_type": "Customer",
+		"parties": [
+			{
+				"name": "Metro Transit Works",
+				"title": "Metro Transit Works",
+				"domains": [
+					"metrotransit.example"
+				]
+			}
+		],
+		"left_out": {
+			"public_mail": 1,
+			"platform": 0,
+			"not_a_domain": 2
+		},
+		"truncated": false,
+		"next_start": null,
+		"as_of": "2026-12-02 09:14:07"
+	},
+	"website_cases": [
+		{
+			"website": "https://www.metrotransit.example/procurement",
+			"domains": [
+				"metrotransit.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "WWW.HarborElectric.example",
+			"domains": [
+				"harborelectric.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "metrotransit.example/contact",
+			"domains": [
+				"metrotransit.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "www2.acme.example:8080/path?q=1",
+			"domains": [
+				"acme.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "shop.acme.example.",
+			"domains": [
+				"shop.acme.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "bücher.example",
+			"domains": [
+				"xn--bcher-kva.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "acme.co.uk",
+			"domains": [
+				"acme.co.uk"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "a.example, b.example; c.example d.example",
+			"domains": [
+				"a.example",
+				"b.example",
+				"c.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "a.example www.a.example",
+			"domains": [
+				"a.example"
+			],
+			"left_out": {}
+		},
+		{
+			"website": "sales@metrotransit.example",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "10.0.0.1",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "http://[::1]/",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "localhost",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "acme",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "co.uk",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "com.au",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "-bad-.example",
+			"domains": [],
+			"left_out": {
+				"not_a_domain": 1
+			}
+		},
+		{
+			"website": "gmail.com",
+			"domains": [],
+			"left_out": {
+				"public_mail": 1
+			}
+		},
+		{
+			"website": "mail.yahoo.com",
+			"domains": [],
+			"left_out": {
+				"public_mail": 1
+			}
+		},
+		{
+			"website": "comcast.net",
+			"domains": [],
+			"left_out": {
+				"public_mail": 1
+			}
+		},
+		{
+			"website": "acme.wixsite.com",
+			"domains": [],
+			"left_out": {
+				"platform": 1
+			}
+		},
+		{
+			"website": "https://sites.google.com/view/acme",
+			"domains": [],
+			"left_out": {
+				"platform": 1
+			}
+		},
+		{
+			"website": "https://www.facebook.com/acme",
+			"domains": [],
+			"left_out": {
+				"platform": 1
+			}
+		}
+	],
+	"refusals": [
+		{
+			"case": "no_user",
+			"words": "This person has no ERPNext user with their email, so ERPNext shares nothing with them. Say you cannot look it up for them.",
+			"ends_links": true,
+			"_note": "also a disabled user, a non-System user, or two users with one email"
+		},
+		{
+			"case": "service_user_email",
+			"words": "This person's email belongs to ERPNext's OpenExecutive service user, so ERPNext shares nothing with them. Say you cannot look it up for them.",
+			"ends_links": true
+		},
+		{
+			"case": "not_a_person",
+			"words": "party_domains answers a person's own caller only.",
+			"ends_links": false
+		},
+		{
+			"case": "off",
+			"words": "Party domains are off on this site (oe_connector_party_domains isn't 1).",
+			"ends_links": false
+		},
+		{
+			"case": "past_last_page",
+			"words": "start {start} is past the last page of {party_type}s.",
+			"template": true,
+			"ends_links": false
+		},
+		{
+			"case": "caller_not_user",
+			"words": "party_domains reads the parties a person may see, as that person; it runs for no one else.",
+			"ends_links": false,
+			"with_pin_pair": true
+		},
+		{
+			"case": "no_signed_callers",
+			"words": "party_domains is OpenExecutive's own read of a person's party domains: it needs signed callers (oe_connector_caller_public_keys).",
+			"ends_links": false,
+			"with_pin_pair": true
+		}
+	]
+}

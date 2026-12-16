@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { DecidedHead } from "@/components/cards/Decided";
 import Button from "@/components/ui/Button";
 import {
   approveDecision,
@@ -9,6 +10,7 @@ import {
   rejectDecision,
   type DecisionInstance,
 } from "@/lib/api";
+import type { Decided } from "@/lib/cardDecided";
 
 // The chat: a meeting the Executive proposed while you were chatting, shown
 // under its reply with Approve, Edit and Dismiss, so you never have to go to
@@ -64,7 +66,14 @@ function fromLocalInput(value: string): string | null {
 
 const APPROVED = new Set(["approved_unchanged", "approved_with_edit", "executed"]);
 
-export default function ChatMeetingCard({ id }: { id: number }) {
+export default function ChatMeetingCard({
+  id,
+  onDecided,
+}: {
+  id: number;
+  // On the card's own page: told once it is decided (cards/Decided.tsx).
+  onDecided?: (decided: Decided) => void;
+}) {
   const [instance, setInstance] = useState<DecisionInstance | null>(null);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -119,7 +128,9 @@ export default function ChatMeetingCard({ id }: { id: number }) {
     setBusy("Booking…");
     setError(null);
     try {
-      setInstance(await approveDecision(instance.id, edits));
+      const updated = await approveDecision(instance.id, edits);
+      setInstance(updated);
+      if (APPROVED.has(updated.status)) onDecided?.("approved");
       setEditing(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't book it.");
@@ -133,6 +144,7 @@ export default function ChatMeetingCard({ id }: { id: number }) {
     setError(null);
     try {
       setInstance(await rejectDecision(instance.id));
+      onDecided?.("declined");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't dismiss it.");
     } finally {
@@ -143,7 +155,11 @@ export default function ChatMeetingCard({ id }: { id: number }) {
   const who = payload.attendee_emails.length > 0 ? payload.attendee_emails.join(", ") : "No one invited";
   return (
     <article className="mt-3 rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
-      <div className="text-xs font-semibold uppercase tracking-wide text-accent">Meeting</div>
+      {approved ? (
+        <DecidedHead decided="approved" line="Booked. It's on your calendar." />
+      ) : (
+        <div className="text-xs font-semibold uppercase tracking-wide text-accent">Meeting</div>
+      )}
       {editing ? (
         <div className="mt-2 space-y-2">
           <label className="block text-sm text-fg-muted">
@@ -188,11 +204,7 @@ export default function ChatMeetingCard({ id }: { id: number }) {
           </div>
         </>
       )}
-      {approved ? (
-        <p className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
-          ✓ Booked. It&apos;s on your calendar.
-        </p>
-      ) : (
+      {approved ? null : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={() => void approve()} disabled={busy !== null}>
             {busy ?? "Approve"}

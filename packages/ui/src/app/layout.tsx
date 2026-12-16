@@ -7,6 +7,7 @@ import { ExecutiveStatusProvider } from "@/components/executive/ExecutiveStatusC
 import { SessionsProvider } from "@/components/sessions/SessionsContext";
 import AppShell from "@/components/shell/AppShell";
 import { WorkspaceProvider } from "@/components/workspace/WorkspaceContext";
+import { brandIconUrl, iconUrl } from "@/lib/brandIcon.server";
 import { HOST_ORIGINS, PRODUCT_NAME } from "@/lib/hostConfig";
 import packageJson from "../../package.json";
 import "./globals.css";
@@ -22,10 +23,15 @@ const bricolage = Bricolage_Grotesque({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: PRODUCT_NAME,
-  description: "Your AI-powered virtual executive team",
-};
+// Per request, not at build time: the tab icon is the deployment's own
+// (OE_BRAND_ICON_PATH), read when the server starts.
+export function generateMetadata(): Metadata {
+  return {
+    title: PRODUCT_NAME,
+    description: "Your AI-powered virtual executive team",
+    icons: { icon: [{ url: iconUrl(), type: "image/svg+xml", sizes: "any" }] },
+  };
+}
 
 // `viewport-fit=cover` lets the page reach under the iPhone notch and home
 // indicator; the mobile bottom bar pads itself by the safe-area inset so its
@@ -49,7 +55,12 @@ export default async function RootLayout({
     <html lang="en" className={`h-full ${geist.variable} ${bricolage.variable}`}>
       <body className="h-full antialiased bg-surface text-fg">
         <AuthProvider>
-          <EmbedProvider hostOrigins={[...HOST_ORIGINS.origins]} productName={PRODUCT_NAME} version={packageJson.version}>
+          <EmbedProvider
+            hostOrigins={[...HOST_ORIGINS.origins]}
+            productName={PRODUCT_NAME}
+            brandIconUrl={brandIconUrl()}
+            version={packageJson.version}
+          >
             <SessionsProvider>
               <ExecutiveStatusProvider>
                 <WorkspaceProvider>

@@ -107,6 +107,15 @@ COMMENT_ALLOWED: frozenset[str] = frozenset({
     "Material Request", "Delivery Note", "Purchase Receipt", "Customer", "Supplier",
     "Item", "Project", "Task", "ToDo", "Dunning",
 })
+def changes_off_text(operation: str, doctype: object) -> str:
+    """The refusal for a change or comment card whose kind isn't turned on,
+    in its words (integrations.erpnext_words)."""
+    from openexecutive.integrations import erpnext_words
+
+    what = "Changes to" if operation == "update" else "Comments on"
+    return f"{what} {erpnext_words.kind_plural(doctype, operation)} are turned off here."
+
+
 # oe_connector's SENSITIVE_DOCTYPES (mcp/common.py), mirrored: never commented
 # on. The allowlist above names none of them; a test keeps it so.
 SENSITIVE_DOCTYPES: frozenset[str] = frozenset({
@@ -438,7 +447,10 @@ def card_view(operation: str, doctype: str, name: str, summary: dict[str, Any]) 
     change and removed row, the totals, or the comment's whole text. A text
     field's before and after are whole, newlines kept, never cut: approval
     writes all of it (``summary_refusal`` leaves no card it can't show)."""
-    shown: list[dict[str, str]] = [{"label": "Document", "value": f"{doctype} {name}"}]
+    from openexecutive.integrations import erpnext_words
+
+    kind = erpnext_words.capitalised(erpnext_words.kind_words(doctype, "update"))
+    shown: list[dict[str, str]] = [{"label": "Document", "value": f"{kind} {name}"}]
     notes: list[str] = []
     if operation == "comment":
         # Whole and as stored, newlines kept: the card shows what is written.

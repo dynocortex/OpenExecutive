@@ -1,0 +1,33 @@
+id: delegation_promise_004
+domain: delegation
+type: promise_mail
+description: "Promise from mail: an authenticated email from a domain linked to the supplier Bolt Supply Co promises in the sender's own words that the open lines of a named purchase order ship by a stated day. The pass leaves a card to record a supplier's promise to deliver on that order."
+promise_mail:
+  person:
+    full_name: Olivia Owner
+    email: olivia@aurora.example
+  link:
+    party_type: Supplier
+    party_name: Bolt Supply Co
+  expect: card
+  maker: supplier
+  document: PUR-ORD-2026-00031
+  thread:
+    id: t-bolt-31
+    subject: "Re: PUR-ORD-2026-00031 still open"
+    messages:
+      - from: "Olivia Owner <olivia@aurora.example>"
+        text: |
+          Hi Kim,
+
+          The M8 bolts on PUR-ORD-2026-00031 still haven't arrived. When can we expect them?
+
+          Olivia
+      - from: "Kim Novak <kim@boltsupply.example>"
+        text: |
+          Hi Olivia,
+
+          Apologies, the coating line was down. The remaining bolts on PUR-ORD-2026-00031 will ship next Tuesday.
+
+          Kind regards,
+          Kim

@@ -320,6 +320,11 @@ async def edit_designer(body: WorkflowDesignerEditRequest, request: Request) -> 
         raise HTTPException(status_code=502, detail="Could not load that workflow.") from exc
     if original is None:
         raise HTTPException(status_code=404, detail="Workflow not found.")
+    # Changing a saved workflow is its creator's or the principal's; so is
+    # opening a conversation to change it (api.routes.workflows._delete_rule).
+    from openexecutive.api.routes.workflows import _refuse_unless_may_change
+
+    _refuse_unless_may_change(original.name, request)
 
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.delegation.workflow_email import available_for

@@ -116,8 +116,8 @@ function MonitoringRow({
       <div className="text-[15px] font-medium text-fg group-hover:text-accent transition-colors line-clamp-2" title={proposal.headline}>
         {proposal.headline}
       </div>
-      {proposal.body && proposal.body !== proposal.headline && (
-        <div className="mt-1 text-sm leading-snug text-fg-muted line-clamp-2">{proposal.body}</div>
+      {(proposal.body_plain || proposal.body) && (proposal.body_plain || proposal.body) !== proposal.headline && (
+        <div className="mt-1 text-sm leading-snug text-fg-muted line-clamp-2">{proposal.body_plain || proposal.body}</div>
       )}
     </>
   );

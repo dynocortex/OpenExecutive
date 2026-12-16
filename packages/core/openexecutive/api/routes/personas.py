@@ -14,6 +14,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.api.principal_gate import principal_only
 from openexecutive.personas.loader import (
     Persona,
@@ -34,7 +35,7 @@ router = APIRouter()
 # A persona's body is the Executive's voice in its system prompt, which every
 # turn of the principal's runs on: only the principal writes one
 # (api.principal_gate), refused before any work. Reads stay open.
-PRINCIPAL_ONLY_DETAIL = "Only the principal can change the personas."
+PRINCIPAL_ONLY_DETAIL = f"Only {ACCOUNT_OWNER} can change the personas."
 _principal_only = principal_only(PRINCIPAL_ONLY_DETAIL)
 
 

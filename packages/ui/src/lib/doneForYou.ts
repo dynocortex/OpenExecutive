@@ -5,6 +5,7 @@
 // (see scripts/doneForYou.test.mjs).
 
 export interface DoneRowLike {
+  key?: string;
   kind: string;
   status: "working" | "done" | "failed";
   session_id?: string | null;
@@ -17,8 +18,11 @@ export function statusLabel(status: DoneRowLike["status"]): string {
 }
 
 /** Where a row leads, and what its button says: the chat that did the work,
- *  else its write-up. Null when there is nothing more to open. */
+ *  else its write-up; a promise's own place on the Promises page. Null when
+ *  there is nothing more to open. */
 export function doneLink(row: DoneRowLike): { href: string; label: string } | null {
+  const promise = row.kind === "promise" ? /^promise:([1-9][0-9]*)$/.exec(row.key ?? "") : null;
+  if (promise) return { href: `/promises?id=${promise[1]}`, label: "See" };
   if (row.session_id) {
     return {
       // A conversation's own address (lib/chatRoutes.ts chatPath).

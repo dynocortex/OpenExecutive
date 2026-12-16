@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.integrations import chat_directory
 
 router = APIRouter()
@@ -27,7 +28,7 @@ def _require_owner(request: Request, *, allow_unclaimed: bool = True) -> None:
     from openexecutive.people import store as people_store
 
     if not _caller_is_principal_or_unclaimed(request):
-        raise HTTPException(status_code=403, detail="Only the principal can see the chat directory")
+        raise HTTPException(status_code=403, detail=f"Only {ACCOUNT_OWNER} can see the chat directory")
     if not allow_unclaimed:
         # People (with their emails) only once someone is principal: before
         # that the check above lets any caller through.

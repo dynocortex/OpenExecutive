@@ -172,7 +172,7 @@ def test_a_host_page_stops_and_adds_to_its_own_turns_only() -> None:
 
 
 
-# ── ERPNext reads on a host turn (the owner's choice, Oct 29, 2026) ─────────
+# ── ERPNext reads on a host turn ─────────
 
 ERP_READS = ("erpnext__list_records", "erpnext__run_report", "erpnext__describe_report", "erpnext__get_record")
 
@@ -246,11 +246,11 @@ def test_a_demo_persons_host_turn_reads_erpnext_as_them(principal: int, monkeypa
     assert caller_for(turn).email == "dana@prospect.example"
 
 
-def test_the_host_refusal_names_the_product_not_its_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_host_refusal_names_no_product_or_part(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.orchestrator.erpnext_caller import _HOST_LOOKUP_REFUSED
     from openexecutive.utils import product_name as product
 
     monkeypatch.setattr(product, "product_name", lambda raw=None: "Dynocortex")
-    assert "in Dynocortex itself" in host_refusal()
+    assert "in the app itself" in host_refusal()
     for text in (host_refusal(), _HOST_LOOKUP_REFUSED):
-        assert "Open Executive" not in text and "OpenExecutive" not in text and "ERPNext" not in text
+        assert not any(n in text for n in ("Dynocortex", "Open Executive", "OpenExecutive", "ERPNext")), text

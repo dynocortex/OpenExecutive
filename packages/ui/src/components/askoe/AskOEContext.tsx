@@ -58,9 +58,12 @@ const ROUTE_GUIDE_MAP: Array<{ prefix: string; guideId: string; title: string }>
   { prefix: "/skills", guideId: "skills", title: "How it's done" },
   { prefix: "/memories", guideId: "pulse", title: "Memory" },
   { prefix: "/review", guideId: "review", title: "Review queue" },
+  { prefix: "/tasks", guideId: "people", title: "Tasks" },
   { prefix: "/jobs", guideId: "jobs", title: "Workflows" },
   { prefix: "/artifacts", guideId: "artifacts", title: "Documents" },
   { prefix: "/watchlist", guideId: "watchlist", title: "Watch list" },
+  // Promises: documented with Home, where they show.
+  { prefix: "/promises", guideId: "today", title: "Promises" },
   { prefix: "/departments", guideId: "departments", title: "Departments" },
   // Goals grouped by area — documented with Departments (an area is one).
   { prefix: "/goals", guideId: "departments", title: "Goals" },
@@ -71,7 +74,7 @@ const ROUTE_GUIDE_MAP: Array<{ prefix: string; guideId: string; title: string }>
   { prefix: "/demo", guideId: "simulator", title: "Company Simulator" },
   { prefix: "/clients", guideId: "clients", title: "Client Companies" },
   { prefix: "/onboard", guideId: "company_profile", title: "Onboarding" },
-  { prefix: "/settings/tools", guideId: "custom_tools", title: "Tools" },
+  { prefix: "/settings/tools", guideId: "custom_tools", title: "Tools I built" },
   { prefix: "/settings", guideId: "settings", title: "Settings" },
   // Home: only "/" itself matches (no route starts with "//").
   { prefix: "/", guideId: "chat", title: "Home" },

@@ -461,3 +461,105 @@ def test_an_erp_alert_with_what_moved_asks_why_in_place_of_discuss() -> None:
     assert ask.memory_text == 'Why did this happen.\n"Marketing is over budget"'
     assert [a.label for a in offered(proposal()) if a.key == "discuss"] == ["Discuss"]
     assert [a.label for a in offered(proposal(evidence=None)) if a.key == "discuss"] == ["Discuss"]
+
+
+def test_a_books_health_alert_with_its_records_asks_why_in_the_principals_turn() -> None:
+    """A books_health finding came with what moved (its items), so its
+    card offers Ask why, which opens the principal's own chat on the alert,
+    the records left out of the seed."""
+    table = SimpleNamespace(
+        heading="Stock below zero", currency=None,
+        columns=[SimpleNamespace(key="item", label="Item", type="doc"),
+                 SimpleNamespace(key="warehouse", label="Warehouse", type="text")],
+        rows=[{"item": {"doctype": "Item", "name": "DEMO-BRK-16"}, "warehouse": "Stores - ACD"},
+              {"item": {"doctype": "Item", "name": "DEMO-CBL-100"}, "warehouse": "Stores - ACD"}],
+    )
+    actions = offered(proposal(alert_id=7, headline="Stock below zero in Aurora Components (Demo)", evidence=[table]))
+    (ask,) = [a for a in actions if a.key == "discuss"]
+    assert ask.label == "Ask why"
+    assert ask.prompt is not None
+    assert ask.prompt.startswith("Why did this happen? Stock below zero in Aurora Components (Demo)")
+    assert "alert_id=7" in ask.prompt and "do not ack or dismiss" in ask.prompt
+    assert "DEMO-BRK-16" not in ask.prompt
+
+
+def test_a_held_take_the_lead_step_shows_on_the_held_card() -> None:
+    """Its card loads every field of the call before Approve, like a
+    department's held step; one in training keeps its own card."""
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG])) == "held_action"
+    assert hr.card_kind(proposal(decision_instance_id=4, topic_tags=[hr.LEAD_HELD_TAG, hr.LEAD_TRAINING_TAG])) == "lead_training"
+
+
+def test_a_card_with_no_action_offers_got_it_not_approve() -> None:
+    """A card that proposes no action closes with "Got it": no Approve, and
+    nothing to edit and approve. A card with an action is unchanged."""
+    keys = {a.key: a.label for a in offered(proposal(suggested_action=""))}
+    assert keys.get("approve") == "Got it" and "approve_with_edits" not in keys
+    keys = {a.key: a.label for a in offered(proposal())}
+    assert keys.get("approve") == "Approve" and keys.get("approve_with_edits") == "Edit & approve"
+    # A decision-backed card keeps its Approve: the decision is its action.
+    keys = {a.key: a.label for a in offered(proposal(suggested_action="", decision_instance_id=7))}
+    assert keys.get("approve") == "Approve"
+
+
+@pytest.mark.parametrize("needs", ["answer", "choice", "fyi"])
+def test_a_card_that_asks_or_informs_offers_no_approve(needs: str) -> None:
+    # The server refuses Approve on these (alerts.py), and a host lists the
+    # actions as they come: neither Approve nor Edit & approve is offered.
+    acts = offered(proposal(needs=needs))
+    assert not {"approve", "approve_with_edits"} & set(keys(acts))
+    assert "dismiss" in keys(acts) and "discuss" in keys(acts)
+
+
+def test_a_card_for_the_reader_to_know_leads_with_got_it() -> None:
+    acts = offered(proposal(needs="fyi"))
+    [lead] = [a for a in acts if a.primary]
+    assert (lead.key, lead.label) == ("dismiss", "Got it")
+
+
+def test_a_monitoring_card_for_the_reader_to_know_still_dismisses_the_signal() -> None:
+    acts = offered(proposal(category="monitoring", needs="fyi"), lane="monitoring")
+    assert "approve" not in keys(acts)
+    assert acts[-1].label == "Dismiss signal"
+
+
+def test_a_card_that_asks_for_an_ok_still_offers_approve() -> None:
+    acts = offered(proposal(needs="ok"))
+    assert keys(acts)[0] == "approve" and acts[0].primary
+
+
+@pytest.mark.parametrize("needs", ["answer", "choice"])
+def test_a_card_that_asks_leads_with_open_to_answer(needs: str) -> None:
+    # Answered on its own page, so a host shows the server's primary as it
+    # comes: the alert's page, or the decision's when it has one.
+    [lead] = [a for a in offered(proposal(needs=needs, alert_id=42)) if a.primary]
+    assert (lead.key, lead.label, lead.href) == ("open_card", "Open to answer", "/cards/alert/42")
+    [lead] = [a for a in offered(proposal(needs=needs, decision_instance_id=7)) if a.primary]
+    assert (lead.key, lead.href) == ("open_card", "/cards/7")
+
+
+def test_open_to_answer_gives_way_to_the_reviews_move_and_to_who_may_answer() -> None:
+    # The review's own move still leads; and only whoever may answer is offered it.
+    acts = offered(proposal(needs="answer", failed_run_id="r1"))
+    assert [a.key for a in acts if a.primary] == ["run_again"] and "open_card" not in keys(acts)
+    assert "open_card" not in keys(offered(proposal(needs="answer"), lane="team", principal=False))
+    assert "open_card" not in keys(offered(proposal(needs="answer", category="monitoring")))
+    assert "open_card" not in keys(offered(proposal(needs="answer", review_verdict="likely_stale")))
+    demo = hr.card_actions(
+        proposal(needs="answer", routed_to_person_id=5), lane_="needs_you", caller_is_principal=False,
+        people_by_id={}, snoozes=[], caller_is_demo=True, caller_id=5,
+    )
+    assert "open_card" not in keys(demo)
+    # A card that asks for an OK or is for the reader to know has its own lead.
+    assert "open_card" not in keys(offered(proposal(needs="ok")))
+    assert "open_card" not in keys(offered(proposal(needs="fyi")))
+
+
+def test_a_sign_off_card_opens_its_run_and_offers_no_approve() -> None:
+    # A workflow's sign-off that reached no chat app (workflows/signoff_alerts):
+    # answered on the run page, so Approve here would only mislead.
+    actions = offered(proposal(signoff_run_id="run 9", suggested_action=""))
+    assert actions[0].key == "open_signoff" and actions[0].primary
+    assert actions[0].label == "Open the sign-off" and actions[0].href == "/jobs/runs/run%209"
+    assert "approve" not in keys(actions) and "approve_with_edits" not in keys(actions)
+    assert "dismiss" in keys(actions)

@@ -1,0 +1,167 @@
+{
+	"_about": "The history fill's rule (oe_connector/fill_history.py `rule`; OpenExecutive's choose_history keeps the same): the newest 6 bills, at least 3, all alike; the amount from the PDF; named from 10% off the average, refused from 3 times it. Each case: bills newest first, the PDF's figures, and what the rule decides. A case marked oe_connector_only turns on an item's own flags (stock, fixed asset), which aren't on the bill: only oe_connector's check judges them.",
+	"constants": {"counted": 6, "at_least": 3, "max_named": 12, "named_from": 0.1, "refused_from": 3.0, "months": 13},
+	"company_currency": "USD",
+	"line": {"item_code": "UTIL-FIBER", "uom": "Nos", "expense_account": "Utilities - AC", "cost_center": "Main - AC", "order": null, "receipt": null, "stock_item": false, "asset_item": false},
+	"cases": [
+		{
+			"case": "six alike, a bill with tax: the subtotal, 23% above, named",
+			"bills": 6,
+			"amounts": [100, 100, 100, 100, 100, 100],
+			"pdf": {"subtotal": 123.0, "tax": 7.38, "total": 130.38},
+			"expect": {"ok": true, "amount": 123.0, "amount_from": "subtotal", "average": 100.0, "difference_pct": 23, "named": true, "counted": 6}
+		},
+		{
+			"case": "eight bills: only the newest six count",
+			"bills": 8,
+			"amounts": [100, 100, 100, 100, 100, 100, 5000, 5000],
+			"pdf": {"subtotal": null, "tax": null, "total": 104.0},
+			"expect": {"ok": true, "amount": 104.0, "amount_from": "total", "average": 100.0, "difference_pct": 4, "named": false, "counted": 6}
+		},
+		{
+			"case": "three is enough",
+			"bills": 3,
+			"amounts": [90, 100, 110],
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": true, "amount": 100.0, "amount_from": "total", "average": 100.0, "difference_pct": 0, "named": false, "counted": 3}
+		},
+		{
+			"case": "10% below the average is named",
+			"bills": 4,
+			"amounts": [100, 100, 100, 100],
+			"pdf": {"subtotal": null, "tax": null, "total": 90.0},
+			"expect": {"ok": true, "amount": 90.0, "amount_from": "total", "average": 100.0, "difference_pct": -10, "named": true, "counted": 4}
+		},
+		{
+			"case": "two bills: too few",
+			"bills": 2,
+			"amounts": [100, 100],
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "too_few_bills"}
+		},
+		{
+			"case": "three times the average: refused",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"pdf": {"subtotal": null, "tax": null, "total": 300.0},
+			"expect": {"ok": false, "code": "far_above_usual"}
+		},
+		{
+			"case": "just under three times: named",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"pdf": {"subtotal": null, "tax": null, "total": 299.99},
+			"expect": {"ok": true, "amount": 299.99, "amount_from": "total", "average": 100.0, "difference_pct": 200, "named": true, "counted": 3}
+		},
+		{
+			"case": "subtotal and tax don't add up to the total",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"pdf": {"subtotal": 100.0, "tax": 6.0, "total": 106.01},
+			"expect": {"ok": false, "code": "amount_unclear"}
+		},
+		{
+			"case": "a negative tax never lifts the line above the bill",
+			"bills": 3,
+			"amounts": [500, 500, 500],
+			"pdf": {"subtotal": 550.0, "tax": -50.0, "total": 500.0},
+			"expect": {"ok": false, "code": "amount_unclear"}
+		},
+		{
+			"case": "a tax shown without a subtotal",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"pdf": {"subtotal": null, "tax": 6.0, "total": 106.0},
+			"expect": {"ok": false, "code": "amount_unclear"}
+		},
+		{
+			"case": "no total",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"pdf": {"subtotal": 100.0, "tax": null, "total": null},
+			"expect": {"ok": false, "code": "amount_unclear"}
+		},
+		{
+			"case": "the last bills carried tax and this one shows none",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"bill": {"total_taxes": 6.0},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "tax_missing"}
+		},
+		{
+			"case": "one bill on another cost center",
+			"bills": 4,
+			"amounts": [100, 100, 100, 100],
+			"newest_line": {"cost_center": "Stores - AC"},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_disagree", "field": "cost_center"}
+		},
+		{
+			"case": "one bill on another account",
+			"bills": 4,
+			"amounts": [100, 100, 100, 100],
+			"newest_line": {"expense_account": "Telephone - AC"},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_disagree", "field": "expense_account"}
+		},
+		{
+			"case": "an item on one bill, none on the others",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_line": {"item_code": null},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_disagree", "field": "item_code"}
+		},
+		{
+			"case": "one bill bills a receipt",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_line": {"receipt": "MAT-PRE-2026-00001"},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_goods"}
+		},
+		{
+			"case": "one bill uses a stock item",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_line": {"stock_item": true},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_goods"},
+			"oe_connector_only": true
+		},
+		{
+			"case": "one bill uses a fixed-asset item",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_line": {"asset_item": true},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_goods"},
+			"oe_connector_only": true
+		},
+		{
+			"case": "one bill updates stock",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_bill": {"update_stock": true},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_goods"}
+		},
+		{
+			"case": "one bill in another currency",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_bill": {"currency": "EUR"},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "not_company_currency"}
+		},
+		{
+			"case": "one bill with a tax template, the others none",
+			"bills": 3,
+			"amounts": [100, 100, 100],
+			"newest_bill": {"taxes_and_charges": "Sales Tax 6% - AC"},
+			"pdf": {"subtotal": null, "tax": null, "total": 100.0},
+			"expect": {"ok": false, "code": "bills_disagree", "field": "taxes_and_charges"}
+		}
+	]
+}
