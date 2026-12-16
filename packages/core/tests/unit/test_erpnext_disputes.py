@@ -117,7 +117,6 @@ def _owned_rows(event_type: str) -> list[Any]:
 def test_the_vector_is_the_agreed_copy() -> None:
     plain = VECTOR_FILE.read_bytes().replace(b"\r\n", b"\n")
     blob = hashlib.sha1(b"blob %d\0" % len(plain) + plain).hexdigest()  # noqa: S324 — git's id
-    # LOCAL STAND-IN: replace with the pin pair's blob (erpnext's byte copy, with off_refusal).
     assert blob == "5de89e3cea346e16280524f04ae5578f513f762f"
 
 
