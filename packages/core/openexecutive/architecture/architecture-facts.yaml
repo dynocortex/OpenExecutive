@@ -6121,7 +6121,8 @@ chat:
     characters each) with each failed figure or name as written and why
     (answer_check._why). Its text is kept CHANGES_KEPT_DAYS (30): each new
     row and a daily scheduler pass (answer_check.clear_old_changes,
-    AuditLogger.drop_full) clear older rows' full_json; a database backup
+    AuditLogger.drop_full) clear older rows' full_json, nothing under
+    CHAT_TURN_TEXT_DAYS=keep; a database backup
     keeps it until the backup itself goes. Why: the
     pilot's audit could say how many figures a correction touched, never
     which, so a garbled reply ("162 $ panels") had to be reproduced by hand.

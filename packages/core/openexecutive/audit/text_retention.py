@@ -28,7 +28,9 @@ only the period clears its rows: deleting a chat or removing a person never
 reaches them.
 
 ``CHAT_TURN_TEXT_DAYS=keep`` is a legal hold an operator sets, never the web
-app or the API: nothing is cleared, by the period, a delete or a removal.
+app or the API: nothing is cleared, by the period, a delete or a removal, nor
+the answer check's record of changed sentences, which otherwise loses its text
+after 30 days (``orchestrator.answer_check.clear_old_changes``).
 
 Copies of the whole database a client slot keeps (``clients/slots.py``) are
 cleared the same way: on save, before a restore goes live, and every one on

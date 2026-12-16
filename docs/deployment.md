@@ -585,9 +585,13 @@ archived, in the live database and in every client slot's saved copy, then
 compacts the database file once. An installation that
 must keep these words, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
 **before upgrading**: the audit log then keeps them through the period, a
-delete and a removal. It isn't a full legal hold: deleting a conversation still
-deletes the conversation itself, and the answer check's record of changed
-sentences still loses its text after 30 days. It can be set only here, never
+delete and a removal, and the answer check's record of changed sentences keeps
+its text past its 30 days. It holds the audit log alone, so it isn't a full
+legal hold. Two things it doesn't stop: deleting a conversation still deletes
+the conversation itself, and the nightly demo reset still deletes demo people's
+chats. In both cases the audit log keeps its own copy of those words. Other
+tables with a time limit of their own (promises, notes about people, offers
+to repeat a task) keep to it. It can be set only here, never
 from the web app; the API logs `chat_text_hold=true|false` at boot. Backups
 keep older copies until they expire, so keep them no longer than the period. A
 conversation deleted while `keep` is set keeps its words in the audit log until
