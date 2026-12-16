@@ -3,6 +3,8 @@
 import ProductName from "@/components/ProductName";
 import { useEffect, useState } from "react";
 
+import { safeCallbackUrl, staysOnOrigin } from "@/lib/callbackUrl";
+
 // /signin in any frame (a host origin's, lib/hostOrigins.ts): most sign-in
 // providers refuse to be shown in a frame, and a sign-in button under a page
 // this app doesn't control is one a lured click can press. So in a frame the
@@ -23,7 +25,9 @@ export default function FrameSignIn({ destination, children }: { destination: st
       fetch("/api/auth/session")
         .then((res) => (res.ok ? res.json() : null))
         .then((session) => {
-          if (session?.user) window.location.assign(destination);
+          if (!session?.user) return;
+          const safe = safeCallbackUrl(destination);
+          window.location.assign(staysOnOrigin(safe, window.location.origin) ? safe : "/");
         })
         .catch(() => undefined);
     };

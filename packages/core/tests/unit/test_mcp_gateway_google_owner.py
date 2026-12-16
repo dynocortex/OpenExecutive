@@ -187,7 +187,7 @@ def test_a_rename_of_a_company_file_runs() -> None:
     f"Group: staff@{COMPANY} (reader) [id: 3]",
 ])
 def test_a_company_file_shared_outside_is_refused(extra: str) -> None:
-    """The owner, Nov 8, 2026: no write into a company file shared with named
+    """No write into a company file shared with named
     people outside it (the fork's rule over SenteLabsAI/OpenExecutive#686)."""
     text = _item(
         "d1", f"Owners: John (john@{COMPANY})",

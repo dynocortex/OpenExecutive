@@ -44,7 +44,11 @@ ALLOWED: dict[str, tuple[int, str]] = {
     ),
     "attunement/open_loops.py": (1, "an archived and a suspended owner get different refusal reasons"),
     "memory/replay.py": (1, "history: replays a chat that already happened"),
-    "orchestrator/people_tools.py": (1, "an output field of list_people, not a check"),
+    "orchestrator/people_tools.py": (
+        2,
+        "an output field of list_people, and its shared-first-names note leaving archived people out; "
+        "neither is a check",
+    ),
     "people/contact_keeper.py": (
         1,
         "an archived person's addresses stay known (_archived_address): the keeper never adds one back as a new contact",

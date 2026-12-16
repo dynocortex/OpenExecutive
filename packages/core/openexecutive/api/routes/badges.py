@@ -29,6 +29,7 @@ class BadgeCounts(BaseModel):
 
 
 def _home(request: Request) -> int:
+    from openexecutive.api import caller as api_caller
     from openexecutive.api.principal_gate import caller_is_the_principal
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.api.routes.today import _is_principal, needs_you_count
@@ -40,7 +41,17 @@ def _home(request: Request) -> int:
         return 0
     return needs_you_count(
         caller, principal=principal, now=datetime.now(UTC), all_cards=caller_is_the_principal(request),
+        who=api_caller.caller(request),
     )
+
+
+def _people(request: Request) -> int:
+    """The caller's own party link cards waiting (people.party_cards)."""
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.people import party_cards
+
+    caller = _resolve_caller_person_id(request)
+    return party_cards.waiting(caller) if caller is not None else 0
 
 
 def _knowledge() -> int:
@@ -66,6 +77,7 @@ def get_badges(request: Request) -> BadgeCounts:
         "home": lambda: _home(request),
         "knowledge": _knowledge,
         "watchlist": _watchlist,
+        "people": lambda: _people(request),
     }
     counts: dict[str, int] = {}
     for key, read in readers.items():

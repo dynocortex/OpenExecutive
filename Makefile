@@ -13,8 +13,22 @@ install:
 # Note: exported values win over packages/ui/.env.local for duplicate keys.
 # .env values must be shell-safe: quote anything containing spaces or `$`.
 #
+# Both apps listen on 127.0.0.1 only, so other machines on the network can't
+# reach a notebook's dev install. The API always does: the web app reaches it
+# server-side (/api/backend), and without BACKEND_SHARED_SECRET it would answer
+# anyone who reaches it. With Google or SSO sign-in set up, OE_DEV_HOST
+# (e.g. 0.0.0.0) widens the web app alone.
+#
+# The Demo page's /fixtures routes (a reset wipes the whole install) are off
+# unless OE_FIXTURES_ENABLED is set: in the shell, in .env, or as
+# `make dev OE_FIXTURES_ENABLED=1`.
+#
+# For these two, a value given on the command line or in the shell wins over
+# .env, so `make dev OE_FIXTURES_ENABLED=1` works even where .env (copied
+# from an older .env.example) holds a blank `OE_FIXTURES_ENABLED=`.
+#
 # Local login: when Google sign-in isn't set up the UI has no sign-in at
-# all, so it binds to 127.0.0.1 (nobody else on the network can reach it), and
+# all, so it stays on 127.0.0.1 whatever OE_DEV_HOST says, and
 # both apps get OE_LOCAL_LOGIN=1: the UI requires it before offering the
 # "Open" button, and the API then refuses requests not addressed to this
 # computer (DNS rebinding). The flag and the loopback bind must travel
@@ -28,20 +42,25 @@ install:
 dev:
 	@echo "Starting Open Executive..."
 	@[ -d packages/ui/node_modules ] || { echo "Installing the web app's packages (first run only)..."; cd packages/ui && npm install; }
-	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	@given_fixtures=$${OE_FIXTURES_ENABLED:-}; given_host=$${OE_DEV_HOST:-}; \
+	if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	[ -z "$$given_fixtures" ] || export OE_FIXTURES_ENABLED="$$given_fixtures"; \
+	[ -z "$$given_host" ] || OE_DEV_HOST="$$given_host"; \
 	mode=$$(cd packages/ui && node --no-warnings --experimental-strip-types scripts/devMode.mjs) || \
 	  { echo "Could not work out how to start the web app. Open Executive needs Node 22.6 or newer."; exit 1; }; \
-	export OE_LOCAL_LOGIN=; ui_host=; \
-	export OE_FIXTURES_ENABLED=$${OE_FIXTURES_ENABLED:-1}; \
+	export OE_LOCAL_LOGIN=; ui_host=$${OE_DEV_HOST:-127.0.0.1}; \
 	if [ "$$mode" != sign-in ]; then \
 	  echo "Google sign-in is not set up, so this uses local login: open http://localhost:3000 on this computer."; \
-	  export OE_LOCAL_LOGIN=1; ui_host="-H 127.0.0.1"; \
+	  [ "$$ui_host" = 127.0.0.1 ] || echo "Local login listens on 127.0.0.1 only, so OE_DEV_HOST=$$ui_host is ignored."; \
+	  export OE_LOCAL_LOGIN=1; ui_host=127.0.0.1; \
+	elif [ "$$ui_host" != 127.0.0.1 ]; then \
+	  echo "OE_DEV_HOST=$$ui_host: the web app listens there, so other machines on your network can reach it."; \
 	fi; \
 	if [ "$$mode" = local-login-no-secret ]; then \
 	  AUTH_SECRET=$$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))"); export AUTH_SECRET; \
 	fi; \
-	(cd packages/core && exec uv run uvicorn openexecutive.api.main:app --reload --port 8000) & \
-	cd packages/ui && exec npm run dev -- $$ui_host
+	(cd packages/core && exec uv run uvicorn openexecutive.api.main:app --reload --host 127.0.0.1 --port 8000) & \
+	cd packages/ui && exec npm run dev -- -H "$$ui_host"
 
 # What a host app checks itself against (docs/auth.md, "Host origins"):
 # the navigation, the host list and the API description, written without

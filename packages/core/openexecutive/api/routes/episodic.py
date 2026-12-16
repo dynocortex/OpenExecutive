@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel
 
 from openexecutive.api.demo_gate import refuse_demo_reader
+from openexecutive.api.owner_words import ACCOUNT_OWNER
 from openexecutive.memory.episodic import (
     Advice,
     Decision,
@@ -302,7 +303,7 @@ def retire_standing_fact(fact_id: int, request: Request, body: FactRetire | None
     if not principal and not (existing is not None and _is_own_teammate_fact(existing, caller)):
         raise HTTPException(
             status_code=403,
-            detail="Only the principal, or the teammate who recorded it, can retire a standing fact",
+            detail=f"Only {ACCOUNT_OWNER}, or the teammate who recorded it, can retire a standing fact",
         )
     if existing is None or existing.kind == "profile":
         raise HTTPException(status_code=404, detail="Fact not found")
@@ -334,7 +335,7 @@ def edit_standing_fact(fact_id: int, body: FactEdit, request: Request) -> Fact:
     if not principal and not (existing is not None and _is_own_teammate_fact(existing, caller)):
         raise HTTPException(
             status_code=403,
-            detail="Only the principal, or the teammate who recorded it, can edit a standing fact",
+            detail=f"Only {ACCOUNT_OWNER}, or the teammate who recorded it, can edit a standing fact",
         )
     if existing is None or existing.kind == "profile":
         raise HTTPException(status_code=404, detail="Fact not found")
@@ -353,7 +354,7 @@ def edit_standing_fact(fact_id: int, body: FactEdit, request: Request) -> Fact:
             recorded_by_name="" if principal else existing.recorded_by_name,
         )
     except PrincipalFactConflict:
-        raise HTTPException(status_code=403, detail="Only the principal can change this fact") from None
+        raise HTTPException(status_code=403, detail=f"Only {ACCOUNT_OWNER} can change this fact") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     _audit_fact(
@@ -370,7 +371,7 @@ def edit_standing_fact(fact_id: int, body: FactEdit, request: Request) -> Fact:
 
 def _require_principal(request: Request, what: str) -> None:
     if not _caller_is_principal(request):
-        raise HTTPException(status_code=403, detail=f"Only the principal can {what}")
+        raise HTTPException(status_code=403, detail=f"Only {ACCOUNT_OWNER} can {what}")
 
 
 def _require_member(request: Request, what: str) -> None:
@@ -380,7 +381,7 @@ def _require_member(request: Request, what: str) -> None:
     from openexecutive.api.principal_gate import caller_is_member
 
     if not caller_is_member(request):
-        raise HTTPException(status_code=403, detail=f"Only the principal and the team can {what}")
+        raise HTTPException(status_code=403, detail=f"Only {ACCOUNT_OWNER} and the team can {what}")
 
 
 @router.post("/memories/facts/{fact_id}/approve", response_model=Fact)

@@ -22,11 +22,9 @@ export default function PausedBanner() {
     >
       <Icon name="pause" size="w-4 h-4" />
       <p className="flex-1 min-w-0 text-xs leading-snug">
-        <span className="font-medium">{product} paused{since && ` since ${since}`}</span>
-        <span className="hidden sm:inline">
-          {" "}
-          — briefs, nudges, monitoring, inbox and workflow timers are on hold. Chat still works.
-        </span>
+        {/* The API's words (status.banner), the same a host's own strip shows. */}
+        <span className="font-medium">{status.banner || `${product} paused.`}</span>
+        {since && <span className="text-amber-300/80"> · since {since}</span>}
         {status.held_actions > 0 && (
           <span className="text-amber-300/80"> · {status.held_actions} waiting</span>
         )}

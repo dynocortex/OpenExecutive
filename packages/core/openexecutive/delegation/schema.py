@@ -7,7 +7,11 @@ without an import cycle.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
+from datetime import UTC, datetime
+
+logger = logging.getLogger(__name__)
 
 SETTINGS_TABLE = "delegation_settings"
 VOICE_TABLE = "delegation_voice"
@@ -26,6 +30,8 @@ DISCLOSURE_TABLE = "delegation_disclosure"
 CALENDAR_TABLE = "delegation_calendar"
 SAVED_FILES_TABLE = "delegation_saved_files"
 SAVED_FOLDER_TABLE = "delegation_saved_folder"
+UPGRADES_TABLE = "delegation_upgrades"
+CARD_FILES_TABLE = "delegation_card_files"
 
 TABLES: tuple[str, ...] = (
     SETTINGS_TABLE,
@@ -45,6 +51,8 @@ TABLES: tuple[str, ...] = (
     CALENDAR_TABLE,
     SAVED_FILES_TABLE,
     SAVED_FOLDER_TABLE,
+    UPGRADES_TABLE,
+    CARD_FILES_TABLE,
 )
 
 _DDL: tuple[str, ...] = (
@@ -143,17 +151,18 @@ _DDL: tuple[str, ...] = (
     f"ON {INBOX_MESSAGES_TABLE}(person_id, thread_id)",
     f"CREATE INDEX IF NOT EXISTS idx_{INBOX_MESSAGES_TABLE}_created "
     f"ON {INBOX_MESSAGES_TABLE}(person_id, created_at)",
-    # Handle it for me, one row per person (absent: off). mode is careful |
-    # balanced | bold (delegation.handle_it.MODES; a 'training' row from
-    # before is moved by _move_training_off_the_dial). levels is the per-kind
-    # setting it replaced, kept for older rows (_add_handle_it_mode).
+    # Handle it for me, one row per person (absent: off). mode and levels are
+    # the dial it had before Approvals decided, no longer read.
     f"CREATE TABLE IF NOT EXISTS {HANDLE_IT_TABLE} ("
     "  person_id INTEGER PRIMARY KEY,"
     "  enabled INTEGER NOT NULL DEFAULT 0,"
     "  levels TEXT NOT NULL DEFAULT '{}',"
     "  mode TEXT NOT NULL DEFAULT 'balanced',"
     "  updated_at TEXT,"
-    "  updated_by TEXT"
+    "  updated_by TEXT,"
+    # When the person last set their switch since Approvals took over from
+    # the dial (handle_it.person_level); NULL holds everything until they do.
+    "  chosen_at TEXT"
     ")",
     # Every reply the inbox watcher sent on its own: ids and times only.
     f"CREATE TABLE IF NOT EXISTS {HANDLED_TABLE} ("
@@ -268,6 +277,23 @@ _DDL: tuple[str, ...] = (
     "  current INTEGER NOT NULL DEFAULT 1,"
     "  PRIMARY KEY (provider, folder_id)"
     ")",
+    # One-time upgrades of what is stored (``_keep_the_old_opt_in``), by name.
+    f"CREATE TABLE IF NOT EXISTS {UPGRADES_TABLE} ("
+    "  name TEXT PRIMARY KEY,"
+    "  done_at TEXT NOT NULL"
+    ")",
+    # The files a reply card's reply carries (``delegation.card_work``): what
+    # the Executive made or picked while doing what the email asked, attached
+    # when the reply is sent. One row per file, in order.
+    f"CREATE TABLE IF NOT EXISTS {CARD_FILES_TABLE} ("
+    "  decision_id INTEGER NOT NULL,"
+    "  position INTEGER NOT NULL,"
+    "  name TEXT NOT NULL,"
+    "  mime TEXT NOT NULL,"
+    "  data BLOB NOT NULL,"
+    "  created_at TEXT NOT NULL,"
+    "  PRIMARY KEY (decision_id, position)"
+    ")",
 )
 
 
@@ -306,7 +332,7 @@ def _move_training_off_the_dial(conn: sqlite3.Connection) -> None:
     if not rows:
         return
     for (person_id,) in rows:
-        for setting in ("replies", "follow_ups"):
+        for setting in ("replies", "follow_ups", "training"):
             conn.execute(
                 f"INSERT INTO {TRAINING_TABLE} (person_id, setting, enabled, updated_by) "  # noqa: S608
                 "VALUES (?, ?, 1, 'migration') ON CONFLICT(person_id, setting) DO UPDATE SET enabled = 1",
@@ -317,6 +343,105 @@ def _move_training_off_the_dial(conn: sqlite3.Connection) -> None:
             (person_id,),
         )
     conn.commit()
+
+
+def _add_handle_it_chosen_at(conn: sqlite3.Connection) -> None:
+    """Give a Handle it for me table made before ``chosen_at`` existed the
+    column, NULL for every row: such a switch holds everything
+    (handle_it.person_level) until its person sets it again, except that
+    one that is on is then stamped chosen once (``_keep_handle_it_on``),
+    so it keeps acting at the person's level."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({HANDLE_IT_TABLE})")}
+    if "chosen_at" not in columns:
+        conn.execute(f"ALTER TABLE {HANDLE_IT_TABLE} ADD COLUMN chosen_at TEXT")
+        conn.commit()
+
+
+def _keep_the_old_opt_in(conn: sqlite3.Connection) -> None:
+    """Handle it for me was a switch of its own (``enabled`` on
+    ``delegation_handle_it``, off until the person turned it on, and absent
+    was off too); now Approvals alone decides what goes from the inbox
+    replies. Once, on upgrade: everyone who had Act as me or the inbox
+    watcher set up and never turned that switch on is put In training, so
+    everything still waits on a card until they allow it. Turning it off
+    afterwards sticks (the row is only ever added), and anyone who sets up
+    Act as me later gets the new default: Approvals decides."""
+    name = "handle_it_opt_in"
+    if conn.execute(f"SELECT 1 FROM {UPGRADES_TABLE} WHERE name = ?", (name,)).fetchone():  # noqa: S608
+        return
+    opted_in = {
+        row[0] for row in conn.execute(
+            f"SELECT person_id FROM {HANDLE_IT_TABLE} WHERE enabled = 1"  # noqa: S608 — constant table name
+        ).fetchall()
+    }
+    people = {
+        row[0] for row in conn.execute(
+            f"SELECT person_id FROM {SETTINGS_TABLE} UNION SELECT person_id FROM {INBOX_WATCH_TABLE} "  # noqa: S608
+            f"UNION SELECT person_id FROM {HANDLE_IT_TABLE}"
+        ).fetchall()
+    }
+    for person_id in sorted(people - opted_in):
+        conn.execute(
+            f"INSERT INTO {TRAINING_TABLE} (person_id, setting, enabled, updated_by) "  # noqa: S608
+            "VALUES (?, 'training', 1, 'migration') ON CONFLICT(person_id, setting) DO NOTHING",
+            (person_id,),
+        )
+    conn.execute(
+        f"INSERT INTO {UPGRADES_TABLE} (name, done_at) VALUES (?, ?)",  # noqa: S608
+        (name, datetime.now(UTC).isoformat()),
+    )
+    conn.commit()
+
+
+# The name the one-time upgrade below is recorded under in UPGRADES_TABLE;
+# its done_at is also the chosen_at it stamps, so the rows it kept on can be
+# counted afterwards.
+KEEP_HANDLE_IT_ON = "handle_it_kept_on"
+# The audit event it writes when it keeps any switch on (the count only).
+KEEP_HANDLE_IT_ON_EVENT = "delegation_handle_it_kept_on"
+
+
+def _keep_handle_it_on(conn: sqlite3.Connection) -> None:
+    """Once, on upgrade: a Handle it for me switch that is on and was never
+    set since it became a choice of its own (``chosen_at`` NULL) is stamped
+    as chosen, so it keeps acting at the person's level without the
+    choose-again step. Only switches that are on; one that is off stays off.
+    ``chosen_at`` is the upgrade's own ``done_at``. Recorded in
+    UPGRADES_TABLE, so it never runs again: a NULL ``chosen_at`` written
+    later still holds everything (``handle_it.person_level``)."""
+    if conn.execute(f"SELECT 1 FROM {UPGRADES_TABLE} WHERE name = ?", (KEEP_HANDLE_IT_ON,)).fetchone():  # noqa: S608
+        return
+    now = datetime.now(UTC).isoformat()
+    kept = conn.execute(
+        f"UPDATE {HANDLE_IT_TABLE} SET chosen_at = ? WHERE enabled = 1 AND chosen_at IS NULL",  # noqa: S608
+        (now,),
+    ).rowcount
+    conn.execute(
+        f"INSERT INTO {UPGRADES_TABLE} (name, done_at) VALUES (?, ?) ON CONFLICT(name) DO NOTHING",  # noqa: S608
+        (KEEP_HANDLE_IT_ON, now),
+    )
+    conn.commit()
+    if kept:
+        logger.info("delegation upgrade %s: kept %d Handle it for me switches on", KEEP_HANDLE_IT_ON, kept)
+        _audit_kept_on(kept)
+
+
+def _audit_kept_on(kept: int) -> None:
+    """One audit event for the owner's trail: the upgrade, not the people,
+    kept ``kept`` switches on. The count only, no one named. Imported here,
+    after the upgrade is recorded, so a schema read never needs the audit
+    log; never raises."""
+    try:
+        from openexecutive.audit import log_event
+
+        log_event(
+            KEEP_HANDLE_IT_ON_EVENT,
+            f"Upgrade kept Handle it for me on for {kept} {'person' if kept == 1 else 'people'} "
+            "who had it on, without asking them again",
+            actor="system", details={"kept_on": kept}, principal_only=True,
+        )
+    except Exception:
+        logger.warning("delegation upgrade %s: couldn't write its audit event", KEEP_HANDLE_IT_ON, exc_info=True)
 
 
 def _add_mailbox_drafts(conn: sqlite3.Connection) -> None:
@@ -357,8 +482,11 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     for statement in _DDL:
         conn.execute(statement)
     _add_handle_it_mode(conn)
+    _add_handle_it_chosen_at(conn)
     _add_mailbox_drafts(conn)
     _add_draft_gone_at(conn)
     _add_draft_session_id(conn)
     _add_draft_replaced_by(conn)
     _move_training_off_the_dial(conn)
+    _keep_the_old_opt_in(conn)
+    _keep_handle_it_on(conn)

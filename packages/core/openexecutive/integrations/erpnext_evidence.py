@@ -21,7 +21,10 @@ surrogate; runs of whitespace are folded to one space) is dropped whole and the 
 
 **Which alert it belongs to.** Evidence is kept for exactly the readers its
 event's alert has: its ref and the people it names (``named_person_ids``,
-the ``:named:<ids>`` suffix the pipeline gives a different set of readers).
+the ``:named:<ids>`` suffix the pipeline gives a different set of readers),
+and, for a reader group's own copy (``readers_only``), the group, apart
+from a named alert's (``:readers:<ids>``): oe_connector checked that
+group's rows as each of its readers.
 So an alert never shows figures the site sent for other readers, and an
 event that comes without evidence, or with evidence not in the shape, clears
 what those readers' alert had. The month plays no part: next month's event
@@ -206,15 +209,17 @@ def parse_evidence(raw: Any) -> list[dict[str, Any]] | None:
     return tables if len(stored.encode("utf-8")) <= MAX_STORED_BYTES else None
 
 
-def alert_identity(ref: str, readers: list[int]) -> str:
+def alert_identity(ref: str, readers: list[int], *, readers_only: bool = False) -> str:
     """The alert an event becomes: its ref and its named readers, as the
-    pipeline keys them (sorted ids; none for everyone else's alert)."""
+    pipeline keys them (sorted ids; none for everyone else's alert), and
+    whether it is a reader group's own copy."""
     named = ",".join(str(i) for i in sorted(set(readers)))
-    return f"{ref}#{named}"
+    return f"{ref}#r:{named}" if readers_only else f"{ref}#{named}"
 
 
 def remember(
-    kind: str, key: str, raw: Any, *, readers: list[int], db_path: Path | None = None
+    kind: str, key: str, raw: Any, *, readers: list[int], readers_only: bool = False,
+    db_path: Path | None = None,
 ) -> bool:
     """Keep the evidence an event carried for the alert it becomes, or clear
     what that alert had when it carried none in the shape; whether some was
@@ -222,7 +227,7 @@ def remember(
     evidence = parse_evidence(raw) if raw is not None else None
     if raw is not None and evidence is None:
         logger.info("erpnext_evidence: dropped evidence not in the shape kind=%s", kind)
-    identity = alert_identity(f"erpnext:{kind}:{key}", readers)
+    identity = alert_identity(f"erpnext:{kind}:{key}", readers, readers_only=readers_only)
     now = datetime.now(UTC)
     def keep(conn: sqlite3.Connection) -> None:
         if evidence is None:
@@ -247,6 +252,7 @@ def remember(
 def evidence_for(alert: Any, *, db_path: Path | None = None) -> list[dict[str, Any]] | None:
     """The evidence ``alert``'s event carried, read back and checked again,
     or None."""
+    from openexecutive.alerts.models import is_readers_only
     from openexecutive.integrations.erpnext_alert_drafts import event_ref
     from openexecutive.integrations.erpnext_events import KINDS
 
@@ -257,14 +263,19 @@ def evidence_for(alert: Any, *, db_path: Path | None = None) -> list[dict[str, A
     # The readers the pipeline named in its key, if any.
     suffix = (getattr(alert, "dedup_key", "") or "")[len(f"private:{ref}"):]
     readers: list[int] = []
+    group = is_readers_only(alert)
+    # A reader group's copy is read by its group only; nothing else is.
+    marker = ":readers:" if group else ":named:"
+    if group and not suffix:
+        return None
     if suffix:
-        if not suffix.startswith(":named:"):
+        if not suffix.startswith(marker):
             return None
         try:
-            readers = [int(i) for i in suffix[len(":named:"):].split(",")]
+            readers = [int(i) for i in suffix[len(marker):].split(",")]
         except ValueError:
             return None
-    identity = alert_identity(ref, readers)
+    identity = alert_identity(ref, readers, readers_only=group)
     oldest = (datetime.now(UTC) - KEEP_FOR).isoformat()
     try:
         row = _run(db_path, lambda conn: conn.execute(

@@ -820,7 +820,8 @@ def test_standalone_close_move_is_ignored(db: Path) -> None:
     aid = _insert(db, "keep me")
     assert _apply(db, aid, _verdict(aid, verdict="relevant", recommended_move="close")) == "relevant"
     row = alert_store.get_alert(aid, db_path=db)
-    assert row is not None and row.status == "unread" and row.recommended_move == "none"
+    # Stored as the review's "none"; read, like any no-action word, as empty.
+    assert row is not None and row.status == "unread" and row.recommended_move == ""
 
 
 def test_run_alert_review_is_single_flight(db: Path, monkeypatch) -> None:
@@ -976,6 +977,16 @@ def test_review_endpoint_runs_the_review_on_demand(monkeypatch: pytest.MonkeyPat
     assert body["reviewed"] == 3 and body["closed"] == 1 and body["annotated"] == 2
     assert body["routed"] == 0
     assert calls == {"reason": "manual", "ignore_interval": True}
+
+    # Paused, nothing runs: the review messages people on its own.
+    from openexecutive.scheduler import pause
+
+    calls.clear()
+    monkeypatch.setattr(pause, "is_paused", lambda: True)
+    res = client.post("/alerts/review")
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "paused"
+    assert calls == {}
 
 
 def test_changed_rewrite_naming_what_the_evidence_lacks_keeps_the_old_text(

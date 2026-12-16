@@ -37,11 +37,10 @@ read is checked for attempts to steer the Executive
 Careful holds all of it after any mail read; Balanced holds all of it only
 once a mail read was flagged or too big to check, or while a read waits for
 its check (``mail_lock_holds``); Hands-off holds none of it on the
-principal's own turn. Whatever the level, a mail read still keeps the posts
-to everyone and the roster and authority changes shut
-(``MAIL_PRIVATE_WITHHELD_TOOLS``): they would spread the owner's private mail
-or change what every send check trusts, whether or not a mail tried to steer
-anything.
+principal's own turn. Below Hands-off, a mail read keeps the posts to
+everyone and the roster and authority changes (``MAIL_PRIVATE_WITHHELD_TOOLS``)
+waiting even once the check cleared it: they would spread the owner's private
+mail. On Hands-off they run like anything else.
 
 The dispatch guard in ``orchestrator.executive`` refuses a withheld call
 without changing the offered tool list (the cached prefix stays the same all
@@ -85,11 +84,17 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "search_tools",
     "recall_history",
     "search_past_chats",
+    # Company documents tagged to an ERP record, read as the speaker
+    # (record_doc_tools): a read, which reaches nobody.
+    "documents_about",
     # The app's own user guide: a file shipped with it.
     "read_user_guide",
     # The owner's own mailbox (mail_read_tools, delegation_tools).
     "ghostwrite_email",
     "my_calendar",
+    # A customer's or supplier's story from their own mail and calendar
+    # (orchestrator.party_story): a read like the others.
+    "my_dealings_with",
     "my_email_awaiting_reply",
     "my_email_read_before",
     "read_my_email",
@@ -129,6 +134,15 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "watch_for_email",
     # Cards and drafts a person approves before anything happens.
     "propose_actions",
+    # A promise to record: a card only the person's tap acts on, which reads
+    # the document in the ERP as them then (erpnext_promise_cards).
+    "propose_promise",
+    # The speaker's own promises, from this app's rows; quotes come back in
+    # untrusted blocks (erpnext_promise_cards).
+    "list_promises",
+    # The inbox's work turn hands its result back to the reply card it
+    # works on (orchestrator.reply_card_tools); it sends nothing.
+    "update_reply_card",
     "propose_form_values",
     "draft_workflow",
     # A document kept for the person this turn is for, never published on a
@@ -148,6 +162,8 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "ack_alert",
     "assign_open_loop",
     "close_open_loop",
+    "reopen_open_loop",
+    "update_open_loop",
     "remove_watchlist_entry",
     # Only a contact the speaker named this turn (speaker_named_contact).
     "upsert_person",
@@ -162,6 +178,9 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
 })
 
 MAIL_TOUCHED_WITHHELD_TOOLS: frozenset[str] = frozenset({
+    # A file of ERP rows (orchestrator.erp_file_tools): read as the speaker
+    # from the ERP, while the lockdown holds, as the ERP's own reads are.
+    "erp_file",
     # Answering a Needs you card carries out what its Approvals level held:
     # never on a turn that read mail (card_answers also refuses after any
     # outside read).
@@ -404,7 +423,7 @@ def mail_turn_withholds(
     """Whether a call to ``tool_name`` is refused on the turn in progress for
     the owner's mail it read (or reads this round, ``reading_now``): what
     ``mail_touched_withholds`` refuses while the lockdown holds
-    (``mail_lock_holds``), and at every level the posts to everyone and the
+    (``mail_lock_holds``), and below Hands-off the posts to everyone and the
     roster changes (``MAIL_PRIVATE_WITHHELD_TOOLS``). ``pinned`` is the
     turn's ``TurnDelegation`` when the caller has it (the chat loop), else the
     bound session's. Never raises; fails closed."""
@@ -418,6 +437,9 @@ def mail_turn_withholds(
             return False
         if mail_lock_holds(pinned, reading_now=reading_now):
             return mail_touched_withholds(tool_name, tool_input) or tool_name in MAIL_PRIVATE_WITHHELD_TOOLS
+        # At every level, a read the check
+        # cleared still keeps the posts to everyone and the roster changes
+        # waiting: they would spread the owner's private mail.
         if tool_name == "upsert_person":
             return not speaker_named_contact(tool_input)
         return tool_name in MAIL_PRIVATE_WITHHELD_TOOLS
@@ -426,37 +448,77 @@ def mail_turn_withholds(
 
 
 def outside_reach_refusal(label: str, tool_input: Any = None, tool_name: str = "") -> str | None:
-    """For a handler that can reach an outside address: the refusal when this
-    turn read the owner's mail, or read anything from outside the team and
-    ``outside_content.outside_withholds`` the call, else None. ``tool_name`` and ``tool_input``
+    """For a handler that can reach an outside address: None when the call
+    may run, else what it returns instead. A call this turn may not make
+    for what it read (its owner's own mail, ``mail_turn_withholds``, or
+    anything from outside the team that ``outside_content.outside_withholds``
+    the call) waits on an Approve card for the owner when the card can carry
+    it out exactly (``orchestrator.levels``), as any held step does; only a
+    call no card can carry gets the refusal. ``tool_name`` and ``tool_input``
     (for ``call_tool``) narrow it to what ``mail_touched_withholds`` refuses;
     by default ``label`` is the tool. Never raises; fails closed."""
     name = tool_name or label
-    try:
-        if mail_turn_withholds(name, tool_input):
-            return mail_touched_withheld_error(label)
-    except Exception:
-        return mail_touched_withheld_error(label)
-    # The same holds, with contact writes and gateway writes added, once the
-    # turn has read anything from outside the team (outside_content).
-    from openexecutive.orchestrator import outside_content
+    reason = outside_reach_reason(name, tool_input)
+    if reason is None:
+        return None
+    from openexecutive.orchestrator import levels, outside_content
+
+    mail = reason in (levels.OWN_MAIL, levels.MAIL_FLAGGED)
+    error = mail_touched_withheld_error(label) if mail else outside_content.outside_withheld_error(label)
+    return _card_or(error, name, tool_input, reason)
+
+
+def outside_reach_reason(name: str, tool_input: Any = None) -> str | None:
+    """Why this turn may not make the call ``name`` (an
+    ``orchestrator.levels`` reason), or None when it may. Only looks: it
+    holds nothing and remembers nothing. Never raises; fails closed."""
+    from openexecutive.orchestrator import levels, outside_content
 
     try:
+        if mail_turn_withholds(name, tool_input):
+            return levels.mail_reason()
+    except Exception:
+        return levels.OWN_MAIL
+    # The same holds, with contact writes and gateway writes added, once the
+    # turn has read anything from outside the team (outside_content).
+    try:
         if outside_content.read_outside() and outside_content.outside_withholds(name, tool_input):
-            return outside_content.outside_withheld_error(label)
+            return levels.STRANGER if outside_content.answers_off_team_mail() else levels.OUTSIDE
         return None
     except Exception:
-        return outside_content.outside_withheld_error(label)
+        return levels.OUTSIDE
+
+
+def _card_or(error: str, name: str, tool_input: Any, reason: str) -> str:
+    """The exact call on an Approve card (``levels.card_or``) when a card can
+    carry it out: a connected app's call by its tool and arguments, or a
+    skill with its input. Else ``error``. An ERPNext call never goes on a
+    card: while the lockdown holds it is refused like every ERPNext call
+    (``orchestrator.hard_rules``, erpnext_signed_caller), since a card is
+    carried out later, without the asker's own signed turn."""
+    from openexecutive.orchestrator import levels
+
+    try:
+        if name == "call_tool":
+            named = tool_input.get("name") if isinstance(tool_input, dict) else None
+            if isinstance(named, str) and named.strip().lower().replace("-", "_").startswith("erpnext__"):
+                return error
+            arguments = tool_input.get("arguments") if isinstance(tool_input, dict) else None
+            if isinstance(arguments, str):
+                arguments = json.loads(arguments)
+            if isinstance(named, str) and named and isinstance(arguments, dict | None):
+                return levels.card_or(error, named, dict(arguments or {}), reason=reason, mcp=True)
+            return error
+        if isinstance(tool_input, dict) and levels.carriable(name, mcp=False):
+            return levels.card_or(error, name, dict(tool_input), reason=reason, mcp=False)
+    except Exception:
+        return error
+    return error
 
 
 def mail_touched_withheld_error(label: str) -> str:
     """The JSON error tool_result for a refused call (``label`` is the tool,
     or for call_tool the tool it asked for)."""
-    from openexecutive.orchestrator import outside_content
 
     why = CONTACT_REFUSAL if label == "upsert_person" else REFUSAL
-    # Remembered for their next message, so their go runs it before a read.
-    outside_content.note_held(label)
-    if why is REFUSAL:
-        why += outside_content.approve_hint()
     return json.dumps({"error": f"{label} was not run. {why}"})

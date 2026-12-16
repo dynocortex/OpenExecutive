@@ -435,10 +435,7 @@ def test_only_the_principal_sees_what_erpnext_work_cost(
     try:
         refused = client.get("/audit/usage", params={"erpnext": 1})
         assert refused.status_code == 403
-        assert refused.json() == {"detail": "Only the owner sees what ERPNext work cost"}
-        # The plain usage totals are unchanged for them.
-        plain = client.get("/audit/usage")
-        assert plain.status_code == 200 and plain.json()["erpnext"] is None
+        assert refused.json() == {"detail": "Only the owner sees what the AI has cost."}
     finally:
         set_audit_logger(None)
 

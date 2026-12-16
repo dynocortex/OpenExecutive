@@ -7,7 +7,10 @@ code (never by the model), reduced to totals:
 - cash this month: Cash Flow's summary (net change, and its parts);
 - receivables today: Accounts Receivable Summary's total row, overdue by age;
 - payables today: Accounts Payable Summary's total row;
-- yesterday's sales: Sales Register's total row for that day.
+- yesterday's sales: Sales Register's total row for that day;
+- the cash outlook: oe_connector's own Cash Outlook report, its 13 weeks
+  from today's records (``OUTLOOK_REPORT``), reduced to the lowest week, the
+  book balance today and the weeks under the company's floor.
 
 Only totals reach the brief: no customer, supplier or item names, so no text
 an outsider wrote. The only words ERPNext supplies, its currency code and its
@@ -23,7 +26,11 @@ scheduled it. This run's audience is fixed, the principal, so it marks its
 own calls with ``erpnext_caller.brief_run()``, a context the model can never
 set: with per-person access the gateway signs them as the ``service`` caller,
 which oe_connector holds to the reports its operator lists
-(``oe_connector_unattended_reports``: the four above); without it they run as
+(``oe_connector_unattended_reports``: the five above, Cash Outlook added
+once an operator lists it; until then that run is refused and left out, as any
+refused report is). An unattended run of Cash Outlook gets its weeks only:
+the report itself refuses the service caller its what-ifs and its lines,
+and its message names no customer or supplier. Without it they run as
 the service user, as every ERPNext call does in phase 1, for the principal.
 
 ``ERPNEXT_BRIEF_COMPANY`` names the company and turns the block on; unset, the
@@ -35,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -52,14 +60,25 @@ CALL_TIMEOUT_S = 30.0
 # carry no sentence into the brief.
 _CURRENCY_RE = re.compile(r"[A-Z]{3}")
 _LABEL_RE = re.compile(r"[0-9A-Za-z<>+ -]{1,12}")
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
-# What the four runs are called, for oe_connector's list.
+# What the four runs are called, for oe_connector's list. The scheduled
+# metrics may use these alone (erp_metrics), so the outlook isn't one.
 REPORTS: tuple[str, ...] = (
     "Cash Flow",
     "Accounts Receivable Summary",
     "Accounts Payable Summary",
     "Sales Register",
 )
+# The fifth run: oe_connector's Cash Outlook, its 13 weeks read by fieldname
+# (never a summary label, which a site's translation could change).
+OUTLOOK_REPORT = "Cash Outlook"
+OUTLOOK_REPORTS: tuple[str, ...] = (OUTLOOK_REPORT,)
+OUTLOOK_WEEKS = 13
+# The weeks view's columns the line reads, named in the call: run_report
+# leaves out a column no row has a value in unless it is named, and
+# below_floor has none without a floor (the shared vector's report notes).
+OUTLOOK_COLUMNS: tuple[str, ...] = ("week", "week_start", "closing", "opening", "below_floor")
 
 
 @dataclass(frozen=True)
@@ -160,6 +179,45 @@ def _sales(result: dict[str, Any], today: date) -> str | None:
     return f"Sales yesterday ({day}): {net} net" + (f", {gross} with taxes" if gross and gross != net else "") + "."
 
 
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _outlook(result: dict[str, Any], today: date) -> str | None:
+    """The outlook's one line: the lowest week's close and start, the book
+    balance today (week 1's opening) and the weeks under the company's
+    floor, from exactly 13 weeks numbered 1 to 13, each with its start date
+    and its close. Numbers, ISO dates and a currency code only; any other
+    shape is no line."""
+    rows = result.get("rows")
+    if not isinstance(rows, list) or len(rows) != OUTLOOK_WEEKS or not all(isinstance(r, dict) for r in rows):
+        return None
+    closes: list[tuple[float, int, str]] = []
+    for number, row in enumerate(rows, start=1):
+        week, start, close = row.get("week"), row.get("week_start"), _number(row.get("closing"))
+        if isinstance(week, bool) or week != number or close is None:
+            return None
+        if not isinstance(start, str) or not _DATE_RE.fullmatch(start):
+            return None
+        closes.append((close, number, start))
+    opening = _number(rows[0].get("opening"))
+    if opening is None:
+        return None
+    currency = _currency(result, *rows)
+    # The lowest close; a tie goes to the earlier week.
+    low, week, start = min(closes, key=lambda c: (c[0], c[1]))
+    under = sum(1 for r in rows if r.get("below_floor") == 1 and not isinstance(r.get("below_floor"), bool))
+    line = (
+        f"Cash outlook from today's records: lowest in week {week}, from {start}, at {_money(low, currency)}; "
+        f"{_money(opening, currency)} in the books today"
+    )
+    if under:
+        line += f"; {under} week{'s' if under != 1 else ''} under the floor set in ERPNext"
+    return line + "."
+
+
 def _runs(company: str) -> list[_Run]:
     def yesterday(today: date) -> str:
         return (today - timedelta(days=1)).isoformat()
@@ -191,6 +249,10 @@ def _runs(company: str) -> list[_Run]:
             lambda today: {"company": company, "from_date": yesterday(today), "to_date": yesterday(today)},
             _sales,
         ),
+        # Weeks only, from today, exactly what an unattended run may pass;
+        # the company's own floor applies (no floor filter).
+        _Run(OUTLOOK_REPORT, lambda today: {"company": company, "show": "Weeks", "from_date": today.isoformat()},
+             _outlook),
     ]
 
 
@@ -222,7 +284,12 @@ async def gather_erp_numbers(today: date) -> str:
                 raw = await asyncio.wait_for(
                     gateway.call_tool({
                         "name": "erpnext__run_report",
-                        "arguments": {"report_name": run.report, "filters": run.filters(today), "limit": 1},
+                        "arguments": {
+                            "report_name": run.report, "filters": run.filters(today),
+                            # The outlook's lines are its 13 weeks; the others' total row alone.
+                            "limit": OUTLOOK_WEEKS if run.report in OUTLOOK_REPORTS else 1,
+                            **({"columns": list(OUTLOOK_COLUMNS)} if run.report in OUTLOOK_REPORTS else {}),
+                        },
                     }),
                     timeout=CALL_TIMEOUT_S,
                 )

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import Icon from "@/components/Icon";
 import { getSetupStatus } from "@/lib/api";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 import {
   formatAgo,
   safeInAppLink,
@@ -108,6 +109,8 @@ export default function SetupStatusView({
   signIn: SetupCheck;
   directorySignIn?: SetupCheck | null;
 }) {
+  // How to start the API is for whoever runs the app: the owner.
+  const owner = useIsPrincipal() === true;
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -173,7 +176,14 @@ export default function SetupStatusView({
           <div className="mt-6 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200" role="alert">
             <p className="font-medium">Couldn&apos;t run the checks: {error}.</p>
             <p className="mt-1 text-rose-200/80">
-              The API may not be running. <code>make dev</code> starts it on port 8000; its log says what went wrong.
+              {owner ? (
+                <>
+                  The API may not be running. <code>make dev</code> starts it on port 8000; its log says what
+                  went wrong.
+                </>
+              ) : (
+                "The app may not be running. Tell whoever runs it."
+              )}
             </p>
           </div>
         ) : null}

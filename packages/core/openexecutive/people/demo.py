@@ -21,7 +21,7 @@ Executive can do on demo data, so:
   reach the team;
 - they never see the principal's name, only their role (``PRINCIPAL_LABEL``,
   ``by_role``): the install's owner is a real person, the demo company is not
-  (owner's decision, Oct 30, 2026).
+  (by design).
 
 docs/auth.md, "Demo people", has the whole picture.
 """
@@ -192,7 +192,7 @@ def demo_turn(session: Any) -> bool:
 
 
 # Anything a demo person asks beyond reading is refused outright, never put on
-# an Approve card (the owner, Nov 8, 2026): a stranger trying the demo must not
+# an Approve card: a stranger trying the demo must not
 # fill the principal's queue, or word a request for them to approve.
 DEMO_REFUSAL = (
     "This is a demo account: it can read and answer, but nothing it asks for "

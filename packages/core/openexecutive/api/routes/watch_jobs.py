@@ -85,6 +85,8 @@ class WatchRunOut(BaseModel):
     draft_cards: int = 0
     # A run started with POST /watch/jobs/{id}/run, not at a slot.
     run_now: bool = False
+    # A run a change in ERPNext woke early (watch.runner.start_on_notice).
+    woken: bool = False
 
 
 class RunNowOut(BaseModel):
@@ -154,12 +156,13 @@ def _last_run(job_id: str) -> WatchRunOut | None:
         conn.close()
     if not row:
         return None
-    from openexecutive.watch.runner import RUN_NOW_PREFIX
+    from openexecutive.watch.runner import NOTICE_PREFIX, RUN_NOW_PREFIX
 
     run_now = str(row[1] or "").startswith(RUN_NOW_PREFIX)
+    woken = str(row[1] or "").startswith(NOTICE_PREFIX)
     return WatchRunOut(
-        day=row[0], slot="" if run_now else row[1] or "", status=row[2], cards=int(row[3] or 0),
-        error=row[4] or "", run_now=run_now, draft_cards=_draft_cards(row[5]),
+        day=row[0], slot="" if run_now or woken else row[1] or "", status=row[2], cards=int(row[3] or 0),
+        error=row[4] or "", run_now=run_now, woken=woken, draft_cards=_draft_cards(row[5]),
     )
 
 
@@ -295,7 +298,6 @@ def update_watch_job(job_id: str, body: WatchJobUpdate, request: Request) -> Wat
 # What a refused run-now answers, by code: status and our words.
 _RUN_NOW_REFUSALS: dict[str, tuple[int, str]] = {
     "job_off": (409, "Turn the job on first: only a job that's on runs."),
-    "paused": (409, "Autonomous work is paused. Resume it first."),
     "held": (409, "Jobs are on hold until the company is set up, or while it's being switched."),
     "already_running": (409, "The job is running now. Try again once it's done."),
     "run_now_cap": (429, "The job has already been run on request 3 times today."),
@@ -331,6 +333,10 @@ async def run_watch_job_now(job_id: str, request: Request) -> RunNowOut:
     )
     if outcome == "unavailable":
         raise _refuse(503, "run_now_unavailable", "The job couldn't be started. Try again in a minute.")
+    if outcome == "paused":
+        from openexecutive.scheduler.pause import refusal
+
+        raise _refuse(409, outcome, refusal())
     if outcome != "started":
         status_code, message = _RUN_NOW_REFUSALS[outcome]
         raise _refuse(status_code, outcome, message)

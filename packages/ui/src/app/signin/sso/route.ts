@@ -22,7 +22,7 @@ import {
 // - `to` that isn't a host desk page (returnTarget) goes to this app's Home.
 // - Signed in already as the host's user (or with no hint), with a session the
 //   middleware still accepts: straight back to `to`.
-// - Signed in as someone else (54.a, Nov 5, 2026: the session outlived the
+// - Signed in as someone else (found on the pilot: the session outlived the
 //   provider session it came from, and the desk showed A's assistant beside
 //   B's desk): that session is ended here, and the sign-in below runs. At most
 //   once a minute for the same host user (REPLACE_COOKIE): a provider that

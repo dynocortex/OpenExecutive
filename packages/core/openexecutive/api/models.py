@@ -251,7 +251,7 @@ class HealthResponse(BaseModel):
     # gateway failed to start used to look healthy here while no email went
     # out or came in.
     gateway: GatewayHealth | None = None
-    version: str = "0.6.9"  # x-release-please-version
+    version: str = "0.7.3"  # x-release-please-version
 
 
 class VersionResponse(BaseModel):
@@ -531,6 +531,9 @@ class WorkspaceResponse(BaseModel):
     # Whether any department exists. The UI shows the Departments tab only
     # then: goals stand on their own, so a workspace may never need one.
     has_departments: bool = False
+    # Whether the Promises page answers this caller (their own promises, with
+    # ERPNEXT_PROMISES covering them): the UI lists it only then.
+    promises_on: bool = False
 
 
 class WorkspaceUpdateRequest(BaseModel):

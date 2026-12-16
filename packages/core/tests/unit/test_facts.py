@@ -229,6 +229,25 @@ def test_remember_fact_needs_the_principals_own_words(principal: SimpleNamespace
     assert facts.list_facts(include_inactive=True) == []
 
 
+def test_only_an_approved_step_keeps_its_own_wording(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At every level, Hands-off too, a fact is saved in the speaker's own
+    words; a step approved on a card
+    keeps the Executive's wording, since they read it there."""
+    from openexecutive.orchestrator import levels
+
+    monkeypatch.setattr(levels, "relaxed", lambda: True)
+    out = _call(fact_tools.handle_remember_fact, subject="Units",
+                statement="Maple House has 50 units.", source_quote="")
+    assert "error" in out and facts.list_facts() == []
+    with levels.approved():
+        out = _call(fact_tools.handle_remember_fact, subject="Units",
+                    statement="Maple House has 50 units.", source_quote="")
+    assert "error" not in out, out
+    assert [f.statement for f in facts.list_facts()] == ["Maple House has 50 units."]
+
+
 def test_remember_fact_ignores_hydrated_backstory(principal: SimpleNamespace) -> None:
     """A reply on Slack or Discord is hydrated with the Executive's own DM and
     the alert or mail behind it; that text is not the principal's words."""
@@ -854,10 +873,16 @@ def test_only_a_fact_over_30_days_old_shows_its_date(db: Path) -> None:
 
 
 def test_both_chat_paths_sort_facts_by_the_message() -> None:
+    """Facts are sorted by the speaker's own words (memory_text), falling back
+    to the message, never by framing the person didn't write."""
     import inspect
 
     from openexecutive.orchestrator import executive
 
     for method in (executive.Executive.stream_chat, executive.Executive.stream_chat_with_committee):
+        source = inspect.getsource(method)
         # With attributed= too: a demo turn reads them without who said them.
-        assert "render_facts_for_prompt(query=user_message" in inspect.getsource(method), method.__name__
+        assert "render_facts_for_prompt(query=_lookup_text(memory_text, user_message)" in source, method.__name__
+    assert executive._lookup_text(None, "the message") == "the message"
+    assert executive._lookup_text("their words", "framed prompt") == "their words"
+    assert executive._lookup_text("", "framed prompt") == "framed prompt"

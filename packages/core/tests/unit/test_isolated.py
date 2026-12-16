@@ -21,7 +21,7 @@ from openexecutive.knowledge import isolated, pdf_reader
 from openexecutive.knowledge.isolated import IsolatedError, ParserBusy, WorkerStopped, run_isolated
 from openexecutive.knowledge.loader import _parse_file, extract_text_from_file
 
-from ._isolated_helpers import echo, flood_stderr_and_die
+from ._isolated_helpers import allocate, core_limit, echo, flood_stderr_and_die, spin
 from .test_pdf_reader import _blank_pdf, _image_pdf, _text_pdf
 
 
@@ -219,22 +219,19 @@ def test_the_wait_for_a_slot_counts_against_the_timeout(monkeypatch) -> None:
     assert time.monotonic() - started < 6
 
 
-def test_the_in_process_fallback_does_not_hold_a_slot(monkeypatch) -> None:
-    """An in-process parse cannot be timed out; a hung one must not keep a
-    slot the child processes need."""
+def test_without_a_child_process_nothing_holds_a_slot(monkeypatch) -> None:
+    """A child that can't start gives its slot back, so the next parse
+    still gets one."""
     import threading
 
     slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(isolated, "_child_slots", slots)
     monkeypatch.setattr(isolated.sys, "executable", "/nonexistent/python")
 
-    def slot_is_free() -> bool:
-        if slots.acquire(blocking=False):
-            slots.release()
-            return True
-        return False
-
-    assert run_isolated(slot_is_free, timeout=60) is True
+    with pytest.raises(WorkerStopped):
+        run_isolated(math.sqrt, 9.0, timeout=60)
+    assert slots.acquire(blocking=False)
+    slots.release()
 
 
 def test_a_caller_with_its_own_gate_does_not_wait_on_the_shared_one(monkeypatch) -> None:
@@ -252,10 +249,19 @@ def test_a_caller_with_its_own_gate_does_not_wait_on_the_shared_one(monkeypatch)
         shared.release()
 
 
-def test_without_a_child_process_it_parses_in_process(monkeypatch) -> None:
+def test_without_a_child_process_the_file_is_not_parsed_in_process(monkeypatch) -> None:
+    """No usable interpreter: the read fails, and the server never parses a
+    file someone sent in its own memory."""
     monkeypatch.setattr(isolated.sys, "executable", "/nonexistent/python")
+    ran: list[float] = []
 
-    assert run_isolated(math.sqrt, 9.0, timeout=60) == 3.0
+    def _record(value: float) -> float:
+        ran.append(value)
+        return value
+
+    with pytest.raises(WorkerStopped, match="could not start"):
+        run_isolated(_record, 9.0, timeout=60)
+    assert ran == []
 
 
 # ── PDFs: same reads as in-process ───────────────────────────────────────────
@@ -385,3 +391,189 @@ async def test_a_pdf_met_by_busy_parsers_says_so_and_is_not_cached(monkeypatch) 
     assert busy.method == "none" and busy.busy
     assert "busy reading other documents" in busy.note
     assert read.method == "text_layer"
+
+
+async def test_a_page_range_is_read_in_a_child_process(monkeypatch) -> None:
+    """Reading some pages of a PDF counts and slices it in a child, as every
+    other parse of a file someone sent is."""
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(5):
+        writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    writer.write(buf)
+    data = buf.getvalue()
+    seen: list[str] = []
+    real = isolated._run_child
+
+    caps: list[tuple[int | None, int | None]] = []
+
+    def _spy(func, args, timeout, reraise, file_limit=None, memory_limit=None, cpu_limit=None):  # type: ignore[no-untyped-def]
+        seen.append(func.__qualname__)
+        caps.append((memory_limit, cpu_limit))
+        return real(func, args, timeout, reraise, file_limit, memory_limit, cpu_limit)
+
+    monkeypatch.setattr(isolated, "_run_child", _spy)
+    total, part = await pdf_reader.page_range(data, 1, 3)
+    assert total == 5
+    assert part is not None and len(PdfReader(io.BytesIO(part)).pages) == 2
+    assert seen == ["_page_range"]
+    # A page range is read under memory and CPU caps, not only a timeout.
+    memory, cpu = caps[0]
+    assert memory is not None and memory >= pdf_reader._PAGE_RANGE_MEMORY_BASE
+    assert cpu is not None and cpu > 0
+    assert await pdf_reader.page_range(data, 5, 6) == (5, None)
+
+
+async def test_the_model_reads_pages_sliced_in_a_child(monkeypatch) -> None:
+    """The provider-reading path slices through page_range, so a file
+    someone sent is never sliced in the API process on its way to the model."""
+    import base64
+    from types import SimpleNamespace
+
+    from pypdf import PdfReader
+
+    data = _blank_pages(5)
+    seen: list[str] = []
+    real = isolated._run_child
+
+    def _spy(func, args, timeout, reraise, file_limit=None, memory_limit=None, cpu_limit=None):  # type: ignore[no-untyped-def]
+        seen.append(func.__qualname__)
+        return real(func, args, timeout, reraise, file_limit, memory_limit, cpu_limit)
+
+    sent: list[bytes] = []
+
+    async def messages_create(**kwargs):  # type: ignore[no-untyped-def]
+        sent.append(base64.standard_b64decode(kwargs["messages"][0]["content"][0]["source"]["data"]))
+        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="Page text")])
+
+    monkeypatch.setattr(isolated, "_run_child", _spy)
+    monkeypatch.setattr("openexecutive.audit.usage.log_model_usage", lambda *a, **k: None)
+    text, cut = await pdf_reader._model_slice(SimpleNamespace(messages_create=messages_create), "m", data, 1, 3)
+    assert (text, cut) == ("Page text", False)
+    assert seen == ["_page_range"]
+    assert len(sent) == 1 and len(PdfReader(io.BytesIO(sent[0])).pages) == 2
+
+
+def _blank_pages(pages: int = 5) -> bytes:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_the_file_limit_reaches_the_child(tmp_path) -> None:
+    """The child writes the slice under the limit its caller sets: one
+    that fits the error reply but not the slice stops the write."""
+    data = _blank_pages(200)
+    out = tmp_path / "part.pdf"
+    out.touch()  # page_range makes the file; the child only writes it
+    with pytest.raises(isolated.IsolatedError, match="File too large"):
+        isolated.run_isolated(pdf_reader._page_range, data, 0, 150, str(out), timeout=60, file_limit=2048)
+
+
+async def test_a_page_range_sets_a_limit_that_fits_the_file(monkeypatch) -> None:
+    """With the default limit far below the slice, page_range still reads
+    it: it sets its own limit from the file's size."""
+    from pypdf import PdfReader
+
+    data = _blank_pages()
+    monkeypatch.setattr(isolated, "_MAX_ANSWER_BYTES", 256)
+    total, part = await pdf_reader.page_range(data, 0, 4)
+    assert total == 5
+    assert part is not None and len(part) > 512
+    assert len(PdfReader(io.BytesIO(part)).pages) == 4
+
+
+_NO_RLIMITS = pytest.mark.skipif(not hasattr(os, "fork"), reason="no resource limits on this platform")
+
+
+@_NO_RLIMITS
+def test_a_child_past_its_memory_cap_is_stopped_not_this_process() -> None:
+    assert run_isolated(allocate, 64, timeout=60) == 64 * 1024 * 1024
+    with pytest.raises(IsolatedError):
+        run_isolated(allocate, 1024, timeout=60, memory_limit=512 * 1024 * 1024)
+
+
+@_NO_RLIMITS
+def test_a_child_past_its_cpu_cap_is_stopped_before_its_timeout() -> None:
+    started = time.monotonic()
+    with pytest.raises(WorkerStopped):
+        run_isolated(spin, 30.0, timeout=60, cpu_limit=1)
+    assert time.monotonic() - started < 20
+
+
+def test_the_child_never_creates_a_slice_file_that_is_gone(tmp_path) -> None:
+    """A removed temp path is not made again by the child (nor followed if a
+    link): the slice is written only into the file page_range made."""
+    out = tmp_path / "gone.pdf"
+    with pytest.raises(isolated.IsolatedError):
+        isolated.run_isolated(pdf_reader._page_range, _blank_pages(5), 0, 3, str(out), timeout=60)
+    assert not out.exists()
+
+
+@_NO_RLIMITS
+def test_a_link_in_place_of_the_slice_file_is_not_followed(tmp_path) -> None:
+    target = tmp_path / "elsewhere.pdf"
+    target.write_bytes(b"keep")
+    out = tmp_path / "part.pdf"
+    out.symlink_to(target)
+    with pytest.raises(isolated.IsolatedError):
+        isolated.run_isolated(pdf_reader._page_range, _blank_pages(5), 0, 3, str(out), timeout=60)
+    assert target.read_bytes() == b"keep"
+
+
+async def test_a_cancelled_page_range_leaves_no_slice_behind(tmp_path, monkeypatch) -> None:
+    """Stop during a page range: the temp file is removed only after the
+    child has exited, so nothing is left in the temp folder, even when the
+    child writes its slice after the caller has gone.
+
+    Deterministic: the child is held on an event while the caller is
+    cancelled, then let go to write, as a real one still running would."""
+    import asyncio
+    import tempfile
+    import threading
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def held_child(func, data, start, end, out, **_limits):  # type: ignore[no-untyped-def]
+        started.set()
+        assert release.wait(30), "the test never let the child go"
+        try:
+            # What the real child does: write the slice into the file made for it.
+            with open(out, "r+b") as fh:
+                fh.write(b"%PDF-slice")
+            return 5
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(pdf_reader, "run_isolated", held_child)
+    task = asyncio.create_task(pdf_reader.page_range(b"%PDF", 0, 3))
+    assert await asyncio.to_thread(started.wait, 30)
+    # The child is running and the temp file exists while it does.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Cancelled mid-run: the file is still there, as the child still has it.
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+    release.set()
+    assert await asyncio.to_thread(finished.wait, 30)
+    # The thread reads and removes the file once the child is done.
+    deadline = time.monotonic() + 30
+    while list(tmp_path.glob("*.pdf")) and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    assert list(tmp_path.glob("*.pdf")) == []
+
+
+@_NO_RLIMITS
+def test_a_child_never_leaves_a_core_file() -> None:
+    assert run_isolated(core_limit, timeout=60) == [0, 0]

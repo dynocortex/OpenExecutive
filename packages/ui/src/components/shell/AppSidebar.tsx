@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { useBrandIconUrl, useProductName } from "@/components/embed/EmbedProvider";
 import ProductMark from "@/components/ProductMark";
+import ApprovalsChip from "@/components/shell/ApprovalsChip";
 import Icon, { IconName } from "@/components/Icon";
 import UserBadge from "@/components/UserBadge";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
@@ -17,7 +18,7 @@ import {
   SETTINGS_NAV_ITEM,
 } from "@/components/shell/navConfig";
 import { getBadges, listMemoryChanges } from "@/lib/api";
-import { reviewBadgeFrom } from "@/lib/badges";
+import { peopleBadgeFrom, reviewBadgeFrom } from "@/lib/badges";
 import { NEW_CHAT_PATH } from "@/lib/chatRoutes";
 import { MEMORY_VISITED_EVENT, readLastVisit, writeLastVisit } from "@/lib/memoryChanges";
 
@@ -61,17 +62,22 @@ export default function AppSidebar({
   companyName,
   home,
 }: AppSidebarProps) {
-  const { mode, role, hasDepartments } = useWorkspace();
+  const { mode, role, hasDepartments, promisesOn } = useWorkspace();
   const product = useProductName();
   const brandIconUrl = useBrandIconUrl();
   const [reviewBadge, setReviewBadge] = useState(0);
+  const [peopleBadge, setPeopleBadge] = useState(0);
 
   // Knowledge base badge: items waiting in its review queue (GET /badges).
   // Refetched on navigation so approving items clears the badge once you
   // move on, rather than only on a full reload.
   useEffect(() => {
     getBadges()
-      .then((b) => setReviewBadge((previous) => reviewBadgeFrom(b.counts, previous)))
+      .then((b) => {
+        setReviewBadge((previous) => reviewBadgeFrom(b.counts, previous));
+        // People: your party link cards waiting (people/party_cards.py).
+        setPeopleBadge((previous) => peopleBadgeFrom(b.counts, previous));
+      })
       .catch(() => {});
   }, [pathname]);
 
@@ -80,9 +86,11 @@ export default function AppSidebar({
   const destinations = buildDestinations({
     isOnboarded,
     reviewBadge,
+    peopleBadge,
     mode,
     roleKind: role.role_kind,
     hasDepartments,
+    promisesOn,
   });
   const newChatActive = home ? home.mode === "chat" && home.activeSessionId === undefined : false;
 
@@ -161,6 +169,7 @@ export default function AppSidebar({
       </nav>
 
       <div className="px-3 pb-2 pt-2 border-t border-line flex-shrink-0">
+        <ApprovalsChip onNavigate={onClose} />
         <NavRow
           href={SETTINGS_NAV_ITEM.href}
           onClick={onClose}

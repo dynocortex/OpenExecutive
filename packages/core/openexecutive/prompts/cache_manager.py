@@ -11,6 +11,7 @@ from openexecutive.prompts.executive_persona import (
     WEB_SEARCH_ADDENDUM,
     default_persona,
 )
+from openexecutive.utils.product_name import executive_name
 
 if TYPE_CHECKING:
     from openexecutive.memory.company_profile import CompanyProfile
@@ -113,7 +114,7 @@ def build_system_blocks(
     # Always appended (even when persona is user-overridden) so a custom
     # persona can never silently drop the bot's own identity.
     exec_email = settings.exec_email_address
-    exec_name = settings.exec_display_name
+    exec_name = executive_name()
     identity_addendum = (
         "\n\n## Your Identity\n\n"
         f"**You are {exec_name}** — a single AI executive operating on behalf of the "

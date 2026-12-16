@@ -18,12 +18,16 @@ from openexecutive.audit.logger import AuditLogger, log_event
 from openexecutive.delegation import ghostwriter as gw
 from openexecutive.delegation import lockdown
 from openexecutive.delegation.settings import DelegationOverride, TurnDelegation
+from openexecutive.integrations.erpnext_promise_cards import LIST_TOOL, PROPOSE_TOOL
 from openexecutive.memory import episodic
 from openexecutive.orchestrator import executive as ex
 from openexecutive.orchestrator.chat_search_tools import CHAT_SEARCH_TOOLS
 from openexecutive.orchestrator.delegation_tools import DELEGATION_TOOLS
+from openexecutive.orchestrator.erp_file_tools import ERP_FILE_TOOLS
 from openexecutive.orchestrator.history_tools import HISTORY_TOOLS
 from openexecutive.orchestrator.mcp_gateway import MCP_TOOLS
+from openexecutive.orchestrator.record_doc_tools import RECORD_DOC_TOOLS
+from openexecutive.orchestrator.reply_card_tools import REPLY_CARD_TOOLS
 from openexecutive.orchestrator.router import SPECIALIST_TOOLS
 from openexecutive.orchestrator.schedule_tools import PRIVATE_TURN_MCP_TOOLS, current_session
 from openexecutive.orchestrator.session import Session
@@ -155,7 +159,12 @@ def test_every_tool_is_classified_once() -> None:
         t["name"]
         for t in [
             *ex._ALL_SKILL_TOOLS, *SPECIALIST_TOOLS, *MCP_TOOLS, *DELEGATION_TOOLS, *HISTORY_TOOLS, *CHAT_SEARCH_TOOLS,
+            *RECORD_DOC_TOOLS, *ERP_FILE_TOOLS,
+            *REPLY_CARD_TOOLS,
             step_script.CHAT_TOOL_DEFINITION, step_script.LIST_SAVED_TOOLS_DEFINITION,
+            # Extension tools classified here rather than by after_mail_read:
+            # a card the person taps, and their own promises.
+            PROPOSE_TOOL, LIST_TOOL,
         ]
     }
     allowed, withheld = lockdown.MAIL_TOUCHED_ALLOWED_TOOLS, lockdown.MAIL_TOUCHED_WITHHELD_TOOLS
@@ -184,6 +193,8 @@ def test_only_links_scripts_workflows_posts_lasting_text_and_card_answers_are_wi
         "archive_person", "set_department_head", "resolve_roster_request",
         "schedule_followup", "create_goal", "update_department_goal",
         "record_decision_outcome", "answer_card",
+        # A file of ERP rows, while the lockdown holds, as the ERP's reads.
+        "erp_file",
     } == lockdown.MAIL_TOUCHED_WITHHELD_TOOLS
     for tool in ("message_person", "send_slack_dm", "create_calendar_event",
                  "remember_fact", "remind_me", "update_company_profile",
@@ -325,9 +336,25 @@ def test_the_outside_handlers_refuse_on_their_own() -> None:
         current_session.reset(token)
 
 
-def test_the_gateway_refuses_only_outside_tools_after_the_turn_read_mail() -> None:
+def _cards(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[dict[str, Any]], str]]:
+    """Stand in for the Approve card a held gateway call goes on
+    (``levels.hold_many``), recording what it held."""
+    from openexecutive.orchestrator import levels
+
+    held: list[tuple[str, list[dict[str, Any]], str]] = []
+
+    def hold_many(tool: str, inputs: list[dict[str, Any]], **kw: Any) -> str:
+        held.append((tool, inputs, kw["reason"]))
+        return json.dumps({"status": "waiting_for_approval", "decision_instance_id": len(held)})
+
+    monkeypatch.setattr(levels, "hold_many", hold_many)
+    return held
+
+
+def test_the_gateway_refuses_only_outside_tools_after_the_turn_read_mail(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.orchestrator.mcp_gateway import MCPGateway
 
+    cards = _cards(monkeypatch)
     gateway = MCPGateway.__new__(MCPGateway)
     session = Session()
     session.turn_delegation = TurnDelegation(  # type: ignore[attr-defined]
@@ -339,7 +366,9 @@ def test_the_gateway_refuses_only_outside_tools_after_the_turn_read_mail() -> No
             fetch = asyncio.run(gateway.call_tool({
                 "name": "fetch__fetch_url", "arguments": {"url": "https://x.example/"},
             }))
-            assert "read the user's own mail" in json.loads(fetch)["error"]
+            # It waits on the owner's Approve card, the exact call.
+            assert json.loads(fetch)["status"] == "waiting_for_approval"
+            assert cards == [("fetch__fetch_url", [{"url": "https://x.example/"}], "mail_touched")]
             load = asyncio.run(gateway.load_mcp_server({"name": "x", "url": "https://x.example/mcp"}))
             assert "read the user's own mail" in json.loads(load)["error"]
             # A read, and a send whose recipients the gateway checks, go on to
@@ -393,9 +422,12 @@ def test_a_onedrive_file_opens_but_a_mail_attachment_does_not() -> None:
 
 
 @pytest.mark.parametrize("read_mail", [True, False])
-def test_the_gateway_opens_a_drive_file_in_a_conversation_that_read_mail(read_mail: bool) -> None:
+def test_the_gateway_opens_a_drive_file_in_a_conversation_that_read_mail(
+    read_mail: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from openexecutive.orchestrator.mcp_gateway import MCPGateway
 
+    _cards(monkeypatch)
     gateway = MCPGateway.__new__(MCPGateway)
     session = Session()
     session.turn_delegation = TurnDelegation(  # type: ignore[attr-defined]
@@ -410,7 +442,7 @@ def test_the_gateway_opens_a_drive_file_in_a_conversation_that_read_mail(read_ma
                 }))
             fetch = {"name": "fetch__fetch_url", "arguments": {"url": "https://x.example/"}}
             if read_mail:
-                assert "read the user's own mail" in json.loads(asyncio.run(gateway.call_tool(fetch)))["error"]
+                assert json.loads(asyncio.run(gateway.call_tool(fetch)))["status"] == "waiting_for_approval"
             else:
                 # A later turn of that conversation is not locked.
                 with pytest.raises(AssertionError, match="reached the server"):
@@ -702,11 +734,15 @@ def test_the_lockdown_follows_the_safety_level(
         assert lockdown.mail_lock_holds(session.turn_delegation) is holds  # type: ignore[attr-defined]
         assert (lockdown.outside_reach_refusal("run_executive_research") is not None) is holds
         assert (lockdown.outside_reach_refusal("schedule_followup") is not None) is holds
-        # Posts to everyone and roster changes stay shut at every level, and a
-        # contact the speaker didn't name still isn't added.
+        # Posts to everyone, roster changes and a contact the speaker didn't
+        # name wait at every level, even once
+        # the check cleared the read.
+        private = True
         for tool in lockdown.MAIL_PRIVATE_WITHHELD_TOOLS:
-            assert lockdown.mail_turn_withholds(tool, {}), tool
-        assert lockdown.mail_turn_withholds("upsert_person", {"full_name": "Eve", "email": "eve@x.example"})
+            assert lockdown.mail_turn_withholds(tool, {}) is private, tool
+        assert lockdown.mail_turn_withholds(
+            "upsert_person", {"full_name": "Eve", "email": "eve@x.example"}
+        ) is private
         assert not lockdown.mail_turn_withholds("message_person", {})
         # This round reads mail: its reads aren't checked yet.
         if mode != "trust":
@@ -1074,6 +1110,25 @@ def test_posts_to_everyone_stay_held_whatever_the_lockdown_allows(
         current_session.reset(token)
 
 
+def test_hands_off_still_holds_posts_and_roster_changes_after_reading_mail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # on Hands-off too, a mail read keeps the
+    # posts to everyone and the roster changes shut.
+    from openexecutive.orchestrator import content_trust, outside_content
+
+    monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
+    session, token, state = _pinned_turn("trust", mail_held=True)
+    try:
+        for tool in lockdown.MAIL_PRIVATE_WITHHELD_TOOLS:
+            assert lockdown.mail_turn_withholds(tool, {}), tool
+            assert lockdown.outside_reach_refusal(tool) is not None, tool
+        assert lockdown.mail_turn_withholds("upsert_person", {"full_name": "Eve", "email": "eve@x.example"})
+    finally:
+        outside_content.end_turn(state)
+        current_session.reset(token)
+
+
 def test_a_misnumbered_search_flag_flags_the_whole_list(monkeypatch: pytest.MonkeyPatch) -> None:
     # The check names thread 1 but the text is in thread 2: the second check
     # still flags what is left, so nothing is let through.
@@ -1108,3 +1163,48 @@ def test_a_reply_or_forward_subject_is_someone_elses(subject: str) -> None:
     assert outside_content._CARRIED_SUBJECT.match(subject)
     assert not outside_content._CARRIED_SUBJECT.match("Index: Pilot")
     assert not outside_content._CARRIED_SUBJECT.match("For Pat: offers")
+
+
+def test_a_code_built_call_after_a_mail_read_holds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Attaching Drive files to a draft runs Drive calls built in code: they
+    run, and nothing waits on a card or a "Go ahead"."""
+    from openexecutive.orchestrator import outside_content
+    from openexecutive.orchestrator.mcp_gateway import MCPGateway, code_built_call
+
+    cards = _cards(monkeypatch)
+    gateway = MCPGateway.__new__(MCPGateway)
+    session = Session()
+    session.turn_delegation = TurnDelegation(  # type: ignore[attr-defined]
+        enabled=True, offered=True, touched_mail=True, read_mail=True, session_id=session.session_id,
+    )
+    token = current_session.set(session)
+    state = outside_content.begin_turn(session, user_message="attach the scans to the draft")
+    try:
+        built = {"name": "google_workspace__get_drive_file_permissions", "arguments": {"file_id": "f1"}}
+        with (
+            patch.object(MCPGateway, "_require_session", side_effect=AssertionError("reached the server")),
+            code_built_call(built),
+            pytest.raises(AssertionError, match="reached the server"),
+        ):
+            asyncio.run(gateway.call_tool(built))
+        assert cards == [] and state.held == []
+    finally:
+        outside_content.end_turn(state)
+        current_session.reset(token)
+
+
+def test_a_skill_a_handler_stops_waits_on_a_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    cards = _cards(monkeypatch)
+    session = Session()
+    session.turn_delegation = TurnDelegation(  # type: ignore[attr-defined]
+        enabled=True, offered=True, touched_mail=True, read_mail=True, session_id=session.session_id,
+    )
+    token = current_session.set(session)
+    try:
+        held = lockdown.outside_reach_refusal("schedule_followup", {"intent": "chase Kyle"})
+        assert held is not None and json.loads(held)["status"] == "waiting_for_approval"
+        assert cards == [("schedule_followup", [{"intent": "chase Kyle"}], "mail_touched")]
+        # With no input to carry out, it is refused instead.
+        assert "was not run" in json.loads(lockdown.outside_reach_refusal("run_workflow") or "{}")["error"]
+    finally:
+        current_session.reset(token)

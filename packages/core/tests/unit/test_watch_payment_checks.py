@@ -308,6 +308,7 @@ def test_the_bank_tool_opens_to_payment_checks_alone() -> None:
         "bank-matching": frozenset({"erpnext__bank_lines_to_match", "erpnext__bank_line_candidates"}),
         "invoice-capture": frozenset({"erpnext__mail_invoices_to_fill", "erpnext__read_attachment"}),
         "bank-rules": frozenset({"erpnext__bank_rule_evidence", "erpnext__propose_rule"}),
+        "stalled-approvals": frozenset({"erpnext__approvals_waiting"}),
     }
     assert "erpnext__supplier_bank_changed" in ERPNEXT_WITHHELD_TOOLS
     bank = WatchRead("supplier_bank_changed", payment_checks.BANK_SHAPE, payment_checks._bank, "b")
@@ -702,7 +703,7 @@ def test_a_run_for_the_principal_tells_the_duplicate_draft_as_a_notice(
     [notice] = _alerts()
     assert notice.routed_to_person_id == team.principal
     assert "Possible duplicate draft invoice: PI-D1" in notice.body
-    assert "Name a reviewer in Settings → Watch jobs to get the hold cards." in notice.body
+    assert "Name a reviewer in Settings → Watch jobs (the account owner sets it there) to get the hold cards." in notice.body
 
 
 def test_bank_checks_off_in_erpnext_stop_the_run_with_one_notice(
@@ -852,6 +853,9 @@ def test_the_block_card_with_every_switch_on(
     assert (labels["Likely repeats"], labels["Release date"], labels["Payment orders"]) == (
         "Purchase Invoice PI-V1", RELEASE, "PO-1")
     assert any(f"held until someone unblocks it, at the latest {RELEASE}" in n for n in shown.notes)
+    # A hold stops payments against this invoice, not paying the supplier on account.
+    assert any("no payment against it can be submitted" in n for n in shown.notes)
+    assert not any("can't be paid" in n for n in shown.notes)
     assert _alerts() == []
 
 

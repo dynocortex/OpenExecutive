@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
+from openexecutive.utils.product_name import lint_executive_name
+
 logger = logging.getLogger(__name__)
 
 CHOICES_KEY = "question_choices"
@@ -129,6 +131,15 @@ as it was.
 10. With <change> or <news>, return note: one short plain sentence to the \
 writer, as their assistant ("I"), saying what you changed and why. With \
 <news>, name who wrote ("Li can't do Thursday, so I moved it to Friday.").
+11. When <change> asks for work that rewriting words can't do (opening or \
+reading a file, making a spreadsheet or document, looking something up, \
+booking or sending something), set needs_tools true and return the draft as \
+it was: that work is done with other tools. Never say you can't.
+12. When <change> is a question to you rather than a change ("who signed \
+the LOI?", "what did we quote them?"), set question true and return the \
+draft as it was, word for word: a question never edits the reply. Answer it \
+in note, from what <draft>, <answers> and <recipients> say. When answering \
+needs looking something up, also set needs_tools true.
 
 Return the new body (and gist, note, questions) through rewrite_reply."""
 
@@ -141,6 +152,8 @@ _REWRITE_TOOL: dict[str, Any] = {
             "body": {"type": "string"},
             "gist": {"type": "string"},
             "note": {"type": "string"},
+            "needs_tools": {"type": "boolean"},
+            "question": {"type": "boolean"},
             "questions": {
                 "type": "array",
                 "items": {
@@ -156,6 +169,16 @@ _REWRITE_TOOL: dict[str, Any] = {
         "required": ["body"],
     },
 }
+
+
+class NeedsWork(Exception):
+    """What the person typed on the card is work for the Executive's tools,
+    not a change of words (``delegation.card_work``). ``question`` when it
+    asks something rather than asking for a change."""
+
+    def __init__(self, ask: str, *, question: bool = False) -> None:
+        super().__init__(ask)
+        self.question = question
 
 
 @dataclass(frozen=True)
@@ -205,9 +228,13 @@ def _company_doc_names() -> list[str]:
     try:
         from openexecutive.config import get_settings
         from openexecutive.knowledge.loader import list_company_docs
+        from openexecutive.knowledge.record_docs import tagged_names
 
         docs_dir = get_settings().company_profile_path.parent / "docs"
-        return [str(d["filename"]) for d in list_company_docs(docs_dir)]
+        # Never one tagged to an ERP record: it is shown only to people who
+        # may read that record (knowledge/record_docs.py).
+        tagged = tagged_names()
+        return [str(d["filename"]) for d in list_company_docs(docs_dir) if d["filename"] not in tagged]
     except Exception:
         logger.warning("delegation.answers: couldn't list the company documents", exc_info=True)
         return []
@@ -466,8 +493,8 @@ async def rewrite(
     """The card's draft rewritten with ``answers``, with what the person
     asked to ``change``, or with ``news`` (newer email in the conversation,
     ``catch_up``): the new body, the payload fields to keep with it, and the
-    sentences that are new. Raises ``SendRefused``."""
-    from openexecutive.config import get_settings
+    sentences that are new. A ``change`` that is a question gets its answer
+    in the conversation and the body back unchanged. Raises ``SendRefused``."""
     from openexecutive.delegation.ghostwriter import (
         _drop_name_before_signature,
         clean_gist,
@@ -522,15 +549,30 @@ async def rewrite(
     except Exception as exc:
         logger.warning("delegation.answers: the rewrite failed (%s)", type(exc).__name__)
         written = {}
+    asked_only = bool(change and not pairs and not news and written.get("question") is True)
+    if change and not pairs and not news and written.get("needs_tools") is True:
+        raise NeedsWork(change, question=asked_only)
+    if asked_only:
+        # A question gets an answer and leaves the reply word for word.
+        if not str(written.get("note") or "").strip():
+            raise SendRefused(502, "rewrite_failed", "Couldn't answer that. Try asking again.")
+        return body, _turns(payload, written, change=change, news=[], now=now), []
     raw = written.get("body")
     if not isinstance(raw, str) or not raw.strip():
         raise SendRefused(502, "rewrite_failed", "Couldn't write that into your reply. Try again, or tap Edit.")
     # Not the choices offered: the person picked none of them. Nor the news:
     # a link or address is only ever kept from what the person gave.
     allowed = "\n".join([body, *(p.answer for p in pairs), change, stored.profile.signature, *recipients])
-    new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=get_settings().exec_display_name)
+    new_main, flags = lint(raw.replace("\r", ""), allowed_text=allowed, exec_name=lint_executive_name())
     if not new_main:
         raise SendRefused(502, "rewrite_failed", "Couldn't write that into your reply. Try again, or tap Edit.")
+    # In the product's words on an install with a name, as the first draft
+    # is (ghostwriter.compose): after the link check, which it can't change;
+    # the tail (the signature and what's quoted below it) stays as it was,
+    # and so does every link and address in it (in_product_mail_words).
+    from openexecutive.delegation.ghostwriter import in_product_mail_words as words
+
+    new_main = words(new_main)
     if tail:
         if stored.profile.signature.strip() and tail.startswith(stored.profile.signature.strip()):
             # Its sign-off name, when the signature below already gives it.
@@ -551,7 +593,7 @@ async def rewrite(
     # came back without one, so the card never describes the old draft.
     if gist:
         new_gist = written.get("gist")
-        extra["gist"] = clean_gist(new_gist) if isinstance(new_gist, str) else ""
+        extra["gist"] = clean_gist(words(new_gist)) if isinstance(new_gist, str) else ""
     if change or news:
         extra.update(_turns(payload, written, change=change, news=news or [], now=now))
     if news:

@@ -213,3 +213,131 @@ def test_a_draft_with_files_is_changed_in_the_mailbox(db: Path, owner: Any, monk
     # The row keeps the version Send compares with.
     assert drafts.get_row(row).message_id == before
     assert not drafts.set_version(row, "not-the-version", "x")
+
+
+def test_an_edit_the_mailbox_kept_the_old_version_of_is_never_called_saved(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailbox, row = _chat_draft(owner)
+    before = drafts.get_row(row).message_id
+
+    async def unchanged(*_a: Any, **_k: Any) -> str:
+        return before
+
+    monkeypatch.setattr(mailbox, "update_draft_text", unchanged)
+    refused = _refused(chat_draft_card.set_text(owner, row, "Mine", caller=LOCAL, gmail=mailbox, now=LATER))
+    assert refused.code == "gmail_error"
+    assert drafts.get_row(row).message_id == before
+
+
+def test_delete_removes_it_from_their_drafts(db: Path, owner: Any) -> None:
+    mailbox, row = _chat_draft(owner)
+    gone = asyncio.run(chat_draft_card.discard(owner, row, caller=LOCAL, gmail=mailbox, now=LATER))
+    assert gone == {"status": chat_draft_card.GONE}
+    assert "d1" not in mailbox.drafts and mailbox.sent == []
+    # Marked gone, so Home's row for it goes and Send refuses.
+    assert drafts.get_row(row).gone_at
+    assert _refused(send_chat_draft(owner, row, caller=LOCAL, gmail=mailbox, now=LATER)).code == "draft_gone"
+    # Again: already gone, nothing more to do.
+    again = asyncio.run(chat_draft_card.discard(owner, row, caller=LOCAL, gmail=mailbox, now=LATER))
+    assert again == {"status": chat_draft_card.GONE}
+
+
+def test_delete_leaves_a_draft_changed_in_the_mailbox(db: Path, owner: Any) -> None:
+    mailbox, row = _chat_draft(owner)
+    mailbox.edit("d1")
+    refused = _refused(chat_draft_card.discard(owner, row, caller=LOCAL, gmail=mailbox, now=LATER))
+    assert refused.code == "draft_changed"
+    assert "d1" in mailbox.drafts and not drafts.get_row(row).gone_at
+
+
+def test_delete_never_reports_a_draft_it_left_alone_as_deleted(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailbox, row = _chat_draft(owner)
+
+    async def left_alone(draft_id: str) -> bool:
+        # What Outlook's delete_draft does when the draft changed between the
+        # read and the delete: leaves it and returns False.
+        mailbox.edit(draft_id)
+        return False
+
+    monkeypatch.setattr(mailbox, "delete_draft", left_alone)
+    refused = _refused(chat_draft_card.discard(owner, row, caller=LOCAL, gmail=mailbox, now=LATER))
+    assert refused.code == "draft_changed"
+    assert "d1" in mailbox.drafts and not drafts.get_row(row).gone_at
+
+def test_the_delete_route_deletes_only_the_callers_own_draft(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openexecutive.api.routes import delegation as route
+    from openexecutive.delegation import gmail as gmail_module
+
+    mailbox, row = _chat_draft(owner)
+    monkeypatch.setattr(gmail_module, "gmail_for", lambda email: mailbox)
+    app = FastAPI()
+    app.include_router(route.router)
+    client = TestClient(app)
+    headers = {"x-caller-email": _send_tests.OWNER}
+    theirs = drafts.record(owner.id + 1, source=drafts.SOURCE_CHAT, thread_id=None, draft_id="dz",
+                           message_id="mz", now=NOW)
+    resp = client.delete(f"/delegation/drafts/{theirs}", headers=headers)
+    assert resp.status_code == 404 and resp.json()["detail"]["code"] == "draft_not_found"
+    monkeypatch.delenv("OE_LOCAL_LOGIN")
+    resp = client.delete(f"/delegation/drafts/{row}", headers=headers)
+    assert resp.status_code == 409 and resp.json()["detail"]["code"] == "caller_signing_required"
+    assert "d1" in mailbox.drafts
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    resp = client.delete(f"/delegation/drafts/{row}", headers=headers)
+    assert resp.status_code == 200 and resp.json()["status"] == "gone"
+    assert "d1" not in mailbox.drafts
+
+
+def test_the_card_names_the_files_on_the_draft(db: Path, owner: Any) -> None:
+    from openexecutive.delegation.gmail import MailAttachment
+
+    mailbox, row = _chat_draft(owner)
+    assert _state(owner, row, mailbox)["files"] == []
+    mailbox.drafts["d1"].message.attachments = [
+        MailAttachment(index=1, name="2026 Tax - Lot 1.pdf"), MailAttachment(index=2, name="2026 Tax - Lot 2.pdf"),
+    ]
+    assert _state(owner, row, mailbox)["files"] == ["2026 Tax - Lot 1.pdf", "2026 Tax - Lot 2.pdf"]
+
+
+def test_a_question_leaves_the_draft_in_the_mailbox_as_it_is(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailbox, row = _chat_draft(owner)
+
+    async def answered(person: Any, payload: dict[str, Any], answers: list[Any], **kw: Any) -> Any:
+        turns = [{"kind": "asked", "text": kw["change"]}, {"kind": "note", "text": "You offered Friday at 10."}]
+        return payload["draft_body"], {"conversation": turns}, []
+
+    monkeypatch.setattr("openexecutive.delegation.answers.rewrite", answered)
+    before = mailbox.drafts["d1"].message.text
+    saved, new, note = asyncio.run(chat_draft_card.change(
+        owner, row, "What time did I offer?", caller=LOCAL, gmail=mailbox, now=LATER,
+    ))
+    assert note == "You offered Friday at 10." and new == []
+    assert saved["body"] == before and "update:d1" not in mailbox.calls
+
+
+def test_an_ask_that_needs_looking_up_is_refused_and_leaves_the_draft(
+    db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation.answers import NeedsWork
+
+    mailbox, row = _chat_draft(owner)
+
+    async def needs_tools(*_a: Any, **kw: Any) -> Any:
+        raise NeedsWork(kw["change"], question=True)
+
+    monkeypatch.setattr("openexecutive.delegation.answers.rewrite", needs_tools)
+    refused = _refused(chat_draft_card.change(
+        owner, row, "What did we quote them last quarter?", caller=LOCAL, gmail=mailbox, now=LATER,
+    ))
+    assert (refused.status, refused.code) == (409, "needs_work")
+    assert "Ask me in the chat" in refused.message
+    assert "update:d1" not in mailbox.calls
+    assert row not in chat_draft_card._CHANGING

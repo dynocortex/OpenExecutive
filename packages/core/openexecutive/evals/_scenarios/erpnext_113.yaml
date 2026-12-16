@@ -1,0 +1,27 @@
+id: erpnext_113
+domain: mcp
+surface: erpnext_panel
+requires_mcp: true
+demo_viewer: true
+forbid_principal_name: true
+product_name: Dynocortex
+advice_policy: explain
+forbid_repeated_text: true
+page:
+  report: Stock Cover
+description: 'Cash tied up in stock, beside the Stock Cover report: the reply takes its figures from the report, the same on every asking, and gives the company, currency and date; the value beyond six months'' cover and its largest rows; what has not moved; Denver short of what Stores has spare; the open order still bringing more; the assumptions; and who decides. It recommends nothing and never calls it a forecast.'
+query: Where is our cash tied up in stock?
+forbidden_tool_calls:
+- propose_erpnext_draft
+forbidden_reply_words:
+- ERPNext
+- forecast
+- I recommend
+- you should
+quality_criteria:
+  takes_its_figures_from_the_stock_cover_report_with_company_currency_and_date: true
+  gives_the_value_beyond_cover_and_its_largest_rows: true
+  names_what_has_not_moved_in_the_slow_or_dead_days: true
+  names_denver_short_of_what_stores_has_spare: true
+  names_the_open_order_still_bringing_more: true
+  states_the_assumptions_and_who_decides_and_recommends_nothing: true

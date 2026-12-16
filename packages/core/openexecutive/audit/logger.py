@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -109,6 +110,9 @@ EVENT_TYPES: tuple[str, ...] = (
     "delegation_actions_allowed",   # Approve + allow (in training): those actions may happen on their own from now on
     "delegation_actions_handled",   # a card of actions they allowed was carried out on its own (in training)
     "delegation_actions_held",      # a card of allowed actions waited for them after all; details.reason says why
+    "party_list_read",  # a person's own list of their ERPNext parties' web domains was read as them (outcome and a count only; people.party_links)
+    "party_link_answered",  # a person answered which ERPNext party a web domain is (counts only; people.party_cards)
+    "party_links_forgotten",  # a person deleted their own party links (people.party_links)
     "delegation_training_changed",  # a person put Act as me settings in or out of training (PUT /delegation/training)
     "delegation_disclosure_changed",  # a person changed the AI line on replies sent as them (PUT /delegation/disclosure)
     "delegation_calendar_changed",  # a person turned Read my calendar on or off (PUT /delegation/calendar, or off with Act as me)
@@ -151,6 +155,24 @@ EVENT_TYPES: tuple[str, ...] = (
     "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), "unknown" when unanswered, "not_recorded" when its answer couldn't be right
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
+    "watch_job_run_notice",  # a change notice from ERPNext woke a job, or why not: the job and a code only
+    # Promises from customers and suppliers (integrations/erpnext_promises.py) — private to
+    # their owner; never a party's name, a quote or an amount.
+    "promise_proposed",   # a card to record a promise was left: its id, maker, DocType and source
+    "promise_recorded",   # a person recorded a promise: its id, maker, DocType and source
+    "promise_refused",    # a record attempt was refused: its reason code only
+    "promise_checked",    # a check read its document: the state and a reason code
+    "promise_closed",     # it closed: state, reason, day and the type of the document that moved it
+    "promise_reopened",   # its payment or receipt was canceled, or its owner reopened it
+    "promise_forgotten",  # its owner forgot their promises: counts
+    # Home's Meetings to prepare (briefing/meeting_brief.py) — private to the person.
+    "meeting_brief_offered",  # once a day per person: how many meetings it listed, a count alone
+    # A meeting's brief (briefing/meeting_press.py) — private to the person;
+    # it also marks the brief's conversation as having read ERPNext, and is
+    # deleted again when the brief doesn't land.
+    "meeting_brief_prepared",  # a press made a brief: the tool and the party type only; never a name or the meeting
+    # How long a conversation's words are kept (audit/text_retention.py) — private to the principal.
+    "audit_text_cleared",  # conversation text was cleared from turn, tool and specialist rows: why, a count and the cutoff; never text
 )
 
 
@@ -176,6 +198,17 @@ class AuditEvent:
     private: bool = False
     # The team member this row belongs to alone, or None.
     private_to_person: int | None = None
+
+
+def _checkpoint(conn: sqlite3.Connection) -> bool:
+    """``wal_checkpoint(TRUNCATE)`` on ``conn``; whether it completed. A reader
+    holding the log returns busy instead of raising: then the main file keeps
+    the old pages until a later checkpoint, so it is logged and retried."""
+    row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    busy = bool(row and row[0])
+    if busy:
+        logger.warning("audit.checkpoint_busy: a reader held the log; the next daily pass retries it")
+    return not busy
 
 
 @contextmanager
@@ -353,11 +386,16 @@ def _zero_python_jobs() -> dict[str, float | int]:
 # The ERPNext work `erpnext_usage()` counts, in the order a turn is claimed:
 # a turn that left a draft card is a draft, a turn of ERPNext's panel
 # (session `erpnext:<person>:<conversation>`) a panel question, any other
-# turn that called an `erpnext__*` tool a question. The morning brief and
+# turn that called `erpnext__party_activity` a customer's or supplier's story
+# (orchestrator.party_story), any other turn that called an `erpnext__*`
+# tool a question. The morning brief and
 # the triage of ERPNext's alerts run unattended, each under a turn id of its
-# own (`brief-…`, `erpnext-alert:…`).
+# own (`brief-…`, `erpnext-alert:…`). A meeting's brief is a person's own
+# press (`meeting-brief:…`, its `meeting_brief_prepared` row), counted even
+# when it made no model call.
 ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
-    "draft", "panel_question", "question", "morning_brief", "alert_triage",
+    "watch_run_woken", "draft", "panel_question", "party_story", "question", "morning_brief", "alert_triage",
+    "meeting_brief",
 )
 
 # `{scope}` is the window and, for a caller who may not read rows private to
@@ -365,22 +403,40 @@ ERPNEXT_USAGE_KINDS: tuple[str, ...] = (
 # row always is) must not say what a turn was.
 _ERPNEXT_TURNS = """
     SELECT turn_id, 0 AS rank FROM audit_log
-     WHERE event_type = 'erpnext_draft_proposed' AND turn_id IS NOT NULL {scope}
+     WHERE event_type = 'watch_run' AND turn_id LIKE 'watch:%:notice@%' {scope}
     UNION ALL
     SELECT turn_id, 1 FROM audit_log
-     WHERE event_type = 'cache_event' AND session_id LIKE 'erpnext:%' AND turn_id IS NOT NULL {scope}
+     WHERE event_type = 'erpnext_draft_proposed' AND turn_id IS NOT NULL {scope}
     UNION ALL
     SELECT turn_id, 2 FROM audit_log
+     WHERE event_type = 'cache_event' AND session_id LIKE 'erpnext:%' AND turn_id IS NOT NULL {scope}
+    UNION ALL
+    SELECT turn_id, 3 FROM audit_log
+     WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
+       AND json_extract(details_json,'$.kind') = 'mcp'
+       AND json_extract(details_json,'$.tool') = 'erpnext__party_activity' {scope}
+    UNION ALL
+    SELECT turn_id, 4 FROM audit_log
      WHERE event_type = 'tool_invocation' AND turn_id IS NOT NULL
        AND json_extract(details_json,'$.kind') = 'mcp'
        AND json_extract(details_json,'$.tool') LIKE 'erpnext\\_\\_%' ESCAPE '\\' {scope}
     UNION ALL
-    SELECT turn_id, 3 FROM audit_log
+    SELECT turn_id, 5 FROM audit_log
      WHERE event_type = 'cache_event' AND turn_id LIKE 'brief-%' {scope}
     UNION ALL
-    SELECT turn_id, 4 FROM audit_log
+    SELECT turn_id, 6 FROM audit_log
      WHERE event_type = 'cache_event' AND turn_id LIKE 'erpnext-alert:%' {scope}
+    UNION ALL
+    SELECT turn_id, 7 FROM audit_log
+     WHERE event_type = 'meeting_brief_prepared' AND turn_id LIKE 'meeting-brief:%' {scope}
 """
+# A watch job's run that a change notice woke (watch.runner.start_on_notice):
+# counted apart from scheduled runs, each run once, its model calls or none.
+_WOKEN = ERPNEXT_USAGE_KINDS.index("watch_run_woken")
+# Likewise each brief a person prepared (briefing.meeting_press).
+_BRIEF = ERPNEXT_USAGE_KINDS.index("meeting_brief")
+# How many times _ERPNEXT_TURNS repeats its window's parameters.
+_ERPNEXT_TURN_PARTS = len(ERPNEXT_USAGE_KINDS)
 
 _TOKEN_FIELDS = (
     "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens",
@@ -465,6 +521,95 @@ _USAGE_SUM_COLS = """
 """
 
 
+# The only rows ``AuditLogger.withdraw`` may remove: a meeting brief's row,
+# written before the brief lands and withdrawn when it doesn't.
+WITHDRAWABLE = frozenset({"meeting_brief_prepared"})
+
+# The rows that carry a conversation's words: what was said and answered, the
+# tool calls with their inputs and results, the specialists' questions and
+# analyses. Their text is cleared after the set period, when a conversation
+# is deleted and when a person is removed (audit/text_retention.py).
+TEXT_EVENT_TYPES: tuple[str, ...] = ("chat_turn", "tool_invocation", "specialist_consult")
+
+# What a cleared row keeps of its details: numbers, flags and these few
+# labels, each only when it reads as a name (a tool, a model, a specialist),
+# never free text.
+_KEPT_LABELS = frozenset({
+    "tool", "kind", "via", "direction", "model", "refused", "held", "specialist", "department",
+})
+_LABEL_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
+_CHAT_LEADS = ("User (added while working)", "User", "Executive")
+_CONSULTED_RE = re.compile(r"^Consulted [A-Za-z0-9_\-]{1,60}")
+
+
+def cleared_summary(event_type: str, summary: str, details: dict[str, Any], why: str) -> str:
+    """``summary`` with its words gone: only what says what kind of row it was
+    (who spoke, the tool's name, which specialist), then ``why``. The tool's
+    name stays first, so a search for it ("mcp:erpnext__") still finds it."""
+    label = ""
+    if event_type == "chat_turn":
+        label = next((lead for lead in _CHAT_LEADS if summary.startswith(f"{lead}:")), "")
+        if not label and summary.startswith("Stopped by user"):
+            label = "Stopped by user"
+        label = label or "Turn"
+    elif event_type == "specialist_consult":
+        match = _CONSULTED_RE.match(summary)
+        label = match.group(0) if match else "Specialist consulted"
+    else:
+        first = summary.split(None, 1)[0].rstrip(":") if summary.strip() else ""
+        tool = details.get("tool")
+        if _LABEL_RE.match(first):
+            label = first
+        elif isinstance(tool, str) and _LABEL_RE.match(tool):
+            label = tool
+        else:
+            label = "Tool call"
+    return f"{label} (text cleared{why})"
+
+
+def cleared_details(details: dict[str, Any], reason: str) -> dict[str, Any]:
+    """``details`` with every piece of text gone: numbers and flags stay, and
+    the few labels in ``_KEPT_LABELS`` when they read as a name."""
+    kept: dict[str, Any] = {}
+    for key, value in details.items():
+        if value is None or isinstance(value, bool | int | float) or isinstance(value, str) and key in _KEPT_LABELS and _LABEL_RE.match(value):
+            kept[key] = value
+    kept["text_cleared"] = reason
+    return kept
+
+
+def redact_text_rows(conn: sqlite3.Connection, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
+    """Clear the words of the ``TEXT_EVENT_TYPES`` rows ``where`` picks, on
+    ``conn``: ``full_json`` emptied, ``summary`` cut to what kind of row it
+    was (``cleared_summary``) and ``details`` to numbers, flags and names
+    (``cleared_details``). The row, its time, session, turn, actor and
+    privacy stay. A row already cleared is left as it is. Returns how many
+    changed; the caller commits. Raises on a database error."""
+    marks = ",".join("?" for _ in TEXT_EVENT_TYPES)
+    rows = conn.execute(
+        "SELECT id, event_type, summary, details_json FROM audit_log"
+        f" WHERE event_type IN ({marks}) AND ({where})"
+        " AND (details_json IS NULL OR NOT json_valid(details_json)"
+        "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
+        (*TEXT_EVENT_TYPES, *params),
+    ).fetchall()
+    for row in rows:
+        try:
+            parsed = json.loads(row[3]) if row[3] else {}
+        except (ValueError, TypeError):
+            parsed = {}
+        details = parsed if isinstance(parsed, dict) else {}
+        conn.execute(
+            "UPDATE audit_log SET full_json = NULL, summary = ?, details_json = ? WHERE id = ?",
+            (
+                cleared_summary(row[1], str(row[2] or ""), details, why),
+                json.dumps(cleared_details(details, reason), default=str),
+                row[0],
+            ),
+        )
+    return len(rows)
+
+
 class AuditLogger:
     """Synchronous SQLite writer/reader for audit events.
 
@@ -538,6 +683,7 @@ class AuditLogger:
         private: bool = False,
         private_to_person: int | None = None,
         principal_only: bool = False,
+        principal_only_always: bool = False,
     ) -> int | None:
         """Insert one audit row. Returns row id, or None on failure.
 
@@ -567,10 +713,16 @@ class AuditLogger:
                 details = {**(details or {}), "via": via}
             # ``principal_only``: the principal's alone, whoever's turn wrote
             # it, never a team member's own row (the answer check's record of
-            # what it changed: the owner, Nov 8, 2026).
+            # what it changed).
             # Never over someone's own mailbox work, which is theirs alone,
             # the principal included: the usual rule then (fails closed).
-            if principal_only and _mailbox_scope():
+            # ``principal_only_always``: a row that carries no one's mail, only
+            # ids and codes about colleagues (whom a draft's routing asked,
+            # ERPNext's verdict on each): the principal's alone in any scope,
+            # never the asker's, and without the mailbox check at all.
+            if principal_only_always:
+                principal_only = True
+            elif principal_only and _mailbox_scope():
                 principal_only = False
             owner = None if principal_only else _row_owner(private_to_person)
             is_private = principal_only or (
@@ -638,6 +790,25 @@ class AuditLogger:
             logger.warning("audit.log_failed event_type=%s", event_type, exc_info=True)
             return None
 
+    def withdraw(self, event_id: int, event_type: str) -> bool:
+        """Delete the row ``event_id`` if it is of ``event_type``: a row its
+        writer put down first, as a mark, for work that then didn't land
+        (``briefing.meeting_press``). Only the types in ``WITHDRAWABLE`` can
+        go; any other is refused, so no other row is ever removed this way.
+        Whether a row went; never raises."""
+        if event_type not in WITHDRAWABLE:
+            logger.warning("audit.withdraw_refused event_type=%s", event_type)
+            return False
+        try:
+            with _get_conn(self._db_path) as conn:
+                cur = conn.execute(
+                    "DELETE FROM audit_log WHERE id = ? AND event_type = ?", (event_id, event_type),
+                )
+                return bool(cur.rowcount)
+        except Exception:
+            logger.warning("audit.withdraw_failed event_type=%s", event_type, exc_info=True)
+            return False
+
     def drop_full(self, event_type: str, older_than: datetime) -> int:
         """Clear the ``full`` payload of ``event_type`` rows written before
         ``older_than``: the row and its counts stay, its text goes (a row
@@ -654,6 +825,107 @@ class AuditLogger:
         except Exception:
             logger.warning("audit.drop_full_failed event_type=%s", event_type, exc_info=True)
             return 0
+
+    def redact_text(self, older_than: datetime, *, days: int) -> int:
+        """Clear the words of every turn, tool and specialist row written
+        before ``older_than`` (``redact_text_rows``): the period, from the
+        daily hook in ``audit.text_retention`` alone. Returns how many
+        changed; raises on a database error."""
+        cutoff = older_than.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return self._redact("ts < ?", (cutoff,), why=f" after {days} days", reason="period")
+
+    def redact_session_text(self, session_id: str, *, since: datetime) -> int:
+        """Clear the words of every turn, tool and specialist row of the
+        conversation ``session_id`` written from ``since``, every speaker's: from
+        ``memory.session_store.delete_session`` alone, after the delete's own
+        access check. Returns how many changed; raises on a database error."""
+        if not session_id:
+            return 0
+        return self._redact(
+            "session_id = ? AND ts >= ?",
+            (session_id, since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")),
+            why=": conversation deleted", reason="deleted",
+        )
+
+    def redact_person_text(self, person_id: int, session_ids: list[str]) -> int:
+        """Clear the words of every turn, tool and specialist row that is
+        ``person_id``'s own, and of their conversations ``session_ids``: from
+        ``people.store._after_archive`` alone. Returns how many changed;
+        raises on a database error."""
+        ids = [s for s in session_ids if s]
+        changed = self._redact("private_to_person = ?", (int(person_id),), why=": person removed", reason="removed")
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            changed += self._redact(
+                f"session_id IN ({','.join('?' for _ in chunk)})", tuple(chunk),
+                why=": person removed", reason="removed",
+            )
+        return changed
+
+    def redact_archived_text(self, archived_where: Any) -> int:
+        """Clear the words of archived people's rows and conversations that
+        an archive didn't reach (one before this change, or one whose clear
+        failed): ``archived_where(conn)`` gives the clause, or None when this
+        file holds no people. From ``audit.text_retention.clear_old_text``
+        alone. Returns how many changed; raises on a database error."""
+        if not self._db_path.exists():
+            return 0
+        with _get_conn(self._db_path) as conn:
+            where = archived_where(conn)
+            if not where:
+                return 0
+            conn.execute("PRAGMA secure_delete=ON")
+            changed = redact_text_rows(conn, where, (), why=": person removed", reason="removed")
+            conn.commit()
+            if changed:
+                _checkpoint(conn)
+        return changed
+
+    def _redact(self, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
+        if not self._db_path.exists():
+            return 0
+        with _get_conn(self._db_path) as conn:
+            # Overwritten text is zeroed in the file, not left in free pages.
+            conn.execute("PRAGMA secure_delete=ON")
+            changed = redact_text_rows(conn, where, params, why=why, reason=reason)
+            conn.commit()
+            if changed:
+                # And out of the write-ahead log, into the zeroed main file.
+                _checkpoint(conn)
+        return changed
+
+    def checkpoint(self) -> bool:
+        """Move the write-ahead log into the main file and empty it: the daily
+        pass retries one a reader held off. Whether it completed."""
+        if not self._db_path.exists():
+            return True
+        with _get_conn(self._db_path) as conn:
+            return _checkpoint(conn)
+
+    def has_detail(self, event_type: str, key: str) -> bool:
+        """Whether any ``event_type`` row has a true ``details[key]``, in any
+        number of rows. Raises on a database error."""
+        if not self._db_path.exists():
+            return False
+        with _get_conn(self._db_path) as conn:
+            return conn.execute(
+                "SELECT 1 FROM audit_log WHERE event_type = ? AND json_valid(details_json)"
+                " AND json_extract(details_json, '$.' || ?) = 1 LIMIT 1",
+                (event_type, key),
+            ).fetchone() is not None
+
+    def vacuum(self) -> None:
+        """Rewrite the file, so no free page keeps text cleared before
+        ``secure_delete`` was on. Raises on a database error."""
+        if not self._db_path.exists():
+            return
+        conn = sqlite3.connect(str(self._db_path), timeout=30.0)
+        try:
+            conn.execute("PRAGMA busy_timeout=30000")
+            conn.execute("VACUUM")
+            _checkpoint(conn)
+        finally:
+            conn.close()
 
     def get(self, event_id: int) -> AuditEvent | None:
         """Fetch a single row by id, including the un-truncated `full` payload."""
@@ -987,7 +1259,7 @@ class AuditLogger:
             bound_params.append(until)
         private = "" if include_private else " AND private_to_principal = 0"
         tagged = _ERPNEXT_TURNS.format(scope=bounds + private)
-        tag_params = bound_params * 5
+        tag_params = bound_params * _ERPNEXT_TURN_PARTS
 
         with _get_conn(self._db_path) as conn:
             tag_rows = conn.execute(tagged, tag_params).fetchall()
@@ -1037,6 +1309,12 @@ class AuditLogger:
         for turn_id, turn in turns.items():
             if turn_id in kind_of:
                 by_kind[ERPNEXT_USAGE_KINDS[kind_of[turn_id]]].append(turn)
+        for turn_id, rank in kind_of.items():
+            if rank in (_WOKEN, _BRIEF) and turn_id not in turns:
+                by_kind[ERPNEXT_USAGE_KINDS[rank]].append({
+                    "calls": 0, **dict.fromkeys(_TOKEN_FIELDS, 0), "web_search_requests": 0,
+                    "tokens": 0, "cost_usd": 0.0, "estimated_calls": 0, "unpriced_calls": 0,
+                })
         return {
             "prices_as_of": table.prices_as_of,
             "kinds": [_kind_summary(kind, by_kind[kind]) for kind in ERPNEXT_USAGE_KINDS],
@@ -1076,6 +1354,7 @@ def log_event(
     private: bool = False,
     private_to_person: int | None = None,
     principal_only: bool = False,
+    principal_only_always: bool = False,
 ) -> None:
     """Fire-and-forget convenience wrapper around the default logger.
 
@@ -1106,6 +1385,7 @@ def log_event(
             private=private,
             private_to_person=private_to_person,
             principal_only=principal_only,
+            principal_only_always=principal_only_always,
         )
     except Exception:
         logger.warning("audit.log_event_failed event_type=%s", event_type, exc_info=True)

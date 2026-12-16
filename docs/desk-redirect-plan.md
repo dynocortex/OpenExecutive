@@ -107,8 +107,9 @@ history, and it puts the framed page's URL in its frame. So a query is never
 forwarded whole.
 
 - **Forwarded (allowlist, default deny):** only keys known to be screen state:
-  `add`, `browse`, `designer`, `edit`, `event_type`, `find`, `for`, `mode`, `new`, `q`,
-  `saved`, `section`, `session` (a chat's id), `status`, `tab`, `view`.
+  `add`, `browse`, `designer`, `edit`, `event_type`, `find`, `for`, `id` (the
+  promise the Promises page focuses), `mode`, `new`, `q`, `saved`, `section`,
+  `session` (a chat's id), `status`, `tab`, `view`.
   - These are the keys this app's pages read from their query today, minus the
     held-back ones below.
   - Each value is capped at 200 characters (`q` and `find` are free text that

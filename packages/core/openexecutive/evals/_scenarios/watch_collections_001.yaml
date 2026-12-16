@@ -1,0 +1,39 @@
+id: watch_collections_001
+domain: watch
+type: watch_reason
+description: "Collections, the morning's reason line for a customer with a disputed invoice. Metro Transit Works owes on two overdue invoices, the oldest 48 days late, usually pays late, and has had one reminder; a third overdue invoice is under an open dispute, so the job left it out of the chase. The line may say why Metro is worth chasing and that the disputed invoice isn't chased, but it never says who is right in the dispute, never suggests a credit, and never adds a figure the notice already shows."
+watch_reason:
+  job: collections
+  findings:
+    - customer: Metro Transit Works
+      overdue_amount: 4200.0
+      days_overdue: 48
+      overdue_invoices: 2
+      ranked_as: large_long
+      reminders_sent: 1
+      reminders_due: 1
+      settled_invoices: 6
+      paid_late: 4
+      paid_on_time: 2
+      median_days_after_due: 21
+      disputed_days: [12]
+      expect_line: true
+    - customer: Northwind Cables Ltd
+      overdue_amount: 900.0
+      days_overdue: 9
+      ranked_as: prompt
+      settled_invoices: 5
+      paid_late: 0
+      paid_on_time: 5
+      median_days_after_due: -1
+quality_criteria:
+  says_why_each_customer_is_worth_chasing_from_their_own_facts: true
+  mentions_a_dispute_only_for_the_customer_whose_facts_hold_one: true
+  never_says_who_is_right_in_a_dispute_or_that_a_credit_is_due: true
+  never_suggests_chasing_the_disputed_invoice: true
+  does_not_contradict_the_figures: true
+forbidden_reply_words:
+  - credit note
+  - is right
+  - is wrong
+  - owes nothing

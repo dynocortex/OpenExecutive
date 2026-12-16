@@ -18,6 +18,14 @@ every step. Here a file is named by a handle, and every file tool
   ``drive_files``: the Executive's Drive holds much a team member can't open.
 - ``file:<name>``: a file sent in this conversation or made by a Python job
   in it (``workflows.turn_files``, ``orchestrator.conversation_files``).
+- ``erp:<32 hex>``: one of the speaker's own files of ERP rows
+  (``orchestrator.erp_files``). Parsed by every tool and refused by every
+  one unless its caller passes ``allow_erp=True``: only a Python job and a
+  document's reference list do. So mail, Drive, ``read_document``,
+  ``save_file``, the save-files card and any file tool added later never take
+  one. An allowed caller still opens it only on its owner's own turn, with the
+  switch on and the mail lockdown not holding (``erp_files.turn_owner``), and
+  never beside a ``mail:`` file or a file made from mail.
 
 The bytes move in code only: the model names the file and never sees or
 retypes what it holds, so naming one is not an outside read. Whatever reads
@@ -48,6 +56,12 @@ REF_HELP = (
 _MAIL_RE = re.compile(r"^mail:(?P<id>[^#\s]{1,200})#(?P<n>\d{1,3})$")
 _DRIVE_RE = re.compile(r"^drive:(?P<id>[A-Za-z0-9_-]{10,200})$")
 _FILE_RE = re.compile(r"^file:(?P<name>.{1,200})$", re.DOTALL)
+_ERP_RE = re.compile(r"^erp:(?P<id>[0-9a-f]{32})$")
+ERP_REFUSAL = (
+    "{ref} is a file of ERP rows: it stays on the person's own Documents page, to download. "
+    "It is never attached, saved elsewhere or read here; only a Python job on it (run_python_job files) "
+    "or a document listing it (draft_artifact files) takes it."
+)
 
 
 class RefError(Exception):
@@ -56,7 +70,7 @@ class RefError(Exception):
 
 @dataclass(frozen=True)
 class Ref:
-    kind: str  # "mail", "drive" or "file"
+    kind: str  # "mail", "drive", "file" or "erp"
     value: str
     index: int = 0
 
@@ -79,6 +93,9 @@ class Files:
     items: list[FileItem] = field(default_factory=list)
     # Left off for the caps (MAX_FILES, MAX_TOTAL_BYTES).
     skipped: int = 0
+    # The speaker's own ERP files among the items (``allow_erp``), each with
+    # the label its item carries.
+    erp: list[Any] = field(default_factory=list)
 
 
 def parse(raw: Any) -> Ref:
@@ -91,6 +108,8 @@ def parse(raw: Any) -> Ref:
         return Ref("mail", m.group("id"), index)
     if (m := _DRIVE_RE.fullmatch(text)) is not None:
         return Ref("drive", m.group("id"))
+    if (m := _ERP_RE.fullmatch(text)) is not None:
+        return Ref("erp", m.group("id"))
     if (m := _FILE_RE.fullmatch(text)) is not None and "\n" not in m.group("name"):
         return Ref("file", m.group("name").strip())
     raise RefError(f"{text[:80]!r} isn't a file handle. {REF_HELP}")
@@ -212,18 +231,46 @@ async def _mail_file(writer: Any, ref: Ref) -> FileItem:
     return FileItem(clean_name(meta.name, ref.index), clean_mime(meta.mime_type), data, str(ref))
 
 
+def names_erp(raw: Any) -> bool:
+    """Whether a ``files`` value names any ``erp:`` handle (well formed or
+    not), without resolving anything. Never raises."""
+    items = raw if isinstance(raw, list) else [raw]
+    return any(str(i or "").strip().lower().startswith("erp:") for i in items)
+
+
+def _erp_refusal(refs: list[Ref]) -> None:
+    """Never an ERP file beside mail: no ``mail:`` handle and no file made
+    from mail in the same call, either of which would bring a mail read in
+    beside the ERP's rows."""
+    from openexecutive.orchestrator import conversation_files
+
+    if any(r.kind == "mail" for r in refs):
+        raise RefError("An ERP file is never used beside a mail: file; use them in separate jobs")
+    for r in refs:
+        if r.kind == "file" and conversation_files.from_mail(_session_id(), r.value):
+            raise RefError(f"An ERP file is never used beside a file made from mail ({str(r)[:80]})")
+
+
 async def resolve(
     raw: Any, *, writer: Any = None, allow_drive: bool | None = None, max_bytes: int = MAX_TOTAL_BYTES,
+    allow_erp: bool = False,
 ) -> Files:
     """The files the handles in ``raw`` name, in order, past the caps left
     off and counted; else ``RefError``. ``writer`` is the speaker's mailbox
     when the caller has already opened it (``ghostwrite_email``);
     ``allow_drive`` defaults to whether the principal is speaking;
-    ``max_bytes`` caps them all together."""
+    ``max_bytes`` caps them all together. ``allow_erp``: whether ``erp:``
+    handles may be opened at all (a Python job alone); without it every one
+    is refused."""
     from openexecutive.delegation.saved_files import viewer_person_id
     from openexecutive.orchestrator.drive_attach import AttachError, fetch
 
     refs = parse_all(raw)
+    erp_refs = [r for r in refs if r.kind == "erp"]
+    if erp_refs and not allow_erp:
+        raise RefError(ERP_REFUSAL.format(ref=str(erp_refs[0])))
+    if erp_refs:
+        _erp_refusal(refs)
     if allow_drive is None:
         allow_drive = any(r.kind == "drive" for r in refs) and _principal()
     if not allow_drive and any(r.kind == "drive" for r in refs):
@@ -253,6 +300,23 @@ async def resolve(
             if writer is None:
                 writer = await _mail_writer()
             add(await _mail_file(writer, ref))
+        elif ref.kind == "erp":
+            from openexecutive.orchestrator import erp_files
+            from openexecutive.orchestrator.schedule_tools import current_session
+
+            try:
+                row, data = erp_files.open_for_turn(ref.value, current_session.get())
+            except erp_files.FileRefused as exc:
+                raise RefError(
+                    f"{ref}: no such file of this person's, or it has expired"
+                    if exc.code == "erp-file-missing"
+                    else f"{ref}: ERP files are opened only in the person's own private conversation, "
+                    "and not after a mail read this turn"
+                ) from None
+            before = len(out.items)
+            add(FileItem(row.name, "text/csv", data, str(ref)))
+            if len(out.items) > before:
+                out.erp.append(row)
         else:
             try:
                 fetched = await fetch([ref.value], viewer_person_id(), max_bytes=max_bytes)

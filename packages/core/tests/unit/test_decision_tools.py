@@ -229,7 +229,8 @@ def test_chip_names_the_decision_and_links_memories() -> None:
     )
     assert chip is not None
     assert chip["summary"] == "Recorded how it turned out: Drop hourly billing"
-    assert chip["link"] == "/memories" and chip["target"] == "decision 4"
+    # Named by what was decided, never by its number.
+    assert chip["link"] == "/memories" and chip["target"] == "Drop hourly billing"
     refused = summarize_action(
         tool_name="record_decision_outcome", tool_input={"decision_id": 4},
         tool_result=json.dumps({"error": "refused: only the principal"}),
