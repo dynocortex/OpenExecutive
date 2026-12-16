@@ -21,7 +21,8 @@ DECISION_RECORDS: dict[str, str] = {
     **dict.fromkeys(
         ("fact_retired", "fact_edited", "fact_reviewed"), "a company fact's subject and statement"),
     **dict.fromkeys(
-        ("alert_answered", "alert_approved", "alert_dismissed", "alert_review", "alert_review_changed",
+        ("alert_answered", "alert_approval_done", "alert_approval_failed", "alert_approved", "alert_dismissed",
+         "alert_review", "alert_review_changed",
          "alert_review_closed", "alert_review_drafted", "alert_review_escalated", "alert_review_merged",
          "alert_review_nudged", "alert_review_routed", "alert_review_suggested_workflow"),
         "an alert or approval card's headline, text and outcome"),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from openexecutive.audit.kept_text import CODES_ONLY, DECISION_RECORDS, KEPT_EVE
 from openexecutive.audit.logger import (
     EVENT_TYPES,
     PERSON_TEXT_EVENT_TYPES,
+    SIGN_IN_EVENT_TYPES,
     AuditLogger,
     set_audit_logger,
 )
@@ -42,17 +44,38 @@ CLEARED = (
     "tool_invocation", "workflow_tool_call",
 )
 
-# Not event types: a tool's name or a reason, passed first to a module's own
-# ``_audit`` helper, which writes a ``tool_invocation`` (or a listed) row.
+# Not event types: a tool's name, an operation or a reason, passed first to a
+# module's own ``_audit`` helper, which writes a ``tool_invocation`` (or
+# another listed) row.
 NOT_EVENT_TYPES = frozenset("""
     archive_person close_open_loop create_goal list_department_goals list_people list_workflows
     mark_draft_sent run_workflow set_department_head update_department_goal upsert_person
     watchlist.create watchlist.delete watchlist.patch check_amount_cap check_fields
     demo_site_limit rate_limited tools_unverified
+    add_watchlist_entry apply_failed assign_open_loop auto_reply_ignored awaiting_human cancel_followup
+    expired_unkept forget_fact learn_lesson leave_out_of_brief likely_stale list_watchlist loop_assigned
+    loop_closed loop_opened move_followup never_checked no_answer no_live_token propose_watch
+    refused_unauthenticated remember_fact remove_watchlist_entry reopen_open_loop reopened_by_owner
+    replay_run retire_lesson style_conversation style_edit style_pass task_reopened task_updated
+    tune_watchlist_entry update_company_profile update_open_loop
 """.split())  # noqa: SIM905
 
 _TYPE_RE = re.compile(r"^[a-z][a-z0-9]*(?:[_.][a-z0-9]+)+$|^(?:alert|attunement|grounding)$")
 _NOT_A_WRITE = re.compile(r"tool_input|tool_result|_rows|_count|_text|_events|get_audit|recipients|redact")
+
+
+def _texts(value: ast.expr) -> set[str]:
+    """The texts ``value`` can be: itself, either side of a choice, or what
+    a table holds or is looked up for."""
+    if isinstance(value, ast.Constant):
+        return {value.value} if isinstance(value.value, str) else set()
+    if isinstance(value, ast.IfExp):
+        return _texts(value.body) | _texts(value.orelse)
+    if isinstance(value, ast.Dict):
+        return {text for item in value.values for text in _texts(item)}
+    if isinstance(value, ast.Subscript):
+        return _texts(value.value)
+    return set()
 
 
 def _written_types() -> dict[str, set[str]]:
@@ -68,12 +91,14 @@ def _written_types() -> dict[str, set[str]]:
         if "audit" not in source and "log_event" not in source:
             continue
         tree = ast.parse(source)
-        constants: dict[str, str] = dict(shared)
-        for node in tree.body:
+        constants: dict[str, set[str]] = {name: {text} for name, text in shared.items()}
+        # Every text a name in this file is ever given, in any function: an
+        # event type is often picked first ("done" or "failed") and passed on.
+        for node in ast.walk(tree):
             target = node.targets[0] if isinstance(node, ast.Assign) else getattr(node, "target", None)
             value = getattr(node, "value", None)
-            if isinstance(target, ast.Name) and isinstance(value, ast.Constant) and isinstance(value.value, str):
-                constants[target.id] = value.value
+            if isinstance(target, ast.Name) and isinstance(value, ast.expr):
+                constants.setdefault(target.id, set()).update(_texts(value))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -85,12 +110,10 @@ def _written_types() -> dict[str, set[str]]:
             first = [*node.args, *(k.value for k in node.keywords if k.arg in ("event", "event_type"))]
             for arg in first:
                 for part in (arg.body, arg.orelse) if isinstance(arg, ast.IfExp) else (arg,):
-                    text = (
-                        part.value if isinstance(part, ast.Constant) and isinstance(part.value, str)
-                        else constants.get(part.id) if isinstance(part, ast.Name) else None
-                    )
-                    if text and _TYPE_RE.match(text):
-                        found.setdefault(text, set()).add(path.relative_to(ROOT).as_posix())
+                    texts = constants.get(part.id, set()) if isinstance(part, ast.Name) else _texts(part)
+                    for text in texts:
+                        if _TYPE_RE.match(text):
+                            found.setdefault(text, set()).add(path.relative_to(ROOT).as_posix())
     return found
 
 
@@ -101,7 +124,7 @@ def test_every_kind_of_row_says_whether_it_carries_peoples_words() -> None:
     written = _written_types()
     # The scan still finds what it should.
     assert {"memory_snapshot", "knowledge_retrieval", "integration_inbound", "human_resolution",
-            "watch_job_check", "erpnext_rule_checked"} <= set(written)
+            "watch_job_check", "erpnext_rule_checked", "alert_approval_done", "alert_approval_failed"} <= set(written)
     known = {*CLEARED, *KEPT_EVENT_TYPES, *NOT_EVENT_TYPES}
     unlisted = {t: sorted(where) for t, where in written.items() if t not in known}
     unlisted |= {t: ["audit/logger.EVENT_TYPES"] for t in EVENT_TYPES if t not in known}
@@ -384,3 +407,50 @@ def test_a_client_copy_loses_the_addresses_too(db: Path) -> None:
     row = _sign_in(db, OLD, "a@else.example", "Login denied: a@else.example (email not verified)")
     assert text_retention.clear_file(db, NOW) == 1
     assert _who(row) == ("unknown", "Login denied: unknown (email not verified)")
+
+
+def _everything(path: Path) -> list[tuple[Any, ...]]:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute("SELECT * FROM audit_log ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+def test_a_legal_hold_changes_no_row_and_its_end_starts_the_clearing(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under ``keep``, not one column of one row of any kind changes, by the
+    period, a deleted conversation, a removed person or in a client's copy,
+    the sign-in addresses included, and nothing is marked as done. Once it's
+    switched off, the next daily run does its whole first pass."""
+    every = (*CLEARED, *sorted(KEPT_EVENT_TYPES - {text_retention.MARKER_EVENT}))
+    gone = people_store.upsert_person(full_name="Robin Leaver", email="robin@fernway.example")
+    session_store.create_session("s1", "t", "2026-01-01T00:00:00", caller_person_id=gone, db_path=db)
+    _ask_everywhere(db, at=OLD, session="s1", kinds=every)
+    _ask_everywhere(db, at=NEW, session="other", person=gone, kinds=every)
+    for kind in every:
+        text = "Login: robin@fernway.example" if kind in SIGN_IN_EVENT_TYPES else "x"
+        _sign_in(db, OLD, "robin@fernway.example", text, kind=kind)
+    copy = tmp_path / "state.db"
+    monkeypatch.setattr(text_retention, "_slot_copies", lambda: [copy])
+    before = _everything(db)
+
+    monkeypatch.setenv("CHAT_TURN_TEXT_DAYS", "keep")
+    assert text_retention.clear_old_text(NOW, force=True) == 0
+    assert people_store.archive_person(gone)
+    session_store.delete_session("s1", db_path=db, clear_audit_text=True)
+    assert text_retention.clear_old_text(NOW + timedelta(days=200), force=True) == 0
+    shutil.copy(db, copy)
+    assert text_retention.clear_file(copy, NOW) == 0
+    assert _everything(db) == before
+    assert _everything(copy) == before
+
+    monkeypatch.setenv("CHAT_TURN_TEXT_DAYS", "90")
+    # What's past the period, and at any age what was the removed person's.
+    assert text_retention.clear_old_text(NOW, force=True) == 3 * len(CLEARED)
+    kept = KEPT_EVENT_TYPES - {text_retention.MARKER_EVENT}
+    assert _rows_with_the_word(db) == set(kept)
+    assert _rows_with_the_word(copy) == set(kept)
+    assert not [row for row in _everything(db) if "robin@" in str(row)]
+    assert not [row for row in _everything(copy) if "robin@" in str(row)]
