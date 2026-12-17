@@ -9772,7 +9772,10 @@ integrations:
     demo person (people.store._after_archive) deletes every open loop,
     open or closed and whoever owns it, that one of their chats opened
     (open_loops.delete_loops_from_sessions, by originating_session_id),
-    so a loop from before that rule leaves with them. Why - a loop
+    so a loop from before that rule leaves with them; the nightly demo
+    reset (cli.demo_reset.clear_people_state) deletes the same loops
+    before it deletes their chats, which archiving could then no longer
+    match. Why - a loop
     ("Ask Priya to ...") is someone else's, shows on /today and the
     principal's board and goes into the nudge prompt; closing kept its
     text. Archived people are the principal's to list:
