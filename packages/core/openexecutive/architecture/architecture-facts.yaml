@@ -9782,7 +9782,7 @@ integrations:
     GET /people?include_archived and the chat list_people tool honour it
     for the principal only (the tool on the principal's own verified
     turn, contacts_reachable_now), so a teammate never sees who left with
-    their name and email (security review Dec 17, 2026, G1/G2).
+    their name and email (security review Dec 17, 2026).
 
     Recovery: link(email, relink=True) re-points a managed row only when its
     current subject is absent from the group read, and restores a directory
