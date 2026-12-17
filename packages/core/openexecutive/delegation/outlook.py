@@ -46,11 +46,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import logging
-import os
 import re
-import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -181,15 +178,16 @@ def load_credential(email: str, *, directory: Path | None = None) -> OutlookCred
     address = normalize_email(email)
     if not address:
         return None
+    from openexecutive.delegation import credential_file
+
     path = credential_path(address, directory=directory)
     if not path.is_file():
         return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    data = credential_file.read(path)
+    if data is None:
         logger.warning("delegation.outlook: unreadable credential file %s", path.name)
         return None
-    if not isinstance(data, dict) or data.get("provider") != PROVIDER:
+    if data.get("provider") != PROVIDER:
         return None
     if normalize_email(str(data.get("email") or "")) != address:
         logger.warning("delegation.outlook: credential file %s is for another address", path.name)
@@ -235,22 +233,17 @@ def _store_rotated(email: str, old: str, new: str, directory: Path | None) -> No
     path = credential_path(email, directory=directory)
     if not path.is_file():
         return  # a credential handed in directly, with no file behind it
+    from openexecutive.delegation import credential_file
+
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        ms = data.get("microsoft") if isinstance(data, dict) else None
-        if not isinstance(ms, dict) or ms.get("refresh_token") != old:
+        data = credential_file.read(path)
+        ms = data.get("microsoft") if data is not None else None
+        if data is None or not isinstance(ms, dict) or ms.get("refresh_token") != old:
             return
         ms["refresh_token"] = new
-        # A fresh, unpredictable name created exclusively (0600), so nothing
-        # planted in the directory can redirect where the token is written.
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, indent=2)
-            os.replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        # Encrypted when the key is set, written atomically under a fresh,
+        # unpredictable 0600 name (credential_file.write).
+        credential_file.write(path, data)
     except (OSError, ValueError, TypeError):
         logger.warning("delegation.outlook: couldn't save the rotated sign-in for %s", path.name, exc_info=True)
 

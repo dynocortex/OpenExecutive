@@ -496,6 +496,29 @@ No restart is needed. The address must be the owner's email on the People
 page, and it must not be the Executive's own `EXEC_EMAIL_ADDRESS`. Then turn
 it on in Delegate → Act as me; the setup status page shows the connection.
 
+**The file is a standing key to that mailbox.** It holds the person's
+long-lived refresh token (and, for Gmail, the OAuth client's secret): whoever
+reads it can read, draft and send from that mailbox until the person revokes
+the app's access in their Google or Microsoft account settings. So the API
+keeps it encrypted:
+
+```bash
+# Once, kept with the deployment's other secrets, never on /data:
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# → DELEGATION_CREDENTIALS_KEY=<that value> in the API's environment
+docker compose exec api openexecutive delegation-credentials --encrypt
+```
+
+The connect scripts write a plain file, 0600; the API encrypts it in place
+the first time it reads it, and the command above does every file at once
+(`--dry-run` counts first; without `--encrypt` it reports, counts only).
+With `OE_PUBLIC_DEPLOYMENT` set the key is required: a plain file is never
+used there, and the setup status page names how many are plain or can't be
+opened with the key. A backup of `/data` then holds only encrypted files,
+which are useless without the key, so keep the key out of that backup. Lose
+the key, and each person connects their mailbox again; delete the file to
+disconnect someone.
+
 **Team members (optional).** Set `DELEGATION_TEAM_MEMBERS=true` and the owner
 gets **Let team members use it** in Delegate → Act as me. Once they turn it
 on, each team member connects their own Gmail or Outlook the same way (the script with
