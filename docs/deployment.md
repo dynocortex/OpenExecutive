@@ -512,6 +512,9 @@ docker compose exec api openexecutive delegation-credentials --encrypt
 The connect scripts write a plain file, 0600; the API encrypts it in place
 the first time it reads it, and the command above does every file at once
 (`--dry-run` counts first; without `--encrypt` it reports, counts only).
+Run `--encrypt` with the API stopped (`docker compose run --rm --no-deps api
+openexecutive delegation-credentials --encrypt`): the API guards its own
+rewrites, but not against another process writing the same file.
 With `OE_PUBLIC_DEPLOYMENT` set the key is required: a plain file is never
 used there, and the setup status page names how many are plain or can't be
 opened with the key. A backup of `/data` then holds only encrypted files,
