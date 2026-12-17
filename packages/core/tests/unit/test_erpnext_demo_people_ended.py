@@ -315,3 +315,10 @@ def test_the_console_email_form_is_unchanged(site: SimpleNamespace) -> None:
     assert _post(site, "console", {"email": "ghost@example.com"}).status_code == 404
     person = people_store.get_person(pid or 0)
     assert person is not None and person.archived
+
+
+def test_the_ended_route_passes_the_shared_secret_gate_on_its_own_signature() -> None:
+    from openexecutive.api import main
+
+    assert dp.ENDED_PATH in main._UNAUTHENTICATED_PATHS
+    assert main._webhook_verifies_its_caller(dp.ENDED_PATH)
