@@ -573,9 +573,15 @@ keeps people's words (the text of each turn, tool call, specialist consult,
 incoming message and knowledge search, and of the checks and passes over them)
 for `CHAT_TURN_TEXT_DAYS`, 90 days by default, and clears them at once when a
 conversation is deleted or a person is removed; the rows themselves stay, with
-their times, codes and counts. Records of decisions keep their wording: changed
-company facts, alert and approval cards, what was done from a card, goals and
-watches, document and workflow names, and the reason typed when pausing. The
+their times, codes and counts. Records of decisions keep their wording for 6
+months (183 days): changed company facts, alert and approval cards, what was
+done from a card, goals and watches, what a watched public source said,
+document and workflow names, and the reason typed when pausing. After that
+their words go too, from the audit log's rows (counted from each row's time),
+from cards that were decided, dismissed or closed (counted from when they
+closed; an open or snoozed card keeps its words), and from the stored text of
+watched sources' signals. Cards closed before the upgrade count from the
+upgrade unless their approval's finishing time is known. The
 email address of whoever acted or signed in becomes their person number after
 the same period (never on a delete or a removal). An email from someone outside
 the team belongs to no conversation and no person here, so only the period
@@ -585,7 +591,8 @@ archived, in the live database and in every client slot's saved copy, then
 compacts the database file once. An installation that
 must keep these words, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
 **before upgrading**: the audit log then keeps them through the period, a
-delete and a removal, and the answer check's record of changed sentences keeps
+delete and a removal, decision records and closed cards keep theirs past 6
+months, and the answer check's record of changed sentences keeps
 its text past its 30 days. It holds the audit log alone, so it isn't a full
 legal hold. Two things it doesn't stop: deleting a conversation still deletes
 the conversation itself, and the nightly demo reset still deletes demo people's
