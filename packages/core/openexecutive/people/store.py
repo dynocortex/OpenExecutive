@@ -1165,6 +1165,9 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+        # Whether they were a demo person, for their loops below.
+        demo_row = conn.execute("SELECT directory_demo FROM people WHERE id = ?", (person_id,)).fetchone()
+        demo = bool(demo_row and demo_row[0])
         # Their conversations, for the audit log's words below.
         session_ids = (
             [str(r[0]) for r in conn.execute("SELECT session_id FROM sessions WHERE caller_person_id = ?", (person_id,))]
@@ -1218,6 +1221,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             close_loops_for_person(person_id, reason="owner_archived")
         except Exception:
             logger.warning("archive_person: closing open loops failed", exc_info=True)
+        if demo:
+            # A demo person's words in a loop someone else owns (opened before
+            # the Executive stopped the pass on demo turns) go with them.
+            try:
+                from openexecutive.attunement.open_loops import delete_loops_from_sessions
+
+                delete_loops_from_sessions(session_ids)
+            except Exception:
+                logger.warning("archive_person: deleting a demo person's loops failed", exc_info=True)
         try:
             from openexecutive.attunement.style import delete_profile
 
