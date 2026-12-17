@@ -11,7 +11,8 @@ So the reader is fixed in code, not left to the model:
 
   • ``mask`` rewrites the reader's full name and email addresses in the
     rendered context to "the reader", so no input line names them;
-  • ``reader_line`` heads the context with who that is;
+  • ``reader_line`` heads the context with who that is, by name and never
+    with an address;
   • ``slips`` finds the name, an address, "the reader" or "the principal" in
     what the model wrote, and ``fix_slips`` turns any left after one retry
     into "you" / "your".
@@ -120,11 +121,11 @@ def _pattern(terms: list[str]) -> re.Pattern[str] | None:
 
 
 def reader_line(reader: Reader) -> str:
-    """THE READER line: who "the reader" in the context is."""
+    """THE READER line: who "the reader" in the context is. By name only:
+    ``mask`` has already replaced their addresses, so the model needs none."""
     from openexecutive.briefing.live_signals import _one_line
 
-    also = ", ".join(e for e in reader.terms() if "@" in e)
-    who = _one_line(reader.name, 80) + (f" ({_one_line(also, 160)})" if also else "")
+    who = _one_line(reader.name, 80)
     return (
         f"THE READER (the person this is written for; every line below that "
         f"says 'the reader' means them): {who}\n"
