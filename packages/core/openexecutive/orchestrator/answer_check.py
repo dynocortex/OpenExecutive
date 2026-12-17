@@ -905,10 +905,20 @@ _cleared_on: date | None = None
 
 def clear_old_changes(now: datetime, *, force: bool = False) -> int:
     """Clear the text of the change records older than CHANGES_KEPT_DAYS:
-    once a day from the scheduler, and on every new record. Never raises."""
+    once a day from the scheduler, and on every new record. Nothing under
+    the audit log's hold (``CHAT_TURN_TEXT_DAYS=keep``), and no day marked
+    done, so the first run after it clears. Never raises."""
     global _cleared_on
     from openexecutive.audit.logger import get_audit_logger
+    from openexecutive.audit.text_retention import on_hold
 
+    try:
+        if on_hold():
+            return 0
+    except Exception:
+        # Unknown is held: cleared text can't be brought back.
+        logger.warning("answer_check: couldn't read the audit log's hold; nothing cleared", exc_info=True)
+        return 0
     today = now.astimezone(UTC).date()
     if not force and _cleared_on == today:
         return 0
