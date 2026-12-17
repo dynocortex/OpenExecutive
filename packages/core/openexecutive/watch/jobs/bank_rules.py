@@ -259,20 +259,22 @@ def refusal_code(said: object) -> str:
 
 UPKEEP_SUMMARY = "Bank rules you enabled: {n} worth a look"
 # One line per rule, in code's own words around counts; each asks the
-# principal to check, never says the rule is wrong.
+# principal to check, never says the rule is wrong. A row's line is not put
+# in the product's words (``runner`` rewords only the notes), so it says
+# "the ERP", never ERPNext's name.
 WITHDRAW_LINE = (
     "Withdraw? {elsewhere} of the bank lines this rule matches were booked to another account in the last year, "
     "{there} to its own. Check whether it still fits."
 )
 UNCHECKED_LINE = (
-    "Can't be checked yet: ERPNext hasn't looked at a bank line with this rule since it was enabled."
+    "Can't be checked yet: the ERP hasn't looked at a bank line with this rule since it was enabled."
 )
 UNTAGGED_LINE = (
-    "No bank line has been tagged with this rule yet, though ERPNext looked at {evaluated} since it was "
+    "No bank line has been tagged with this rule yet, though the ERP looked at {evaluated} since it was "
     "enabled. Check whether it still matches the lines it was meant for."
 )
 CHANGED_LINE = (
-    "Needs a check: the rule was edited in ERPNext since it was enabled, or its account may no longer be used."
+    "Needs a check: the rule was edited in the ERP since it was enabled, or its account may no longer be used."
 )
 AUTO_RUN_OFF_LINE = (
     "ERPNext doesn't apply bank rules to open lines by itself on this site, so a rule only tags lines a "

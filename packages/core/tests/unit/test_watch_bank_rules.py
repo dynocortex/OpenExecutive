@@ -781,6 +781,9 @@ def test_the_rules_word_never_reaches_the_notice() -> None:
     assert notice is not None
     shown = json.dumps([notice.summary, notice.notes, [(i.summary, i.values, dict(i.facts)) for i in notice.items]])
     assert "servicefee" not in shown and "Bank Charges" not in shown
+    # A row's line isn't reworded for an install with a name: it never names ERPNext.
+    for line in (bank_rules.WITHDRAW_LINE, bank_rules.UNCHECKED_LINE, bank_rules.UNTAGGED_LINE, bank_rules.CHANGED_LINE):
+        assert "ERPNext" not in line
 
 
 def test_lines_booked_elsewhere_come_before_cant_be_checked() -> None:
