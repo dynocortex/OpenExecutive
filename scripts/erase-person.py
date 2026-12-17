@@ -1,0 +1,742 @@
+#!/usr/bin/env python3
+"""Erase one demo person from OpenExecutive, for an erasure request.
+
+A one-off for a request that arrives before the audit log clears people's
+words on its own. It works on the code that is live then and on the code
+after it. For one person on the directory's demo list (never the principal,
+never anyone else), it:
+
+1. Clears the words of their audit rows and of every row in their
+   conversations, the same way ``audit.logger.redact_text_rows`` does, with the
+   same ``text_cleared`` marker, so the daily clearing later sees them as done.
+   Rows of the kinds ``audit.kept_text`` keeps are left as they are. Their
+   address in ``actor`` (and in a sign-in's summary) becomes ``person:<id>``.
+   The answer check's own record of changed sentences is not touched: it
+   drops its text after 30 days by itself.
+2. Deletes their conversations and their own rows, through the nightly demo
+   reset's lists (``cli.demo_reset.PERSON_STATE`` / ``SESSION_STATE``), plus
+   the open loops their conversations opened, their generated insight, their
+   alerts and drafted documents (with any share link), their uploads (file,
+   search chunks and row together, as ``DELETE /documents/{name}`` does), the
+   files attached in their conversations, and what peer memory (Honcho)
+   holds of them.
+3. Removes their entries from the search index: every ``recent_research``
+   chunk with their person id, or of one of their documents.
+4. Archives them (``people.store.archive_person``, which runs everything an
+   archive does), then blanks the People row: the name becomes "Removed
+   person <id>", and the email, chat handles and directory link are emptied.
+   The id stays, so the rows that point at it still hold together.
+5. Reads back, counts only: what is left of each, and how many rows in the
+   database and the search index still contain their address or name.
+
+It prints counts and table names only, never a name, address or text. With
+no ``--apply`` it changes nothing and prints what it would do.
+
+**Before running it:** delete (or disable) their user in the identity
+provider, or the directory sync brings them back. Stop the API, so nothing
+writes while it runs and the index isn't open twice. Then, in the API's image
+with the data volume mounted::
+
+    docker compose stop api
+    docker compose run --rm --no-deps api python /data/erase-person.py --person-id N
+    docker compose run --rm --no-deps api python /data/erase-person.py --person-id N \\
+        --apply --identity-user-removed --backup-dir /data/erase-backup-N [--vacuum]
+    docker compose start api
+
+``--backup-dir`` gets a copy of the database and the search index from just
+before. It holds the person's data, so delete it once the run has been checked.
+``--vacuum`` rewrites both files afterwards, so the deleted text leaves their
+free pages too.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import re
+import shutil
+import sqlite3
+import sys
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+REASON = "removed"
+WHY = ": person removed"
+CHUNK = 500
+
+# --------------------------------------------------------------------------- #
+# Clearing a row's words: the installed code's when it has it; else this
+# copy of it, which tests/unit/test_erase_person.py holds equal to that code.
+# --------------------------------------------------------------------------- #
+
+KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
+    alert_ack alert_answered alert_approval_done alert_approval_failed alert_approved
+    alert_dismissed alert_dismissed_own_copy alert_reopened alert_reopened_own_copy alert_review
+    alert_review_changed alert_review_closed alert_review_drafted alert_review_escalated
+    alert_review_merged alert_review_nudged alert_review_routed alert_review_suggested_workflow
+    alert_snoozed alert_snoozed_own_copy alert_sweep alert_unsnoozed alert_unsnoozed_own_copy
+    alerts_bulk_ack answer_check app_action_done app_action_proposed app_action_refused
+    approvals_offer_allowed approvals_offer_kept artifact_archived artifact_deleted
+    artifact_restored audit_text_cleared auth_login auth_logout cache_event chat_card_sent
+    contact_change_accepted contact_change_dismissed contact_change_undone contact_note_edited
+    contact_note_removed contacts_kept cost_cap_reached decision_class_mode_changed
+    delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed
+    delegation_actions_handled delegation_actions_held delegation_actions_proposed
+    delegation_calendar_changed delegation_chat_draft_deleted delegation_chat_draft_edited
+    delegation_chat_draft_sent delegation_disclosure_changed delegation_draft_replaced
+    delegation_drafted delegation_example_kept delegation_follow_up_drafted
+    delegation_gmail_verified delegation_handle_it_changed delegation_handle_it_kept_on
+    delegation_inbox_changed delegation_inbox_scanned delegation_invite_answered
+    delegation_invite_carded delegation_invite_dismissed delegation_invite_handled
+    delegation_learned_removed delegation_mail_watch_expired delegation_mail_watch_found
+    delegation_mail_watch_set delegation_reminder_sent delegation_reminder_set
+    delegation_reply_allowed delegation_reply_closed delegation_reply_dismissed
+    delegation_reply_drafted delegation_reply_edited delegation_reply_handled
+    delegation_reply_sent delegation_reply_work delegation_settings_changed
+    delegation_sign_in_notice_sent delegation_training_changed delegation_voice_changed
+    delegation_voice_described delegation_workflow_send_refused delegation_workflow_sent
+    demo_admin_refused demo_person_archive_refused demo_person_archived demo_reset
+    demo_reset_failed department_action_declined department_action_done department_action_failed
+    department_action_held department_created department_deleted department_updated
+    directory_admit directory_person_created directory_person_linked directory_person_restored
+    directory_person_suspended directory_person_unlinked directory_person_updated directory_sync
+    document_share_stopped document_shared dynamic_workflow erp_file_deleted erp_file_downloaded
+    erp_file_made erp_file_refused erp_file_used erpnext_a2a_exchange erpnext_a2a_refused
+    erpnext_alert_kept_up erpnext_authority_read erpnext_carried erpnext_credit_approver_checked
+    erpnext_draft_already_open erpnext_draft_changed erpnext_draft_configurer_refused
+    erpnext_draft_created erpnext_draft_dismissed erpnext_draft_failed erpnext_draft_kept_up
+    erpnext_draft_proposed erpnext_draft_refused erpnext_draft_routed_check
+    erpnext_draft_sod_refused erpnext_oversight_exported erpnext_rule_card_left
+    erpnext_rule_check_refused erpnext_rule_checked erpnext_rule_closed erpnext_rule_dismissed
+    erpnext_rule_failed erpnext_rule_proposed erpnext_rule_refused executive_paused
+    executive_resumed external_monitor_poll external_signal_deferred external_signal_promoted
+    external_signal_received external_signal_suppressed fact_approval_changed fact_confirmation
+    fact_edited fact_retired fact_reviewed file_saved goal_created goal_deleted
+    goal_status_review goal_updated held_messages_dropped held_messages_released
+    history_conversation_forgotten history_note_changed history_note_forgotten
+    history_notes_added history_reminder_sent history_settings_changed mcp_runtime_server_failed
+    mcp_runtime_tools_approved mcp_url_tool_not_allowed meeting_brief_offered
+    meeting_brief_prepared notification_settings_changed open_loops_deleted
+    outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
+    person_restored person_suspended principal_set promise_checked promise_closed
+    promise_forgotten promise_proposed promise_recorded promise_refused promise_reopened
+    pushback_model python_job record_documents_read record_tag_removed record_tag_set
+    review_bulk_approve review_curate right_now_ping roster_ack_sent roster_ack_uncertain
+    roster_ack_withheld roster_email_answer_refused roster_message_replayed
+    roster_request_resolved saved_tool_changed session_rewound session_shared
+    take_the_lead_changed task_assignment_notice value_summary_not_sent value_summary_sent
+    watch_job_check watch_job_configured watch_job_run_notice watch_job_run_now watch_proposal
+    watch_row_dismissed watch_row_reopened watch_run watchlist_auto_disabled
+    watchlist_research_added watchlist_research_carried watchlist_research_periodic_failed
+    watchlist_research_periodic_ran watchlist_research_periodic_skipped
+    watchlist_research_rejected watchlist_research_suggested watchlist_suggestion_approved
+    watchlist_suggestion_declined watchlist_suggestion_expired worked_out_added
+    worked_out_edited worked_out_forgotten workflow_rerun workflow_resume workflow_run_deleted
+    workflow_run_stopped workspace_settings_changed
+""".split())  # noqa: SIM905
+PERSON_TEXT_EVENT_TYPES: tuple[str, ...] = ('attunement', 'chat_review', 'delegation_inbox_mail', 'human_resolution', 'integration_inbound', 'peer_memory')
+
+_KEPT_LABELS = frozenset({
+    "tool", "kind", "via", "direction", "model", "refused", "held", "specialist", "department",
+})
+_KEPT_CODES = _KEPT_LABELS | {
+    "channel", "source_channel", "provider", "outcome", "choice", "relation", "op", "phase", "new_status",
+    "metric", "mode", "surface", "source", "collection", "skipped", "failure", "feedback", "run_id",
+    "workflow", "step_id",
+}
+_REASON_IS_A_CODE = frozenset({"attunement", "chat_review"})
+_OUTSIDE_IDS = frozenset({"chat_id", "user_id", "channel_id", "message_id", "thread_id"})
+_LABEL_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
+_CHAT_LEADS = ("User (added while working)", "User", "Executive")
+_TURN_EVENT_TYPES = ("chat_turn", "tool_invocation", "specialist_consult")
+_CONSULTED_RE = re.compile(r"^Consulted [A-Za-z0-9_\-]{1,60}")
+SIGN_IN_EVENT_TYPES = ("auth_login", "auth_logout")
+
+
+def cleared_summary(event_type: str, summary: str, details: dict[str, Any], why: str) -> str:
+    label = ""
+    if event_type == "chat_turn":
+        label = next((lead for lead in _CHAT_LEADS if summary.startswith(f"{lead}:")), "")
+        if not label and summary.startswith("Stopped by user"):
+            label = "Stopped by user"
+        label = label or "Turn"
+    elif event_type == "specialist_consult":
+        match = _CONSULTED_RE.match(summary)
+        label = match.group(0) if match else "Specialist consulted"
+    elif event_type == "integration_inbound":
+        channel = details.get("channel")
+        label = "Card answered" if details.get("choice") else "Message received"
+        if isinstance(channel, str) and _LABEL_RE.match(channel):
+            label = f"{label} ({channel})"
+    elif event_type != "tool_invocation":
+        label = event_type.replace("_", " ").capitalize()
+    else:
+        first = summary.split(None, 1)[0].rstrip(":") if summary.strip() else ""
+        tool = details.get("tool")
+        if _LABEL_RE.match(first):
+            label = first
+        elif isinstance(tool, str) and _LABEL_RE.match(tool):
+            label = tool
+        else:
+            label = "Tool call"
+    return f"{label} (text cleared{why})"
+
+
+def cleared_details(event_type: str, details: dict[str, Any], reason: str) -> dict[str, Any]:
+    labels: frozenset[str] = _KEPT_LABELS if event_type in _TURN_EVENT_TYPES else _KEPT_CODES
+    if event_type in _REASON_IS_A_CODE:
+        labels = labels | {"reason"}
+    kept: dict[str, Any] = {}
+    for key, value in details.items():
+        if key in _OUTSIDE_IDS:
+            continue
+        if (
+            value is None or isinstance(value, bool | int | float)
+            or (isinstance(value, str) and key in labels and _LABEL_RE.match(value))
+        ):
+            kept[key] = value
+    kept["text_cleared"] = reason
+    return kept
+
+
+def person_text_where(people: str) -> str:
+    kinds = ",".join(f"'{t}'" for t in PERSON_TEXT_EVENT_TYPES)
+    return (
+        f"private_to_person IN ({people}) OR (event_type IN ({kinds}) AND "
+        f"(CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.person_id') END IN ({people})"
+        f" OR CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.sender_person_id') END"
+        f" IN ({people})))"
+    )
+
+
+def redact_text_rows(conn: sqlite3.Connection, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
+    marks = ",".join("?" for _ in KEPT_EVENT_TYPES)
+    rows = conn.execute(
+        "SELECT id, event_type, summary, details_json FROM audit_log"  # noqa: S608
+        f" WHERE event_type NOT IN ({marks}) AND ({where})"
+        " AND (details_json IS NULL OR NOT json_valid(details_json)"
+        "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
+        (*KEPT_EVENT_TYPES, *params),
+    ).fetchall()
+    for row in rows:
+        try:
+            parsed = json.loads(row[3]) if row[3] else {}
+        except (ValueError, TypeError):
+            parsed = {}
+        details = parsed if isinstance(parsed, dict) else {}
+        conn.execute(
+            "UPDATE audit_log SET full_json = NULL, summary = ?, details_json = ? WHERE id = ?",
+            (
+                cleared_summary(row[1], str(row[2] or ""), details, why),
+                json.dumps(cleared_details(row[1], details, reason), default=str),
+                row[0],
+            ),
+        )
+    return len(rows)
+
+
+def clearing() -> tuple[Callable[..., int], Callable[[str], str], str]:
+    """(redact_text_rows, person_text_where, whose): the installed code's
+    when it clears words itself, else this file's copy."""
+    try:
+        from openexecutive.audit import logger as installed
+
+        return installed.redact_text_rows, installed.person_text_where, "installed"
+    except (ImportError, AttributeError):
+        return redact_text_rows, person_text_where, "copy"
+
+
+# --------------------------------------------------------------------------- #
+# The person and where their data lives
+# --------------------------------------------------------------------------- #
+
+
+class Refused(Exception):
+    """The run can't go ahead; nothing was changed."""
+
+
+@dataclass
+class Paths:
+    db: Path
+    company: Path
+    chroma: Path
+
+    @classmethod
+    def from_settings(cls) -> Paths:
+        from openexecutive.config import get_settings
+        from openexecutive.memory import episodic
+
+        settings = get_settings()
+        return cls(
+            db=Path(episodic.DB_PATH).resolve(),
+            company=Path(settings.company_profile_path).parent.resolve(),
+            chroma=Path(settings.vector_store_path).resolve(),
+        )
+
+
+@dataclass
+class Person:
+    id: int
+    # Kept in memory for the read-back only; never printed.
+    needles: list[str] = field(default_factory=list)
+    emails: list[str] = field(default_factory=list)
+
+
+def _tables(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return {n: {r[1] for r in conn.execute(f'PRAGMA table_info("{n}")')} for n in names}
+
+
+def _chunks(values: list[Any]) -> Iterable[list[Any]]:
+    for start in range(0, len(values), CHUNK):
+        yield values[start:start + CHUNK]
+
+
+def _select_in(conn: sqlite3.Connection, sql: str, values: list[Any]) -> list[Any]:
+    out: list[Any] = []
+    for chunk in _chunks(values):
+        out += [r[0] for r in conn.execute(sql.format(marks=",".join("?" * len(chunk))), chunk)]
+    return out
+
+
+def _count_in(conn: sqlite3.Connection, tables: dict[str, set[str]], table: str, column: str, values: list[Any]) -> int:
+    if not values or column not in tables.get(table, set()):
+        return 0
+    return sum(
+        conn.execute(f'SELECT COUNT(*) FROM "{table}" WHERE "{column}" IN ({",".join("?" * len(c))})', c).fetchone()[0]  # noqa: S608
+        for c in _chunks(values)
+    )
+
+
+def _delete_in(conn: sqlite3.Connection, tables: dict[str, set[str]], table: str, column: str, values: list[Any]) -> int:
+    if not values or column not in tables.get(table, set()):
+        return 0
+    return sum(
+        conn.execute(f'DELETE FROM "{table}" WHERE "{column}" IN ({",".join("?" * len(c))})', c).rowcount  # noqa: S608
+        for c in _chunks(values)
+    )
+
+
+def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
+    """The person, if they may be erased by this script: on the directory's
+    demo list, not the principal. Raises Refused otherwise."""
+    tables = _tables(conn)
+    cols = tables.get("people", set())
+    if "directory_demo" not in cols:
+        raise Refused("this database has no directory demo list")
+    row = conn.execute(
+        "SELECT full_name, email, is_principal, directory_demo FROM people WHERE id = ?", (person_id,)
+    ).fetchone()
+    if row is None:
+        raise Refused("no person with that id")
+    if row[2]:
+        raise Refused("that person is the principal")
+    if not row[3]:
+        raise Refused("that person is not on the directory's demo list")
+    emails = [str(row[1]).strip().lower()] if row[1] else []
+    if "person_emails" in tables:
+        emails += [str(r[0]).strip().lower() for r in conn.execute(
+            "SELECT email FROM person_emails WHERE person_id = ?", (person_id,)
+        ) if r[0]]
+    name = str(row[0] or "").strip()
+    needles = sorted({e for e in emails if e} | ({name} if len(name) >= 5 else set()))
+    return Person(id=person_id, needles=needles, emails=sorted(set(e for e in emails if e)))
+
+
+# --------------------------------------------------------------------------- #
+# What they have
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class Holdings:
+    sessions: list[str]
+    alerts: list[int]
+    runs: list[int]
+    uploads: list[str]
+
+    @property
+    def artifact_ids(self) -> list[str]:
+        return [f"alert:{a}" for a in self.alerts] + [f"run:{r}" for r in self.runs]
+
+
+def holdings(conn: sqlite3.Connection, person: Person) -> Holdings:
+    tables = _tables(conn)
+    pid = person.id
+
+    def ids(table: str, column: str, select: str = "id") -> list[Any]:
+        if column not in tables.get(table, set()):
+            return []
+        return [r[0] for r in conn.execute(f'SELECT "{select}" FROM "{table}" WHERE "{column}" = ?', (pid,))]  # noqa: S608
+
+    return Holdings(
+        sessions=ids("sessions", "caller_person_id", "session_id"),
+        alerts=ids("alerts", "owner_person_id"),
+        runs=ids("workflow_runs", "owner_person_id"),
+        uploads=[Path(f).name for f in ids("document_records", "uploaded_by", "filename") if f],
+    )
+
+
+def _audit_where(person_text: Callable[[str], str], sessions: list[str]) -> list[tuple[str, tuple[Any, ...]]]:
+    return [(person_text("?"), ())] + [
+        (f"session_id IN ({','.join('?' * len(c))})", tuple(c)) for c in _chunks(sessions)
+    ]
+
+
+def audit_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dict[str, int]:
+    tables = _tables(conn)
+    if "audit_log" not in tables:
+        return {}
+    _, person_text, _ = clearing()
+    marks = ",".join("?" for _ in KEPT_EVENT_TYPES)
+    words = 0
+    for where, params in _audit_where(person_text, held.sessions):
+        full = params if params else (person.id,) * 3
+        words += conn.execute(
+            f"SELECT COUNT(*) FROM audit_log WHERE event_type NOT IN ({marks}) AND ({where})"  # noqa: S608
+            " AND (details_json IS NULL OR NOT json_valid(details_json)"
+            "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
+            (*KEPT_EVENT_TYPES, *full),
+        ).fetchone()[0]
+    actors = 0
+    for email in person.emails:
+        actors += conn.execute(
+            "SELECT COUNT(*) FROM audit_log WHERE lower(actor) = ? OR instr(lower(summary), ?) > 0",
+            (email, email),
+        ).fetchone()[0]
+    return {"audit_rows_with_words": words, "audit_rows_with_address": actors}
+
+
+def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dict[str, int]:
+    from openexecutive.cli import demo_reset
+
+    tables = _tables(conn)
+    counts: dict[str, int] = {}
+    for table, column in demo_reset.SESSION_STATE:
+        counts[table] = counts.get(table, 0) + _count_in(conn, tables, table, column, held.sessions)
+    for table, column in (*demo_reset.PERSON_STATE, ("person_insights", "person_id")):
+        counts[table] = counts.get(table, 0) + _count_in(conn, tables, table, column, [person.id])
+    counts["open_loops"] = _open_loops(conn, tables, held.sessions, delete=False)
+    counts["alerts"] = len(held.alerts)
+    counts["artifact_shares"] = _count_in(conn, tables, "artifact_shares", "artifact_id", held.artifact_ids)
+    counts["document_records"] = len(held.uploads)
+    counts["sessions"] = len(held.sessions)
+    return {k: v for k, v in counts.items() if v}
+
+
+def _open_loops(conn: sqlite3.Connection, tables: dict[str, set[str]], sessions: list[str], *, delete: bool) -> int:
+    if "originating_session_id" not in tables.get("scheduled_actions", set()) or not sessions:
+        return 0
+    verb = "DELETE" if delete else "SELECT COUNT(*)"
+    total = 0
+    for chunk in _chunks(sessions):
+        cur = conn.execute(
+            f"{verb} FROM scheduled_actions WHERE kind = 'open_loop' AND originating_session_id IN"  # noqa: S608
+            f" ({','.join('?' * len(chunk))})",
+            chunk,
+        )
+        total += cur.rowcount if delete else cur.fetchone()[0]
+    return total
+
+
+def _conversation_folders(paths: Paths, sessions: list[str]) -> list[Path]:
+    root = paths.company / "conversation_files"
+    return [
+        root / hashlib.sha256(s.encode()).hexdigest()[:32]
+        for s in sessions
+        if (root / hashlib.sha256(s.encode()).hexdigest()[:32]).is_dir()
+    ]
+
+
+def _store(paths: Paths) -> Any:
+    from openexecutive.knowledge.store import ChromaDBStore
+
+    return ChromaDBStore(persist_directory=paths.chroma)
+
+
+def _index_ids(store: Any, person: Person, held: Holdings) -> dict[str, list[str]]:
+    """The search-index entries to remove, by collection: theirs by person id
+    or document, and their uploads' chunks."""
+    from openexecutive.knowledge.store import ChromaDBStore
+
+    found: dict[str, set[str]] = {}
+
+    def add(collection: str, where: dict[str, Any]) -> None:
+        try:
+            col = store._client.get_collection(collection)
+        except Exception:  # noqa: BLE001 — no such collection
+            return
+        found.setdefault(collection, set()).update(col.get(where=where, include=[])["ids"])
+
+    add(ChromaDBStore.RESEARCH_COLLECTION, {"owner_person_id": person.id})
+    for artifact in held.artifact_ids:
+        add(ChromaDBStore.RESEARCH_COLLECTION, {"artifact_id": artifact})
+    for name in held.uploads:
+        add(ChromaDBStore.COMPANY_COLLECTION, {"filename": name})
+        add(ChromaDBStore.RECORD_COLLECTION, {"filename": name})
+    return {k: sorted(v) for k, v in found.items() if v}
+
+
+def text_hits(path: Path, needles: list[str]) -> dict[str, int]:
+    """Rows, per table, of the SQLite file ``path`` whose text holds any of
+    ``needles`` (case ignored). Counts only."""
+    if not path.exists() or not needles:
+        return {}
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    hits: dict[str, int] = {}
+    try:
+        for table, cols in _tables(conn).items():
+            if table.startswith("sqlite_") or not cols:
+                continue
+            checks = " OR ".join(
+                f'instr(lower(CAST("{c}" AS TEXT)), ?) > 0' for c in sorted(cols) for _ in needles
+            )
+            params = [n.lower() for _ in sorted(cols) for n in needles]
+            try:
+                count = conn.execute(f'SELECT COUNT(*) FROM "{table}" WHERE {checks}', params).fetchone()[0]  # noqa: S608
+            except sqlite3.Error:
+                continue
+            if count:
+                hits[table] = count
+    finally:
+        conn.close()
+    return hits
+
+
+# --------------------------------------------------------------------------- #
+# The run
+# --------------------------------------------------------------------------- #
+
+
+def survey(paths: Paths, person_id: int) -> tuple[Person, Holdings, dict[str, Any]]:
+    conn = sqlite3.connect(str(paths.db))
+    try:
+        person = load_person(conn, person_id)
+        held = holdings(conn, person)
+        report: dict[str, Any] = {
+            "tables": table_counts(conn, person, held),
+            "audit": audit_counts(conn, person, held),
+        }
+    finally:
+        conn.close()
+    store = _store(paths)
+    report["index"] = {k: len(v) for k, v in _index_ids(store, person, held).items()}
+    report["upload_files"] = sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file())
+    report["conversation_folders"] = len(_conversation_folders(paths, held.sessions))
+    report["text_hits_db"] = text_hits(paths.db, person.needles)
+    report["text_hits_index"] = text_hits(paths.chroma / "chroma.sqlite3", person.needles)
+    return person, held, report
+
+
+def backup(paths: Paths, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=False)
+    src = sqlite3.connect(str(paths.db))
+    dst = sqlite3.connect(str(target / paths.db.name))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    if paths.chroma.is_dir():
+        shutil.copytree(paths.chroma, target / paths.chroma.name)
+
+
+def erase(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
+    from openexecutive.cli import demo_reset
+
+    done: dict[str, Any] = {}
+    redact, person_text, whose = clearing()
+    done["clearing"] = whose
+    # Peer memory first: it is found through their sessions.
+    honcho_sessions = demo_reset.honcho_sessions([person.id], paths.db)
+    try:
+        from openexecutive.memory import honcho_client
+
+        result = asyncio.run(honcho_client.forget_people([person.id], honcho_sessions))
+        done["peer_memory"] = {k: v for k, v in result.items() if isinstance(v, int | str) and k != "error"}
+    except Exception as exc:  # noqa: BLE001 — reported, the rest goes on
+        done["peer_memory"] = {"status": type(exc).__name__}
+
+    conn = sqlite3.connect(str(paths.db), timeout=30.0)
+    try:
+        conn.execute("PRAGMA secure_delete=ON")
+        tables = _tables(conn)
+        # 1. The words of their audit rows and of their conversations' rows.
+        cleared = 0
+        if "audit_log" in tables:
+            for where, params in _audit_where(person_text, held.sessions):
+                cleared += redact(conn, where, params or (person.id,) * 3, why=WHY, reason=REASON)
+            addressed = 0
+            for email in person.emails:
+                rows = conn.execute(
+                    "SELECT id, actor, summary FROM audit_log WHERE lower(actor) = ? OR instr(lower(summary), ?) > 0",
+                    (email, email),
+                ).fetchall()
+                for row_id, actor, summary in rows:
+                    new_actor = f"person:{person.id}" if (actor or "").strip().lower() == email else actor
+                    new_summary = re.sub(re.escape(email), f"person:{person.id}", summary or "", flags=re.IGNORECASE)
+                    conn.execute(
+                        "UPDATE audit_log SET actor = ?, summary = ? WHERE id = ?", (new_actor, new_summary, row_id)
+                    )
+                addressed += len(rows)
+            done["audit_rows_cleared"] = cleared
+            done["audit_rows_address_replaced"] = addressed
+        # 2. Their conversations and rows, as the nightly demo reset does.
+        deleted: dict[str, int] = {}
+        if "turn_row_id" in tables.get("chat_review_replays", set()) and "chat_review_turns" in tables:
+            turns = sorted({
+                *_select_in(conn, "SELECT id FROM chat_review_turns WHERE person_id IN ({marks})", [person.id]),
+                *_select_in(conn, "SELECT id FROM chat_review_turns WHERE session_id IN ({marks})", held.sessions),
+            })
+            deleted["chat_review_replays"] = _delete_in(conn, tables, "chat_review_replays", "turn_row_id", turns)
+        for table, column in demo_reset.SESSION_STATE:
+            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, held.sessions)
+        deleted["open_loops"] = _open_loops(conn, tables, held.sessions, delete=True)
+        deleted["artifact_shares"] = _delete_in(conn, tables, "artifact_shares", "artifact_id", held.artifact_ids)
+        for table, column in (*demo_reset.PERSON_STATE, ("person_insights", "person_id")):
+            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, [person.id])
+        deleted["alerts"] = _delete_in(conn, tables, "alerts", "id", held.alerts)
+        deleted["sessions"] = _delete_in(conn, tables, "sessions", "session_id", held.sessions)
+        conn.commit()
+        done["deleted"] = {k: v for k, v in deleted.items() if v}
+    finally:
+        conn.close()
+
+    # 3. The search index, then the files (the loader re-ingests a file left
+    # in docs/, so each upload's chunks and file go together), then the rows.
+    store = _store(paths)
+    removed: dict[str, int] = {}
+    for collection, ids in _index_ids(store, person, held).items():
+        col = store._client.get_collection(collection)
+        for chunk in _chunks(ids):
+            col.delete(ids=chunk)
+        removed[collection] = len(ids)
+    done["index_removed"] = removed
+    files = 0
+    for name in held.uploads:
+        path = paths.company / "docs" / name
+        if path.is_file():
+            path.unlink()
+            files += 1
+    done["upload_files_deleted"] = files
+    folders = _conversation_folders(paths, held.sessions)
+    for folder in folders:
+        shutil.rmtree(folder)
+    done["conversation_folders_deleted"] = len(folders)
+    conn = sqlite3.connect(str(paths.db), timeout=30.0)
+    try:
+        conn.execute("PRAGMA secure_delete=ON")
+        done["document_records_deleted"] = _delete_in(
+            conn, _tables(conn), "document_records", "filename", held.uploads
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 4. Archive (everything an archive does), then blank the row.
+    from openexecutive.people import store as people_store
+
+    done["archived"] = bool(people_store.archive_person(person.id, db_path=paths.db))
+    conn = sqlite3.connect(str(paths.db), timeout=30.0)
+    try:
+        conn.execute("PRAGMA secure_delete=ON")
+        cols = _tables(conn).get("people", set())
+        blank = [c for c in (
+            "email", "slack_user_id", "telegram_chat_id", "discord_user_id", "directory_subject",
+            "suspended_by", "last_channel", "on_leave_until",
+        ) if c in cols]
+        sets = ", ".join(["full_name = ?", "role = ''", *(f'"{c}" = NULL' for c in blank)])
+        conn.execute(f"UPDATE people SET {sets} WHERE id = ?", (f"Removed person {person.id}", person.id))  # noqa: S608
+        if "person_emails" in _tables(conn):
+            conn.execute("DELETE FROM person_emails WHERE person_id = ?", (person.id,))
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+
+    try:
+        from openexecutive.audit import log_event
+
+        log_event(
+            "audit_text_cleared",
+            f"Cleared the words of {done.get('audit_rows_cleared', 0)} audit row(s) (person_removed)",
+            actor="system",
+            details={"reason": "person_removed", "count": done.get("audit_rows_cleared", 0), "erasure": True},
+            private=True,
+        )
+    except Exception as exc:  # noqa: BLE001 — the erasure stands; say so
+        done["marker_row"] = type(exc).__name__
+    return done
+
+
+def vacuum(paths: Paths) -> None:
+    for path in (paths.db, paths.chroma / "chroma.sqlite3"):
+        if path.exists():
+            conn = sqlite3.connect(str(path), timeout=30.0)
+            try:
+                conn.execute("VACUUM")
+            finally:
+                conn.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--person-id", type=int, required=True)
+    parser.add_argument("--apply", action="store_true", help="Erase. Without it, report only.")
+    parser.add_argument(
+        "--identity-user-removed", action="store_true",
+        help="Their identity-provider user is deleted or disabled (required with --apply).",
+    )
+    parser.add_argument("--backup-dir", type=Path, help="A new folder for a copy from just before (required with --apply).")
+    parser.add_argument("--vacuum", action="store_true", help="Rewrite both files afterwards (API stopped).")
+    args = parser.parse_args(argv)
+
+    paths = Paths.from_settings()
+    try:
+        person, held, before = survey(paths, args.person_id)
+    except Refused as exc:
+        print(f"Refused: {exc}. Nothing was changed.")
+        return 2
+    print(json.dumps({"person_id": person.id, "before": before}, indent=2, sort_keys=True))
+    if not args.apply:
+        print("Report only: nothing was changed. Add --apply to erase.")
+        return 0
+    if not args.identity_user_removed or args.backup_dir is None:
+        print("Refused: --apply needs --identity-user-removed and --backup-dir. Nothing was changed.")
+        return 2
+    if args.backup_dir.exists():
+        print("Refused: --backup-dir must be a new folder. Nothing was changed.")
+        return 2
+    backup(paths, args.backup_dir)
+    done = erase(paths, person, held)
+    if args.vacuum:
+        vacuum(paths)
+        done["vacuumed"] = True
+    conn = sqlite3.connect(str(paths.db))
+    try:
+        after_tables = table_counts(conn, person, holdings(conn, person))
+        after_audit = audit_counts(conn, person, held)
+    finally:
+        conn.close()
+    after = {
+        "tables": after_tables,
+        "audit": {k: v for k, v in after_audit.items() if v},
+        "index": {k: len(v) for k, v in _index_ids(_store(paths), person, held).items()},
+        "text_hits_db": text_hits(paths.db, person.needles),
+        "text_hits_index": text_hits(paths.chroma / "chroma.sqlite3", person.needles),
+    }
+    print(json.dumps({"done": done, "after": after}, indent=2, sort_keys=True))
+    left = any(after[k] for k in after)
+    print(
+        "Something is left: see 'after'. A text hit can be someone else's row that mentions them "
+        "(a chat, a document): look at those tables by hand."
+        if left else "Nothing of theirs is left in the database or the index."
+    )
+    return 1 if left else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
