@@ -23,7 +23,7 @@ never anyone else), it:
 3. Removes their entries from the search index: every ``recent_research``
    chunk with their person id, or of one of their documents.
 4. Archives them (``people.store.archive_person``, which runs everything an
-   archive does), then blanks the People row: the name becomes "Removed
+   archive does), then blanks the People row: the name becomes "Deleted
    person <id>", and the email, chat handles and directory link are emptied.
    The id stays, so the rows that point at it still hold together.
 5. Reads back, counts only: what is left of each, and how many rows in the
@@ -40,13 +40,22 @@ with the data volume mounted::
     docker compose stop api
     docker compose run --rm --no-deps api python /data/erase-person.py --person-id N
     docker compose run --rm --no-deps api python /data/erase-person.py --person-id N \\
-        --apply --identity-user-removed --backup-dir /data/erase-backup-N [--vacuum]
+        --apply --identity-user-removed --backup-dir /data/erase-backup-N
     docker compose start api
 
 ``--backup-dir`` gets a copy of the database and the search index from just
-before. It holds the person's data, so delete it once the run has been checked.
-``--vacuum`` rewrites both files afterwards, so the deleted text leaves their
-free pages too.
+before, readable by its owner only. It holds the person's data: delete it once
+the run has been checked, and before the next backup of the data volume, which
+would otherwise copy it. Both files are rewritten afterwards (VACUUM), so the
+deleted text leaves their free pages too; ``--no-vacuum`` skips that.
+
+A run that stops part-way says so; the same command with a new
+``--backup-dir`` picks up what is left. The search index and files go before
+any row, because the rows are how they are found.
+
+An address someone else on the People list holds now (a re-registered
+account) is replaced only on audit rows written before that person's row was
+made; the rest are theirs, and the count is printed for a person to judge.
 """
 from __future__ import annotations
 
@@ -60,6 +69,7 @@ import sqlite3
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -283,6 +293,11 @@ class Person:
     # Kept in memory for the read-back only; never printed.
     needles: list[str] = field(default_factory=list)
     emails: list[str] = field(default_factory=list)
+    # An address someone else on the People list holds now (a re-registered
+    # account): replaced only on audit rows written before that person's row
+    # was made, so their own sign-ins keep their address. By address, the
+    # cut-off in the audit log's time format.
+    shared_since: dict[str, str] = field(default_factory=dict)
 
 
 def _tables(conn: sqlite3.Connection) -> dict[str, set[str]]:
@@ -341,9 +356,45 @@ def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
         emails += [str(r[0]).strip().lower() for r in conn.execute(
             "SELECT email FROM person_emails WHERE person_id = ?", (person_id,)
         ) if r[0]]
+    emails = sorted({e for e in emails if e})
+    shared_since: dict[str, str] = {}
+    for email in emails:
+        made = [str(r[0]) for r in conn.execute(
+            "SELECT created_at FROM people WHERE id != ? AND lower(trim(email)) = ?", (person_id, email)
+        )]
+        if "person_emails" in tables:
+            made += [str(r[0]) for r in conn.execute(
+                "SELECT p.created_at FROM person_emails e JOIN people p ON p.id = e.person_id"
+                " WHERE e.person_id != ? AND lower(trim(e.email)) = ?", (person_id, email),
+            )]
+        if made:
+            shared_since[email] = min(_audit_time(m) for m in made)
     name = str(row[0] or "").strip()
-    needles = sorted({e for e in emails if e} | ({name} if len(name) >= 5 else set()))
-    return Person(id=person_id, needles=needles, emails=sorted(set(e for e in emails if e)))
+    # A shared address is someone else's too: never searched for.
+    needles = sorted({e for e in emails if e not in shared_since} | ({name} if len(name) >= 5 else set()))
+    return Person(id=person_id, needles=needles, emails=emails, shared_since=shared_since)
+
+
+def _audit_time(stamp: str) -> str:
+    """A People row's ``created_at`` in the audit log's time format, for a
+    plain string comparison with ``audit_log.ts``. An unreadable one gives the
+    earliest time, so nothing is replaced on its account."""
+    try:
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _address_where(person: Person, email: str) -> tuple[str, tuple[Any, ...]]:
+    """The audit rows that carry ``email`` as theirs: every one, or for a
+    shared address only those written before its other holder's row."""
+    where = "(lower(trim(actor)) = ? OR instr(lower(summary), ?) > 0)"
+    if email in person.shared_since:
+        return where + " AND ts < ?", (email, email, person.shared_since[email])
+    return where, (email, email)
 
 
 # --------------------------------------------------------------------------- #
@@ -355,7 +406,7 @@ def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
 class Holdings:
     sessions: list[str]
     alerts: list[int]
-    runs: list[int]
+    runs: list[str]
     uploads: list[str]
 
     @property
@@ -368,14 +419,15 @@ def holdings(conn: sqlite3.Connection, person: Person) -> Holdings:
     pid = person.id
 
     def ids(table: str, column: str, select: str = "id") -> list[Any]:
-        if column not in tables.get(table, set()):
+        # Both columns checked: SQLite reads an unknown quoted name as a string.
+        if not {column, select} <= tables.get(table, set()):
             return []
         return [r[0] for r in conn.execute(f'SELECT "{select}" FROM "{table}" WHERE "{column}" = ?', (pid,))]  # noqa: S608
 
     return Holdings(
         sessions=ids("sessions", "caller_person_id", "session_id"),
         alerts=ids("alerts", "owner_person_id"),
-        runs=ids("workflow_runs", "owner_person_id"),
+        runs=ids("workflow_runs", "owner_person_id", "run_id"),
         uploads=[Path(f).name for f in ids("document_records", "uploaded_by", "filename") if f],
     )
 
@@ -403,11 +455,19 @@ def audit_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> di
         ).fetchone()[0]
     actors = 0
     for email in person.emails:
-        actors += conn.execute(
-            "SELECT COUNT(*) FROM audit_log WHERE lower(actor) = ? OR instr(lower(summary), ?) > 0",
-            (email, email),
-        ).fetchone()[0]
-    return {"audit_rows_with_words": words, "audit_rows_with_address": actors}
+        where, params = _address_where(person, email)
+        actors += conn.execute(f"SELECT COUNT(*) FROM audit_log WHERE {where}", params).fetchone()[0]  # noqa: S608
+    counts = {"audit_rows_with_words": words, "audit_rows_with_address": actors}
+    if person.shared_since:
+        # Rows with an address someone else holds now, written since: theirs, kept.
+        counts["shared_address_rows_kept"] = sum(
+            conn.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE (lower(trim(actor)) = ? OR instr(lower(summary), ?) > 0)"
+                " AND ts >= ?", (email, email, since),
+            ).fetchone()[0]
+            for email, since in person.shared_since.items()
+        )
+    return counts
 
 
 def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dict[str, int]:
@@ -532,7 +592,9 @@ def survey(paths: Paths, person_id: int) -> tuple[Person, Holdings, dict[str, An
 
 
 def backup(paths: Paths, target: Path) -> None:
-    target.mkdir(parents=True, exist_ok=False)
+    # Only its owner may read it: it holds the person's data.
+    target.mkdir(mode=0o700, parents=True, exist_ok=False)
+    target.chmod(0o700)
     src = sqlite3.connect(str(paths.db))
     dst = sqlite3.connect(str(target / paths.db.name))
     try:
@@ -544,69 +606,26 @@ def backup(paths: Paths, target: Path) -> None:
         shutil.copytree(paths.chroma, target / paths.chroma.name)
 
 
-def erase(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
+def forget_peer_memory(paths: Paths, person: Person) -> dict[str, Any]:
+    """What peer memory (Honcho) holds of them, found through their sessions."""
     from openexecutive.cli import demo_reset
 
-    done: dict[str, Any] = {}
-    redact, person_text, whose = clearing()
-    done["clearing"] = whose
-    # Peer memory first: it is found through their sessions.
-    honcho_sessions = demo_reset.honcho_sessions([person.id], paths.db)
+    sessions = demo_reset.honcho_sessions([person.id], paths.db)
     try:
         from openexecutive.memory import honcho_client
 
-        result = asyncio.run(honcho_client.forget_people([person.id], honcho_sessions))
-        done["peer_memory"] = {k: v for k, v in result.items() if isinstance(v, int | str) and k != "error"}
+        result = asyncio.run(honcho_client.forget_people([person.id], sessions))
+        return {k: v for k, v in result.items() if isinstance(v, int | str) and k != "error"}
     except Exception as exc:  # noqa: BLE001 — reported, the rest goes on
-        done["peer_memory"] = {"status": type(exc).__name__}
+        return {"status": type(exc).__name__}
 
-    conn = sqlite3.connect(str(paths.db), timeout=30.0)
-    try:
-        conn.execute("PRAGMA secure_delete=ON")
-        tables = _tables(conn)
-        # 1. The words of their audit rows and of their conversations' rows.
-        cleared = 0
-        if "audit_log" in tables:
-            for where, params in _audit_where(person_text, held.sessions):
-                cleared += redact(conn, where, params or (person.id,) * 3, why=WHY, reason=REASON)
-            addressed = 0
-            for email in person.emails:
-                rows = conn.execute(
-                    "SELECT id, actor, summary FROM audit_log WHERE lower(actor) = ? OR instr(lower(summary), ?) > 0",
-                    (email, email),
-                ).fetchall()
-                for row_id, actor, summary in rows:
-                    new_actor = f"person:{person.id}" if (actor or "").strip().lower() == email else actor
-                    new_summary = re.sub(re.escape(email), f"person:{person.id}", summary or "", flags=re.IGNORECASE)
-                    conn.execute(
-                        "UPDATE audit_log SET actor = ?, summary = ? WHERE id = ?", (new_actor, new_summary, row_id)
-                    )
-                addressed += len(rows)
-            done["audit_rows_cleared"] = cleared
-            done["audit_rows_address_replaced"] = addressed
-        # 2. Their conversations and rows, as the nightly demo reset does.
-        deleted: dict[str, int] = {}
-        if "turn_row_id" in tables.get("chat_review_replays", set()) and "chat_review_turns" in tables:
-            turns = sorted({
-                *_select_in(conn, "SELECT id FROM chat_review_turns WHERE person_id IN ({marks})", [person.id]),
-                *_select_in(conn, "SELECT id FROM chat_review_turns WHERE session_id IN ({marks})", held.sessions),
-            })
-            deleted["chat_review_replays"] = _delete_in(conn, tables, "chat_review_replays", "turn_row_id", turns)
-        for table, column in demo_reset.SESSION_STATE:
-            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, held.sessions)
-        deleted["open_loops"] = _open_loops(conn, tables, held.sessions, delete=True)
-        deleted["artifact_shares"] = _delete_in(conn, tables, "artifact_shares", "artifact_id", held.artifact_ids)
-        for table, column in (*demo_reset.PERSON_STATE, ("person_insights", "person_id")):
-            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, [person.id])
-        deleted["alerts"] = _delete_in(conn, tables, "alerts", "id", held.alerts)
-        deleted["sessions"] = _delete_in(conn, tables, "sessions", "session_id", held.sessions)
-        conn.commit()
-        done["deleted"] = {k: v for k, v in deleted.items() if v}
-    finally:
-        conn.close()
 
-    # 3. The search index, then the files (the loader re-ingests a file left
-    # in docs/, so each upload's chunks and file go together), then the rows.
+def remove_index_and_files(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
+    """Their search-index entries, uploaded files and chats' attached files.
+    Done before any row goes, because the rows are how these are found: a
+    run stopped here finds them all again (the index and files it already
+    removed are simply not there)."""
+    done: dict[str, Any] = {}
     store = _store(paths)
     removed: dict[str, int] = {}
     for collection, ids in _index_ids(store, person, held).items():
@@ -626,49 +645,106 @@ def erase(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
     for folder in folders:
         shutil.rmtree(folder)
     done["conversation_folders_deleted"] = len(folders)
+    return done
+
+
+def clear_and_delete_rows(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
+    """Their audit words and address, then their rows, in one transaction:
+    a run stopped here leaves the database as it was."""
+    from openexecutive.cli import demo_reset
+
+    done: dict[str, Any] = {}
+    redact, person_text, whose = clearing()
+    done["clearing"] = whose
     conn = sqlite3.connect(str(paths.db), timeout=30.0)
     try:
         conn.execute("PRAGMA secure_delete=ON")
-        done["document_records_deleted"] = _delete_in(
-            conn, _tables(conn), "document_records", "filename", held.uploads
-        )
+        tables = _tables(conn)
+        if "audit_log" in tables:
+            cleared = 0
+            for where, params in _audit_where(person_text, held.sessions):
+                cleared += redact(conn, where, params or (person.id,) * 3, why=WHY, reason=REASON)
+            addressed = 0
+            for email in person.emails:
+                where, params = _address_where(person, email)
+                rows = conn.execute(f"SELECT id, actor, summary FROM audit_log WHERE {where}", params).fetchall()  # noqa: S608
+                for row_id, actor, summary in rows:
+                    new_actor = f"person:{person.id}" if (actor or "").strip().lower() == email else actor
+                    new_summary = re.sub(re.escape(email), f"person:{person.id}", summary or "", flags=re.IGNORECASE)
+                    conn.execute(
+                        "UPDATE audit_log SET actor = ?, summary = ? WHERE id = ?", (new_actor, new_summary, row_id)
+                    )
+                addressed += len(rows)
+            done["audit_rows_cleared"] = cleared
+            done["audit_rows_address_replaced"] = addressed
+        deleted: dict[str, int] = {}
+        if "turn_row_id" in tables.get("chat_review_replays", set()) and "chat_review_turns" in tables:
+            turns = sorted({
+                *_select_in(conn, "SELECT id FROM chat_review_turns WHERE person_id IN ({marks})", [person.id]),
+                *_select_in(conn, "SELECT id FROM chat_review_turns WHERE session_id IN ({marks})", held.sessions),
+            })
+            deleted["chat_review_replays"] = _delete_in(conn, tables, "chat_review_replays", "turn_row_id", turns)
+        for table, column in demo_reset.SESSION_STATE:
+            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, held.sessions)
+        deleted["open_loops"] = _open_loops(conn, tables, held.sessions, delete=True)
+        deleted["artifact_shares"] = _delete_in(conn, tables, "artifact_shares", "artifact_id", held.artifact_ids)
+        for table, column in (*demo_reset.PERSON_STATE, ("person_insights", "person_id")):
+            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, [person.id])
+        deleted["alerts"] = _delete_in(conn, tables, "alerts", "id", held.alerts)
+        deleted["document_records"] = _delete_in(conn, tables, "document_records", "filename", held.uploads)
+        deleted["sessions"] = _delete_in(conn, tables, "sessions", "session_id", held.sessions)
         conn.commit()
+        done["deleted"] = {k: v for k, v in deleted.items() if v}
     finally:
         conn.close()
+    return done
 
-    # 4. Archive (everything an archive does), then blank the row.
+
+def archive_and_blank(paths: Paths, person: Person, cleared: int) -> dict[str, Any]:
+    """Archive them (everything an archive does), then blank the People row,
+    keeping its id. Safe to run again."""
     from openexecutive.people import store as people_store
 
-    done["archived"] = bool(people_store.archive_person(person.id, db_path=paths.db))
+    done: dict[str, Any] = {"archived": bool(people_store.archive_person(person.id, db_path=paths.db))}
     conn = sqlite3.connect(str(paths.db), timeout=30.0)
     try:
         conn.execute("PRAGMA secure_delete=ON")
-        cols = _tables(conn).get("people", set())
+        tables = _tables(conn)
+        cols = tables.get("people", set())
         blank = [c for c in (
             "email", "slack_user_id", "telegram_chat_id", "discord_user_id", "directory_subject",
             "suspended_by", "last_channel", "on_leave_until",
         ) if c in cols]
         sets = ", ".join(["full_name = ?", "role = ''", *(f'"{c}" = NULL' for c in blank)])
-        conn.execute(f"UPDATE people SET {sets} WHERE id = ?", (f"Removed person {person.id}", person.id))  # noqa: S608
-        if "person_emails" in _tables(conn):
+        conn.execute(f"UPDATE people SET {sets} WHERE id = ?", (f"Deleted person {person.id}", person.id))  # noqa: S608
+        if "person_emails" in tables:
             conn.execute("DELETE FROM person_emails WHERE person_id = ?", (person.id,))
         conn.commit()
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         conn.close()
-
     try:
         from openexecutive.audit import log_event
 
         log_event(
             "audit_text_cleared",
-            f"Cleared the words of {done.get('audit_rows_cleared', 0)} audit row(s) (person_removed)",
+            f"Cleared the words of {cleared} audit row(s) (person_removed)",
             actor="system",
-            details={"reason": "person_removed", "count": done.get("audit_rows_cleared", 0), "erasure": True},
+            details={"reason": "person_removed", "count": cleared, "erasure": True},
             private=True,
         )
     except Exception as exc:  # noqa: BLE001 — the erasure stands; say so
         done["marker_row"] = type(exc).__name__
+    return done
+
+
+def erase(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
+    """Every step, in an order a re-run can pick up from wherever one stopped:
+    nothing that finds the rest is deleted before the rest is gone."""
+    done: dict[str, Any] = {"peer_memory": forget_peer_memory(paths, person)}
+    done.update(remove_index_and_files(paths, person, held))
+    done.update(clear_and_delete_rows(paths, person, held))
+    done.update(archive_and_blank(paths, person, int(done.get("audit_rows_cleared", 0))))
     return done
 
 
@@ -691,7 +767,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Their identity-provider user is deleted or disabled (required with --apply).",
     )
     parser.add_argument("--backup-dir", type=Path, help="A new folder for a copy from just before (required with --apply).")
-    parser.add_argument("--vacuum", action="store_true", help="Rewrite both files afterwards (API stopped).")
+    parser.add_argument(
+        "--no-vacuum", action="store_true",
+        help="Skip rewriting both files afterwards (done by default with --apply; the search index's "
+        "deletes leave text in free pages until then).",
+    )
     args = parser.parse_args(argv)
 
     paths = Paths.from_settings()
@@ -711,24 +791,36 @@ def main(argv: list[str] | None = None) -> int:
         print("Refused: --backup-dir must be a new folder. Nothing was changed.")
         return 2
     backup(paths, args.backup_dir)
-    done = erase(paths, person, held)
-    if args.vacuum:
-        vacuum(paths)
-        done["vacuumed"] = True
+    try:
+        done = erase(paths, person, held)
+        if not args.no_vacuum:
+            vacuum(paths)
+            done["vacuumed"] = True
+    except Exception as exc:  # noqa: BLE001 — named by type only: no text of theirs
+        print(f"Stopped part-way ({type(exc).__name__}). Run the same command again with a new --backup-dir: "
+              "it picks up what is left.")
+        return 3
     conn = sqlite3.connect(str(paths.db))
     try:
         after_tables = table_counts(conn, person, holdings(conn, person))
         after_audit = audit_counts(conn, person, held)
     finally:
         conn.close()
+    kept_shared = after_audit.pop("shared_address_rows_kept", 0)
     after = {
         "tables": after_tables,
         "audit": {k: v for k, v in after_audit.items() if v},
         "index": {k: len(v) for k, v in _index_ids(_store(paths), person, held).items()},
+        "conversation_folders": len(_conversation_folders(paths, held.sessions)),
+        "upload_files": sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file()),
         "text_hits_db": text_hits(paths.db, person.needles),
         "text_hits_index": text_hits(paths.chroma / "chroma.sqlite3", person.needles),
     }
-    print(json.dumps({"done": done, "after": after}, indent=2, sort_keys=True))
+    print(json.dumps({"done": done, "after": after, "shared_address_rows_kept": kept_shared}, indent=2, sort_keys=True))
+    if kept_shared:
+        print(f"{kept_shared} audit row(s) carry an address someone else on the People list holds now, written "
+              "since their row was made: theirs, so kept as they are. Decide by hand if any is this person's.")
+    print("Delete the backup folder once this run is checked, and before the next backup of the data volume.")
     left = any(after[k] for k in after)
     print(
         "Something is left: see 'after'. A text hit can be someone else's row that mentions them "

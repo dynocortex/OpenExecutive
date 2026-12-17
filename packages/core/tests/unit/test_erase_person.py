@@ -171,6 +171,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     episodic.initialize_db(db)
     people_store.initialize_db(db)
     audit_logger.AuditLogger(db).initialize_db()
+    from openexecutive.workflows import persistence
+
+    persistence.initialize_runs_db(db)
     people_registry.invalidate()
     marks: list[dict[str, Any]] = []
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: marks.append(k.get("details", {})))
@@ -226,6 +229,12 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     conn.execute("CREATE TABLE IF NOT EXISTS artifact_shares (artifact_id TEXT PRIMARY KEY, share_key TEXT,"
                  " shared_by INTEGER, created_at TEXT)")
     conn.execute("INSERT INTO artifact_shares VALUES ('alert:41', 'k1', ?, ?)", (dana, NOW))
+    conn.execute(
+        "INSERT INTO workflow_runs (run_id, workflow_name, title, status, inputs, artifact, created_at, updated_at,"
+        " owner_person_id) VALUES ('wr-dana', 'w', 'Dana report', 'done', '{}', 'Dana words', ?, ?, ?)",
+        (NOW, NOW, dana),
+    )
+    conn.execute("INSERT INTO artifact_shares VALUES ('run:wr-dana', 'k2', ?, ?)", (dana, NOW))
     conn.execute("CREATE TABLE IF NOT EXISTS document_records (filename TEXT PRIMARY KEY, uploaded_by INTEGER)")
     conn.execute("INSERT INTO document_records VALUES ('dana-notes.md', ?)", (dana,))
     conn.execute("INSERT INTO document_records VALUES ('company-plan.md', ?)", (principal,))
@@ -250,6 +259,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         ChromaDBStore.RESEARCH_COLLECTION: _Col({
             "r1": {"owner_person_id": dana, "artifact_id": "alert:41"},
             "r2": {"owner_person_id": other, "artifact_id": "alert:42"},
+            # Keyed by the run only: found through the run's row.
+            "r3": {"artifact_id": "run:wr-dana"},
         }),
         ChromaDBStore.COMPANY_COLLECTION: _Col({
             "c1": {"filename": "dana-notes.md"}, "c2": {"filename": "company-plan.md"},
@@ -289,7 +300,7 @@ def test_a_report_changes_nothing_and_names_no_one(world: SimpleNamespace, capsy
     report = json.loads(out[: out.rindex("}") + 1])["before"]
     assert report["tables"]["sessions"] == 2
     assert report["tables"]["alerts"] == 1 and report["tables"]["person_insights"] == 1
-    assert report["index"] == {"company_docs": 1, "recent_research": 1}
+    assert report["index"] == {"company_docs": 1, "recent_research": 2}
     assert report["audit"]["audit_rows_with_words"] >= 3
     # --apply without its two flags changes nothing either.
     assert erase.main(["--person-id", str(world.dana), "--apply"]) == 2
@@ -298,9 +309,7 @@ def test_a_report_changes_nothing_and_names_no_one(world: SimpleNamespace, capsy
 
 def test_an_erasure_leaves_nothing_of_theirs(world: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
     backup = world.tmp / "backup"
-    code = erase.main([
-        "--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir", str(backup), "--vacuum",
-    ])
+    code = erase.main(["--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir", str(backup)])
     out = capsys.readouterr().out
     for secret in (DANA_EMAIL, DANA_NAME, "Dana"):
         assert secret not in out
@@ -319,11 +328,12 @@ def test_an_erasure_leaves_nothing_of_theirs(world: SimpleNamespace, capsys: pyt
     assert sorted(p.name for p in (world.company / "docs").iterdir()) == ["company-plan.md"]
     assert not any((world.company / "conversation_files").iterdir())
     assert set(world.client.cols["recent_research"].rows) == {"r2"}
+    assert _rows(db, "SELECT COUNT(*) FROM workflow_runs") == [(0,)]
     assert set(world.client.cols["company_docs"].rows) == {"c2"}
 
     # Their People row: archived and blank, its id kept.
     assert _rows(db, "SELECT full_name, email, archived, directory_subject FROM people WHERE id = ?", dana) == [
-        (f"Removed person {dana}", None, 1, None)
+        (f"Deleted person {dana}", None, 1, None)
     ]
 
     # The audit log: their words cleared with the daily clearing's marker,
@@ -342,3 +352,55 @@ def test_an_erasure_leaves_nothing_of_theirs(world: SimpleNamespace, capsys: pyt
 
     # Nothing in the database holds their address or name any more.
     assert erase.text_hits(db, [DANA_EMAIL, DANA_NAME]) == {}
+
+
+def test_a_run_stopped_part_way_is_picked_up_by_the_next(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Stopped after the index and files went, before any row did.
+    real = erase.clear_and_delete_rows
+
+    def stop(*a: Any, **k: Any) -> Any:
+        raise OSError("killed")
+
+    monkeypatch.setattr(erase, "clear_and_delete_rows", stop)
+    args = ["--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir"]
+    assert erase.main([*args, str(world.tmp / "b1")]) == 3
+    assert "Stopped part-way (OSError)" in capsys.readouterr().out
+    assert set(world.client.cols["recent_research"].rows) == {"r2"}
+    assert _rows(world.db, "SELECT COUNT(*) FROM sessions WHERE caller_person_id = ?", world.dana) == [(2,)]
+    monkeypatch.setattr(erase, "clear_and_delete_rows", real)
+    assert erase.main([*args, str(world.tmp / "b2")]) == 0, capsys.readouterr().out
+    assert _rows(world.db, "SELECT session_id FROM sessions") == [("priya-1",)]
+    assert erase.text_hits(world.db, [DANA_EMAIL, DANA_NAME]) == {}
+
+
+def test_a_shared_address_keeps_the_other_accounts_rows(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Dana's address, re-registered by a new account made after her rows.
+    later = "2999-01-01T00:00:00.000000Z"
+    conn = sqlite3.connect(str(world.db))
+    conn.execute(
+        "INSERT INTO people (full_name, email, created_at, updated_at) VALUES ('New Account', ?, ?, ?)",
+        (DANA_EMAIL, "2998-01-01T00:00:00+00:00", "2998-01-01T00:00:00+00:00"),
+    )
+    conn.execute(
+        "INSERT INTO audit_log (ts, event_type, actor, summary, details_json) VALUES (?, 'auth_login', ?, ?, '{}')",
+        (later, DANA_EMAIL, f"Signed in: {DANA_EMAIL}"),
+    )
+    conn.commit()
+    theirs = conn.execute("SELECT * FROM audit_log WHERE ts = ?", (later,)).fetchall()
+    conn.close()
+    code = erase.main([
+        "--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir", str(world.tmp / "b"),
+    ])
+    out = capsys.readouterr().out
+    assert DANA_EMAIL not in out
+    assert code == 0, out
+    assert '"shared_address_rows_kept": 1' in out
+    # The new account's sign-in is byte for byte as it was; Dana's own was replaced.
+    assert _rows(world.db, "SELECT * FROM audit_log WHERE ts = ?", later) == theirs
+    assert _rows(world.db, "SELECT actor FROM audit_log WHERE event_type = 'auth_login' AND ts != ?", later) == [
+        (f"person:{world.dana}",)
+    ]
