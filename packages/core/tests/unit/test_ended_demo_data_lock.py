@@ -94,7 +94,7 @@ def _loop_ids() -> set[int]:
 
 
 # --------------------------------------------------------------------------- #
-# G1: no loop from a demo turn
+# No loop from a demo turn
 # --------------------------------------------------------------------------- #
 
 
@@ -161,7 +161,7 @@ async def test_the_pass_opens_nothing_for_a_demo_speaker(
 
 
 # --------------------------------------------------------------------------- #
-# G1: archiving a demo person deletes what their chats opened
+# Archiving a demo person deletes what their chats opened
 # --------------------------------------------------------------------------- #
 
 
@@ -205,7 +205,7 @@ def test_deleting_loops_by_session_touches_no_other_kind(team: SimpleNamespace) 
 
 
 # --------------------------------------------------------------------------- #
-# G2: archived people are the principal's to list
+# Archived people are the principal's to list
 # --------------------------------------------------------------------------- #
 
 
