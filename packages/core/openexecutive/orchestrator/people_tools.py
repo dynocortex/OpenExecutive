@@ -896,11 +896,13 @@ def _refuse_unless_owner(tool: str) -> str | None:
 async def handle_list_people(tool_input: dict[str, Any]) -> str:
     from openexecutive.people import store as people_store
 
-    include_archived = bool(tool_input.get("include_archived", False))
     # Contacts only on the principal's own verified turn (the model needs a
     # contact's person_id to invite or message them then). Anyone else gets the
-    # team exactly as if no contact existed — same rows, same count.
+    # team exactly as if no contact existed — same rows, same count. Archived
+    # people likewise: who has left, with their name and email, is the
+    # principal's alone.
     include_contacts = contacts_reachable_now()
+    include_archived = bool(tool_input.get("include_archived", False)) and include_contacts
     try:
         people = people_store.list_people(
             include_archived=include_archived, include_contacts=include_contacts

@@ -9766,6 +9766,23 @@ integrations:
     caller-id helpers swallow that error). A request naming no one (operator,
     service, signed webhook) passes; a webhook path carrying a signed-in
     demo person doesn't.
+    Nor do their words reach anyone else's open loops: a demo turn runs no
+    open-loop pass (Executive, both paths: not demo_turn(session)), and
+    run_open_loop_pass returns at once for a demo speaker. Archiving a
+    demo person (people.store._after_archive) deletes every open loop,
+    open or closed and whoever owns it, that one of their chats opened
+    (open_loops.delete_loops_from_sessions, by originating_session_id),
+    so a loop from before that rule leaves with them; the nightly demo
+    reset (cli.demo_reset.clear_people_state) deletes the same loops
+    before it deletes their chats, which archiving could then no longer
+    match. Why - a loop
+    ("Ask Priya to ...") is someone else's, shows on /today and the
+    principal's board and goes into the nudge prompt; closing kept its
+    text. Archived people are the principal's to list:
+    GET /people?include_archived and the chat list_people tool honour it
+    for the principal only (the tool on the principal's own verified
+    turn, contacts_reachable_now), so a teammate never sees who left with
+    their name and email (security review Dec 17, 2026).
 
     Recovery: link(email, relink=True) re-points a managed row only when its
     current subject is absent from the group read, and restores a directory
