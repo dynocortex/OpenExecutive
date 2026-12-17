@@ -282,3 +282,32 @@ def test_the_setup_check_reports_the_folder_in_counts(tmp_path: Path, monkeypatc
     assert found is not None and found.state == "error" and "can't be opened" in found.summary
     for text in (found.summary, found.fix or ""):
         assert EMAIL not in text and GMAIL_TOKEN not in text
+
+
+def test_encrypt_in_place_leaves_a_file_rewritten_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A rotation lands between the read and the encrypt: the rotated token
+    # must not be overwritten with the one just read.
+    directory = tmp_path / "creds"
+    path = _plain(directory, _outlook_payload())
+    _key(monkeypatch)
+    rotated = json.dumps(_outlook_payload()).replace(MS_TOKEN, "M.R3_rotated")
+    real = credential_file._read_bytes
+    calls = {"n": 0}
+
+    def racing(p: Path) -> bytes | None:
+        calls["n"] += 1
+        if calls["n"] == 2:  # the re-check before writing
+            p.write_text(rotated, encoding="utf-8")
+        return real(p)
+
+    monkeypatch.setattr(credential_file, "_read_bytes", racing)
+    data = credential_file.read(path)
+    assert data is not None and data["microsoft"]["refresh_token"] == MS_TOKEN  # type: ignore[index]
+    assert path.read_text(encoding="utf-8") == rotated
+    monkeypatch.setattr(credential_file, "_read_bytes", real)
+    # Its next read encrypts the rotated one.
+    cred = ol.load_credential(EMAIL, directory=directory)
+    assert cred is not None and cred.refresh_token == "M.R3_rotated"
+    assert path.read_bytes().startswith(credential_file.MARK)

@@ -13397,7 +13397,11 @@ integrations:
     one, a damaged one, or an unusable key reads as no credential, logged
     by file name only. Without the key a plain file is read on a local
     install, and refused (and never written) under OE_PUBLIC_DEPLOYMENT.
-    Outlook's rotated token goes back through it, so it stays encrypted.
+    Outlook's rotated token goes back through it, so it stays encrypted;
+    the rotation and the encrypt-in-place both hold credential_file.LOCK,
+    and encrypt-in-place (and --encrypt) only replace a file that still
+    holds the bytes just read. Copies made while a file was plain
+    (backups, snapshots, deleted files) still work: revoke and reconnect.
     Writes are atomic: mkstemp (0600, exclusive, unpredictable) then
     os.replace. gmail_status re-checks on every use that the
     credential opens the mailbox on the person's People email, and refuses

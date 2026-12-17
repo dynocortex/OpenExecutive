@@ -516,8 +516,14 @@ With `OE_PUBLIC_DEPLOYMENT` set the key is required: a plain file is never
 used there, and the setup status page names how many are plain or can't be
 opened with the key. A backup of `/data` then holds only encrypted files,
 which are useless without the key, so keep the key out of that backup. Lose
-the key, and each person connects their mailbox again; delete the file to
-disconnect someone.
+the key, and each person connects their mailbox again.
+
+Encrypting doesn't reach copies made before it: a backup, snapshot or
+deleted file from when the file was plain still holds a working token. If
+plain files existed, have each person revoke the app's access and connect
+again (or wait until those backups have expired). Likewise, to disconnect
+someone, they revoke the access in their Google or Microsoft account and
+you delete the file; deleting it alone leaves older copies usable.
 
 **Team members (optional).** Set `DELEGATION_TEAM_MEMBERS=true` and the owner
 gets **Let team members use it** in Delegate → Act as me. Once they turn it

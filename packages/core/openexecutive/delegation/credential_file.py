@@ -12,7 +12,7 @@ only this module reads or writes one.
 - **A plain file**, as ``scripts/connect-own-gmail.py`` and
   ``connect-own-outlook.py`` write it, is encrypted in place the first time
   the API reads it with the key set, or by ``openexecutive
-  delegation-credentials encrypt`` for the whole folder at once.
+  delegation-credentials --encrypt`` for the whole folder at once.
 - **Without the key**, an encrypted file reads as no credential. A plain file
   is read as before on a local install, but refused on a public deployment
   (``OE_PUBLIC_DEPLOYMENT``), where the key is required: there a plain token
@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,10 @@ logger = logging.getLogger(__name__)
 MARK = b"oe-delegation-credential-v1:"
 # A credential file is small; anything larger isn't one.
 MAX_FILE_BYTES = 64 * 1024
+# Held around every read-then-write of a file in this process: the
+# encrypt-in-place below, and Outlook's rotated token (outlook._store_rotated),
+# so neither writes back over what the other just wrote.
+LOCK = threading.RLock()
 
 
 class CredentialKeyError(ValueError):
@@ -144,11 +149,21 @@ def read(path: Path) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
     if fernet is not None:
+        _encrypt_if_unchanged(path, blob, data, fernet)
+    return data
+
+
+def _encrypt_if_unchanged(path: Path, blob: bytes, data: dict[str, Any], fernet: Any) -> None:
+    """Encrypt ``path`` in place, but only while it still holds ``blob``:
+    a file rewritten meanwhile (a rotated token, a reconnect, the CLI) is
+    left for its next read."""
+    with LOCK:
         try:
+            if _read_bytes(path) != blob:
+                return
             _write_bytes(path, _seal(data, fernet))
         except OSError:
             logger.warning("delegation: couldn't encrypt credential %s in place", path.name, exc_info=True)
-    return data
 
 
 def write(path: Path, data: dict[str, Any]) -> None:
@@ -230,6 +245,10 @@ def encrypt_folder(directory: Path, *, dry_run: bool = False) -> dict[str, int]:
             counts["skipped"] += 1
             continue
         if not dry_run:
-            _write_bytes(path, _seal(data, fernet))
+            with LOCK:
+                if _read_bytes(path) != blob:
+                    counts["skipped"] += 1
+                    continue
+                _write_bytes(path, _seal(data, fernet))
         counts["encrypted"] += 1
     return counts

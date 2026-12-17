@@ -236,14 +236,17 @@ def _store_rotated(email: str, old: str, new: str, directory: Path | None) -> No
     from openexecutive.delegation import credential_file
 
     try:
-        data = credential_file.read(path)
-        ms = data.get("microsoft") if data is not None else None
-        if data is None or not isinstance(ms, dict) or ms.get("refresh_token") != old:
-            return
-        ms["refresh_token"] = new
-        # Encrypted when the key is set, written atomically under a fresh,
-        # unpredictable 0600 name (credential_file.write).
-        credential_file.write(path, data)
+        # Under credential_file.LOCK, so an encrypt-in-place can't write the
+        # old token back over this one (or this one over a reconnect).
+        with credential_file.LOCK:
+            data = credential_file.read(path)
+            ms = data.get("microsoft") if data is not None else None
+            if data is None or not isinstance(ms, dict) or ms.get("refresh_token") != old:
+                return
+            ms["refresh_token"] = new
+            # Encrypted when the key is set, written atomically under a fresh,
+            # unpredictable 0600 name (credential_file.write).
+            credential_file.write(path, data)
     except (OSError, ValueError, TypeError):
         logger.warning("delegation.outlook: couldn't save the rotated sign-in for %s", path.name, exc_info=True)
 
