@@ -39,8 +39,10 @@ live file once, so text cleared earlier, before ``secure_delete`` was on,
 leaves its free pages too.
 
 Records of decisions, which keep their words past the period, lose them
-after 6 months (``audit.decision_retention``), in the same daily pass, slot
-copies included.
+after 6 months (``audit.decision_retention``), in the same daily pass, and in
+a slot copy whenever ``clear_file`` clears it (as for the period: on the
+first run, and when a copy is saved or restored; a copy at rest in between
+keeps what it had).
 
 Every clearing that changed something leaves one ``audit_text_cleared`` row,
 private to the principal: why, a count and the cutoff, never text.
@@ -57,9 +59,10 @@ logger = logging.getLogger(__name__)
 
 STATE_LOGGER = "openexecutive.chat_text_hold"
 MARKER_EVENT = "audit_text_cleared"
-# What marks the first run done. Renamed when the kinds it clears grew, so an
-# installation that ran it before clears its slot copies of the others too.
-FIRST_RUN = "first_run_all_kinds"
+# What marks the first run done. Renamed when what it clears grew (all kinds,
+# then decision records after 6 months), so an installation that ran it
+# before clears its slot copies on disk of the rest too.
+FIRST_RUN = "first_run_decisions_6m"
 
 # The day the period was last applied, in this process.
 _cleared_on: date | None = None

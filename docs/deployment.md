@@ -580,8 +580,10 @@ document and workflow names, and the reason typed when pausing. After that
 their words go too, from the audit log's rows (counted from each row's time),
 from cards that were decided, dismissed or closed (counted from when they
 closed; an open or snoozed card keeps its words), and from the stored text of
-watched sources' signals. Cards closed before the upgrade count from the
-upgrade unless their approval's finishing time is known. The
+watched sources' signals (counted from when they were dealt with; one held for
+a digest keeps its text until sent). Cards closed before the upgrade count from the
+upgrade unless they were approved and their approval's finishing time is
+known. A card whose words were cleared can't be reopened. The
 email address of whoever acted or signed in becomes their person number after
 the same period (never on a delete or a removal). An email from someone outside
 the team belongs to no conversation and no person here, so only the period

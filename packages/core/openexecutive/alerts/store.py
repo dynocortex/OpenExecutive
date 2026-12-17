@@ -169,9 +169,10 @@ def _ensure_closing_time(conn: sqlite3.Connection, existing: set[str]) -> None:
     """``closed_at``, when a card last closed (NULL while open), kept by
     triggers on every status change wherever it is made, and
     ``text_cleared_at``, when its words were cleared. A card already closed
-    when the column is added gets its approval's finishing time, or else
-    now: never earlier than it really closed, so its words are never
-    cleared early."""
+    when the column is added gets, if it was approved (``ack``), its
+    approval's finishing time, and otherwise now: never earlier than it
+    really closed (an approval that failed can leave a card open, to be
+    dismissed much later), so its words are never cleared early."""
     for col in ("closed_at", "text_cleared_at"):
         if col not in existing:
             try:
@@ -189,14 +190,16 @@ def _ensure_closing_time(conn: sqlite3.Connection, existing: set[str]) -> None:
             if approvals else "NULL"
         )
         conn.execute(
-            f"UPDATE alerts SET closed_at = COALESCE({finished}, {_SQL_NOW})"  # noqa: S608 — fixed SQL
-            f" WHERE status IN {_CLOSED_SQL} AND closed_at IS NULL"
+            f"UPDATE alerts SET closed_at = CASE WHEN status = 'ack' THEN COALESCE({finished}, {_SQL_NOW})"  # noqa: S608
+            f" ELSE {_SQL_NOW} END WHERE status IN {_CLOSED_SQL} AND closed_at IS NULL"
         )
     conn.executescript(f"""
-        CREATE TRIGGER IF NOT EXISTS alerts_closed_on_update AFTER UPDATE OF status ON alerts
+        DROP TRIGGER IF EXISTS alerts_closed_on_update;
+        CREATE TRIGGER alerts_closed_on_update AFTER UPDATE OF status ON alerts
         WHEN (NEW.status IN {_CLOSED_SQL}) != (OLD.status IN {_CLOSED_SQL})
         BEGIN
-            UPDATE alerts SET closed_at = CASE WHEN NEW.status IN {_CLOSED_SQL} THEN {_SQL_NOW} END
+            UPDATE alerts SET closed_at = CASE WHEN NEW.status IN {_CLOSED_SQL} THEN {_SQL_NOW} END,
+                text_cleared_at = CASE WHEN NEW.status IN {_CLOSED_SQL} THEN text_cleared_at END
             WHERE id = NEW.id;
         END;
         CREATE TRIGGER IF NOT EXISTS alerts_closed_on_insert AFTER INSERT ON alerts
@@ -931,12 +934,14 @@ def reopen_alert(
     on the next sweep, and hands back the occurrence count a merge had
     folded into the survivor. Returns
     False when the row is missing, already ``unread``, ``ack``'d (approved
-    and executed — not an Undo target) or from an excluded source
-    (artifacts / decision-backed alerts have their own lifecycle).
+    and executed — not an Undo target), from an excluded source
+    (artifacts / decision-backed alerts have their own lifecycle), or its
+    words were cleared after 6 months (``audit.decision_retention``): there
+    is nothing left to bring back.
     """
     if not _resolve_db_path(db_path).exists():
         return False
-    clauses = [f"status IN ({','.join('?' * len(_REOPENABLE_STATUSES))})"]
+    clauses = [f"status IN ({','.join('?' * len(_REOPENABLE_STATUSES))})", "text_cleared_at IS NULL"]
     params: list[object] = [*_REOPENABLE_STATUSES]
     for src in exclude_sources:
         clauses.append("source != ?")

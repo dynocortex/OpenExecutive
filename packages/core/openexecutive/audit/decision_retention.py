@@ -22,21 +22,29 @@ too, from three places, the row itself staying:
   touched, whatever its age, nor a drafted document (``source = 'artifact'``),
   which its owner keeps. A card with no readable closing time is not yet due.
 - **Signals from watched public sources** (``external_signals``), counted
-  from when they were captured, once they were dealt with: the summary, the
-  page's payload and its enrichment. Their link, times, outcome and dedup key
-  stay, so nothing fires twice. A signal still held for a decision is kept.
+  from when they were dealt with (``processed_at``): the summary, the page's
+  payload and its enrichment. Their link, times, outcome and dedup key stay,
+  so nothing fires twice. A signal held for a digest
+  (``monitoring.models.OUTCOME_HELD_DIGEST``) is kept until it is sent.
+
+In a cleared card's dedup key, an address (an outside sender's can be there)
+is replaced by its hash; the key's prefixes stay, as readers match on them. A cleared card can't be
+reopened (``alerts.store.reopen_alert``).
 
 ``CODES_ONLY`` rows (sealed drafts among them) are never touched, so a seal is
 still checked against whole rows. Tables that hold what is true today (a
 fact, goal or department as it is now) keep their words: the app uses them.
 
-It runs in the daily pass (``text_retention.clear_old_text``), with the
-same ``secure_delete``, write-ahead-log checkpoint and client slot copies
-(``text_retention.clear_file``). A legal hold (``CHAT_TURN_TEXT_DAYS=keep``)
+It runs in the daily pass (``text_retention.clear_old_text``) on the live
+files, with the same ``secure_delete`` and write-ahead-log checkpoint, and on
+a client slot's copy whenever ``text_retention.clear_file`` clears one: on
+the first run after the upgrade, and when a copy is saved or restored. A legal hold (``CHAT_TURN_TEXT_DAYS=keep``)
 stops it, and a hold that can't be read counts as on.
 """
 from __future__ import annotations
 
+import hashlib
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -67,6 +75,16 @@ class Cleared:
             self.audit + other.audit, self.cards + other.cards,
             self.approvals + other.approvals, self.signals + other.signals,
         )
+
+
+# An address in a card's dedup key ("raised_by:<email>:..."). Only the
+# address is replaced, so the key's prefixes ("private:", a job's own) still
+# say what they say: several readers match on them.
+_ADDRESS_RE = re.compile(r"[^\s:()<>,;@]+@[^\s:()<>,;@]+")
+
+
+def _hashed_address(match: re.Match[str]) -> str:
+    return "addr-" + hashlib.sha256(match.group(0).strip().lower().encode()).hexdigest()[:16]
 
 
 def cutoff(now: datetime) -> datetime:
@@ -115,6 +133,12 @@ def clear_cards(conn: sqlite3.Connection, now: datetime) -> tuple[int, int]:
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
         q = ",".join("?" * len(chunk))
+        if "dedup_key" in cols:
+            conn.executemany("UPDATE alerts SET dedup_key = ? WHERE id = ?", [
+                (_ADDRESS_RE.sub(_hashed_address, str(key)), card)
+                for card, key in conn.execute(f"SELECT id, dedup_key FROM alerts WHERE id IN ({q})", chunk)  # noqa: S608
+                if key and _ADDRESS_RE.search(str(key))
+            ])
         conn.execute(f"UPDATE alerts SET {sets} WHERE id IN ({q})", (CARD_HEADLINE, _stamp(now), *chunk))  # noqa: S608
         if has_approvals:
             approvals += conn.execute(
@@ -129,12 +153,14 @@ def clear_signals(conn: sqlite3.Connection, now: datetime) -> int:
     cols = _columns(conn, "external_signals")
     if not {"captured_at", "processed_at", "normalized_summary"} <= cols:
         return 0
+    from openexecutive.monitoring.models import OUTCOME_HELD_DIGEST
+
     extra = [f"{c} = '{{}}'" for c in ("raw_payload_json", "enrichment_json") if c in cols]
     return conn.execute(
         f"UPDATE external_signals SET {', '.join(['normalized_summary = ?', *extra])}"  # noqa: S608
-        " WHERE processed_at IS NOT NULL AND COALESCE(processed_outcome, '') != 'held'"
-        " AND julianday(captured_at) < julianday(?) AND normalized_summary != ?",
-        (CLEARED, _stamp(cutoff(now)), CLEARED),
+        " WHERE processed_at IS NOT NULL AND COALESCE(processed_outcome, '') != ?"
+        " AND julianday(processed_at) < julianday(?) AND normalized_summary != ?",
+        (CLEARED, OUTCOME_HELD_DIGEST, _stamp(cutoff(now)), CLEARED),
     ).rowcount
 
 

@@ -21,6 +21,7 @@ from openexecutive.audit.logger import AuditLogger, set_audit_logger
 from openexecutive.config import get_settings
 from openexecutive.memory import episodic
 from openexecutive.monitoring import store as monitoring_store
+from openexecutive.monitoring.models import OUTCOME_HELD_DIGEST
 
 NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
 DUE = NOW - timedelta(days=183, seconds=1)
@@ -314,7 +315,7 @@ def test_cards_closed_before_the_upgrade_are_never_cleared_early(tmp_path: Path)
         " status TEXT NOT NULL DEFAULT 'running', outcome TEXT NOT NULL DEFAULT '', session_id TEXT, finished_at TEXT)"
     )
     old = _stamp(NOW - timedelta(days=900))
-    for i, status in enumerate(("dismissed", "ack", "unread"), 1):
+    for i, status in enumerate(("dismissed", "ack", "unread", "dismissed"), 1):
         conn.execute(
             "INSERT INTO alerts (id, source, severity, headline, body, status, created_at)"
             " VALUES (?, 'watch', 'low', 'h', 'b', ?, ?)", (i, status, old),
@@ -324,16 +325,24 @@ def test_cards_closed_before_the_upgrade_are_never_cleared_early(tmp_path: Path)
         "INSERT INTO alert_approvals (alert_id, approved_at, status, finished_at) VALUES (2, ?, 'done', ?)",
         (old, (NOW - timedelta(days=400)).isoformat()),
     )
+    # A failed approval 400 days ago left card 4 open; it was dismissed later.
+    conn.execute(
+        "INSERT INTO alert_approvals (alert_id, approved_at, status, finished_at) VALUES (4, ?, 'failed', ?)",
+        (old, (NOW - timedelta(days=400)).isoformat()),
+    )
     conn.commit()
     conn.close()
     alerts_store.initialize_db(path)
     rows = {r["id"]: r["closed_at"] for r in (
-        _row(path, "alerts", i) for i in (1, 2, 3)
+        _row(path, "alerts", i) for i in (1, 2, 3, 4)
     )}
     assert rows[3] is None
     assert rows[2] == (NOW - timedelta(days=400)).isoformat()
     # No closing time to go by: from the upgrade, so never early.
-    assert datetime.fromisoformat(rows[1].replace("Z", "+00:00")) > datetime.now(UTC) - timedelta(minutes=5)
+    # No closing time to go by (a dismissed card, whatever its approvals
+    # say): from the upgrade, so never early.
+    for i in (1, 4):
+        assert datetime.fromisoformat(rows[i].replace("Z", "+00:00")) > datetime.now(UTC) - timedelta(minutes=5)
 
 
 # --------------------------------------------------------------------------- #
@@ -341,7 +350,8 @@ def test_cards_closed_before_the_upgrade_are_never_cleared_early(tmp_path: Path)
 # --------------------------------------------------------------------------- #
 
 
-def _signal(db: Path, n: int, *, captured: datetime, outcome: str | None = "promoted") -> int:
+def _signal(db: Path, n: int, *, captured: datetime, outcome: str | None = "promoted",
+            processed: datetime | None = None) -> int:
     conn = sqlite3.connect(db)
     try:
         conn.execute(
@@ -354,7 +364,7 @@ def _signal(db: Path, n: int, *, captured: datetime, outcome: str | None = "prom
             " enrichment_json) VALUES (1, 'page', ?, ?, ?, ?, 'https://example.com', ?, ?, ?, ?)",
             (
                 f"e{n}", _stamp(captured), f"Page says {MARKER}", json.dumps({"text": MARKER}), f"d{n}",
-                _stamp(captured) if outcome else None, outcome, json.dumps({"note": MARKER}),
+                _stamp(processed or captured) if outcome else None, outcome, json.dumps({"note": MARKER}),
             ),
         )
         conn.commit()
@@ -366,15 +376,17 @@ def _signal(db: Path, n: int, *, captured: datetime, outcome: str | None = "prom
 def test_a_dealt_with_signal_loses_its_words_after_183_days(db: Path) -> None:
     due = _signal(db, 1, captured=DUE)
     new = _signal(db, 2, captured=NOT_DUE)
-    held = _signal(db, 3, captured=DUE, outcome="held")
+    held = _signal(db, 3, captured=DUE, outcome=OUTCOME_HELD_DIGEST)
     waiting = _signal(db, 4, captured=DUE, outcome=None)
+    # Captured long ago, dealt with recently: counted from when it was dealt with.
+    late = _signal(db, 5, captured=NOW - timedelta(days=400), processed=NOT_DUE)
     _run(db)
     cleared = _row(db, "external_signals", due)
     assert not _holds_marker(cleared)
     assert (cleared["dedup_key"], cleared["provenance_url"], cleared["processed_outcome"]) == (
         "d1", "https://example.com", "promoted"
     )
-    for kept in (new, held, waiting):
+    for kept in (new, held, waiting, late):
         assert _holds_marker(_row(db, "external_signals", kept))
 
 
@@ -385,3 +397,49 @@ def test_clearing_twice_changes_nothing_more(db: Path) -> None:
     first = dr.clear_live(NOW)
     assert (first.audit, first.cards, first.approvals, first.signals) == (1, 1, 1, 1)
     assert dr.clear_live(NOW).total == 0
+
+
+def test_a_cleared_card_cant_be_reopened(db: Path) -> None:
+    card = _card(db, "dismissed", closed=DUE)
+    _run(db)
+    assert alerts_store.reopen_alert(card, db_path=db) is False
+    assert _row(db, "alerts", card)["status"] == "dismissed"
+    # One not yet cleared still can.
+    other = _card(db, "dismissed", closed=NOT_DUE)
+    assert alerts_store.reopen_alert(other, db_path=db) is True
+
+
+def test_an_address_in_a_cleared_cards_dedup_key_is_hashed_and_its_prefix_kept(db: Path) -> None:
+    card = _card(db, "dismissed", closed=DUE)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE alerts SET dedup_key = 'private:raised_by:Sam.Out@Vendor.example:invoice' WHERE id = ?", (card,)
+    )
+    conn.commit()
+    conn.close()
+    _run(db)
+    key = _row(db, "alerts", card)["dedup_key"]
+    assert key.startswith("private:raised_by:addr-") and key.endswith(":invoice")
+    assert "@" not in key and "vendor" not in key.lower()
+
+
+def test_a_card_reopened_after_clearing_clears_again_when_it_next_closes(db: Path) -> None:
+    card = _card(db, "dismissed", closed=DUE)
+    _run(db)
+    # Reopened outside reopen_alert (any status change), then given new words.
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE alerts SET status = 'unread', body = ? WHERE id = ?", (f"new {MARKER}", card))
+    conn.commit()
+    conn.close()
+    assert _row(db, "alerts", card)["text_cleared_at"] is None
+    conn = sqlite3.connect(db)
+    conn.execute("UPDATE alerts SET status = 'dismissed' WHERE id = ?", (card,))
+    conn.execute("UPDATE alerts SET closed_at = ? WHERE id = ?", (_stamp(DUE), card))
+    conn.commit()
+    conn.close()
+    _run(db)
+    assert not _holds_marker(_row(db, "alerts", card))
+
+
+def test_the_first_run_marker_was_renamed_for_slot_copies_on_disk() -> None:
+    assert text_retention.FIRST_RUN not in ("first_run_all_kinds",)

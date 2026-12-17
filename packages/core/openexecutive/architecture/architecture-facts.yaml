@@ -6811,10 +6811,15 @@ audit:
     alert_approvals lose edited_body and outcome. closed_at is kept by two
     triggers (alerts_closed_on_update / _on_insert) on any move into or out
     of a closed status; at the column's first add, closed cards take
-    MAX(alert_approvals.finished_at), else the upgrade time, so never early.
+    MAX(alert_approvals.finished_at) if ack, else the upgrade time (a
+    failed approval can leave a card open to be dismissed later), so never
+    early. reopen_alert refuses a card with text_cleared_at set. In a
+    cleared card's dedup_key each address becomes addr-<sha256[:16]>, the
+    prefixes ("private:", a job's own) kept, since readers match on them.
     Open, read and snoozed cards are never cleared; an unreadable closed_at
-    is not yet due. (3) external_signals dealt with (processed_at set,
-    outcome not 'held') captured before the cutoff: normalized_summary
+    is not yet due. (3) external_signals dealt with (processed_at set and
+    before the cutoff; outcome not OUTCOME_HELD_DIGEST, held until sent):
+    normalized_summary
     becomes "(text cleared after 6 months)", raw_payload_json and
     enrichment_json '{}'; dedup_key, link, times and outcome stay.
     CODES_ONLY rows (sealed drafts, watch_proposal) never change. One
@@ -6861,7 +6866,7 @@ audit:
     leaves the file: the clearing connection runs PRAGMA secure_delete=ON
     and a wal_checkpoint(TRUNCATE) follows (a reader holding the log makes
     it busy: logged, and the daily pass checkpoints again); the first daily
-    pass after the upgrade, found by its first_run_all_kinds marker in SQL, and marked
+    pass after the upgrade, found by its first_run_decisions_6m marker (renamed from first_run_all_kinds, so slot copies already on disk get the 6-month clearing too) in SQL, and marked
     only when every slot copy cleared (else retried the next day),
     VACUUMs the live file once (for text freed earlier, e.g. by
     drop_full) and clears every client slot copy on disk
