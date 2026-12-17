@@ -798,9 +798,16 @@ def test_lines_booked_elsewhere_come_before_cant_be_checked() -> None:
 def test_a_rule_with_tagged_lines_and_none_elsewhere_needs_no_look() -> None:
     from datetime import date
 
-    for entry in (_counts(P1, went_there=3), _counts(P1, open_tagged=1), _counts(P1, unlisted_tagged=2),
-                  _counts(P1, evaluated=5)):
+    for entry in (_counts(P1, went_there=3), _counts(P1, open_tagged=1), _counts(P1, unlisted_tagged=2, evaluated=4)):
         assert bank_rules.upkeep_notice(_with_upkeep(entry), "Acme", date(2026, 12, 21)) is None
+
+
+def test_lines_looked_at_but_none_tagged_get_their_own_row() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(_counts(P1, evaluated=5)), "Acme", date(2026, 12, 21))
+    assert notice is not None
+    assert notice.items[0].summary == bank_rules.UNTAGGED_LINE.format(evaluated=5)
 
 
 def test_auto_run_off_and_truncation_add_their_lines() -> None:

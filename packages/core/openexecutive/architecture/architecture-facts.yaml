@@ -14267,7 +14267,8 @@ watch:
     look, in code's fixed lines: "Withdraw?" when went_elsewhere +
     untagged_elsewhere >= 1 (checked first, since an untagged line counts
     with nothing evaluated), "can't be checked" when evaluated and every
-    tagged count are 0, "needs a check" for changed (edited, or its account
+    tagged count are 0, "no line tagged" when nothing is tagged but
+    evaluated >= 1, "needs a check" for changed (edited, or its account
     may no longer be used); a rule with tagged lines and none elsewhere has
     no row. The notice goes to the principal, keyed upkeep:<company>:<ISO
     week>, each row upkeep:<proposal>:<ISO week>, with the proposal's id

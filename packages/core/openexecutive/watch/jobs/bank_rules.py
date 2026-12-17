@@ -27,8 +27,9 @@ several jobs, as oe_connector lists them). No model and no tool loop:
   lines it matches that someone booked elsewhere. Once a week the principal
   gets one notice listing the rules worth a look (``upkeep_notice``):
   "Withdraw?" when any went elsewhere, "can't be checked" when ERPNext has
-  looked at no line with it, and "needs a check" when the rule was edited or
-  its account may no longer be used. Counts and the proposal's id only: the
+  looked at no line with it, "no line tagged" when it looked at some but
+  tagged none, and "needs a check" when the rule was edited or its account
+  may no longer be used. Counts and the proposal's id only: the
   rule's name holds a word from bank-line text, so it is never kept.
 - **The chain's head**: the read returns the OE Draft chain's newest row
   (``chain_head``); this install keeps it per company, and a head shorter
@@ -266,6 +267,10 @@ WITHDRAW_LINE = (
 UNCHECKED_LINE = (
     "Can't be checked yet: ERPNext hasn't looked at a bank line with this rule since it was enabled."
 )
+UNTAGGED_LINE = (
+    "No bank line has been tagged with this rule yet, though ERPNext looked at {evaluated} since it was "
+    "enabled. Check whether it still matches the lines it was meant for."
+)
 CHANGED_LINE = (
     "Needs a check: the rule was edited in ERPNext since it was enabled, or its account may no longer be used."
 )
@@ -307,8 +312,8 @@ def _upkeep_line(entry: Mapping[str, Any]) -> str | None:
     if elsewhere >= 1:
         return WITHDRAW_LINE.format(elsewhere=elsewhere, there=entry["went_there"])
     tagged = entry["went_there"] + entry["open_tagged"] + entry["unlisted_tagged"]
-    if entry["evaluated"] == 0 and tagged == 0:
-        return UNCHECKED_LINE
+    if tagged == 0:
+        return UNCHECKED_LINE if entry["evaluated"] == 0 else UNTAGGED_LINE.format(evaluated=entry["evaluated"])
     return None
 
 
