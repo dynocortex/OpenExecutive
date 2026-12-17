@@ -910,7 +910,7 @@ def delete_loops_from_sessions(session_ids: list[str], db_path: Path | None = No
     if deleted:
         _audit(
             f"{deleted} open loop(s) deleted with their conversations",
-            {"op": "deleted_with_sessions", "count": deleted},
+            {"op": "open_loops_deleted", "count": deleted},
         )
     return deleted
 
