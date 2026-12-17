@@ -14259,7 +14259,24 @@ watch:
     word [a-z]{5,30}, lines, months}, counts only, and chain_head {index,
     row_hash}. listing() is {as_job_user true, reads [bank_rule_evidence]};
     oe_connector admits its propose_rule for a company that read allows,
-    never listed. build returns nothing. proposals() takes each candidate
+    never listed. build returns at most one notice a week, upkeep_notice:
+    the same read's upkeep (oe_connector, with auto_run and
+    upkeep_truncated) gives each enabled proposal either changed or six
+    counts from the last 365 days (went_there, went_elsewhere, open_tagged,
+    unlisted_tagged, untagged_elsewhere, evaluated). One row per rule worth a
+    look, in code's fixed lines: "Withdraw?" when went_elsewhere +
+    untagged_elsewhere >= 1 (checked first, since an untagged line counts
+    with nothing evaluated), "can't be checked" when evaluated and every
+    tagged count are 0, "needs a check" for changed (edited, or its account
+    may no longer be used); a rule with tagged lines and none elsewhere has
+    no row. The notice goes to the principal, keyed upkeep:<company>:<ISO
+    week>, each row upkeep:<proposal>:<ISO week>, with the proposal's id
+    (hash naming, [0-9a-f]{6,40}) as its one value, the counts as facts,
+    and notes for auto_run false and upkeep_truncated. The rule's name holds
+    a bank-line word, so it is read past and never kept; anything not
+    exactly one of the two entry shapes is left out, at most UPKEEP_MAX 50.
+    A read without upkeep (oe_connector before the pair) leaves no notice.
+    proposals() takes each candidate
     exactly as the read returned it (anything not that shape dropped, never
     mended), at most MAX_PROPOSALS 5, as ProposalSpec {company, kind "Bank
     Transaction Rule", rule {account, word, direction}}; proposal_check holds

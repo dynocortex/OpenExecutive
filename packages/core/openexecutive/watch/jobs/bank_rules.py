@@ -21,6 +21,15 @@ several jobs, as oe_connector lists them). No model and no tool loop:
   refuses one that differs from its own record of the job, and holds that
   person back from deciding on its proposals. A refusal is recorded as a code
   and never stops the run.
+- **The rules it proposed, rechecked**: the same read returns, for each
+  enabled proposal, counts of the bank lines since (``upkeep``): those
+  ERPNext tagged with its rule and where they were booked, and the untagged
+  lines it matches that someone booked elsewhere. Once a week the principal
+  gets one notice listing the rules worth a look (``upkeep_notice``):
+  "Withdraw?" when any went elsewhere, "can't be checked" when ERPNext has
+  looked at no line with it, and "needs a check" when the rule was edited or
+  its account may no longer be used. Counts and the proposal's id only: the
+  rule's name holds a word from bank-line text, so it is never kept.
 - **The chain's head**: the read returns the OE Draft chain's newest row
   (``chain_head``); this install keeps it per company, and a head shorter
   than last seen tells the principal, since a proposal's Enable and Withdraw
@@ -69,6 +78,13 @@ _WORD_RE = re.compile(r"[a-z]{5,30}")
 # An account's name as ERPNext keeps it: no control characters.
 _ACCOUNT_RE = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,140}")
 _HEX_RE = re.compile(r"[0-9a-f]{64}")
+# An OE Proposed Rule's name: ERPNext's hash naming, lowercase hex.
+_PROPOSAL_RE = re.compile(r"[0-9a-f]{6,40}")
+# oe_connector returns at most this many upkeep entries (bank_rules.UPKEEP_MAX).
+UPKEEP_MAX = 50
+_UPKEEP_COUNTS = (
+    "went_there", "went_elsewhere", "open_tagged", "unlisted_tagged", "untagged_elsewhere", "evaluated",
+)
 
 # oe_connector's refusals, read only to pick a code (its text is never kept).
 _REFUSALS: tuple[tuple[str, str], ...] = (
@@ -240,11 +256,119 @@ def refusal_code(said: object) -> str:
 # Notices
 # --------------------------------------------------------------------------- #
 
+UPKEEP_SUMMARY = "Bank rules you enabled: {n} worth a look"
+# One line per rule, in code's own words around counts; each asks the
+# principal to check, never says the rule is wrong.
+WITHDRAW_LINE = (
+    "Withdraw? {elsewhere} of the bank lines this rule matches were booked to another account in the last year, "
+    "{there} to its own. Check whether it still fits."
+)
+UNCHECKED_LINE = (
+    "Can't be checked yet: ERPNext hasn't looked at a bank line with this rule since it was enabled."
+)
+CHANGED_LINE = (
+    "Needs a check: the rule was edited in ERPNext since it was enabled, or its account may no longer be used."
+)
+AUTO_RUN_OFF_LINE = (
+    "ERPNext doesn't apply bank rules to open lines by itself on this site, so a rule only tags lines a "
+    "statement import brings in."
+)
+TRUNCATED_LINE = f"More than {UPKEEP_MAX} rules are enabled; only {UPKEEP_MAX} were rechecked this week."
+PROPOSAL_LABEL = "OE Proposed Rule"
+
+
+def _upkeep_entry(item: Any) -> dict[str, Any] | None:
+    """One upkeep entry as this job uses it: the proposal's id and either
+    ``changed`` or the six counts; None for anything not exactly one of
+    oe_connector's two shapes. The rule's name is read past, never kept."""
+    if not isinstance(item, Mapping):
+        return None
+    proposal = item.get("proposal")
+    if not isinstance(proposal, str) or not _PROPOSAL_RE.fullmatch(proposal):
+        return None
+    if item.get("changed") is True:
+        return {"proposal": proposal, "changed": True}
+    counts: dict[str, Any] = {"proposal": proposal, "changed": False}
+    for name in _UPKEEP_COUNTS:
+        value = item.get(name)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            return None
+        counts[name] = value
+    return counts
+
+
+def _upkeep_line(entry: Mapping[str, Any]) -> str | None:
+    """The line for one rule, or None when it needs no look. Lines booked
+    elsewhere come first: an untagged one can count when ERPNext has
+    evaluated nothing."""
+    if entry["changed"]:
+        return CHANGED_LINE
+    elsewhere = entry["went_elsewhere"] + entry["untagged_elsewhere"]
+    if elsewhere >= 1:
+        return WITHDRAW_LINE.format(elsewhere=elsewhere, there=entry["went_there"])
+    tagged = entry["went_there"] + entry["open_tagged"] + entry["unlisted_tagged"]
+    if entry["evaluated"] == 0 and tagged == 0:
+        return UNCHECKED_LINE
+    return None
+
+
+def upkeep_notice(result: Mapping[str, Any], company: str, today: date) -> CardSpec | None:
+    """The week's notice on the rules this job proposed and a System Manager
+    enabled, or None when none needs a look (or the read is another
+    company's, or has no upkeep). For the principal, who decides on them in
+    the desk; one a week, keyed by the ISO week, each row by its proposal."""
+    if not isinstance(result, Mapping) or result.get("company") != company:
+        return None
+    raw = result.get("upkeep")
+    if not isinstance(raw, list):
+        return None
+    year, week, _ = today.isocalendar()
+    stamp = f"{year}-W{week:02d}"
+    items: list[CardSpec] = []
+    seen: set[str] = set()
+    for item in raw[:UPKEEP_MAX]:
+        entry = _upkeep_entry(item)
+        if entry is None or entry["proposal"] in seen:
+            continue
+        seen.add(entry["proposal"])
+        line = _upkeep_line(entry)
+        if line is None:
+            continue
+        facts = {name: entry[name] for name in _UPKEEP_COUNTS if name in entry}
+        items.append(CardSpec(
+            key=f"upkeep:{entry['proposal']}:{stamp}",
+            summary=line,
+            values=((PROPOSAL_LABEL, entry["proposal"]),),
+            facts=facts,
+        ))
+    if not items:
+        return None
+    notes: list[str] = []
+    if result.get("auto_run") is False:
+        notes.append(AUTO_RUN_OFF_LINE)
+    if result.get("upkeep_truncated") is True:
+        notes.append(TRUNCATED_LINE)
+    from openexecutive.prompts.connected_systems import in_product_reply
+
+    return CardSpec(
+        key=f"upkeep:{company}:{stamp}",
+        summary=in_product_reply(UPKEEP_SUMMARY.format(n=len(items))),
+        items=tuple(items),
+        notes=tuple(notes),
+        to_principal=True,
+        audit={"upkeep_rows": len(items)},
+    )
+
 
 def build(reads: Sequence[Mapping[str, Any]], settings: Settings, today: date) -> Sequence[CardSpec]:
-    """No notice from the read itself: the runner tells what the run proposed
-    once its proposals are made, in counts and codes."""
-    return ()
+    """The week's upkeep notice, if any rule needs a look. What the run
+    proposed the runner tells once its proposals are made, in counts and
+    codes."""
+    company = settings["company"]
+    if not reads or not isinstance(company, str) or not company:
+        return ()
+    notice = upkeep_notice(evidence(reads), company, today)
+    return (notice,) if notice is not None else ()
 
 
 def _head(reads: Sequence[Mapping[str, Any]]) -> tuple[int, str] | None:
