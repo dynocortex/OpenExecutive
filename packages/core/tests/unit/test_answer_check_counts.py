@@ -8,6 +8,7 @@ Made-up companies and amounts."""
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import pytest
@@ -206,3 +207,67 @@ def test_a_short_id_with_a_leading_zero_is_never_a_count() -> None:
 
     assert find_figures("So 03469 bills goods we already have; hold 03469 or pay it.") == []
     assert _statuses("Seven customers are waiting.") == {"Seven": "unconfirmed"}
+
+
+# ---------------------------------------------------------------------------
+# A number inside a name ("Station 4 panels") is not a count (Dec 2026 eval:
+# "Station 4 panels" came out "Station several panels").
+
+NAMED = (
+    "The Station 4 panels are due on Friday.",
+    "Two of the Building 2 invoices are still open.",
+    "All Unit 7 deliveries were on time.",
+    "Route 66 Supplies has two open orders.",
+    "- Route 66 Supplies: two open orders",
+    "We still owe Dock 3 crates to Birch Co.",
+    "Ask Bay 12 pickers to recount.",
+    "The \"Line 5 Retrofit\" project needs sign-off.",
+    "Orders for **Plant 9** are on hold.",
+    "Shipped from Warehouse 3 today: 40 units.",
+)
+
+
+@pytest.mark.parametrize("text", NAMED)
+def test_a_number_in_a_name_is_never_a_count(text: str) -> None:
+    from openexecutive.orchestrator.figure_check import find_figures
+
+    name_number = re.search(r"[A-Z][a-z]+\** (\d+)", text)
+    assert name_number
+    assert name_number.group(1) not in [f.text for f in find_figures(text)], text
+
+
+@pytest.mark.parametrize("text", NAMED)
+def test_a_reply_naming_one_comes_back_unchanged(
+    text: str, monkeypatch: pytest.MonkeyPatch, audit_rows: list[Any],
+) -> None:
+    _reviews(monkeypatch, CANNOT_TELL, CANNOT_TELL)
+    _rewrites(monkeypatch, None)
+    assert "several" not in _check(text).lower()
+
+
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ("Only 4 orders are late.", "4"),
+        ("On Monday 4 orders shipped.", "4"),
+        ("Birch Co 3 orders are late.", "3"),
+        ("Today 9 customers are waiting.", "9"),
+        ("We have 7 customers waiting.", "7"),
+        ("All 8 deliveries are late.", "8"),
+        ("I count 5 orders.", "5"),
+        ("ACME 4 orders are late.", "4"),
+        ("Birch Co: 3 orders are late.", "3"),
+        ("Approved 4 invoices today.", "4"),
+        ("Overdue 3 bills need a look.", "3"),
+        ("Paid 2 suppliers this morning.", "2"),
+        ("Done. Approved 4 invoices.", "4"),
+        ("- Overdue 3 bills", "3"),
+        ("1. Paid 2 invoices", "2"),
+        ("**Approved** 4 invoices", "4"),
+        ("Note: Shipped 6 orders.", "6"),
+    ],
+)
+def test_a_real_count_after_a_capital_is_still_held(text: str, count: str) -> None:
+    from openexecutive.orchestrator.figure_check import find_figures
+
+    assert count in [f.text for f in find_figures(text)], text

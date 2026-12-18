@@ -158,6 +158,49 @@ _LABEL_BEFORE = frozenset({
     "version", "chapter", "section", "rank", "ranked", "level", "tier", "round", "week", "day",
     "quarter", "q", "fy", "h", "item", "row", "table", "figure", "question", "point", "part",
 })
+# A capitalised word right before a plain whole number makes it part of a
+# name ("Station 4 panels", "Building 2 invoices", "Route 66 Supplies"), the
+# way a lowercase label word does: the reply named a place, a site or a
+# company, never "Station several panels" (Dec 2026 eval). Opening a
+# sentence, a line or a list item, any word is capitalised ("Approved 4
+# invoices", "Overdue 3 bills"), so there it names only when the word after
+# the number is capitalised too ("Route 66 Supplies"). Never these words,
+# which name a time or a company's form before a real count ("On Monday 4
+# orders", "Birch Co 3 orders").
+_NAME_STOP = frozenset({
+    "a", "about", "across", "after", "again", "all", "almost", "also", "although", "altogether",
+    "among", "an", "and", "another", "any", "approximately", "around", "as", "at", "because",
+    "before", "below", "between", "both", "but", "by", "currently", "during", "each", "either",
+    "every", "exactly", "for", "from", "fully", "here", "however", "if", "in", "including",
+    "into", "just", "less", "maybe", "more", "most", "nearly", "neither", "no", "nor", "not",
+    "now", "of", "on", "once", "only", "or", "over", "overall", "perhaps", "plus", "roughly",
+    "since", "so", "some", "still", "that", "the", "then", "there", "these", "they", "this",
+    "those", "through", "to", "today", "tomorrow", "tonight", "total", "under", "until", "via",
+    "we", "when", "while", "with", "within", "yesterday", "yet", "you", "your", "our", "their",
+    "its", "his", "her", "my", "it", "he", "she", "yes", "ok", "okay", "please", "note", "already",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue",
+    "wed", "thu", "fri", "sat", "sun", "co", "ltd", "inc", "llc", "gmbh", "plc", "corp", "group",
+    "sa", "ag", "bv", "nv", "srl", "oy", "ab", "kg", "pty", "limited", "company",
+})
+_NAME_BEFORE_RE = re.compile(r"(?:^|(?<=[\s(\"'“‘*_]))([A-Z][A-Za-z'’-]*[a-z][A-Za-z'’-]*|[A-Z][a-z])[ \t]+$")
+
+
+def _names_it(text: str, num_start: int) -> bool:
+    """Whether the number right after a capitalised word is part of a name."""
+    m = _NAME_BEFORE_RE.search(text[max(0, num_start - 40):num_start])
+    if m is None:
+        return False
+    word = m.group(1).lower()
+    if word in _NAME_STOP or word in _MONTHS:
+        return False
+    word_start = max(0, num_start - 40) + m.start(1)
+    opening = text[:word_start].rstrip(" \t*_\"'“‘(#>•-")
+    if opening and opening[-1] not in ".!?:;\n":
+        return True
+    after = re.match(r"[ \t]+[*_]*([A-Za-z])", text[num_start:num_start + 60].lstrip("0123456789"))
+    return after is not None and after.group(1).isupper()
+
+
 # Three capitals before or after a number are a currency only when they are
 # a currency's ISO 4217 code. Anything else is a word, a unit or an item's
 # code: "162 LED panels" was read as 162 in a currency "LED", not the
@@ -567,6 +610,7 @@ def find_figures(text: str, fmt: NumberFormat = PLAIN, *, everything: bool = Fal
                         not following
                         or following in _NOT_COUNTED
                         or _word_before(text, m.start()) in _LABEL_BEFORE
+                        or _names_it(text, num_start)
                         or text[num_end:num_end + 1] != " "
                     ):
                         continue
