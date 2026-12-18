@@ -1504,6 +1504,14 @@ def _party_spans(text: str, names: list[str]) -> list[tuple[int, int]]:
         for m in re.finditer(pattern, text):
             # Only a name that ends on its number hands it to the next word.
             following = _word_after(text, m.end()) if ends_on_number else ""
+            # Past status words between ("Acme 7 overdue invoices").
+            at, skipped = m.end(), 0
+            while following in _PARTY_STOP and skipped < 3:
+                step = re.match(r"[ \t*_]*[A-Za-z][A-Za-z'’-]*", text[at:at + 40])
+                if step is None:
+                    break
+                at += step.end()
+                following, skipped = _word_after(text, at), skipped + 1
             if following and (
                 following in _NOT_COUNTED or following in _RECORD_NOUNS
                 or following.rstrip("s") in _RECORD_NOUNS or following.removesuffix("es") in _RECORD_NOUNS

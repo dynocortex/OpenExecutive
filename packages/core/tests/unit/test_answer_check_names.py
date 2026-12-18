@@ -435,6 +435,9 @@ def test_a_party_named_like_a_count_never_hides_one() -> None:
         "Acme 7 invoices are overdue.",
         "Acme 7 orders shipped this week.",
         "Acme 7 bills are due.",
+        "Acme 7 overdue invoices need a call.",
+        "Acme 7 open orders are late.",
+        "Acme 7 unpaid and overdue bills.",
     ],
 )
 def test_a_party_name_followed_by_a_document_word_counts_it(text: str) -> None:
