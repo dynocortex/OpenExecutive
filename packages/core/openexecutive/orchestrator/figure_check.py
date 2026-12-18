@@ -36,10 +36,18 @@ figure: "2.5" in "Panel wiring 2.5 mm2 (per metre)", only where the reply
 writes that whole name, as whole words (``_in_a_name``). Only the item and
 project masters count (``_item_names``: their titles and their own
 records), which the company's own staff set up, never a transaction line's
-item_name; never a party's, a contact's or a file's name, a description or a
-remark, which customers, suppliers and forms can write. Without it the check
-left out the one table row that named that item (where-is-my-order step 4,
-Nov 17, 2026: "covers every line" over three of four lines).
+item_name; never a contact's or a file's name, a description or a remark,
+which customers, suppliers and forms can write. Without it the check left out
+the one table row that named that item (where-is-my-order step 4, Nov 17,
+2026: "covers every line" over three of four lines).
+
+A customer's, supplier's, address's or project's name the turn read can hold
+a whole number too ("Station 4", "Route 66 Supplies"), and a reply writing it
+whole keeps it ("the Station 4 panels" was "Station several panels", Dec
+2026). Since whoever it names may write it, only a short one counts, of
+letters, spaces and whole numbers, with no document word after its number
+(``_party_names``): "Acme 7 invoices" stays a count, whatever a customer is
+called. Nothing is guessed from capital letters.
 
 Each figure ends ``confirmed``, ``given``, ``from_text``, ``from_truncated`` (a
 sum, count or average over a result ERPNext cut off) or ``unconfirmed``. The
@@ -158,49 +166,6 @@ _LABEL_BEFORE = frozenset({
     "version", "chapter", "section", "rank", "ranked", "level", "tier", "round", "week", "day",
     "quarter", "q", "fy", "h", "item", "row", "table", "figure", "question", "point", "part",
 })
-# A capitalised word right before a plain whole number makes it part of a
-# name ("Station 4 panels", "Building 2 invoices", "Route 66 Supplies"), the
-# way a lowercase label word does: the reply named a place, a site or a
-# company, never "Station several panels" (Dec 2026 eval). Opening a
-# sentence, a line or a list item, any word is capitalised ("Approved 4
-# invoices", "Overdue 3 bills"), so there it names only when the word after
-# the number is capitalised too ("Route 66 Supplies"). Never these words,
-# which name a time or a company's form before a real count ("On Monday 4
-# orders", "Birch Co 3 orders").
-_NAME_STOP = frozenset({
-    "a", "about", "across", "after", "again", "all", "almost", "also", "although", "altogether",
-    "among", "an", "and", "another", "any", "approximately", "around", "as", "at", "because",
-    "before", "below", "between", "both", "but", "by", "currently", "during", "each", "either",
-    "every", "exactly", "for", "from", "fully", "here", "however", "if", "in", "including",
-    "into", "just", "less", "maybe", "more", "most", "nearly", "neither", "no", "nor", "not",
-    "now", "of", "on", "once", "only", "or", "over", "overall", "perhaps", "plus", "roughly",
-    "since", "so", "some", "still", "that", "the", "then", "there", "these", "they", "this",
-    "those", "through", "to", "today", "tomorrow", "tonight", "total", "under", "until", "via",
-    "we", "when", "while", "with", "within", "yesterday", "yet", "you", "your", "our", "their",
-    "its", "his", "her", "my", "it", "he", "she", "yes", "ok", "okay", "please", "note", "already",
-    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue",
-    "wed", "thu", "fri", "sat", "sun", "co", "ltd", "inc", "llc", "gmbh", "plc", "corp", "group",
-    "sa", "ag", "bv", "nv", "srl", "oy", "ab", "kg", "pty", "limited", "company",
-})
-_NAME_BEFORE_RE = re.compile(r"(?:^|(?<=[\s(\"'“‘*_]))([A-Z][A-Za-z'’-]*[a-z][A-Za-z'’-]*|[A-Z][a-z])[ \t]+$")
-
-
-def _names_it(text: str, num_start: int) -> bool:
-    """Whether the number right after a capitalised word is part of a name."""
-    m = _NAME_BEFORE_RE.search(text[max(0, num_start - 40):num_start])
-    if m is None:
-        return False
-    word = m.group(1).lower()
-    if word in _NAME_STOP or word in _MONTHS:
-        return False
-    word_start = max(0, num_start - 40) + m.start(1)
-    opening = text[:word_start].rstrip(" \t*_\"'“‘(#>•-")
-    if opening and opening[-1] not in ".!?:;\n":
-        return True
-    after = re.match(r"[ \t]+[*_]*([A-Za-z])", text[num_start:num_start + 60].lstrip("0123456789"))
-    return after is not None and after.group(1).isupper()
-
-
 # Three capitals before or after a number are a currency only when they are
 # a currency's ISO 4217 code. Anything else is a word, a unit or an item's
 # code: "162 LED panels" was read as 162 in a currency "LED", not the
@@ -610,7 +575,6 @@ def find_figures(text: str, fmt: NumberFormat = PLAIN, *, everything: bool = Fal
                         not following
                         or following in _NOT_COUNTED
                         or _word_before(text, m.start()) in _LABEL_BEFORE
-                        or _names_it(text, num_start)
                         or text[num_end:num_end + 1] != " "
                     ):
                         continue
@@ -1362,7 +1326,7 @@ def sources_for(
     src.differences, src.ratios, src.changes = sorted(diffs), sorted(ratios), sorted(changes)
     src.given = sorted({v for text in _capped(given) for v in numbers_in(text, fmt)})
     src.text = sorted({v for text in _capped(texts) for v in numbers_in(text, fmt)})
-    src.names = _item_names(results)
+    src.names = sorted({*_item_names(results), *_party_names(results)})
     return src
 
 
@@ -1426,6 +1390,79 @@ def _item_names(results: Iterable[ErpnextResult]) -> list[str]:
         if isinstance(record, dict):
             for key in _MASTER_NAME_FIELDS:
                 keep(record.get(key))
+    return sorted(found)
+
+
+# Parties', places' and projects' names the turn read, which can hold a
+# whole number that is part of the name ("Station 4", "Route 66 Supplies",
+# "Building 2"): the rows' and records' own name fields, and the titles the
+# connector gives for these doctypes.
+_PARTY_DOCTYPES = frozenset({"Customer", "Supplier", "Address", "Project"})
+_PARTY_NAME_FIELDS = frozenset({
+    "customer", "customer_name", "supplier", "supplier_name", "party_name", "address_title",
+    "project", "project_name",
+})
+_PARTY_NAME_WORDS = 6
+_PARTY_NAME_CHARS = 60
+_PARTY_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9&'’.\- ]*")
+
+
+def _party_name(value: object) -> str:
+    """``value`` as a name that may hold a count-like number, or "". A party
+    or an address can be named by whoever writes it, so it counts only as a
+    short name with letters, spaces and whole numbers (no separators, no
+    colon, no money), and never with a document word right after its number
+    ("Acme 7 invoices" is a count, whatever a customer is called)."""
+    if not isinstance(value, str) or len(value) > _PARTY_NAME_CHARS:
+        return ""
+    name = " ".join(value.split())
+    words = name.split(" ")
+    if not name or len(words) > _PARTY_NAME_WORDS or not _PARTY_NAME_RE.fullmatch(name):
+        return ""
+    numbers = [i for i, w in enumerate(words) if w.isdigit()]
+    if not numbers or any(not w.isdigit() and any(c.isdigit() for c in w) for w in words):
+        return ""
+    for i in numbers:
+        after = words[i + 1].casefold().rstrip(".") if i + 1 < len(words) else ""
+        if after and (after in _RECORD_NOUNS or after.rstrip("s") in _RECORD_NOUNS
+                      or after.removesuffix("es") in _RECORD_NOUNS or after in _NOT_COUNTED):
+            return ""
+    return name
+
+
+def _party_names(results: Iterable[ErpnextResult]) -> list[str]:
+    """The customer, supplier, address and project names the turn's results
+    give that hold a whole number (``_party_name``)."""
+    found: set[str] = set()
+
+    def keep(value: object) -> None:
+        name = _party_name(value)
+        if name and len(found) < MAX_NAMES_WITH_NUMBERS:
+            found.add(name)
+
+    def fields(row: object, own: object) -> None:
+        if not isinstance(row, dict):
+            return
+        for key in _PARTY_NAME_FIELDS:
+            keep(row.get(key))
+        if isinstance(own, str) and own in _PARTY_DOCTYPES:
+            keep(row.get("name"))
+
+    for result in results:
+        payload = result.payload
+        if not isinstance(payload, dict):
+            continue
+        titles = payload.get("titles")
+        if isinstance(titles, dict):
+            for doctype in _PARTY_DOCTYPES:
+                by_id = titles.get(doctype)
+                for title in by_id.values() if isinstance(by_id, dict) else ():
+                    keep(title)
+        own = payload.get("doctype")
+        rows = payload.get("rows")
+        for row in rows if isinstance(rows, list) else ():
+            fields(row, own)
+        fields(payload.get("record"), own)
     return sorted(found)
 
 
