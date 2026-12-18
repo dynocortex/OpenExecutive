@@ -10493,6 +10493,16 @@ integrations:
     nowhere else. A space (or a two-person DM the app was added to) is a
     shared chat (Session.shared_chat, others_spoke_last): the sender there
     is only the department gate's caller, and its actions wait on a card.
+    Anyone else (no team member on People with that email, no email on the
+    event, or People unreadable) runs no turn
+    (google_chat._turn_away_unknown_sender): no retrieval, memory,
+    initiatives, profile, files or alert triage; an integration_inbound row
+    with outcome rejected_unknown_sender; a fixed NOT_ON_PEOPLE_REPLY only
+    in their own DM with the app alone, the same to everyone and at most once
+    a day each (a space or a shared DM hears nothing); the row records their
+    users/{id} as google_user. Why - a guest in a space could read company
+    knowledge through the app. Unlike Slack, Discord and Telegram it raises
+    no roster request (roster_requests.CHANNELS has no google_chat).
   setup_status: |
     GET /setup/status (api/routes/setup_status.py; checks in
     api/setup_checks.py) backs the UI's Settings → Setup status page:
