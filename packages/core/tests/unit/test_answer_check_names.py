@@ -458,3 +458,12 @@ def test_a_party_name_followed_by_a_document_word_counts_it(text: str) -> None:
 def test_a_party_named_with_count_words_never_hides_a_count(name: str, text: str) -> None:
     planted = _rows("Customer", {"name": name, "customer_name": name})
     assert _figures(text, planted) != []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Acme 7 still has open invoices.", "Acme 7 has overdue bills.", "Acme 7 is still owed orders."],
+)
+def test_a_verb_after_a_party_name_keeps_its_number(text: str) -> None:
+    named = _rows("Customer", {"name": "CUST-1", "customer_name": "Acme 7"})
+    assert _figures(text, named) == []

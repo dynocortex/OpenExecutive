@@ -1422,6 +1422,9 @@ _PARTY_STOP = frozenset({
     "with", "within", "draft", "submitted", "returned", "billed", "delivered", "ordered", "sold",
     "bought", "outstanding", "next", "last", "first", "another", "extra", "lost", "won", "found",
 })
+# Verbs in _PARTY_STOP: after a party's name they start what is said about
+# it, so a document word past them isn't counted by the name's number.
+_VERBS = frozenset({"has", "have", "had", "is", "are", "was", "were", "owe", "owes", "owed", "got", "made"})
 _PARTY_NAME_WORDS = 6
 _PARTY_NAME_CHARS = 60
 _PARTY_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9&'’.\- ]*")
@@ -1506,7 +1509,8 @@ def _party_spans(text: str, names: list[str]) -> list[tuple[int, int]]:
             following = _word_after(text, m.end()) if ends_on_number else ""
             # Past status words between ("Acme 7 overdue invoices").
             at, skipped = m.end(), 0
-            while following in _PARTY_STOP and skipped < 3:
+            # A verb ends it: "Acme 7 still has open invoices" is about Acme 7.
+            while following in _PARTY_STOP and following not in _VERBS and skipped < 3:
                 step = re.match(r"[ \t*_]*[A-Za-z][A-Za-z'’-]*", text[at:at + 40])
                 if step is None:
                     break
