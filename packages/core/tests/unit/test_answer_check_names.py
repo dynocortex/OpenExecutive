@@ -360,7 +360,7 @@ PLACES = (
         "Station 4 panels are due on Friday.",
         "Route 66 Supplies has open orders.",
         "- Route 66 Supplies: open orders",
-        "Two of the Building 2 invoices are still open.",
+        "The Building 2 lease is up for renewal.",
         "Unit 7 Fitters signed for the delivery.",
         "Ask **Bay 12 Timber** to recount.",
     ],
@@ -390,6 +390,10 @@ def test_a_number_inside_a_name_the_turn_read_is_the_names(text: str) -> None:
         ("Route 66 is closed for 3 deliveries.", ["3"]),
         # A name's number with a mark is a figure.
         ("Station $4 panels", ["$4"]),
+        # A document word after the name: its number counts those.
+        ("Two of the Building 2 invoices are still open.", ["2"]),
+        # A party's name matches only in its own letter case.
+        ("The station 4 panels are due on Friday.", ["4"]),
     ],
 )
 def test_a_count_beside_a_capital_is_still_checked(text: str, flagged: list[str]) -> None:
@@ -410,6 +414,8 @@ def test_a_count_beside_a_capital_is_still_checked(text: str, flagged: list[str]
         "A" * 70 + " 7",             # too long
         "Acme",                     # no number
         "SO-0042 Acme 7x",           # a number joined to letters
+        # Words a reply puts before a count (the security review's probes).
+        "Has 4", "owes 2", "Total 12", "Overdue 3", "and 5", "7 Acme",
     ],
 )
 def test_a_party_set_name_counts_only_when_it_looks_like_a_name(name: str) -> None:
@@ -421,3 +427,31 @@ def test_a_party_set_name_counts_only_when_it_looks_like_a_name(name: str) -> No
 def test_a_party_named_like_a_count_never_hides_one() -> None:
     planted = _rows("Customer", {"name": "Acme 7 Invoices", "customer_name": "Acme 7 Invoices"})
     assert _figures("Acme 7 invoices are overdue.", planted) == ["7"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Acme 7 invoices are overdue.",
+        "Acme 7 orders shipped this week.",
+        "Acme 7 bills are due.",
+    ],
+)
+def test_a_party_name_followed_by_a_document_word_counts_it(text: str) -> None:
+    named = _rows("Customer", {"name": "CUST-1", "customer_name": "Acme 7"})
+    assert _figures(text, named) == ["7"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Has 4", "Birch has 4 invoices overdue."),
+        ("owes 2", "Birch owes 2 invoices."),
+        ("Total 12", "Total 12 invoices are open."),
+        ("Overdue 3", "You have overdue 3 invoices."),
+        ("and 5", "Acme and 5 other customers are waiting."),
+    ],
+)
+def test_a_party_named_with_count_words_never_hides_a_count(name: str, text: str) -> None:
+    planted = _rows("Customer", {"name": name, "customer_name": name})
+    assert _figures(text, planted) != []
