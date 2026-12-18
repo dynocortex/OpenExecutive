@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AI_NOTICE, HOME_AI_NOTICE_ID } from "@/lib/aiNotice";
 import {
   ackAlert,
   answerAlert,
@@ -1076,12 +1077,13 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
           </header>
 
           {onContinue && (
+            <>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 submitAsk();
               }}
-              className="mb-6 flex items-center gap-2 rounded-2xl border border-line bg-surface-elevated p-2 pl-4 shadow-sm focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/20"
+              className="flex items-center gap-2 rounded-2xl border border-line bg-surface-elevated p-2 pl-4 shadow-sm focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/20"
             >
               <input
                 type="text"
@@ -1089,6 +1091,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 onChange={(e) => setAskText(e.target.value)}
                 placeholder={`Ask ${product} anything…`}
                 aria-label={`Ask ${product}`}
+                aria-describedby={HOME_AI_NOTICE_ID}
                 className="min-w-0 flex-1 bg-transparent py-2 text-base text-fg placeholder:text-fg-muted focus:outline-none"
               />
               <button
@@ -1100,6 +1103,10 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 <Icon name="arrow-send" size="w-4 h-4" />
               </button>
             </form>
+            <p id={HOME_AI_NOTICE_ID} className="mb-6 mt-2 text-center text-xs text-fg-muted">
+              {AI_NOTICE}
+            </p>
+            </>
           )}
 
           {loading && <PageSpinner />}

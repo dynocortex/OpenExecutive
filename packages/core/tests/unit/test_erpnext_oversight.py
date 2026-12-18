@@ -74,6 +74,24 @@ def test_a_made_draft_is_one_record_with_who_what_and_its_seal(
     assert record["private"] is False
 
 
+def test_clearing_peoples_words_changes_nothing_in_the_record(
+    erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
+) -> None:
+    """The record is built from the cards, not from the audit rows whose
+    words are cleared after a while (audit/text_retention.py)."""
+    from openexecutive.audit.logger import get_audit_logger
+
+    _made(erp, roster)
+    before = oversight.records(reader=roster.principal)
+    assert before
+    audit = get_audit_logger()
+    audit.log("chat_turn", "User: restock ITEM-1", details={"direction": "in"})
+    assert audit.redact_text(datetime.now(UTC) + timedelta(minutes=1), days=90) >= 1
+    after = oversight.records(reader=roster.principal)
+    assert after == before
+    assert oversight.to_csv(after) == oversight.to_csv(before)
+
+
 def test_what_someone_elses_card_said_stays_theirs(
     erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any],
 ) -> None:

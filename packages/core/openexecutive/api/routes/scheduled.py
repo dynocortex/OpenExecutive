@@ -191,6 +191,8 @@ def cancel_scheduled(
     audit_log(
         "scheduled_action_cancelled",
         f"Cancelled scheduled {row.kind} #{action_id}: {row.intent_text[:120]}",
+        # The conversation it was asked in, so deleting that clears these words.
+        session_id=row.originating_session_id,
         actor=actor,
         details={
             "action_id": action_id,

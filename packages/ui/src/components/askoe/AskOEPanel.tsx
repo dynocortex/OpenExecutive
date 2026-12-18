@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AI_NOTICE, HELP_AI_NOTICE_ID } from "@/lib/aiNotice";
 import Icon from "@/components/Icon";
 import Message from "@/components/Message";
 import TurnStatusRow, { useTurnClock } from "@/components/TurnStatusRow";
@@ -424,6 +425,7 @@ export default function AskOEPanel() {
           <div className="flex items-end gap-2">
             <textarea
               ref={inputRef}
+              aria-describedby={HELP_AI_NOTICE_ID}
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -463,6 +465,9 @@ export default function AskOEPanel() {
               </button>
             )}
           </div>
+          <p id={HELP_AI_NOTICE_ID} className="mt-2 text-center text-xs text-fg-muted">
+            {AI_NOTICE}
+          </p>
         </div>
       </aside>
     </>

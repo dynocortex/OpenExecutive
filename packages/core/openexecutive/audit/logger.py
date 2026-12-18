@@ -172,7 +172,7 @@ EVENT_TYPES: tuple[str, ...] = (
     # deleted again when the brief doesn't land.
     "meeting_brief_prepared",  # a press made a brief: the tool and the party type only; never a name or the meeting
     # How long a conversation's words are kept (audit/text_retention.py) — private to the principal.
-    "audit_text_cleared",  # conversation text was cleared from turn, tool and specialist rows: why, a count and the cutoff; never text
+    "audit_text_cleared",  # conversation text was cleared from every row but those audit/kept_text.py lists: why, a count and the cutoff; never text
 )
 
 
@@ -525,11 +525,19 @@ _USAGE_SUM_COLS = """
 # written before the brief lands and withdrawn when it doesn't.
 WITHDRAWABLE = frozenset({"meeting_brief_prepared"})
 
-# The rows that carry a conversation's words: what was said and answered, the
-# tool calls with their inputs and results, the specialists' questions and
-# analyses. Their text is cleared after the set period, when a conversation
-# is deleted and when a person is removed (audit/text_retention.py).
-TEXT_EVENT_TYPES: tuple[str, ...] = ("chat_turn", "tool_invocation", "specialist_consult")
+# A conversation's words, and everyone's, are cleared from every row but those
+# of ``audit.kept_text.KEPT_EVENT_TYPES``: after the set period, when a
+# conversation is deleted and when a person is removed
+# (audit/text_retention.py).
+
+# The cleared rows whose ``details.person_id`` (a Google Chat message's is
+# ``sender_person_id``) says whose words they hold, or who tapped the card:
+# cleared with that person, though no conversation of theirs is named. Never
+# a turn's rows, where it can be someone the conversation was about.
+PERSON_TEXT_EVENT_TYPES: tuple[str, ...] = (
+    "attunement", "chat_review", "delegation_inbox_mail", "human_resolution", "integration_inbound",
+    "peer_memory",
+)
 
 # What a cleared row keeps of its details: numbers, flags and these few
 # labels, each only when it reads as a name (a tool, a model, a specialist),
@@ -537,8 +545,22 @@ TEXT_EVENT_TYPES: tuple[str, ...] = ("chat_turn", "tool_invocation", "specialist
 _KEPT_LABELS = frozenset({
     "tool", "kind", "via", "direction", "model", "refused", "held", "specialist", "department",
 })
+# The codes the other cleared rows keep too: where a message came from and what
+# became of it, which step of what, how a check or a pass ended.
+_KEPT_CODES = _KEPT_LABELS | {
+    "channel", "source_channel", "provider", "outcome", "choice", "relation", "op", "phase", "new_status",
+    "metric", "mode", "surface", "source", "collection", "skipped", "failure", "feedback", "run_id",
+    "workflow", "step_id",
+}
+# A pass's own reason code ("done", "expired"); anywhere else a reason can be
+# someone's one typed word.
+_REASON_IS_A_CODE = frozenset({"attunement", "chat_review"})
+# Numbers that say who or where outside this system (a Telegram chat is a
+# person): never kept.
+_OUTSIDE_IDS = frozenset({"chat_id", "user_id", "channel_id", "message_id", "thread_id"})
 _LABEL_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
 _CHAT_LEADS = ("User (added while working)", "User", "Executive")
+_TURN_EVENT_TYPES = ("chat_turn", "tool_invocation", "specialist_consult")
 _CONSULTED_RE = re.compile(r"^Consulted [A-Za-z0-9_\-]{1,60}")
 
 
@@ -555,6 +577,15 @@ def cleared_summary(event_type: str, summary: str, details: dict[str, Any], why:
     elif event_type == "specialist_consult":
         match = _CONSULTED_RE.match(summary)
         label = match.group(0) if match else "Specialist consulted"
+    elif event_type == "integration_inbound":
+        # The channel and nothing else. Never "Inbound …": the brief reads
+        # that as a message it can quote (briefing.live_signals).
+        channel = details.get("channel")
+        label = "Card answered" if details.get("choice") else "Message received"
+        if isinstance(channel, str) and _LABEL_RE.match(channel):
+            label = f"{label} ({channel})"
+    elif event_type != "tool_invocation":
+        label = event_type.replace("_", " ").capitalize()
     else:
         first = summary.split(None, 1)[0].rstrip(":") if summary.strip() else ""
         tool = details.get("tool")
@@ -567,31 +598,55 @@ def cleared_summary(event_type: str, summary: str, details: dict[str, Any], why:
     return f"{label} (text cleared{why})"
 
 
-def cleared_details(details: dict[str, Any], reason: str) -> dict[str, Any]:
-    """``details`` with every piece of text gone: numbers and flags stay, and
-    the few labels in ``_KEPT_LABELS`` when they read as a name."""
+def cleared_details(event_type: str, details: dict[str, Any], reason: str) -> dict[str, Any]:
+    """``details`` with every piece of text gone: numbers and flags stay,
+    except an id outside this system, and the few labels and codes above when
+    they read as a name."""
+    labels: frozenset[str] = _KEPT_LABELS if event_type in _TURN_EVENT_TYPES else _KEPT_CODES
+    if event_type in _REASON_IS_A_CODE:
+        labels = labels | {"reason"}
     kept: dict[str, Any] = {}
     for key, value in details.items():
-        if value is None or isinstance(value, bool | int | float) or isinstance(value, str) and key in _KEPT_LABELS and _LABEL_RE.match(value):
+        if key in _OUTSIDE_IDS:
+            continue
+        if (
+            value is None or isinstance(value, bool | int | float)
+            or (isinstance(value, str) and key in labels and _LABEL_RE.match(value))
+        ):
             kept[key] = value
     kept["text_cleared"] = reason
     return kept
 
 
+def person_text_where(people: str) -> str:
+    """The rows a person's own words are in, for ``redact_text_rows``: those
+    private to them and those naming them as whose words they are. ``people``
+    is SQL for the ids (a ``?`` or a select), used three times."""
+    kinds = ",".join(f"'{t}'" for t in PERSON_TEXT_EVENT_TYPES)
+    return (
+        f"private_to_person IN ({people}) OR (event_type IN ({kinds}) AND "
+        f"(CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.person_id') END IN ({people})"
+        f" OR CASE WHEN json_valid(details_json) THEN json_extract(details_json, '$.sender_person_id') END"
+        f" IN ({people})))"
+    )
+
+
 def redact_text_rows(conn: sqlite3.Connection, where: str, params: tuple[Any, ...], *, why: str, reason: str) -> int:
-    """Clear the words of the ``TEXT_EVENT_TYPES`` rows ``where`` picks, on
-    ``conn``: ``full_json`` emptied, ``summary`` cut to what kind of row it
+    """Clear the words of the rows ``where`` picks, on ``conn``, but those of
+    ``kept_text.KEPT_EVENT_TYPES``: ``full_json`` emptied, ``summary`` cut to what kind of row it
     was (``cleared_summary``) and ``details`` to numbers, flags and names
-    (``cleared_details``). The row, its time, session, turn, actor and
-    privacy stay. A row already cleared is left as it is. Returns how many
+    (``cleared_details``). The row, its time, session, turn, actor
+    (``replace_addresses`` sees to an address there) and privacy stay. A row already cleared is left as it is. Returns how many
     changed; the caller commits. Raises on a database error."""
-    marks = ",".join("?" for _ in TEXT_EVENT_TYPES)
+    from openexecutive.audit.kept_text import KEPT_EVENT_TYPES
+
+    marks = ",".join("?" for _ in KEPT_EVENT_TYPES)
     rows = conn.execute(
         "SELECT id, event_type, summary, details_json FROM audit_log"
-        f" WHERE event_type IN ({marks}) AND ({where})"
+        f" WHERE event_type NOT IN ({marks}) AND ({where})"
         " AND (details_json IS NULL OR NOT json_valid(details_json)"
         "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
-        (*TEXT_EVENT_TYPES, *params),
+        (*KEPT_EVENT_TYPES, *params),
     ).fetchall()
     for row in rows:
         try:
@@ -603,9 +658,66 @@ def redact_text_rows(conn: sqlite3.Connection, where: str, params: tuple[Any, ..
             "UPDATE audit_log SET full_json = NULL, summary = ?, details_json = ? WHERE id = ?",
             (
                 cleared_summary(row[1], str(row[2] or ""), details, why),
-                json.dumps(cleared_details(details, reason), default=str),
+                json.dumps(cleared_details(row[1], details, reason), default=str),
                 row[0],
             ),
+        )
+    return len(rows)
+
+
+# Who signed in is said by address, in the summary as well as the actor.
+SIGN_IN_EVENT_TYPES = ("auth_login", "auth_logout")
+_ADDRESS_RE = re.compile(r"[^\s()<>,;]+@[^\s()<>,;]+")
+
+
+def _address_holders(conn: sqlite3.Connection) -> dict[str, list[int]]:
+    """Every address on the People list, aliases and archived people's too,
+    with the ids of everyone who has it. Empty on a file without people."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    held: dict[str, set[int]] = {}
+    for table, query in (
+        ("people", "SELECT id, email FROM people WHERE email IS NOT NULL"),
+        ("person_emails", "SELECT person_id, email FROM person_emails"),
+    ):
+        if table in tables:
+            for person_id, email in conn.execute(query):
+                held.setdefault(str(email).strip().lower(), set()).add(int(person_id))
+    return {address: sorted(ids) for address, ids in held.items()}
+
+
+def replace_addresses(conn: sqlite3.Connection, older_than: str) -> int:
+    """On every row written before ``older_than``, whatever its type, the
+    address in ``actor`` (and in a sign-in row's ``summary``) replaced by whose
+    it is: ``person:<id>``, every id when several people have had it (never a
+    guess between them), ``unknown`` when nobody on the People list has. The
+    rest of the row stays. Only the period does this, never a delete or an
+    archive: a new sign-in row's address helps look into an attack. Returns
+    how many changed; the caller commits. Raises on a database error."""
+    marks = ",".join("?" for _ in SIGN_IN_EVENT_TYPES)
+    rows = conn.execute(
+        "SELECT id, event_type, actor, summary FROM audit_log WHERE ts < ?"
+        f" AND (actor LIKE '%@%' OR (event_type IN ({marks}) AND summary LIKE '%@%'))",
+        (older_than, *SIGN_IN_EVENT_TYPES),
+    ).fetchall()
+    if not rows:
+        return 0
+    held = _address_holders(conn)
+
+    def who(address: str) -> str:
+        ids = held.get(address.strip().lower(), [])
+        return ", ".join(f"person:{i}" for i in ids) or "unknown"
+
+    for row_id, event_type, actor, summary in rows:
+        actor, summary = actor or "", summary or ""
+        if event_type in SIGN_IN_EVENT_TYPES:
+            if "@" in actor:
+                summary = summary.replace(actor, who(actor))
+            summary = _ADDRESS_RE.sub(lambda m: who(m.group(0)), summary)
+            if "@" in summary:
+                summary = event_type.replace("_", " ").capitalize()
+        conn.execute(
+            "UPDATE audit_log SET actor = ?, summary = ? WHERE id = ?",
+            ((who(actor) if "@" in actor else actor) or None, summary, row_id),
         )
     return len(rows)
 
@@ -827,15 +939,30 @@ class AuditLogger:
             return 0
 
     def redact_text(self, older_than: datetime, *, days: int) -> int:
-        """Clear the words of every turn, tool and specialist row written
+        """Clear the words of every row that carries people's words written
         before ``older_than`` (``redact_text_rows``): the period, from the
         daily hook in ``audit.text_retention`` alone. Returns how many
         changed; raises on a database error."""
         cutoff = older_than.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         return self._redact("ts < ?", (cutoff,), why=f" after {days} days", reason="period")
 
+    def replace_old_addresses(self, older_than: datetime) -> int:
+        """Put a person's number for the address on every row written before
+        ``older_than`` (``replace_addresses``): from the daily hook in
+        ``audit.text_retention`` alone. Returns how many changed; raises on a
+        database error."""
+        if not self._db_path.exists():
+            return 0
+        with _get_conn(self._db_path) as conn:
+            conn.execute("PRAGMA secure_delete=ON")
+            changed = replace_addresses(conn, older_than.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+            conn.commit()
+            if changed:
+                _checkpoint(conn)
+        return changed
+
     def redact_session_text(self, session_id: str, *, since: datetime) -> int:
-        """Clear the words of every turn, tool and specialist row of the
+        """Clear the words of every row that carries them in the
         conversation ``session_id`` written from ``since``, every speaker's: from
         ``memory.session_store.delete_session`` alone, after the delete's own
         access check. Returns how many changed; raises on a database error."""
@@ -848,12 +975,14 @@ class AuditLogger:
         )
 
     def redact_person_text(self, person_id: int, session_ids: list[str]) -> int:
-        """Clear the words of every turn, tool and specialist row that is
-        ``person_id``'s own, and of their conversations ``session_ids``: from
+        """Clear the words of every row that is ``person_id``'s own
+        (``person_text_where``), and of their conversations ``session_ids``: from
         ``people.store._after_archive`` alone. Returns how many changed;
         raises on a database error."""
         ids = [s for s in session_ids if s]
-        changed = self._redact("private_to_person = ?", (int(person_id),), why=": person removed", reason="removed")
+        changed = self._redact(
+            person_text_where("?"), (int(person_id),) * 3, why=": person removed", reason="removed",
+        )
         for start in range(0, len(ids), 500):
             chunk = ids[start:start + 500]
             changed += self._redact(

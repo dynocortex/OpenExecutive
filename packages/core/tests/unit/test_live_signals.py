@@ -622,6 +622,34 @@ def test_a_roster_email_says_whether_it_got_its_reply(
     assert not any("replied" in line or "no reply" in line for line in shared.inbound)
 
 
+def test_a_deleted_conversation_never_makes_an_answered_email_look_unanswered(
+    audit: AuditLogger, roster: SimpleNamespace,
+) -> None:
+    """Deleting a conversation clears its messages' and replies' words
+    (audit/text_retention.py): the brief then says nothing of them, and the
+    rest of the day reads as before."""
+    from openexecutive.integrations import unanswered_mail
+
+    for topic, thread, session in (("Re: LP question", "t1", "email:t1"), ("Budget", "t2", "email:t2")):
+        audit.log(
+            "integration_inbound", f"Inbound email from {roster.teammate}: {topic}", actor="email",
+            session_id=session, details={"channel": "email", "from": roster.teammate, "subject": topic,
+                                         "message_id": f"m-{thread}", "thread_id": thread},
+        )
+        audit.log(
+            "integration_outbound", unanswered_mail.REPLIED_SUMMARY + roster.teammate, actor="email",
+            session_id=session, details={"channel": "email", "thread_key": thread}, private=True,
+        )
+    assert len(live_signals.gather_live_signals(_since(), include_private=True).inbound) == 2
+
+    audit.redact_session_text("email:t1", since=datetime.now(UTC) - timedelta(days=1))
+
+    signals = live_signals.gather_live_signals(_since(), include_private=True)
+    assert len(signals.inbound) == 1
+    assert "(the Executive replied)" in signals.inbound[0] and "Budget" in signals.inbound[0]
+    assert not signals.stuck
+
+
 def test_a_name_inside_a_longer_name_is_not_an_impostor() -> None:
     from openexecutive.briefing.live_signals import _uses_principal_name
 
