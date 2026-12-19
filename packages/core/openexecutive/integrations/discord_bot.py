@@ -702,6 +702,57 @@ async def _hold_unknown_sender(
     )
 
 
+def _is_bot_dm(interaction: Any) -> bool:
+    """Whether a slash command came from the person's DM with the bot.
+
+    Discord builds a DM channel for any private conversation the command runs
+    in, a DM between two people included, so the interaction's context says
+    which: only a DM with the bot is one."""
+    import discord
+
+    context = getattr(interaction, "context", None)
+    return bool(getattr(context, "dm_channel", False)) and isinstance(interaction.channel, discord.DMChannel)
+
+
+def _served_here(interaction: Any, bot: Any) -> bool:
+    """Whether a slash command came from a place it answers in: the person's
+    DM with the bot, or a server the bot is in.
+
+    Anything else (a DM or group DM between people, a server the bot isn't
+    in, a payload without its context) is refused. The commands' install and
+    context settings ask Discord for the same, but a copy registered before
+    them may still be offered, and discord.py doesn't check them itself."""
+    if _is_bot_dm(interaction):
+        return True
+    guild_id = getattr(interaction, "guild_id", None)
+    return guild_id is not None and bot.get_guild(guild_id) is not None
+
+
+NOT_HERE_TEXT = "Use this command in a server channel or in a DM with me."
+
+
+def _ask_conversation(interaction: Any, bot_user_id: int | None) -> tuple[str, str, bool]:
+    """(session id, title, is_dm) for a /ask, the same whether it is answered
+    now or held and replayed later:
+
+    - a DM with the bot joins the DM's conversation (discord:dm:{user});
+    - a bot-owned thread joins that thread's conversation;
+    - anywhere else, the person's rolling conversation in that channel, the
+      one an @mention there joins. The reply is posted in the channel, so it
+      never draws on their DM or another channel.
+    """
+    import discord
+
+    user_id = str(interaction.user.id)
+    name = getattr(interaction.user, "display_name", "") or ""
+    if _is_bot_dm(interaction):
+        return f"discord:dm:{user_id}", f"Discord DM ({name})", True
+    channel = interaction.channel
+    if isinstance(channel, discord.Thread) and bot_user_id is not None and channel.owner_id == bot_user_id:
+        return f"discord:thread:{channel.id}", f"Discord #{channel.name}", False
+    return f"discord:channel:{interaction.channel_id}:{user_id}", f"Discord /ask ({name})", False
+
+
 async def _replay_held(message: Any, _request: Any) -> bool:
     """Replay a message held while its sender was off the roster."""
     p = message.payload
@@ -711,6 +762,13 @@ async def _replay_held(message: Any, _request: Any) -> bool:
         return False
     is_dm = bool(p.get("is_dm"))
     channel = str(p.get("discord_channel") or "")
+    # A reply posted in a channel runs in that channel's conversation, even
+    # for a row held with the DM's id (as a channel /ask once was).
+    session_id = str(p.get("session_id") or "")
+    if not is_dm and channel and (not session_id or session_id.startswith("discord:dm:")):
+        session_id = f"discord:channel:{channel}:{user_id}"
+    elif not session_id:
+        session_id = f"discord:dm:{user_id}"
 
     async def _send(reply: str) -> None:
         if is_dm or not channel:
@@ -726,7 +784,7 @@ async def _replay_held(message: Any, _request: Any) -> bool:
         thread_id=p.get("thread_id"),
         send_fn=_send,
         is_dm=is_dm,
-        session_id=str(p.get("session_id") or f"discord:dm:{user_id}"),
+        session_id=session_id,
         session_title=str(p.get("session_title") or "Discord"),
         author_display_name=p.get("author_display_name"),
     )
@@ -1407,9 +1465,17 @@ def create_discord_bot():
     # Slash commands
     # ------------------------------------------------------------------ #
 
+    # Installed in servers only, and offered in a server or a DM with the bot,
+    # never in a DM or group DM between people (`_served_here`).
     @bot.tree.command(name="ask", description=f"Ask {product_name()} anything"[:100])
+    @app_commands.allowed_installs(guilds=True, users=False)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=False)
     @app_commands.describe(prompt="Your question or request")
     async def slash_ask(interaction: discord.Interaction, prompt: str) -> None:
+        if not _served_here(interaction, bot):
+            logger.info("Discord /%s refused outside a server or the bot's DM", interaction.command.name if interaction.command else "?")
+            await interaction.response.send_message(NOT_HERE_TEXT, ephemeral=True)
+            return
         # Roster gate BEFORE defer. If we deferred first and then no
         # follow-up was sent, Discord would hang on a "thinking…"
         # spinner until the 15-minute interaction-token expiry.
@@ -1441,15 +1507,20 @@ def create_discord_bot():
             # to the sender; then hold the prompt for the principal.
             await interaction.response.send_message(ACK_TEXT, ephemeral=True)
             if prompt.strip():
+                # Replayed where it was asked, in the conversation a live
+                # /ask there joins: a channel's never reads the DM's.
+                held_session, held_title, held_dm = _ask_conversation(
+                    interaction, bot.user.id if bot.user is not None else None
+                )
                 await _hold_unknown_sender(
                     text=prompt.strip(),
                     discord_user_id=str(interaction.user.id),
                     discord_channel=str(interaction.channel_id),
                     message_id=str(interaction.id),
                     thread_id=None,
-                    is_dm=isinstance(interaction.channel, discord.DMChannel),
-                    session_id=f"discord:dm:{interaction.user.id}",
-                    session_title=f"Discord DM ({interaction.user.display_name})",
+                    is_dm=held_dm,
+                    session_id=held_session,
+                    session_title=held_title,
                     author_display_name=getattr(interaction.user, "display_name", None),
                     send_ack=_already_acknowledged,
                 )
@@ -1465,27 +1536,10 @@ def create_discord_bot():
             await interaction.followup.send("Please provide a non-empty prompt.")
             return
 
-        is_dm = isinstance(interaction.channel, discord.DMChannel)
         user_id = str(interaction.user.id)
-        # /ask continuity rules:
-        # - DM: join the same conversation as regular DMs (discord:dm:{user_id}).
-        # - Inside a bot-owned thread: join that thread's conversation so /ask
-        #   sees the prior context (avoids a confusing fresh start).
-        # - Anywhere else: per-user rolling session — slash commands are
-        #   user-private and there's no shared thread to scope to.
-        if is_dm:
-            ask_session_id = f"discord:dm:{user_id}"
-            ask_title = f"Discord DM ({interaction.user.display_name})"
-        elif (
-            isinstance(interaction.channel, discord.Thread)
-            and bot.user is not None
-            and interaction.channel.owner_id == bot.user.id
-        ):
-            ask_session_id = f"discord:thread:{interaction.channel.id}"
-            ask_title = f"Discord #{interaction.channel.name}"
-        else:
-            ask_session_id = f"discord:user:{user_id}"
-            ask_title = f"Discord /ask ({interaction.user.display_name})"
+        ask_session_id, ask_title, is_dm = _ask_conversation(
+            interaction, bot.user.id if bot.user is not None else None
+        )
 
         await _handle_message(
             text=cleaned,
@@ -1503,7 +1557,13 @@ def create_discord_bot():
         )
 
     @bot.tree.command(name="today", description="Get the Today dashboard summary")
+    @app_commands.allowed_installs(guilds=True, users=False)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=False)
     async def slash_today(interaction: discord.Interaction) -> None:
+        if not _served_here(interaction, bot):
+            logger.info("Discord /%s refused outside a server or the bot's DM", interaction.command.name if interaction.command else "?")
+            await interaction.response.send_message(NOT_HERE_TEXT, ephemeral=True)
+            return
         # Roster gate BEFORE defer so a rejected user gets an immediate
         # ephemeral message instead of a hung "thinking…" spinner.
         from openexecutive.people.store import find_person_by_discord_id
