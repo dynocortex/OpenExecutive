@@ -12689,7 +12689,10 @@ integrations:
     report, a record, a SENSITIVE_DOCTYPES DocType matched without case or
     surrounding spaces, filters other than a mapping or [field, op, value]
     rows of scalars or flat lists, a read over the 4000 cap) marks the
-    turn. A read whose result reads as an error, isError or text opening
+    turn, and so does any other successful erpnext__ call (party_activity,
+    export_rows and the rest) except the show tool, describe_doctype,
+    describe_report, search_catalog and the calls this app's own code
+    makes (ERPNEXT_CODE_ONLY_TOOLS, ERPNEXT_AUTHORITY_TOOL; _not_reads). A read whose result reads as an error, isError or text opening
     with one of the gateway's _ERROR_TEXT_PREFIXES ("Tool error:" is how
     the MCP client renders an oe_connector refusal), is left out of it
     (note_erpnext_call's refused), while call and the answer check keep

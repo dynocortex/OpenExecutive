@@ -767,6 +767,26 @@ def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool, refused:
             turn.call = {"tool": _READ_CALLS[normalized], "arguments": plain}
         if not refused:
             turn.note_read(_READ_CALLS[normalized], plain)
+    elif not refused and normalized not in _not_reads():
+        # Any other ERPNext read (a party's story, an export, the approvals
+        # waiting...): the answer isn't the one list's alone.
+        turn.other_read = True
+
+
+def _not_reads() -> frozenset[str]:
+    """ERPNext calls that read no rows the answer could rest on: what a
+    DocType, report or catalogue holds, and those this app's own code makes
+    to check an answer or who may decide."""
+    from openexecutive.prompts.connected_systems import (
+        ERPNEXT_AUTHORITY_TOOL,
+        ERPNEXT_CODE_ONLY_TOOLS,
+        ERPNEXT_SHOW_TOOL,
+    )
+
+    return frozenset({
+        ERPNEXT_SHOW_TOOL, ERPNEXT_AUTHORITY_TOOL, *ERPNEXT_CODE_ONLY_TOOLS,
+        "erpnext__describe_doctype", "erpnext__describe_report", "erpnext__search_catalog",
+    })
 
 
 def note_panel_card(decision_id: int) -> None:

@@ -596,6 +596,32 @@ def test_the_same_list_read_twice_still_names_it() -> None:
     assert shown.show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
 
 
+def test_looking_up_a_doctype_or_checking_the_answer_reads_no_other_list() -> None:
+    from openexecutive.prompts.connected_systems import ERPNEXT_CODE_ONLY_TOOLS
+
+    calls = [
+        ("erpnext__describe_doctype", {"doctype": "Sales Invoice"}, False),
+        ("erpnext__search_catalog", {"query": "overdue"}, False),
+        ("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+        ("erpnext__show_in_erpnext", {"view": {"kind": "list", "doctype": "Sales Invoice"}}, False),
+        *[(name, {"text": "x"}, False) for name in sorted(ERPNEXT_CODE_ONLY_TOOLS)],
+    ]
+    assert _reads(*calls).show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
+def test_a_refused_other_read_leaves_the_list() -> None:
+    shown = _noted()
+    token = erpnext_panel._turn_views.set(shown)
+    try:
+        erpnext_panel.note_erpnext_call("erpnext__party_activity", {"party": "Metro"}, failed=False, refused=True)
+        erpnext_panel.note_erpnext_call(
+            "erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, failed=False
+        )
+    finally:
+        erpnext_panel._turn_views.reset(token)
+    assert shown.show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
 def test_a_refused_try_then_its_retry_names_the_retry() -> None:
     shown = _noted()
     token = erpnext_panel._turn_views.set(shown)
@@ -623,6 +649,11 @@ def test_a_refused_try_then_its_retry_names_the_retry() -> None:
          ("erpnext__run_report", {"report_name": "Stock Balance"}, False)],
         [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
          ("erpnext__get_record", {"doctype": "Customer", "name": "Metro"}, False)],
+        # Any other ERPNext read beside it: a party's story, an export.
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__party_activity", {"party_type": "Customer", "party": "Metro"}, False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__party_brief", {"party": "Metro"}, False)],
         # A DocType never shown in a view.
         [("erpnext__list_records", {"doctype": "Salary Slip", "filters": {"docstatus": 1}}, False)],
         [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
