@@ -8,6 +8,9 @@
   go, their address leaves the audit log, and their People row is blanked
   with its id kept. Other people's rows and the kept audit kinds stay.
 - It prints no name and no address.
+- A report leaves every file byte for byte (no -wal, -shm or journal made),
+  never opens the index's client, and refuses changes left waiting beside the
+  database. Both modes refuse while the API runs (it holds the reset lock).
 """
 from __future__ import annotations
 
@@ -21,7 +24,9 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
 
+import chromadb
 import pytest
+from chromadb.config import Settings as ChromaSettings
 
 from openexecutive.audit import kept_text
 from openexecutive.audit import logger as audit_logger
@@ -133,29 +138,6 @@ def test_the_installed_clearing_is_used_when_there_is_one() -> None:
 # --------------------------------------------------------------------------- #
 
 
-class _Col:
-    def __init__(self, rows: dict[str, dict[str, Any]]) -> None:
-        self.rows = rows
-
-    def get(self, where: dict[str, Any], include: list[str]) -> dict[str, list[str]]:
-        (key, value), = where.items()
-        return {"ids": [i for i, meta in self.rows.items() if meta.get(key) == value]}
-
-    def delete(self, ids: list[str]) -> None:
-        for i in ids:
-            self.rows.pop(i, None)
-
-
-class _Client:
-    def __init__(self, cols: dict[str, _Col]) -> None:
-        self.cols = cols
-
-    def get_collection(self, name: str) -> _Col:
-        if name not in self.cols:
-            raise ValueError(name)
-        return self.cols[name]
-
-
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from openexecutive.knowledge.store import ChromaDBStore
@@ -164,8 +146,6 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     company = tmp_path / "company"
     (company / "docs").mkdir(parents=True)
     chroma = tmp_path / "chroma_db"
-    chroma.mkdir()
-    sqlite3.connect(str(chroma / "chroma.sqlite3")).execute("CREATE TABLE embedding_metadata (string_value TEXT)")
     monkeypatch.setattr(people_store, "DB_PATH", db)
     monkeypatch.setattr(episodic, "DB_PATH", db)
     episodic.initialize_db(db)
@@ -255,17 +235,23 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         due_at=datetime.now(UTC) + timedelta(days=3), originating_session_id="dana-1",
     ) is not None
 
-    client = _Client({
-        ChromaDBStore.RESEARCH_COLLECTION: _Col({
+    # A real index on disk: the report reads its SQLite file, --apply deletes through the client.
+    client = chromadb.PersistentClient(path=str(chroma), settings=ChromaSettings(anonymized_telemetry=False))
+    for name, entries in {
+        ChromaDBStore.RESEARCH_COLLECTION: {
             "r1": {"owner_person_id": dana, "artifact_id": "alert:41"},
             "r2": {"owner_person_id": other, "artifact_id": "alert:42"},
             # Keyed by the run only: found through the run's row.
             "r3": {"artifact_id": "run:wr-dana"},
-        }),
-        ChromaDBStore.COMPANY_COLLECTION: _Col({
-            "c1": {"filename": "dana-notes.md"}, "c2": {"filename": "company-plan.md"},
-        }),
-    })
+            # Another person whose id is Dana's written as text: not Dana's.
+            "r4": {"owner_person_id": str(dana)},
+        },
+        ChromaDBStore.COMPANY_COLLECTION: {"c1": {"filename": "dana-notes.md"}, "c2": {"filename": "company-plan.md"}},
+    }.items():
+        client.get_or_create_collection(name, embedding_function=None).add(
+            ids=list(entries), embeddings=[[0.1, 0.2, 0.3]] * len(entries),
+            documents=["words"] * len(entries), metadatas=list(entries.values()),
+        )
     paths = erase.Paths(db=db, company=company, chroma=chroma)
     monkeypatch.setattr(erase.Paths, "from_settings", classmethod(lambda cls: paths))
     monkeypatch.setattr(erase, "_store", lambda p: SimpleNamespace(_client=client))
@@ -274,6 +260,10 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         marks=marks, tmp=tmp_path,
     )
     people_registry.invalidate()
+
+
+def _ids(world: SimpleNamespace, collection: str) -> set[str]:
+    return set(world.client.get_collection(collection).get(include=[])["ids"])
 
 
 def _rows(db: Path, sql: str, *params: Any) -> list[Any]:
@@ -327,9 +317,9 @@ def test_an_erasure_leaves_nothing_of_theirs(world: SimpleNamespace, capsys: pyt
     assert _rows(db, "SELECT COUNT(*) FROM scheduled_actions WHERE kind = 'open_loop'") == [(0,)]
     assert sorted(p.name for p in (world.company / "docs").iterdir()) == ["company-plan.md"]
     assert not any((world.company / "conversation_files").iterdir())
-    assert set(world.client.cols["recent_research"].rows) == {"r2"}
+    assert _ids(world, "recent_research") == {"r2", "r4"}
     assert _rows(db, "SELECT COUNT(*) FROM workflow_runs") == [(0,)]
-    assert set(world.client.cols["company_docs"].rows) == {"c2"}
+    assert _ids(world, "company_docs") == {"c2"}
 
     # Their People row: archived and blank, its id kept.
     assert _rows(db, "SELECT full_name, email, archived, directory_subject FROM people WHERE id = ?", dana) == [
@@ -367,7 +357,7 @@ def test_a_run_stopped_part_way_is_picked_up_by_the_next(
     args = ["--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir"]
     assert erase.main([*args, str(world.tmp / "b1")]) == 3
     assert "Stopped part-way (OSError)" in capsys.readouterr().out
-    assert set(world.client.cols["recent_research"].rows) == {"r2"}
+    assert _ids(world, "recent_research") == {"r2", "r4"}
     assert _rows(world.db, "SELECT COUNT(*) FROM sessions WHERE caller_person_id = ?", world.dana) == [(2,)]
     monkeypatch.setattr(erase, "clear_and_delete_rows", real)
     assert erase.main([*args, str(world.tmp / "b2")]) == 0, capsys.readouterr().out
@@ -404,3 +394,97 @@ def test_a_shared_address_keeps_the_other_accounts_rows(
     assert _rows(world.db, "SELECT actor FROM audit_log WHERE event_type = 'auth_login' AND ts != ?", later) == [
         (f"person:{world.dana}",)
     ]
+
+
+# --------------------------------------------------------------------------- #
+# A report reads at rest; both modes refuse while the API runs
+# --------------------------------------------------------------------------- #
+
+
+def _files(root: Path) -> dict[str, str]:
+    """Every file under ``root``, by path, with a digest of its bytes."""
+    import hashlib
+
+    return {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*")) if p.is_file()
+    }
+
+
+def _no_client(paths: Any) -> Any:
+    raise AssertionError("a report opened the index's client")
+
+
+def test_the_lock_is_the_demo_resets() -> None:
+    from openexecutive.cli import demo_reset
+
+    assert erase.LOCK_NAME == demo_reset.LOCK_NAME
+
+
+def test_a_report_leaves_every_file_byte_for_byte(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(erase, "_store", _no_client)
+    # The lock's file, as an API that has run once leaves it.
+    (world.company / erase.LOCK_NAME).touch()
+    assert not Path(f"{world.db}-wal").exists() and not Path(f"{world.db}-shm").exists()
+    before = _files(world.tmp)
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    out = capsys.readouterr().out
+    report = json.loads(out[: out.rindex("}") + 1])["before"]
+    assert report["index"] == {"company_docs": 1, "recent_research": 2}
+    assert report["text_hits_db"]
+    # The database, the index's files and the company folder: the same files
+    # (no -wal, -shm or journal made), each byte for byte.
+    assert _files(world.tmp) == before
+
+
+def test_a_report_refuses_changes_waiting_beside_the_database(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import shutil
+
+    # As a process killed mid-run leaves it: -wal and -shm holding changes.
+    writer = sqlite3.connect(str(world.db))
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("UPDATE people SET role = 'changed' WHERE id = ?", (world.dana,))
+    writer.commit()
+    kept = world.tmp / "kept"
+    kept.mkdir()
+    for suffix in ("-wal", "-shm"):
+        shutil.copy(f"{world.db}{suffix}", kept / suffix)
+    writer.close()
+    for suffix in ("-wal", "-shm"):
+        shutil.copy(kept / suffix, f"{world.db}{suffix}")
+    shutil.rmtree(kept)
+    assert Path(f"{world.db}-wal").stat().st_size > 0
+
+    monkeypatch.setattr(erase, "_store", _no_client)
+    (world.company / erase.LOCK_NAME).touch()
+    before = _files(world.tmp)
+    assert erase.main(["--person-id", str(world.dana)]) == 2
+    out = capsys.readouterr().out
+    assert "Refused: episodic_memory.db has changes not yet written into it (episodic_memory.db-wal)" in out
+    assert DANA_EMAIL not in out
+    assert _files(world.tmp) == before
+
+
+def test_both_modes_refuse_while_the_api_runs(world: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    fcntl = pytest.importorskip("fcntl")
+    # As a running API holds it: shared, from its start to its stop.
+    api = (world.company / erase.LOCK_NAME).open("a")
+    fcntl.flock(api, fcntl.LOCK_SH)
+    try:
+        before = _files(world.tmp)
+        assert erase.main(["--person-id", str(world.dana)]) == 2
+        assert "Refused: the API (or a demo reset) is running: stop it first" in capsys.readouterr().out
+        args = ["--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir"]
+        assert erase.main([*args, str(world.tmp / "b")]) == 2
+        assert "running" in capsys.readouterr().out
+        assert not (world.tmp / "b").exists()
+        assert _files(world.tmp) == before
+    finally:
+        api.close()
+    # Stopped: the report runs.
+    assert erase.main(["--person-id", str(world.dana)]) == 0
