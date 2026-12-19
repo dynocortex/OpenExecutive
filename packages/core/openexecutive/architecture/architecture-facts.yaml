@@ -1442,7 +1442,10 @@ routing:
       <UI_BASE_URL>/artifacts/<id>` after resolving the id through
       `artifact_records` (unknown / non-artifact ids error, nothing sent),
       as the speaker and again as the recipient: a link the recipient could
-      not open is refused (attach it to an email instead).
+      not open is refused (attach it to an email instead; a document made
+      from ERP data is never emailed as a file, so its refusal says the
+      owner can download it from their Documents page, and not to paste it
+      into the message).
       The link rides the normal DM path, outbound guard included; it only
       opens for its owner.
     - A mail send / draft through the MCP gateway may attach
@@ -1467,7 +1470,13 @@ routing:
       unexpanded. Normalises a stringified or
       single-object `attachments` first (an unexpanded artifact entry would be
       silently skipped by workspace-mcp, rejected by Graph). Refuses unknown /
-      non-artifact ids, links, extra keys, more than 5 distinct artifacts
+      non-artifact ids, links, extra keys, a document standing on ERP files
+      (erp_files.artifact_marked) or made from ERP data as a share link
+      counts it (artifact_shares.built_on_erp, fail closed: drafted in a
+      conversation that read ERPNext, an ERP job's, a run's that did; it
+      "stays in the app", Documents page, never pasted into the email; the
+      reply card's attachments too, reply_card_tools._artifact_files),
+      more than 5 distinct artifacts
       (repeats dropped) and over 15 MB rendered in total; renders via
       `asyncio.to_thread`. Audits `artifact_attachment_refused` on refusal and
       `artifact_attached` only after a non-error send, both with recipients
@@ -5961,7 +5970,12 @@ chat:
     are standing rules: the chat and panel pass retrieve(standing=True), which puts
     them first in every turn's retrieved block (user turn, uncached; 2,500 chars
     max; left out of the similarity results), even when the short-query bypass
-    skips the search. Front matter is stripped at indexing. Short messages (<80
+    skips the search. Front matter is stripped at indexing. Only the principal
+    adds, deletes or replaces one (api/routes/documents.py: an upload with the
+    flag or over a file whose head has it, and a delete of one, are refused to
+    anyone else; the delete holds the per-name document_lock uploads take; the
+    principal's delete/replace is audited standing_rule_deleted/_replaced;
+    GET /documents gives may_delete). Short messages (<80
     chars) are searched with the previous user message (follow_up_query). Why:
     Nov 5, 2026 retake, "Who owns what" never retrieved (0.66 vs the 0.55 cut).
   answer_check: |
