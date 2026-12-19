@@ -2127,3 +2127,34 @@ async def test_a_dm_after_the_gap_is_saved_and_titled_as_the_next_conversation()
     fresh.assert_not_called()
     assert saved == ["discord:dm:111~2"]
     assert titled == ["discord:dm:111~2"]
+
+
+# ── /today answers only the sender ─────────────────────────────────────────
+
+
+def test_today_answers_only_the_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The principal's /today counts cover every department: typed in a
+    server channel, only they see the reply."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from openexecutive.config import get_settings
+    from openexecutive.integrations import discord_bot
+
+    settings = get_settings().model_copy(update={"discord_bot_token": "tok"})
+    monkeypatch.setattr("openexecutive.config.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_person_by_discord_id", lambda _id: SimpleNamespace(id=1),
+    )
+    monkeypatch.setattr(discord_bot, "today_summary", lambda _pid: "At risk: 2\n" + "x" * 2500)
+    command = discord_bot.create_discord_bot().tree.get_command("today")
+    assert command is not None
+    interaction = MagicMock()
+    interaction.user.id = 100000000000000001
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    asyncio.run(command.callback(interaction))  # type: ignore[call-arg, arg-type]
+    interaction.response.defer.assert_awaited_once_with(thinking=True, ephemeral=True)
+    sends = interaction.followup.send.await_args_list
+    assert len(sends) >= 2 and all(call.kwargs.get("ephemeral") is True for call in sends)

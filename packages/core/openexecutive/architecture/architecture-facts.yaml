@@ -15911,7 +15911,14 @@ company_onboarding:
     The original wizard endpoints (/onboard/start, /onboard/answer,
     /onboard/status/{id}) still serve the form fallback at /onboard?mode=form
     and the `openexecutive onboard` CLI. /onboard/start reads the workspace
-    mode once per session (WizardState.solo); the status response's
+    mode once per session (WizardState.solo), refuses a demo person
+    (demo_gate.refuse_demo_reader) and keeps each session's opener
+    (caller.identity_key) and last use in _wizard_meta, so one unused for
+    _WIZARD_TTL_SECONDS (a day) goes, an opener keeps their newest
+    _MAX_WIZARDS_PER_OPENER (3) and at most _MAX_WIZARD_SESSIONS (200) are
+    held, the least recently used with no answers going first. The opener
+    is the caller's identity_key, so the per-opener bound holds only with
+    signed callers (unsigned, the header names anyone); the status response's
     current_step / total_steps count only the steps that session asks, and
     `optional` says whether the current step can be skipped.
   agent: |
