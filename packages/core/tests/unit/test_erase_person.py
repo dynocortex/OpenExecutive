@@ -252,6 +252,8 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             ids=list(entries), embeddings=[[0.1, 0.2, 0.3]] * len(entries),
             documents=["words"] * len(entries), metadatas=list(entries.values()),
         )
+    # The reset lock's file, as a running API leaves it.
+    (company / erase.LOCK_NAME).touch()
     paths = erase.Paths(db=db, company=company, chroma=chroma)
     monkeypatch.setattr(erase.Paths, "from_settings", classmethod(lambda cls: paths))
     monkeypatch.setattr(erase, "_store", lambda p: SimpleNamespace(_client=client))
@@ -425,8 +427,6 @@ def test_a_report_leaves_every_file_byte_for_byte(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(erase, "_store", _no_client)
-    # The lock's file, as an API that has run once leaves it.
-    (world.company / erase.LOCK_NAME).touch()
     assert not Path(f"{world.db}-wal").exists() and not Path(f"{world.db}-shm").exists()
     before = _files(world.tmp)
     assert erase.main(["--person-id", str(world.dana)]) == 0
@@ -461,7 +461,6 @@ def test_a_report_refuses_changes_waiting_beside_the_database(
     assert Path(f"{world.db}-wal").stat().st_size > 0
 
     monkeypatch.setattr(erase, "_store", _no_client)
-    (world.company / erase.LOCK_NAME).touch()
     before = _files(world.tmp)
     assert erase.main(["--person-id", str(world.dana)]) == 2
     out = capsys.readouterr().out
@@ -488,3 +487,48 @@ def test_both_modes_refuse_while_the_api_runs(world: SimpleNamespace, capsys: py
         api.close()
     # Stopped: the report runs.
     assert erase.main(["--person-id", str(world.dana)]) == 0
+
+
+def test_a_missing_lock_file_is_refused_and_nothing_made(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("fcntl")
+    # The API never ran with this folder, or the path is wrong.
+    (world.company / erase.LOCK_NAME).unlink()
+    before = _files(world.tmp)
+    assert erase.main(["--person-id", str(world.dana)]) == 2
+    assert f"Refused: {erase.LOCK_NAME} isn't in the company folder" in capsys.readouterr().out
+    args = ["--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir"]
+    assert erase.main([*args, str(world.tmp / "b")]) == 2
+    assert _files(world.tmp) == before and not (world.tmp / "b").exists()
+
+
+def test_without_a_file_lock_it_refuses_unless_told(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "fcntl", None)  # as where there is none: the import fails
+    assert erase.main(["--person-id", str(world.dana)]) == 2
+    assert "add --no-lock" in capsys.readouterr().out
+    assert erase.main(["--person-id", str(world.dana), "--no-lock"]) == 0
+
+
+def test_a_report_refuses_index_writes_not_yet_applied(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A write queued for the research collection that its segment never
+    # applied, as an API stopped between the two leaves it.
+    conn = sqlite3.connect(str(world.tmp / "chroma_db" / "chroma.sqlite3"))
+    (collection,) = conn.execute("SELECT id FROM collections WHERE name = 'recent_research'").fetchone()
+    (last,) = conn.execute("SELECT MAX(seq_id) FROM embeddings_queue").fetchone()
+    conn.execute(
+        "INSERT INTO embeddings_queue (seq_id, operation, topic, id, vector, encoding, metadata)"
+        " VALUES (?, 0, ?, 'r9', NULL, NULL, ?)",
+        (last + 1, f"persistent://default/default/{collection}", json.dumps({"owner_person_id": world.dana})),
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(erase, "_store", _no_client)
+    before = _files(world.tmp)
+    assert erase.main(["--person-id", str(world.dana)]) == 2
+    assert "Refused: the search index has writes not yet applied" in capsys.readouterr().out
+    assert _files(world.tmp) == before

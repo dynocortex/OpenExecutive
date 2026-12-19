@@ -34,15 +34,19 @@ no ``--apply`` it changes nothing and prints what it would do: it reads the
 database and the search index's own SQLite file opened immutable, so no file
 beside them is made or touched, and never opens the search index's client. A
 file with changes still waiting beside it (a ``-wal`` or ``-journal`` that
-holds any, left by a process that didn't stop cleanly) can't be read that way:
-the report refuses, and starting the API and stopping it again writes them in.
+holds any), or an index with queued writes its segment hasn't applied, both
+left by a process that didn't stop cleanly, can't be read that way: the
+report refuses, and starting the API and stopping it again writes them in.
 
 **Before running it:** delete (or disable) their user in the identity
 provider, or the directory sync brings them back. Stop the API, so nothing
 writes while it runs and the index isn't open twice: both the report and
 ``--apply`` take the demo reset's lock exclusively for the whole run, which a
-running API holds shared, so either refuses while the API is up. Then, in the
-API's image with the data volume mounted::
+running API holds shared, so either refuses while the API is up. The lock's
+file must already be in the company folder, as a running API leaves it, and
+where there is no file lock (not Linux) the script refuses unless
+``--no-lock`` is given. Then, in the API's image with the data volume
+mounted::
 
     docker compose stop api
     docker compose run --rm --no-deps api python /data/erase-person.py --person-id N
@@ -279,18 +283,30 @@ class Refused(Exception):
 
 
 @contextmanager
-def reset_lock(paths: Paths) -> Iterator[None]:
+def reset_lock(paths: Paths, *, no_lock: bool = False) -> Iterator[None]:
     """The demo reset's lock, taken exclusively for the whole run. A running
     API holds it shared from the first step of its start to the last of its
-    stop, and a reset exclusively, so this refuses while either runs. Where
-    there is no flock (not Linux) there is no lock to take."""
+    stop, and a reset exclusively, so this refuses while either runs.
+
+    Its file must be there already, as a running API leaves it: one missing
+    means the API never ran with this folder, or the path is wrong, so the
+    run refuses and makes nothing. Where there is no flock (not Linux) it
+    refuses too, unless ``no_lock`` says the API is known to be stopped."""
     try:
         import fcntl
     except ImportError:
+        if not no_lock:
+            raise Refused(
+                "there is no file lock here to keep the API out: stop the API and add --no-lock"
+            ) from None
         yield
         return
-    paths.company.mkdir(parents=True, exist_ok=True)
-    handle = (paths.company / LOCK_NAME).open("a")
+    path = paths.company / LOCK_NAME
+    if not path.is_file():
+        raise Refused(
+            f"{LOCK_NAME} isn't in the company folder: the API has never run with this data, or the path is wrong"
+        )
+    handle = path.open("rb")
     try:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -579,6 +595,34 @@ _INDEX_IDS_SQL = (
 )
 
 
+def _index_waiting(conn: sqlite3.Connection, tables: dict[str, set[str]], names: Iterable[str]) -> bool:
+    """Whether the index's queue holds a write to one of these collections
+    that its metadata segment hasn't applied yet. The index queues each write
+    before it updates the segment, so a process stopped between the two
+    leaves one, which a read of the segment alone would miss. Its client
+    applies it on open; a report doesn't open the client."""
+    if "embeddings_queue" not in tables:
+        return False
+    for name in names:
+        row = conn.execute("SELECT id FROM collections WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            continue
+        done = conn.execute(
+            "SELECT m.seq_id FROM max_seq_id m JOIN segments s ON s.id = m.segment_id"
+            " WHERE s.collection = ? AND s.scope = 'METADATA'", (row[0],),
+        ).fetchone() if "max_seq_id" in tables else None
+        applied = done[0] if done is not None else 0
+        if not isinstance(applied, int):
+            return True  # a form this script can't read: treat as waiting
+        waiting = conn.execute(
+            "SELECT COUNT(*) FROM embeddings_queue WHERE topic LIKE ? AND seq_id > ?",
+            (f"%/{row[0]}", applied),
+        ).fetchone()[0]
+        if waiting:
+            return True
+    return False
+
+
 def _index_ids(paths: Paths, person: Person, held: Holdings, *, at_rest: bool) -> dict[str, list[str]]:
     """The search-index entries to remove, by collection: theirs by person id
     or document, and their uploads' chunks."""
@@ -590,8 +634,16 @@ def _index_ids(paths: Paths, person: Person, held: Holdings, *, at_rest: bool) -
     found: dict[str, set[str]] = {}
     conn = read_only(path, at_rest=at_rest)
     try:
-        if not {"embeddings", "segments", "collections", "embedding_metadata"} <= set(_tables(conn)):
+        tables = _tables(conn)
+        if not {"embeddings", "segments", "collections", "embedding_metadata"} <= set(tables):
             return {}
+        if at_rest and _index_waiting(conn, tables, (
+            ChromaDBStore.RESEARCH_COLLECTION, ChromaDBStore.COMPANY_COLLECTION, ChromaDBStore.RECORD_COLLECTION,
+        )):
+            raise Refused(
+                "the search index has writes not yet applied (its queue): start the API and stop it again, "
+                "which applies them, then run this again"
+            )
 
         def add(collection: str, key: str, value: int | str) -> None:
             # As the index's own where: a whole number matches int_value, text string_value.
@@ -845,11 +897,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Skip rewriting both files afterwards (done by default with --apply; the search index's "
         "deletes leave text in free pages until then).",
     )
+    parser.add_argument(
+        "--no-lock", action="store_true",
+        help="Only where there is no file lock (not Linux): run without one. Stop the API first. On Linux the "
+        "lock is always taken.",
+    )
     args = parser.parse_args(argv)
 
     paths = Paths.from_settings()
     try:
-        with reset_lock(paths):
+        with reset_lock(paths, no_lock=args.no_lock):
             return run(args, paths)
     except Refused as exc:
         print(f"Refused: {exc}. Nothing was changed.")
