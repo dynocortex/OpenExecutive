@@ -510,6 +510,9 @@
 	"demo_refusal": {
 		"words": "A demo account doesn't record disputes, credit notes or returns."
 	},
+	"off_refusal": {
+		"words": "Disputes are off on this site, so no dispute, credit note or return for one is drafted."
+	},
 	"disputed": {
 		"prefix": "DISPUTED",
 		"words": "DISPUTED: This invoice has an open dispute ({dispute}), so no reminder is made for it.",

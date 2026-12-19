@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from openexecutive.audit import logger as audit_logger
 from openexecutive.audit import text_retention
-from openexecutive.audit.logger import TEXT_EVENT_TYPES, AuditLogger, set_audit_logger
+from openexecutive.audit.logger import AuditLogger, set_audit_logger
 from openexecutive.config import Settings, get_settings
 from openexecutive.memory import episodic, session_store
 from openexecutive.people import store as people_store
@@ -116,7 +116,7 @@ def _has_marker(row: sqlite3.Row) -> bool:
 def test_the_period_clears_every_kind_of_rows_words_and_keeps_the_row(db: Path) -> None:
     ids = _turn(db, at=OLD)
     assert text_retention.clear_old_text(NOW, force=True) == 3
-    turn, tool, consult = (_get(db, ids[t]) for t in TEXT_EVENT_TYPES)
+    turn, tool, consult = (_get(db, ids[t]) for t in ("chat_turn", "tool_invocation", "specialist_consult"))
     for row in (turn, tool, consult):
         assert not _has_marker(row)
         assert row["full_json"] is None
@@ -178,7 +178,7 @@ def test_a_run_leaves_a_private_marker_with_counts_only(db: Path) -> None:
     assert mark.private
     assert mark.details["count"] == 3
     assert mark.details["days"] == 90
-    assert mark.details["first_run"] is True
+    assert mark.details[text_retention.FIRST_RUN] is True
     assert MARKER not in json.dumps(mark.details) + mark.summary
 
 

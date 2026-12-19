@@ -81,8 +81,9 @@ def test_the_context_names_its_reader_once_and_only_on_the_reader_line() -> None
 
     lines = out.splitlines()
     assert lines[0] == "PERIOD: p" and lines[2] == "NOW: now"
-    reader_lines = [ln for ln in lines if "Pat Owner" in ln or "pat@x.com" in ln]
+    reader_lines = [ln for ln in lines if "Pat Owner" in ln]
     assert len(reader_lines) == 1 and reader_lines[0].startswith("THE READER")
+    assert "pat@x.com" not in out, "the reader's address never goes to the model"
     assert "google_chat from the reader: the St. Albans offer" in out
     assert "Google Chat the reader" in out
     assert "Replied by email to the reader" in out

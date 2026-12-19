@@ -889,6 +889,32 @@ def reopen_task(loop_id: int, *, reopened_by_person_id: int, db_path: Path | Non
     return TaskChange(get_task(loop_id, db_path=db_path))
 
 
+def delete_loops_from_sessions(session_ids: list[str], db_path: Path | None = None) -> int:
+    """Delete every loop, open or closed and whoever owns it, that a turn in
+    one of ``session_ids`` opened: its text holds that conversation's words.
+    Used when a demo person is archived (people.store). Returns how many."""
+    from openexecutive.memory.episodic import _get_conn
+
+    resolved = _db(db_path)
+    if not session_ids or not resolved.exists():
+        return 0
+    deleted = 0
+    with _get_conn(resolved) as conn:
+        for start in range(0, len(session_ids), 500):
+            chunk = session_ids[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            deleted += conn.execute(
+                f"DELETE FROM scheduled_actions WHERE kind = ? AND originating_session_id IN ({marks})",  # noqa: S608
+                (OPEN_LOOP_KIND, *chunk),
+            ).rowcount
+    if deleted:
+        _audit(
+            f"{deleted} open loop(s) deleted with their conversations",
+            {"op": "open_loops_deleted", "count": deleted},
+        )
+    return deleted
+
+
 def close_loops_for_person(person_id: int, *, reason: str, db_path: Path | None = None) -> int:
     """Close every open loop a person owns (used when they are archived)."""
     from openexecutive.memory.episodic import _get_conn
@@ -1166,6 +1192,10 @@ async def run_open_loop_pass(
         return counts
     speaker = get_person(person_id)
     if speaker is None or not speaker.active or speaker.id is None:
+        return counts
+    # A demo person's words never become a loop (people.demo): the Executive
+    # skips the pass on their turns, and this holds for any other caller.
+    if speaker.demo:
         return counts
 
     # Loops the speaker may close: their own, or any when the principal speaks.

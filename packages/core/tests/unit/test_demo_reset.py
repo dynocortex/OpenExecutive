@@ -804,6 +804,39 @@ def test_a_demo_persons_panel_conversations_go_with_theirs(env: SimpleNamespace)
     assert left == {"own-chat"}
 
 
+def test_the_open_loops_a_demo_persons_chats_opened_go_with_them(env: SimpleNamespace) -> None:
+    """A loop holds the words of the turn that opened it, whoever owns it.
+    Once the reset deletes a demo person's chats, archiving them can no
+    longer find those loops, so the reset deletes them first."""
+    from datetime import UTC, datetime, timedelta
+
+    from openexecutive.attunement import open_loops
+    from openexecutive.memory import episodic
+
+    episodic.initialize_db(env.db)
+    principal = _person("Pat Principal", principal=True, directory=True)
+    visitor = _person("Vic Visitor", directory=True, demo=True)
+    _chat(env.db, "visitor-chat", visitor)
+    _chat(env.db, "own-chat", principal)
+    due = datetime.now(UTC) + timedelta(days=3)
+    theirs = open_loops.open_loop(
+        owner_person_id=principal, description="Pat Principal was asked to: call Vic back",
+        due_at=due, originating_session_id="visitor-chat", db_path=env.db,
+    )
+    kept = open_loops.open_loop(
+        owner_person_id=principal, description="Pat Principal committed to: sign the lease",
+        due_at=due, originating_session_id="own-chat", db_path=env.db,
+    )
+    assert theirs is not None and kept is not None
+
+    counts = dr.clear_people_state([visitor], env.db)
+
+    assert counts["open_loops"] == 1
+    with sqlite3.connect(str(env.db)) as conn:
+        left = {r[0] for r in conn.execute("SELECT id FROM scheduled_actions")}
+    assert left == {kept}
+
+
 # ── The last research run carried over a reset of the same company ─────────
 
 RUN_TS = "2026-11-01T06:00:00.000000Z"
