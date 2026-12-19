@@ -2528,6 +2528,12 @@ async def _expand_artifact_entries(
                 "person they can download it from their Documents page and send it themselves; don't paste "
                 "it into the email instead"
             ))
+        # Nor one drafted in a conversation that read ERPNext, or a run's that
+        # did: it stays in the app, as it does for a share link.
+        from openexecutive.orchestrator.artifact_shares import built_on_erp, erp_attach_refusal
+
+        if await asyncio.to_thread(built_on_erp, rec.id):
+            return _refuse_attachment(tool, arguments, erp_attach_refusal(rec.id))
         try:
             file = await asyncio.to_thread(render_artifact_file, rec, as_)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
@@ -5861,9 +5867,13 @@ class MCPGateway:
             from openexecutive.orchestrator.answer_check import note_erpnext_result
 
             failed = bool(getattr(result, "isError", False)) or _is_error_payload(result_text)
-            note_erpnext_call(normalized, arguments, failed=failed)
+            # A refusal the MCP client renders as text ("Tool error: ...") is
+            # no read either: it never names the list, call or view an answer
+            # came from, nor gives its figures.
+            read_refused = failed or str(result_text).lstrip().startswith(_ERROR_TEXT_PREFIXES)
+            note_erpnext_call(normalized, arguments, failed=read_refused)
             # On a turn being checked, what its figures may come from.
-            note_erpnext_result(normalized, arguments, result_text, failed=failed)
+            note_erpnext_result(normalized, arguments, result_text, failed=failed, refused=read_refused)
         return result_text
 
     def _refuse_changed_erpnext_tool(self, tool_name: str) -> str:

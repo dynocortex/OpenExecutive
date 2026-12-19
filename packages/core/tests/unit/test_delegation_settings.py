@@ -371,6 +371,31 @@ def test_no_address_counts_as_typed_beside_an_attachment(attachment: str) -> Non
     assert typed_addresses("email sam@co.example as me") == {"sam@co.example"}
 
 
+@pytest.mark.parametrize(
+    ("session_id", "ref", "private"),
+    [
+        ("telegram:5001", "5001", True),
+        ("telegram:5001~2", "5001", True),
+        ("", "5001", True),
+        ("telegram:-1001234", "-1001234", False),
+        ("telegram:-1001234~3", "", False),
+        ("", "-1001234", False),
+        # No chat id, or one that isn't a number: not known private.
+        ("telegram:5001~2", "", False),
+        ("telegram:5001", "@someone", False),
+        ("telegram:5001", " 5001", False),
+    ],
+)
+def test_a_telegram_group_is_no_private_conversation(session_id: str, ref: str, private: bool) -> None:
+    """Everyone in a group reads it, even when its chat id is on a person, so
+    the history notes, app control and the brief's private lines treat it
+    as the open loops' list does (``open_loop_tools._is_private_surface``)."""
+    from openexecutive.delegation.settings import private_conversation
+
+    session = Session(session_id=session_id, origin_channel="telegram", origin_channel_ref=ref, caller_person_id=1)
+    assert private_conversation(session) is private
+
+
 def test_an_adapters_private_chat_is_private_only_for_a_sender_it_verified() -> None:
     from openexecutive.delegation.settings import private_conversation
 

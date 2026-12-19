@@ -682,6 +682,24 @@ def test_stream_chat_replaces_the_reply_and_keeps_the_checked_text(
     assert session.get_recent_history()[-1]["content"] == "Northwind Supplies owes $12,500 of $48,200."
 
 
+def test_a_refused_read_gives_no_figures_but_keeps_its_words() -> None:
+    """A refusal rendered as text ("Tool error: ...") is no read: nothing in
+    it may back a figure, though its words still count as the turn's material."""
+    text = "Tool error: " + json.dumps(RECEIVABLES.payload)
+    for refused, results in ((True, 0), (False, 1)):
+        turn = answer_check.AnswerCheckTurn()
+        with answer_check.collect(turn):
+            answer_check.note_erpnext_result(
+                "erpnext__run_report", RECEIVABLES.arguments, json.dumps(RECEIVABLES.payload),
+                failed=False, refused=refused,
+            )
+            answer_check.note_erpnext_result(
+                "erpnext__run_report", RECEIVABLES.arguments, text, failed=False, refused=True,
+            )
+        assert len(turn.results) == results
+        assert any(text in m for m in turn.material)
+
+
 async def _no_context(_turn: Any) -> dict[str, Any]:
     return {}
 

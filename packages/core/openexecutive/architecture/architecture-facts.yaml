@@ -1442,7 +1442,10 @@ routing:
       <UI_BASE_URL>/artifacts/<id>` after resolving the id through
       `artifact_records` (unknown / non-artifact ids error, nothing sent),
       as the speaker and again as the recipient: a link the recipient could
-      not open is refused (attach it to an email instead).
+      not open is refused (attach it to an email instead; a document made
+      from ERP data is never emailed as a file, so its refusal says the
+      person talking to the Executive can download it from their Documents page, and not to paste it
+      into the message).
       The link rides the normal DM path, outbound guard included; it only
       opens for its owner.
     - A mail send / draft through the MCP gateway may attach
@@ -1467,7 +1470,13 @@ routing:
       unexpanded. Normalises a stringified or
       single-object `attachments` first (an unexpanded artifact entry would be
       silently skipped by workspace-mcp, rejected by Graph). Refuses unknown /
-      non-artifact ids, links, extra keys, more than 5 distinct artifacts
+      non-artifact ids, links, extra keys, a document standing on ERP files
+      (erp_files.artifact_marked) or made from ERP data as a share link
+      counts it (artifact_shares.built_on_erp, fail closed: drafted in a
+      conversation that read ERPNext, an ERP job's, a run's that did; it
+      "stays in the app", Documents page, never pasted into the email; the
+      reply card's attachments too, reply_card_tools._artifact_files),
+      more than 5 distinct artifacts
       (repeats dropped) and over 15 MB rendered in total; renders via
       `asyncio.to_thread`. Audits `artifact_attachment_refused` on refusal and
       `artifact_attached` only after a non-error send, both with recipients
@@ -5961,7 +5970,12 @@ chat:
     are standing rules: the chat and panel pass retrieve(standing=True), which puts
     them first in every turn's retrieved block (user turn, uncached; 2,500 chars
     max; left out of the similarity results), even when the short-query bypass
-    skips the search. Front matter is stripped at indexing. Short messages (<80
+    skips the search. Front matter is stripped at indexing. Only the principal
+    adds, deletes or replaces one (api/routes/documents.py: an upload with the
+    flag or over a file whose head has it, and a delete of one, are refused to
+    anyone else; the delete holds the per-name document_lock uploads take; the
+    principal's delete/replace is audited standing_rule_deleted/_replaced;
+    GET /documents gives may_delete). Short messages (<80
     chars) are searched with the previous user message (follow_up_query). Why:
     Nov 5, 2026 retake, "Who owns what" never retrieved (0.66 vs the 0.55 cut).
   answer_check: |
@@ -9455,7 +9469,7 @@ auth:
     put back, as set_session is) around the stream, never on the session;
     note_erpnext_call fills it from accepted calls only, with ASSERTION_ARG
     removed. Before done the stream sends {type: "erpnext_views", views,
-    call, session_id} (api.chat_events.ErpnextViewsEvent, in EVENT_TYPES),
+    call, show_list (only when set), session_id} (api.chat_events.ErpnextViewsEvent, in EVENT_TYPES),
     not a _LIVE_STEPS step; a shared chat is never a host page turn.
     Desk drafting: a from_host turn may propose an
     ERPNext draft card as the signed web caller (_proposer uses the host
@@ -12682,7 +12696,26 @@ integrations:
     successful erpnext__* call the gateway calls
     erpnext_panel.note_erpnext_call, which keeps each show call's `view`
     (at most five, 4000 bytes each) and the last list_records, run_report or
-    get_record call's arguments, without the caller assertion. SHOW_RULE
+    get_record call's arguments, without the caller assertion. It also
+    reduces each successful read (TurnViews.note_read): a list_records call
+    to its doctype and filters (fields, aggregates, group_by, order_by and
+    limit dropped, so a sum's list is the rows summed), anything else (a
+    report, a record, a SENSITIVE_DOCTYPES DocType matched without case or
+    surrounding spaces, filters other than a mapping or [field, op, value]
+    rows of scalars or flat lists, a read over the 4000 cap) marks the
+    turn, and so does any other successful erpnext__ call (party_activity,
+    export_rows and the rest) except the show tool, describe_doctype,
+    describe_report, search_catalog and the calls this app's own code
+    makes (ERPNEXT_CODE_ONLY_TOOLS, ERPNEXT_AUTHORITY_TOOL; _not_reads). A read whose result reads as an error, isError or text opening
+    with one of the gateway's _ERROR_TEXT_PREFIXES ("Tool error:" is how
+    the MCP client renders an oe_connector refusal), is left out of it,
+    and is no call or view either (the gateway passes it as failed); the
+    answer check keeps its words but takes no figures from it. TurnViews.show_list is that one pair when every
+    read reduced to it, else None, and goes out as show_list in the panel
+    reply and the erpnext_views event, for oe_connector's "Show these in
+    the list" link (views.from_call and views.check as the desk user, never
+    opened by itself). A security review agreed a sum's own filters may
+    make the link, since the check as the desk user decides what opens. SHOW_RULE
     gives the view's shape and the three examples of the tool's own
     description (a list sorted as ranked for "largest", the Account tree,
     the Stock workspace for "where do I find"), since the panel turn may not
