@@ -3,6 +3,7 @@
 import ProductName from "@/components/ProductName";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import {
   ArtifactSummary,
@@ -20,6 +21,8 @@ import Button from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
 import { formatRelativeTime } from "@/lib/relativeTime";
 import { PageSpinner } from "@/components/ui/Spinner";
+import { useIsDemo } from "@/lib/useIsDemo";
+import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 // "c:<name>" is an installed extension's collection (e.g. its own kind of
 // document); drafts in a collection show under it, not under Drafts.
@@ -172,21 +175,29 @@ function ArtifactRow({
         </Button>
       )}
 
-      <OverflowMenu
-        label={`More for ${item.title}`}
-        items={[
-          ...shareItems,
-          view === "active"
-            ? { label: "Archive", disabled: pending, onSelect: () => onArchive(item) }
-            : { label: "Restore", disabled: pending, onSelect: () => onRestore(item) },
-          {
-            label: "Delete permanently",
-            danger: true,
-            disabled: pending,
-            onSelect: () => onDelete(item),
-          },
-        ]}
-      />
+      {(shareItems.length > 0 || item.can_change) && (
+        <OverflowMenu
+          label={`More for ${item.title}`}
+          items={[
+            ...shareItems,
+            // Archive, Restore and Delete only where the server would take
+            // them (`can_change`): the principal or the document's owner.
+            ...(item.can_change
+              ? [
+                  view === "active"
+                    ? { label: "Archive", disabled: pending, onSelect: () => onArchive(item) }
+                    : { label: "Restore", disabled: pending, onSelect: () => onRestore(item) },
+                  {
+                    label: "Delete permanently",
+                    danger: true,
+                    disabled: pending,
+                    onSelect: () => onDelete(item),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
     </div>
   );
 }
@@ -196,6 +207,13 @@ interface UndoToast {
 }
 
 export default function ArtifactsPage() {
+  // A demo person has no Documents page: Home instead.
+  const isDemo = useIsDemo();
+  const isPrincipal = useIsPrincipal();
+  const router = useRouter();
+  useEffect(() => {
+    if (isDemo === true) router.replace("/");
+  }, [isDemo, router]);
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -468,17 +486,32 @@ export default function ArtifactsPage() {
       ? "Nothing archived. Documents you archive will collect here, ready to restore."
       : "No documents yet. Reports and memos it produces will collect here.";
 
+  if (isDemo === true) {
+    return <div className="h-full bg-surface" />;
+  }
+
   return (
     <div className="flex flex-col h-full bg-surface text-fg">
       <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-8">
         <div className="max-w-5xl mx-auto">
-          <div className="mb-6 min-w-0 max-w-2xl">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-fg mb-2">
-              {view === "archived" ? "Archived documents" : "Your documents"}
-            </h1>
-            <p className="text-[15px] text-fg-muted">
-              What <ProductName /> made for you. Archive what you&apos;re done with.
-            </p>
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 max-w-2xl">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-fg mb-2">
+                {view === "archived" ? "Archived documents" : "Your documents"}
+              </h1>
+              <p className="text-[15px] text-fg-muted">
+                What <ProductName /> made for you. Archive what you&apos;re done with.
+              </p>
+            </div>
+            {isPrincipal === true && (
+              <Link
+                href="/artifacts/links"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line bg-surface-elevated px-3 text-[15px] font-medium text-fg hover:bg-surface-overlay focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              >
+                <Icon name="eye" size="w-4 h-4" />
+                Share links
+              </Link>
+            )}
           </div>
           <div className="mb-6 flex flex-wrap items-center gap-2">
             <label className="relative w-full sm:w-80">
