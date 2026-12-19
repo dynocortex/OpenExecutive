@@ -164,6 +164,12 @@ def _audit_tag(event: str, summary: str, viewer: Any, filename: str, doctype: st
     )
 
 
+async def _refuse_standing_link(viewer: Any, path: Path, detail: str) -> None:
+    """403 to anyone but the principal when ``path`` is a standing rule."""
+    if not viewer.principal and await asyncio.to_thread(_is_standing_file, path):
+        raise HTTPException(status_code=403, detail=detail)
+
+
 def _is_standing_file(path: Path) -> bool:
     from openexecutive.knowledge.standing_rules import standing_file
 
@@ -676,15 +682,22 @@ async def tag_document(filename: str, body: RecordTagIn, request: Request) -> di
         )
     # A standing rule reaches every turn, and only the owner adds one: only
     # the owner may take it out of them by linking it.
-    from openexecutive.knowledge.standing_rules import standing_names
-
-    if not viewer.principal and filename in await asyncio.to_thread(standing_names, _docs_dir()):
-        raise HTTPException(status_code=403, detail="Only the owner can link a standing rule.")
+    # By what the file says (``_is_standing_file``), as deleting and
+    # replacing it check: one a turn doesn't count (too long, or already
+    # linked) is still a standing rule.
+    await _refuse_standing_link(viewer, path, "Only the owner can link a standing rule.")
     wanted = await _requested_tag(body.doctype, body.name, viewer)
     if wanted is None:  # pragma: no cover — the body requires both
         raise HTTPException(status_code=400, detail="Choose a record from the list.")
     tag = record_docs.new_tag(filename, wanted[0], wanted[1], company=wanted[2], by=viewer.person_id)
-    await record_docs.set_tag(_store(request), tag)
+
+    async def recheck() -> None:
+        # Again under the document's lock: an upload may have replaced it.
+        if not path.exists() or not _may_tag(viewer, _row_of(filename)):
+            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        await _refuse_standing_link(viewer, path, "Only the owner can link a standing rule.")
+
+    await record_docs.set_tag(_store(request), tag, recheck=recheck)
     _audit_tag("record_tag_set", "Linked a document to an ERP record", viewer, filename, tag.doctype, request)
     return {"filename": filename, "record": _tag_out(tag)}
 
@@ -711,7 +724,16 @@ async def untag_document(filename: str, request: Request) -> dict:
         raise HTTPException(
             status_code=403, detail="Only the person who uploaded this document, or the owner, can change its link.",
         )
-    await record_docs.remove_tag(_store(request), filename)
+    path = _docs_dir() / filename
+
+    async def recheck() -> None:
+        # Unlinking a standing rule puts it back into every turn: the
+        # owner's alone, as linking it is. Under the lock, after any upload.
+        if not path.exists() or not _may_tag(viewer, _row_of(filename)):
+            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        await _refuse_standing_link(viewer, path, "Only the owner can change a standing rule's link.")
+
+    await record_docs.remove_tag(_store(request), filename, recheck=recheck)
     _audit_tag("record_tag_removed", "Removed a document's link to an ERP record", viewer, filename, row.tag.doctype, request)
     return {"filename": filename, "record": None}
 
