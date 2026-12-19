@@ -10567,6 +10567,11 @@ integrations:
     credential file exists. connected is ok; no credential is off, or
     amber while Act as me is on; shared_mailbox is off while it is off; any
     other status is amber, or red while it is on; a timeout is amber.
+    Before that, the credential folder (credential_file.folder_state,
+    counts only): a file DELEGATION_CREDENTIALS_KEY can't open is red;
+    plain files are red under OE_PUBLIC_DEPLOYMENT without a key, amber
+    with a key set (run delegation-credentials --encrypt); otherwise it
+    says nothing and the mailbox check runs.
     Secrets: no token in a response or log line — probes report a status
     code, a Slack error code matching [a-z_]{1,40}, or an exception class
     name; _fetch never logs a URL (Telegram's carries the token), and the
@@ -13401,7 +13406,25 @@ integrations:
     gmail.readonly + gmail.compose; the API serves no OAuth callback, as
     for the exec token). Never in WORKSPACE_MCP_CREDENTIALS_DIR:
     workspace-mcp picks a credential there by address, which would hand the
-    model the mailbox. gmail_status re-checks on every use that the
+    model the mailbox. At rest (delegation.credential_file, Gmail and
+    Outlook files alike): with DELEGATION_CREDENTIALS_KEY (a Fernet key in
+    the environment, never on the volume) each file is stored as
+    "oe-delegation-credential-v1:" + a Fernet token, so neither the
+    volume, a copy of it nor a /data backup holds a usable token without
+    the key. Only credential_file reads or writes one: a plain file (as
+    the connect scripts write it) is encrypted in place on its first read
+    with the key, or by `openexecutive delegation-credentials --encrypt`
+    (--dry-run; counts only); an encrypted file with no key or another
+    one, a damaged one, or an unusable key reads as no credential, logged
+    by file name only. Without the key a plain file is read on a local
+    install, and refused (and never written) under OE_PUBLIC_DEPLOYMENT.
+    Outlook's rotated token goes back through it, so it stays encrypted;
+    the rotation and the encrypt-in-place both hold credential_file.LOCK,
+    and encrypt-in-place (and --encrypt) only replace a file that still
+    holds the bytes just read. Copies made while a file was plain
+    (backups, snapshots, deleted files) still work: revoke and reconnect.
+    Writes are atomic: mkstemp (0600, exclusive, unpredictable) then
+    os.replace. gmail_status re-checks on every use that the
     credential opens the mailbox on the person's People email, and refuses
     the exec address outright (shared_mailbox). Drafts are threaded
     (In-Reply-To, References, threadId) and stamped X-OE-Ghostwritten; no
