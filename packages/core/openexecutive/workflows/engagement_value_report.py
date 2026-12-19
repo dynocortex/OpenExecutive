@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -89,6 +89,10 @@ class EngagementValueReportWorkflow(Workflow):
     )
     section = WorkflowSection.OPERATING
     estimated_minutes = 2
+    # The engagement's decisions, initiatives and deliverables, a parked
+    # client's included: in either mode only the principal starts it, and
+    # its text stays out of the shared run history (the ``result`` event).
+    principal_only_modes: ClassVar[frozenset[str]] = frozenset({"solo", "team"})
 
     def input_model(self) -> type[BaseModel]:
         return EngagementValueReportInput
@@ -202,6 +206,7 @@ class EngagementValueReportWorkflow(Workflow):
         )
         artifact = _assemble(ctx, activity, narrative)
         yield WorkflowEvent(type="step_done", step_id="assemble", summary="Report assembled.")
+        yield WorkflowEvent(type="result", data={"private_to_principal": True})
         yield WorkflowEvent(type="artifact", content=artifact)
 
 
