@@ -36,13 +36,16 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     from openexecutive.memory import episodic
 
     monkeypatch.setattr(episodic, "DB_PATH", db_path)
-    who: dict[str, Any] = {"viewer": PRINCIPAL, "left": set(), "path": db_path}
+    who: dict[str, Any] = {"viewer": PRINCIPAL, "left": set(), "demo": set(), "path": db_path}
     monkeypatch.setattr(artifacts_route, "_viewer", lambda request: who["viewer"])
     # The roster: 1 is the principal, 2 and 3 teammates; "left" are archived.
     by_id = {1: PRINCIPAL, 2: TEAMMATE, 3: OTHER}
     monkeypatch.setattr(
         "openexecutive.people.store.get_person",
-        lambda pid: SimpleNamespace(archived=pid in who["left"], active=pid not in who["left"], is_principal=by_id[pid].is_principal)
+        lambda pid: SimpleNamespace(
+            archived=pid in who["left"], active=pid not in who["left"],
+            is_principal=by_id[pid].is_principal, demo=pid in who["demo"],
+        )
         if pid in by_id else None,
     )
 
@@ -533,3 +536,150 @@ def test_a_blank_value_is_unset_and_keeps_the_default(monkeypatch: pytest.Monkey
     # As for every setting here, an empty value is ignored (env_ignore_empty).
     monkeypatch.setenv("SHARE_LINKS_ENABLED", "")
     assert artifact_shares.links_on() is True
+
+
+DEMO = Viewer(person_id=2, demo=True)
+
+
+async def test_a_demo_person_may_neither_share_nor_change(db: dict[str, Any]) -> None:
+    cid = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    db["viewer"] = DEMO
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    # They still see and read their own document.
+    assert listed[cid].can_share is False and listed[cid].can_change is False
+    assert (await artifacts_route.get_artifact(cid, _REQ)).title == "Their memo"
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.share_artifact(cid, _REQ)
+    assert exc.value.status_code == 404
+    for call in (artifacts_route.archive_artifact, artifacts_route.delete_artifact):
+        with pytest.raises(HTTPException) as refused:
+            await call(cid, _REQ)
+        assert refused.value.status_code == 403
+    assert artifact_shares.share_keys([cid]) == {}
+
+    # Off the demo list, the owner may again.
+    db["viewer"] = TEAMMATE
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[cid].can_share is True and listed[cid].can_change is True
+
+
+async def test_can_change_follows_who_may_change(db: dict[str, Any]) -> None:
+    team_run = _run(db, "r1", "board_prep", "Deck", "# Deck")
+    own = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    db["viewer"] = TEAMMATE
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[own].can_change is True
+    assert listed[team_run].can_change is False
+    db["viewer"] = PRINCIPAL
+    listed = {a.id: a for a in (await artifacts_route.list_artifacts(_REQ))["artifacts"]}
+    assert listed[team_run].can_change is True
+
+
+async def test_a_link_pauses_while_its_sharer_is_on_the_demo_list(db: dict[str, Any]) -> None:
+    db["viewer"] = TEAMMATE
+    cid = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    key = _key((await artifacts_route.share_artifact(cid, _REQ))["share_path"])
+    db["demo"].add(2)
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.shared_document(key, Response())
+    assert exc.value.status_code == 404
+    # Paused, not ended: the link is kept, and opens again off the list.
+    assert artifact_shares.share_keys([cid]) == {cid: key}
+    db["demo"].discard(2)
+    assert (await artifacts_route.shared_document(key, Response())).title == "Their memo"
+
+
+async def test_the_principal_may_stop_any_link(db: dict[str, Any]) -> None:
+    db["viewer"] = TEAMMATE
+    cid = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    key = _key((await artifacts_route.share_artifact(cid, _REQ))["share_path"])
+    db["demo"].add(2)
+    db["audited"].clear()
+
+    # Nobody else may list the links.
+    db["viewer"] = DEMO
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.list_share_links(_REQ)
+    assert exc.value.status_code == 403
+
+    # The principal can't open the teammate's own document, but sees its
+    # link by id (no title) and can stop it.
+    db["viewer"] = PRINCIPAL
+    with pytest.raises(HTTPException):
+        await artifacts_route.get_artifact(cid, _REQ)
+    links = (await artifacts_route.list_share_links(_REQ))["links"]
+    assert [(link.id, link.shared_by) for link in links] == [(cid, 2)]
+    assert set(links[0].model_dump()) == {"id", "shared_by", "created_at"}
+    await artifacts_route.stop_sharing_artifact(cid, _REQ)
+    assert artifact_shares.share_keys([cid]) == {}
+    db["demo"].discard(2)
+    with pytest.raises(HTTPException):
+        await artifacts_route.shared_document(key, Response())
+    # Its audit row names no title and is private to the sharer.
+    [(event, kw)] = db["audited"]
+    assert event == "document_share_stopped"
+    assert kw["private"] is True and kw["private_to_person"] == 2
+
+    # With no link there, it is not found, as before.
+    with pytest.raises(HTTPException) as gone:
+        await artifacts_route.stop_sharing_artifact(cid, _REQ)
+    assert gone.value.status_code == 404
+
+
+async def test_a_teammate_still_cant_stop_anothers_link(db: dict[str, Any]) -> None:
+    db["viewer"] = TEAMMATE
+    cid = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    await artifacts_route.share_artifact(cid, _REQ)
+    db["viewer"] = OTHER
+    with pytest.raises(HTTPException) as exc:
+        await artifacts_route.stop_sharing_artifact(cid, _REQ)
+    assert exc.value.status_code == 404
+    assert artifact_shares.share_keys([cid]) != {}
+
+
+def test_an_unreadable_roster_makes_a_demo_viewer(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(pid: int) -> None:
+        raise RuntimeError("busy")
+
+    monkeypatch.setattr("openexecutive.people.store.get_person", _boom)
+    viewer = artifact_records.viewer_for_person(5)
+    assert viewer.demo is True and viewer.is_principal is False
+    monkeypatch.setattr(
+        "openexecutive.people.store.get_person",
+        lambda pid: SimpleNamespace(is_principal=True, active=True, demo=True),
+    )
+    # The principal is never a demo viewer.
+    assert artifact_records.viewer_for_person(1).demo is False
+
+
+async def test_only_the_principal_lists_the_links(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda request: False)
+    for viewer in (TEAMMATE, OTHER, DEMO):
+        db["viewer"] = viewer
+        with pytest.raises(HTTPException) as exc:
+            await artifacts_route.list_share_links(_REQ)
+        assert exc.value.status_code == 403
+    # A demo person is refused even where the caller check would say yes.
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda request: True)
+    db["viewer"] = DEMO
+    with pytest.raises(HTTPException) as refused:
+        await artifacts_route.list_share_links(_REQ)
+    assert refused.value.status_code == 403
+
+
+async def test_whoever_may_list_the_links_may_stop_them(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db["viewer"] = TEAMMATE
+    cid = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    await artifacts_route.share_artifact(cid, _REQ)
+    # The principal as the caller check finds them (no signed-in caller),
+    # with no principal flag on the viewer: the same test lists and stops.
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda request: True)
+    db["viewer"] = Viewer(person_id=None)
+    assert [link.id for link in (await artifacts_route.list_share_links(_REQ))["links"]] == [cid]
+    await artifacts_route.stop_sharing_artifact(cid, _REQ)
+    assert artifact_shares.share_keys([cid]) == {}
+

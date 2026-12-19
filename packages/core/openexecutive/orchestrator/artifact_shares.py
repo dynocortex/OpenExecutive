@@ -41,7 +41,7 @@ import secrets
 import sqlite3
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from openexecutive.alerts.store import _get_conn
 from openexecutive.orchestrator.artifact_records import (
@@ -123,10 +123,11 @@ def public_path(key: str) -> str:
 def may_share(rec: ArtifactRecord, viewer: Viewer) -> bool:
     """Whether ``viewer`` (who can already open ``rec``) may share it: its
     owner, or the principal for one with no owner (the team's, or the
-    principal's own drafts). Never a link into another app."""
+    principal's own drafts). Never a link into another app, and never a
+    demo person: they may read their own documents, not share them."""
     if rec.format == "link":
         return False
-    if viewer.person_id is None:
+    if viewer.person_id is None or viewer.demo:
         return False
     if rec.owner_person_id is None:
         return viewer.is_principal
@@ -272,14 +273,49 @@ def share(composite_id: str, *, viewer: Viewer) -> str:
 
 def stop_share(composite_id: str, *, viewer: Viewer) -> bool:
     """Take the document's link down. True when there was one.
-    ``ArtifactNotFound`` when ``viewer`` can't open it or may not share it."""
-    rec = load_artifact(composite_id, viewer=viewer)
-    if not may_share(rec, viewer):
+    ``ArtifactNotFound`` when ``viewer`` can't open it or may not share it.
+
+    The principal may stop any link, also on a document only its owner can
+    open (a teammate's draft or run), so no link is ever left that nobody can
+    take down: that one goes by its id alone, without opening the document,
+    and its audit row names no title."""
+    try:
+        rec = load_artifact(composite_id, viewer=viewer)
+    except ArtifactNotFound:
+        if not viewer.is_principal:
+            raise
+        parse_artifact_id(composite_id)
+        sharer = _link_sharer(composite_id)
+        if sharer is None or not forget(composite_id):
+            raise
+        _audit_unopened(composite_id, sharer, viewer)
+        return True
+    if not may_share(rec, viewer) and not (viewer.is_principal and rec.format != "link"):
         raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
     stopped = forget(rec.id)
     if stopped:
         _audit("document_share_stopped", f"Stopped sharing a document by link: {rec.title}", rec, viewer)
     return stopped
+
+
+def live_links() -> list[dict[str, Any]]:
+    """Every share link there is, for the principal to stop any of them:
+    the document's id, who shared it and when. No title or body: the
+    principal can't open a teammate's own document, and this list doesn't
+    either."""
+    try:
+        with _get_conn() as conn:
+            rows = conn.execute(
+                "SELECT artifact_id, shared_by, created_at FROM artifact_shares ORDER BY created_at DESC"
+            ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if _no_table(exc):
+            return []
+        raise
+    return [
+        {"id": str(r["artifact_id"]), "shared_by": r["shared_by"], "created_at": r["created_at"]}
+        for r in rows
+    ]
 
 
 def forget(artifact_id: str) -> bool:
@@ -329,6 +365,10 @@ def load_shared(key: str) -> ArtifactRecord | None:
     if sharer is False:
         forget(artifact_id)
         return None
+    if sharer.demo:
+        # Shared before its sharer joined the demo list: paused while they
+        # are on it (a demo person shares nothing), back if they leave it.
+        return None
     try:
         parse_artifact_id(artifact_id)
         rec = load_artifact(artifact_id, viewer=sharer)
@@ -363,6 +403,38 @@ def _audit(event_type: str, summary: str, rec: ArtifactRecord, viewer: Viewer) -
         logger.warning("artifact shares: couldn't write the audit row", exc_info=True)
 
 
+def _link_sharer(artifact_id: str) -> int | None:
+    """Who shared the document's link, or None when it has none."""
+    try:
+        with _get_conn() as conn:
+            row = conn.execute(
+                "SELECT shared_by FROM artifact_shares WHERE artifact_id = ?", (artifact_id,)
+            ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if _no_table(exc):
+            return None
+        raise
+    return None if row is None or row["shared_by"] is None else int(row["shared_by"])
+
+
+def _audit_unopened(artifact_id: str, sharer: int, viewer: Viewer) -> None:
+    """The audit row for the principal stopping a link on a document they
+    can't open: its id, no title, private to the person who shared it."""
+    try:
+        from openexecutive.audit import log_event
+
+        log_event(
+            "document_share_stopped",
+            "Stopped a document's share link",
+            actor="user",
+            details={"artifact_id": artifact_id, "by_person_id": viewer.person_id},
+            private=True,
+            private_to_person=sharer,
+        )
+    except Exception:
+        logger.warning("artifact shares: couldn't write the audit row", exc_info=True)
+
+
 def _sharer(person_id: int) -> Viewer | Literal[False] | None:
     """The sharer as a viewer, from one read of the People list: False when
     they have left the team, None when the list can't be read right now (a
@@ -376,7 +448,12 @@ def _sharer(person_id: int) -> Viewer | Literal[False] | None:
         return None
     if person is None or not person.active:
         return False
-    return Viewer(person_id=person_id, is_principal=bool(person.is_principal))
+    is_principal = bool(person.is_principal)
+    return Viewer(
+        person_id=person_id,
+        is_principal=is_principal,
+        demo=bool(getattr(person, "demo", False)) and not is_principal,
+    )
 
 
 __all__ = [
@@ -387,6 +464,7 @@ __all__ = [
     "forget",
     "mark_drafted_on_erp",
     "initialize_db",
+    "live_links",
     "load_shared",
     "may_share",
     "public_path",
