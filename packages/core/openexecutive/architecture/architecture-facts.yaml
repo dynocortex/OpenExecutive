@@ -5967,7 +5967,12 @@ chat:
     are standing rules: the chat and panel pass retrieve(standing=True), which puts
     them first in every turn's retrieved block (user turn, uncached; 2,500 chars
     max; left out of the similarity results), even when the short-query bypass
-    skips the search. Front matter is stripped at indexing. Short messages (<80
+    skips the search. Front matter is stripped at indexing. Only the principal
+    adds, deletes or replaces one (api/routes/documents.py: an upload with the
+    flag or over a file whose head has it, and a delete of one, are refused to
+    anyone else; the delete holds the per-name document_lock uploads take; the
+    principal's delete/replace is audited standing_rule_deleted/_replaced;
+    GET /documents gives may_delete). Short messages (<80
     chars) are searched with the previous user message (follow_up_query). Why:
     Nov 5, 2026 retake, "Who owns what" never retrieved (0.66 vs the 0.55 cut).
   answer_check: |
