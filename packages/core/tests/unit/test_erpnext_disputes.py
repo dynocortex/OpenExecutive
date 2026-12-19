@@ -117,7 +117,7 @@ def _owned_rows(event_type: str) -> list[Any]:
 def test_the_vector_is_the_agreed_copy() -> None:
     plain = VECTOR_FILE.read_bytes().replace(b"\r\n", b"\n")
     blob = hashlib.sha1(b"blob %d\0" % len(plain) + plain).hexdigest()  # noqa: S324 — git's id
-    assert blob == "b75cdfd67b4c92a3c161f806663da777ad0e486d"
+    assert blob == "5de89e3cea346e16280524f04ae5578f513f762f"
 
 
 def test_this_side_holds_the_shared_contract() -> None:
@@ -442,6 +442,37 @@ def test_a_demo_account_is_refused_the_three_kinds(
     out = _propose(_owner_turn(roster), {"why": "x", "doctype": kind, "fields": fields})
     assert drafts.DEMO_REFUSAL in out["error"]
     assert erp.calls == []
+
+
+OFF_WORDS = VECTOR["off_refusal"]["words"]
+
+
+def test_the_sites_off_words_are_ones_this_side_closes_on() -> None:
+    """oe_connector's refusal while disputes are off on the site (the
+    vector's off_refusal) is a repeating one: the card closes, saying so in
+    our own words, never the site's."""
+    assert drafts.repeating_refusal(OFF_WORDS) == (drafts.CLOSED_NOT_ENABLED, drafts._NOT_ENABLED_TEXT)
+
+
+@pytest.mark.parametrize("kind", ["OE Dispute", "Sales Invoice", "Delivery Note"])
+def test_a_card_refused_while_disputes_are_off_closes_in_our_words(
+    disputes_on: None, erp: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any], kind: str,
+) -> None:
+    fields = {"OE Dispute": DISPUTE_FIELDS, "Sales Invoice": CREDIT_FIELDS, "Delivery Note": RETURN_FIELDS}[kind]
+    card = _card(_left(erp, _owner_turn(roster), kind, fields))
+    erp.replies.append(json.dumps({"error": OFF_WORDS}))
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _approve(card)
+    assert (refused.value.status, refused.value.code, refused.value.message) == (
+        409, drafts.CLOSED_NOT_ENABLED, drafts._NOT_ENABLED_TEXT)
+    assert "Disputes are off" not in refused.value.message
+    closed = get_decision_instance(card.id)
+    assert closed is not None and closed.status == STATUS_FAILED
+    # Approving again calls nothing.
+    calls = len(erp.calls)
+    with pytest.raises(drafts.ApproveRefused):
+        _approve(card)
+    assert len(erp.calls) == calls
 
 
 def test_a_demo_accounts_waiting_card_is_refused_at_approval(

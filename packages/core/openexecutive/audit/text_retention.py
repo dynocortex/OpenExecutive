@@ -1,9 +1,11 @@
-"""How long the audit log keeps a conversation's words.
+"""How long the audit log keeps people's words.
 
-The audit log keeps a row for every turn, tool call and specialist consult
-(``logger.TEXT_EVENT_TYPES``), for oversight: when, in whose conversation,
-how long. Their words, what was said and answered, the tools' inputs and
-results and the specialists' questions and analyses, are cleared:
+The audit log keeps a row for every turn, tool call, specialist consult,
+incoming message, knowledge search and the checks and passes over them, for
+oversight: when, in whose conversation, how long. Their words, what was said,
+asked, sent in and answered, the tools' inputs and results and the
+specialists' questions and analyses, are cleared from every kind of row but
+those ``audit.kept_text`` lists (records of decisions, and rows with no words):
 
 - after ``CHAT_TURN_TEXT_DAYS`` (90 by default), once a day from the
   scheduler (:func:`clear_old_text`);
@@ -17,8 +19,18 @@ numbers and the names in it (the tool, the model, the specialist): see
 ``logger.redact_text_rows``. The text leaves the file: the clearing connection
 runs ``secure_delete``, and a write-ahead-log checkpoint follows.
 
+The period also replaces the email address of whoever acted, on every row, the
+kept ones and sign-ins too, with their person number
+(``logger.replace_addresses``); a delete or a removal doesn't.
+
+Mail from someone outside the team has no conversation and no person here, so
+only the period clears its rows: deleting a chat or removing a person never
+reaches them.
+
 ``CHAT_TURN_TEXT_DAYS=keep`` is a legal hold an operator sets, never the web
-app or the API: nothing is cleared, by the period, a delete or a removal.
+app or the API: nothing is cleared, by the period, a delete or a removal, nor
+the answer check's record of changed sentences, which otherwise loses its text
+after 30 days (``orchestrator.answer_check.clear_old_changes``).
 
 Copies of the whole database a client slot keeps (``clients/slots.py``) are
 cleared the same way: on save, before a restore goes live, and every one on
@@ -41,6 +53,9 @@ logger = logging.getLogger(__name__)
 
 STATE_LOGGER = "openexecutive.chat_text_hold"
 MARKER_EVENT = "audit_text_cleared"
+# What marks the first run done. Renamed when the kinds it clears grew, so an
+# installation that ran it before clears its slot copies of the others too.
+FIRST_RUN = "first_run_all_kinds"
 
 # The day the period was last applied, in this process.
 _cleared_on: date | None = None
@@ -139,8 +154,10 @@ def _archived_where(conn: sqlite3.Connection) -> str | None:
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     if "people" not in tables:
         return None
+    from openexecutive.audit.logger import person_text_where
+
     archived = "SELECT id FROM people WHERE archived = 1"
-    where = f"private_to_person IN ({archived})"
+    where = person_text_where(archived)
     if "sessions" in tables:
         where += f" OR session_id IN (SELECT session_id FROM sessions WHERE caller_person_id IN ({archived}))"
     return where
@@ -153,7 +170,7 @@ def clear_file(path: Path, now: datetime) -> int:
     days = text_days()
     if days is None or not path.exists():
         return 0
-    from openexecutive.audit.logger import redact_text_rows
+    from openexecutive.audit.logger import redact_text_rows, replace_addresses
 
     conn = sqlite3.connect(str(path), timeout=30.0)
     try:
@@ -162,8 +179,9 @@ def clear_file(path: Path, now: datetime) -> int:
         ).fetchone():
             return 0
         conn.execute("PRAGMA secure_delete=ON")
-        count = redact_text_rows(
-            conn, "ts < ?", (_stamp(now - timedelta(days=days)),), why=f" after {days} days", reason="period",
+        cutoff = _stamp(now - timedelta(days=days))
+        count = replace_addresses(conn, cutoff) + redact_text_rows(
+            conn, "ts < ?", (cutoff,), why=f" after {days} days", reason="period",
         )
         where = _archived_where(conn)
         if where:
@@ -189,7 +207,7 @@ def _vacuumed_before() -> bool:
     slot copy on disk: its marker row says so, however many others follow."""
     from openexecutive.audit.logger import get_audit_logger
 
-    return get_audit_logger().has_detail(MARKER_EVENT, "first_run")
+    return get_audit_logger().has_detail(MARKER_EVENT, FIRST_RUN)
 
 
 def clear_old_text(now: datetime, *, force: bool = False) -> int:
@@ -211,6 +229,7 @@ def clear_old_text(now: datetime, *, force: bool = False) -> int:
         audit = get_audit_logger()
         cutoff = now - timedelta(days=days)
         count = audit.redact_text(cutoff, days=days)
+        addresses = audit.replace_old_addresses(cutoff)
         removed = audit.redact_archived_text(_archived_where)
         # Each day, even with nothing new: a checkpoint a reader held off
         # before leaves cleared pages in the log until one completes.
@@ -225,12 +244,13 @@ def clear_old_text(now: datetime, *, force: bool = False) -> int:
                     failed += 1
                     logger.warning("text_retention: clearing a slot copy failed", exc_info=True)
             audit.vacuum()
-        if count or removed or slots or first:
+        if count or addresses or removed or slots or first:
             # The first run is marked done only when every slot copy cleared:
             # otherwise the next day's pass tries them all again.
             _mark(
                 "period", count + removed + slots, cutoff=_stamp(cutoff), days=days,
-                removed=removed, slot_rows=slots, slot_failures=failed, first_run=first and not failed,
+                addresses=addresses, removed=removed, slot_rows=slots, slot_failures=failed,
+                **{FIRST_RUN: first and not failed},
             )
         return count + removed
     except Exception:

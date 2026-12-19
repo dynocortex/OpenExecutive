@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AI_NOTICE, SETUP_AI_NOTICE_ID } from "@/lib/aiNotice";
 import {
   forceOnboardDraft,
   sendOnboardMessage,
@@ -174,6 +175,7 @@ export default function OnboardConversation({
 
       <div className="flex flex-col gap-2">
         <textarea
+          aria-describedby={SETUP_AI_NOTICE_ID}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -192,6 +194,9 @@ export default function OnboardConversation({
           }
           className="w-full rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-sm text-fg placeholder-fg-subtle focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 resize-none transition-colors disabled:opacity-50"
         />
+        <p id={SETUP_AI_NOTICE_ID} className="text-xs text-fg-muted">
+          {AI_NOTICE}
+        </p>
 
         {!started && (
           <div className="flex items-center gap-3">

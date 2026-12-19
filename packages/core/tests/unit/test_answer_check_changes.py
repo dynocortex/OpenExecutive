@@ -144,3 +144,35 @@ def test_a_turn_that_read_someones_mailbox_records_no_sentences(
         conn.row_factory = sqlite3.Row
         got = conn.execute("SELECT private_to_principal FROM audit_log WHERE id = ?", (row,)).fetchone()
     assert got["private_to_principal"] == 1  # private as before, and its owner by the usual rule
+
+
+def test_a_hold_keeps_the_changed_sentences_and_its_end_clears_them(
+    audit: AuditLogger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both ways in, the daily run and a new record, clear nothing under
+    ``CHAT_TURN_TEXT_DAYS=keep``; no day is marked done, so the same day's
+    next run clears once the hold is off."""
+    monkeypatch.setattr(answer_check, "_cleared_on", None)
+    audit.log("answer_check_changes", "old", full={"changes": [{"before": "x"}]}, principal_only=True)
+    before = _rows(audit, "answer_check_changes")
+    later = datetime.now(UTC) + timedelta(days=40)
+
+    monkeypatch.setenv("CHAT_TURN_TEXT_DAYS", "keep")
+    assert answer_check.clear_old_changes(later) == 0
+    assert answer_check.clear_old_changes(later, force=True) == 0  # as each new record calls it
+    assert [tuple(r) for r in _rows(audit, "answer_check_changes")] == [tuple(r) for r in before]
+
+    monkeypatch.setenv("CHAT_TURN_TEXT_DAYS", "90")
+    assert answer_check.clear_old_changes(later) == 1
+    assert _rows(audit, "answer_check_changes")[0]["full_json"] is None
+
+
+def test_a_hold_that_cant_be_read_clears_nothing(audit: AuditLogger, monkeypatch: pytest.MonkeyPatch) -> None:
+    audit.log("answer_check_changes", "old", full={"changes": [{"before": "x"}]}, principal_only=True)
+
+    def broken() -> bool:
+        raise RuntimeError("settings")
+
+    monkeypatch.setattr("openexecutive.audit.text_retention.on_hold", broken)
+    assert answer_check.clear_old_changes(datetime.now(UTC) + timedelta(days=40), force=True) == 0
+    assert _rows(audit, "answer_check_changes")[0]["full_json"] is not None
