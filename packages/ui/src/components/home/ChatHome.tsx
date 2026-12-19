@@ -9,6 +9,7 @@ import DebugPanel from "@/components/DebugPanel";
 import Icon from "@/components/Icon";
 import { PROFILE_COPY } from "@/components/company-profile/profileCopy";
 import { useSessions } from "@/components/sessions/SessionsContext";
+import { useMayShareChats } from "@/components/sessions/useMayShareChats";
 import { MobileBottomNav } from "@/components/shell/AppShell";
 import AppSidebar from "@/components/shell/AppSidebar";
 import { profileWording } from "@/components/shell/navConfig";
@@ -325,6 +326,8 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
       : undefined;
   // Bumped by the ⋯ menu's Share; Chat opens its Share panel on each bump.
   const [shareRequest, setShareRequest] = useState(0);
+  // No Share for a demo person (lib/shareAction.ts).
+  const mayShare = useMayShareChats();
   const chatItems = openChat
     ? [
         {
@@ -345,11 +348,15 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
               .catch(() => window.alert("Couldn't rename this chat."));
           },
         },
-        {
-          label: "Share",
-          // Chat opens its Share panel, above the conversation.
-          onSelect: () => setShareRequest((n) => n + 1),
-        },
+        ...(mayShare
+          ? [
+              {
+                label: "Share",
+                // Chat opens its Share panel, above the conversation.
+                onSelect: () => setShareRequest((n) => n + 1),
+              },
+            ]
+          : []),
         {
           label: "Download",
           onSelect: () => {
