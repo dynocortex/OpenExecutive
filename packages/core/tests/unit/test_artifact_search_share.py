@@ -650,3 +650,36 @@ def test_an_unreadable_roster_makes_a_demo_viewer(monkeypatch: pytest.MonkeyPatc
     )
     # The principal is never a demo viewer.
     assert artifact_records.viewer_for_person(1).demo is False
+
+
+async def test_only_the_principal_lists_the_links(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda request: False)
+    for viewer in (TEAMMATE, OTHER, DEMO):
+        db["viewer"] = viewer
+        with pytest.raises(HTTPException) as exc:
+            await artifacts_route.list_share_links(_REQ)
+        assert exc.value.status_code == 403
+    # A demo person is refused even where the caller check would say yes.
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda request: True)
+    db["viewer"] = DEMO
+    with pytest.raises(HTTPException) as refused:
+        await artifacts_route.list_share_links(_REQ)
+    assert refused.value.status_code == 403
+
+
+async def test_whoever_may_list_the_links_may_stop_them(
+    db: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db["viewer"] = TEAMMATE
+    cid = _draft(db, "a1", "Their memo", "text", owner_person_id=2)
+    await artifacts_route.share_artifact(cid, _REQ)
+    # The principal as the caller check finds them (no signed-in caller),
+    # with no principal flag on the viewer: the same test lists and stops.
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda request: True)
+    db["viewer"] = Viewer(person_id=None)
+    assert [link.id for link in (await artifacts_route.list_share_links(_REQ))["links"]] == [cid]
+    await artifacts_route.stop_sharing_artifact(cid, _REQ)
+    assert artifact_shares.share_keys([cid]) == {}
+

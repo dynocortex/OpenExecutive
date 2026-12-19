@@ -357,6 +357,12 @@ async def share_artifact(composite_id: str, request: Request) -> dict[str, str]:
 async def stop_sharing_artifact(composite_id: str, request: Request) -> dict[str, str]:
     """Stop sharing a document by link. The link stops working at once."""
     viewer = _viewer(request)
+    if not viewer.is_principal and _is_principal(request, viewer):
+        # The same test as GET /artifact-shares: whoever may list every link
+        # may stop any of them.
+        from dataclasses import replace
+
+        viewer = replace(viewer, is_principal=True)
     try:
         artifact_shares.stop_share(composite_id, viewer=viewer)
     except MalformedArtifactId as exc:
@@ -390,10 +396,7 @@ async def list_share_links(request: Request) -> dict[str, list[ShareLink]]:
     """Every live share link, the principal's alone (403 for anyone else),
     so any of them can be stopped (DELETE /artifacts/{id}/share), also on a
     teammate's own document the principal can't open."""
-    from openexecutive.api.routes.people import caller_is_principal
-
-    viewer = _viewer(request)
-    if viewer.demo or not (viewer.is_principal or caller_is_principal(request)):
+    if not _is_principal(request, _viewer(request)):
         raise HTTPException(status_code=403, detail="Only the account owner sees every share link.")
     return {"links": [ShareLink(**link) for link in artifact_shares.live_links()]}
 
@@ -433,6 +436,15 @@ def _viewer(request: Request) -> Viewer:
 
     caller, team = _run_reader(request)
     return replace(viewer_for_person(caller), team_runs=team)
+
+
+def _is_principal(request: Request, viewer: Viewer) -> bool:
+    """Whether the caller is the principal, for the share routes: never a
+    demo person, else the viewer's own flag or ``caller_is_principal`` (no
+    signed-in caller, as ``_may_change`` takes it)."""
+    from openexecutive.api.routes.people import caller_is_principal
+
+    return not viewer.demo and (viewer.is_principal or caller_is_principal(request))
 
 
 def _load(composite_id: str, request: Request) -> ArtifactRecord:
