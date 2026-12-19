@@ -1673,7 +1673,7 @@ def test_the_gateway_notes_the_storys_result_for_the_answer_check(
     noted: list[tuple[str, Any, bool]] = []
     monkeypatch.setattr(
         answer_check, "note_erpnext_result",
-        lambda name, arguments, text, *, failed: noted.append((name, arguments, failed)),
+        lambda name, arguments, text, *, failed, refused=False: noted.append((name, arguments, failed)),
     )
     from tests.unit import test_erpnext_drafts
 

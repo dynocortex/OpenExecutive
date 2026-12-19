@@ -1444,7 +1444,7 @@ routing:
       as the speaker and again as the recipient: a link the recipient could
       not open is refused (attach it to an email instead; a document made
       from ERP data is never emailed as a file, so its refusal says the
-      owner can download it from their Documents page, and not to paste it
+      person talking to the Executive can download it from their Documents page, and not to paste it
       into the message).
       The link rides the normal DM path, outbound guard included; it only
       opens for its owner.
@@ -12708,9 +12708,9 @@ integrations:
     describe_report, search_catalog and the calls this app's own code
     makes (ERPNEXT_CODE_ONLY_TOOLS, ERPNEXT_AUTHORITY_TOOL; _not_reads). A read whose result reads as an error, isError or text opening
     with one of the gateway's _ERROR_TEXT_PREFIXES ("Tool error:" is how
-    the MCP client renders an oe_connector refusal), is left out of it
-    (note_erpnext_call's refused), while call and the answer check keep
-    their own failed rule. TurnViews.show_list is that one pair when every
+    the MCP client renders an oe_connector refusal), is left out of it,
+    and is no call or view either (the gateway passes it as failed); the
+    answer check keeps its words but takes no figures from it. TurnViews.show_list is that one pair when every
     read reduced to it, else None, and goes out as show_list in the panel
     reply and the erpnext_views event, for oe_connector's "Show these in
     the list" link (views.from_call and views.check as the desk user, never
