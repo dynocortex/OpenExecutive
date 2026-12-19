@@ -10410,7 +10410,21 @@ integrations:
     EPHEMERAL ``ACK_TEXT`` (Discord's 3-second window) — replacing the old
     "ask the admin to add you" — then holds the prompt with no second
     acknowledgement. ``_replay_held`` re-runs ``_handle_message`` (DM, or
-    the original channel) once the sender is on the roster.
+    the original channel) once the sender is on the roster. A held ``/ask``
+    is stored with the conversation a live one there joins
+    (``_ask_conversation``), a bot-owned thread's included.
+
+    The slash commands (``/ask``, ``/today``) are installed in servers only
+    (``allowed_installs(guilds=True, users=False)``) and offered in a
+    server or a DM with the bot, never in a DM or group DM between people
+    (``allowed_contexts(private_channels=False)``). discord.py doesn't
+    check those itself, and a copy registered before them may still be
+    offered, so each handler serves only the bot's DM or a server the bot
+    is in (``_served_here``); anything else, a payload with no context
+    included, gets an ephemeral "use this in a server channel or a DM with
+    me" before the roster is read. Discord builds a DM channel object for
+    any private conversation, so a command counts as a DM only when the
+    interaction's context is the bot's DM (``_is_bot_dm``).
 
     @mention routing: in DMs and inside existing threads, the bot
     replies in-place. In a plain text channel, the
