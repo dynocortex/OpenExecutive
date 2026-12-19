@@ -725,3 +725,154 @@ def test_a_heads_table_from_before_the_pending_columns_is_brought_up_to_date(tmp
     conn.close()
     state = watch_settings.get_chain_state("bank-rules", "Acme", path=path)
     assert state is not None and (state.index, state.pending_key, state.pending_index) == (41, "", None)
+
+
+# --------------------------------------------------------------------------- #
+# The weekly recheck of the rules it proposed (upkeep)
+# --------------------------------------------------------------------------- #
+
+P1, P2, P3, P4 = "1a2b3c4d5e", "2b3c4d5e6f", "3c4d5e6f70", "4d5e6f7081"
+# oe_connector's rule name: "<word> to <account> - <abbr>", a word from bank-line text.
+RULE = "servicefee to Bank Charges - AC"
+
+
+def _counts(proposal: str, **kw: int) -> dict[str, Any]:
+    base = {"went_there": 0, "went_elsewhere": 0, "open_tagged": 0, "unlisted_tagged": 0,
+            "untagged_elsewhere": 0, "evaluated": 0}
+    return {"proposal": proposal, "rule": RULE, **base, **kw}
+
+
+def _with_upkeep(*entries: dict[str, Any], auto_run: bool = True, truncated: bool = False,
+                 company: str = "Acme") -> dict[str, Any]:
+    result = json.loads(_evidence(company=company))
+    result.update({"auto_run": auto_run, "upkeep": list(entries), "upkeep_truncated": truncated})
+    return result
+
+
+def test_upkeep_lists_the_rules_worth_a_look_and_no_others() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(
+        _counts(P1, went_there=8, went_elsewhere=1, untagged_elsewhere=2, evaluated=20),
+        {"proposal": P2, "rule": RULE, "changed": True},
+        _counts(P3, evaluated=0),
+        _counts(P4, went_there=12, evaluated=30),
+    ), "Acme", date(2026, 12, 21))
+    assert notice is not None and notice.to_principal
+    assert notice.summary.startswith("Bank rules you enabled: 3 worth a look")
+    lines = {item.values[0][1]: item.summary for item in notice.items}
+    assert set(lines) == {P1, P2, P3}
+    assert lines[P1] == bank_rules.withdraw_line(3, 8)
+    assert lines[P1].startswith("Withdraw? 3 of the bank lines this rule matches were booked")
+    assert "8 tagged with it went to its own" in lines[P1]
+    assert lines[P2] == bank_rules.CHANGED_LINE
+    assert lines[P3] == bank_rules.UNCHECKED_LINE
+    assert all(item.values[0][0] == "OE Proposed Rule" for item in notice.items)
+    # Keyed by the ISO week: the notice and each row by its proposal.
+    assert notice.key == "upkeep:Acme:2026-W52"
+    assert {item.key for item in notice.items} == {f"upkeep:{p}:2026-W52" for p in (P1, P2, P3)}
+    assert notice.audit == {"upkeep_rows": 3}
+
+
+def test_the_rules_word_never_reaches_the_notice() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(
+        _counts(P1, went_elsewhere=1, evaluated=3), {"proposal": P2, "rule": RULE, "changed": True},
+    ), "Acme", date(2026, 12, 21))
+    assert notice is not None
+    shown = json.dumps([notice.summary, notice.notes, [(i.summary, i.values, dict(i.facts)) for i in notice.items]])
+    assert "servicefee" not in shown and "Bank Charges" not in shown
+    # A row's line isn't reworded for an install with a name: it never names ERPNext.
+    for line in (
+        bank_rules.WITHDRAW_LINE, bank_rules.WITHDRAW_ONE_LINE, bank_rules.UNCHECKED_LINE,
+        bank_rules.UNTAGGED_LINE, bank_rules.UNTAGGED_ONE_LINE, bank_rules.CHANGED_LINE,
+    ):
+        assert "ERPNext" not in line
+
+
+def test_lines_booked_elsewhere_come_before_cant_be_checked() -> None:
+    """ERPNext tags a line only while it's open: one booked elsewhere first is
+    untagged, and counts even when no line was evaluated."""
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(
+        _with_upkeep(_counts(P1, untagged_elsewhere=1, evaluated=0)), "Acme", date(2026, 12, 21)
+    )
+    assert notice is not None
+    # One line, untagged, booked elsewhere: the singular, and "tagged with it"
+    # says the 0 counts only tagged lines.
+    assert notice.items[0].summary == (
+        "Withdraw? 1 of the bank lines this rule matches was booked to another account in the last year; "
+        "0 tagged with it went to its own. Check whether it still fits."
+    )
+
+
+def test_a_rule_with_tagged_lines_and_none_elsewhere_needs_no_look() -> None:
+    from datetime import date
+
+    for entry in (_counts(P1, went_there=3), _counts(P1, open_tagged=1), _counts(P1, unlisted_tagged=2, evaluated=4)):
+        assert bank_rules.upkeep_notice(_with_upkeep(entry), "Acme", date(2026, 12, 21)) is None
+
+
+def test_lines_looked_at_but_none_tagged_get_their_own_row() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(_counts(P1, evaluated=5)), "Acme", date(2026, 12, 21))
+    assert notice is not None
+    assert notice.items[0].summary == bank_rules.untagged_line(5)
+    assert "looked at 5 bank lines since" in notice.items[0].summary
+    assert "looked at 1 bank line since" in bank_rules.untagged_line(1)
+
+
+def test_auto_run_off_and_truncation_add_their_lines() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(
+        _with_upkeep(_counts(P1), auto_run=False, truncated=True), "Acme", date(2026, 12, 21)
+    )
+    assert notice is not None
+    assert notice.notes == (bank_rules.AUTO_RUN_OFF_LINE, bank_rules.TRUNCATED_LINE)
+    quiet = bank_rules.upkeep_notice(_with_upkeep(_counts(P1)), "Acme", date(2026, 12, 21))
+    assert quiet is not None and quiet.notes == ()
+
+
+@pytest.mark.parametrize("entry", [
+    _counts("NOT-A-HASH", went_elsewhere=1),
+    _counts("", went_elsewhere=1),
+    {**_counts(P1), "went_elsewhere": -1},
+    {**_counts(P1), "went_elsewhere": True},
+    {**_counts(P1), "went_elsewhere": "1"},
+    {k: v for k, v in _counts(P1, went_elsewhere=1).items() if k != "evaluated"},
+    {"proposal": P1, "rule": RULE, "changed": "yes"},
+    "upkeep",
+    None,
+])
+def test_anything_not_oe_connectors_shape_is_left_out(entry: Any) -> None:
+    from datetime import date
+
+    assert bank_rules.upkeep_notice(_with_upkeep(entry), "Acme", date(2026, 12, 21)) is None
+
+
+def test_no_upkeep_another_company_or_a_repeat_says_nothing_more() -> None:
+    from datetime import date
+
+    day = date(2026, 12, 21)
+    assert bank_rules.upkeep_notice(json.loads(_evidence()), "Acme", day) is None
+    assert bank_rules.upkeep_notice(_with_upkeep(_counts(P1), company="Other"), "Acme", day) is None
+    twice = bank_rules.upkeep_notice(_with_upkeep(_counts(P1), _counts(P1)), "Acme", day)
+    assert twice is not None and len(twice.items) == 1
+    many = [_counts(f"{n:010x}") for n in range(bank_rules.UPKEEP_MAX + 5)]
+    capped = bank_rules.upkeep_notice(_with_upkeep(*many), "Acme", day)
+    assert capped is not None and len(capped.items) == bank_rules.UPKEEP_MAX
+
+
+def test_a_run_leaves_the_upkeep_notice_for_the_principal(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    erp.replies.append(json.dumps(_with_upkeep(_counts(P1, went_there=4, went_elsewhere=2, evaluated=9))))
+    _run(job_on, DAY)
+    shown = [a for a in _alerts() if "worth a look" in a.headline or "worth a look" in a.body]
+    assert len(shown) == 1 and shown[0].routed_to_person_id == team.principal
+    assert "Withdraw? 2 of the bank lines" in shown[0].body and P1 in shown[0].body
+    assert "servicefee" not in shown[0].body and "servicefee" not in shown[0].headline
