@@ -2163,7 +2163,9 @@ def test_today_answers_only_the_sender(monkeypatch: pytest.MonkeyPatch) -> None:
 # ── a channel /ask never reads the DM's conversation ───────────────────────
 
 
-def _ask(monkeypatch: pytest.MonkeyPatch, channel: object, *, on_roster: bool) -> dict:
+def _ask(
+    monkeypatch: pytest.MonkeyPatch, channel: object, *, on_roster: bool, context: str = "guild",
+) -> dict:
     import asyncio
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
@@ -2192,6 +2194,19 @@ def _ask(monkeypatch: pytest.MonkeyPatch, channel: object, *, on_roster: bool) -
     interaction.user.display_name = "Sam"
     interaction.channel = channel
     interaction.channel_id = 555
+    from discord.app_commands import AppCommandContext
+
+    interaction.context = (
+        AppCommandContext(
+            guild=context == "guild", dm_channel=context == "bot_dm", private_channel=context == "private",
+        )
+        if context != "none"
+        else AppCommandContext()
+    )
+    # 321 is a server the bot is in; 999 one it isn't (a user install there).
+    interaction.guild_id = {"guild": 321, "other_guild": 999}.get(context)
+    monkeypatch.setattr("discord.ext.commands.Bot.get_guild", lambda _self, gid: object() if gid == 321 else None)
+    seen["_interaction"] = interaction
     interaction.id = 9
     interaction.response.defer = AsyncMock()
     interaction.response.send_message = AsyncMock()
@@ -2214,8 +2229,120 @@ def test_a_dm_ask_keeps_the_dms_conversation(monkeypatch: pytest.MonkeyPatch) ->
 
     import discord
 
-    seen = _ask(monkeypatch, MagicMock(spec=discord.DMChannel), on_roster=True)
+    seen = _ask(monkeypatch, MagicMock(spec=discord.DMChannel), on_roster=True, context="bot_dm")
     assert seen["session_id"] == "discord:dm:1001" and seen["is_dm"] is True
+
+
+@pytest.mark.parametrize("on_roster", [True, False])
+@pytest.mark.parametrize("context", ["private", "none", "other_guild"])
+def test_an_ask_outside_a_server_or_the_bots_dm_is_refused(
+    monkeypatch: pytest.MonkeyPatch, on_roster: bool, context: str,
+) -> None:
+    """Discord gives a DM between two people the same channel type as the
+    bot's DM: run there, in a server the bot isn't in, or with no context,
+    /ask answers nothing and holds nothing."""
+    from unittest.mock import MagicMock
+
+    import discord
+
+    from openexecutive.integrations import discord_bot
+
+    seen = _ask(monkeypatch, MagicMock(spec=discord.DMChannel), on_roster=on_roster, context=context)
+    interaction = seen.pop("_interaction")
+    assert seen == {}
+    interaction.response.send_message.assert_awaited_once_with(discord_bot.NOT_HERE_TEXT, ephemeral=True)
+    interaction.response.defer.assert_not_awaited()
+
+
+def test_only_a_dm_with_the_bot_counts_as_a_dm() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import discord
+    from discord.app_commands import AppCommandContext
+
+    from openexecutive.integrations import discord_bot
+
+    dm = MagicMock(spec=discord.DMChannel)
+    bot_dm = SimpleNamespace(channel=dm, context=AppCommandContext(dm_channel=True))
+    people_dm = SimpleNamespace(channel=dm, context=AppCommandContext(private_channel=True))
+    no_context = SimpleNamespace(channel=dm)
+    assert discord_bot._is_bot_dm(bot_dm) is True
+    assert discord_bot._is_bot_dm(people_dm) is False
+    assert discord_bot._is_bot_dm(no_context) is False
+
+
+@pytest.mark.parametrize("context", ["private", "none", "other_guild"])
+def test_today_outside_a_server_or_the_bots_dm_is_refused(monkeypatch: pytest.MonkeyPatch, context: str) -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    import discord
+    from discord.app_commands import AppCommandContext
+
+    from openexecutive.config import get_settings
+    from openexecutive.integrations import discord_bot
+
+    settings = get_settings().model_copy(update={"discord_bot_token": "tok"})
+    monkeypatch.setattr("openexecutive.config.get_settings", lambda: settings)
+    looked_up: list[str] = []
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_person_by_discord_id",
+        lambda _id, include_contacts=False: looked_up.append(_id) or SimpleNamespace(id=1),
+    )
+    monkeypatch.setattr(discord_bot, "today_summary", lambda _pid: "counts")
+    monkeypatch.setattr("discord.ext.commands.Bot.get_guild", lambda _self, gid: object() if gid == 321 else None)
+    command = discord_bot.create_discord_bot().tree.get_command("today")
+    assert command is not None
+    interaction = MagicMock()
+    interaction.user.id = 1001
+    interaction.channel = MagicMock(spec=discord.DMChannel)
+    interaction.context = AppCommandContext(private_channel=True) if context == "private" else AppCommandContext()
+    interaction.guild_id = 999 if context == "other_guild" else None
+    interaction.response.send_message = AsyncMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    asyncio.run(command.callback(interaction))  # type: ignore[call-arg]
+    interaction.response.send_message.assert_awaited_once_with(discord_bot.NOT_HERE_TEXT, ephemeral=True)
+    interaction.response.defer.assert_not_awaited()
+    interaction.followup.send.assert_not_awaited()
+    assert looked_up == []
+
+
+@pytest.mark.parametrize("on_roster", [True, False])
+def test_an_ask_in_a_bot_thread_joins_the_threads_conversation(
+    monkeypatch: pytest.MonkeyPatch, on_roster: bool,
+) -> None:
+    """Held or answered now, the same conversation."""
+    from unittest.mock import MagicMock
+
+    import discord
+
+    thread = MagicMock(spec=discord.Thread)
+    thread.id = 4242
+    thread.name = "pricing"
+    thread.owner_id = 7
+    monkeypatch.setattr(discord.Client, "user", property(lambda _self: MagicMock(id=7)))
+    seen = _ask(monkeypatch, thread, on_roster=on_roster)
+    assert seen["session_id"] == "discord:thread:4242" and seen["is_dm"] is False
+
+
+def test_the_slash_commands_are_for_servers_and_the_bots_dm_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.config import get_settings
+    from openexecutive.integrations import discord_bot
+
+    settings = get_settings().model_copy(update={"discord_bot_token": "tok"})
+    monkeypatch.setattr("openexecutive.config.get_settings", lambda: settings)
+    tree = discord_bot.create_discord_bot().tree
+    for name in ("ask", "today"):
+        command = tree.get_command(name)
+        assert command is not None
+        assert command.allowed_installs is not None
+        assert command.allowed_installs.guild is True and command.allowed_installs.user is False
+        assert command.allowed_contexts is not None
+        contexts = command.allowed_contexts
+        assert contexts.guild is True and contexts.dm_channel is True and contexts.private_channel is False
 
 
 @pytest.mark.parametrize(
