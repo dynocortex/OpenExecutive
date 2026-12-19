@@ -14277,6 +14277,9 @@ watch:
     a bank-line word, so it is read past and never kept; anything not
     exactly one of the two entry shapes is left out, at most UPKEEP_MAX 50.
     A read without upkeep (oe_connector before the pair) leaves no notice.
+    The upkeep counts come with dynocortex/oe_connector#606, whose
+    bank_rule_evidence definition (its description names them) is pinned
+    b2077146 (TOOLS_DIGEST 31eae3c8, 47 tools).
     proposals() takes each candidate
     exactly as the read returned it (anything not that shape dropped, never
     mended), at most MAX_PROPOSALS 5, as ProposalSpec {company, kind "Bank
