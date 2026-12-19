@@ -15898,7 +15898,7 @@ company_onboarding:
     Deliberately shaped like the /demo and /clients/generate draft-then-review
     flows rather than like a form.
   api: |
-    POST /onboard/interview/understand (multipart: description + files[] + optional website; one model call, no session, returns mode/role/company/focus where the text says so),
+    POST /onboard/interview/understand (multipart: description + files[] + optional website; one model call, no session, returns mode/role/company/focus where the text says so; the owner's, or anyone's while unclaimed, refused before anything is read, as start is),
     POST /onboard/interview/start (multipart: description + files[] + optional website; website_pages lists the pages read, empty when the site couldn't be read; a website that is no address at all is a 422),
     POST /onboard/interview/message, POST /onboard/interview/draft,
     POST /onboard/interview/revise (change one earlier answer, 0 = the

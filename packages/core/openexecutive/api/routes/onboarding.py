@@ -615,6 +615,7 @@ async def start_interview(
 
 @router.post("/onboard/interview/understand", response_model=OnboardUnderstandingResponse)
 async def understand_description(
+    request: Request,
     description: str = Form(""),
     website: str = Form(""),
     files: list[UploadFile] = File(  # noqa: B008 — FastAPI multipart marker, as in start_interview
@@ -630,6 +631,9 @@ async def understand_description(
     from openexecutive.onboarding.interview import InterviewError, InterviewTimeout
     from openexecutive.onboarding.understand import understand
 
+    # The owner's step, as starting the interview is: refused before any
+    # file, site or model is read.
+    _refuse_unless_owner_or_unclaimed(request)
     if len(description) > ONBOARD_MESSAGE_MAX_CHARS:
         raise HTTPException(
             status_code=422,

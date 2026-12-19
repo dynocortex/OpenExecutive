@@ -711,6 +711,13 @@ async def _replay_held(message: Any, _request: Any) -> bool:
         return False
     is_dm = bool(p.get("is_dm"))
     channel = str(p.get("discord_channel") or "")
+    # A reply posted in a channel runs in that channel's conversation, even
+    # for a row held with the DM's id (as a channel /ask once was).
+    session_id = str(p.get("session_id") or "")
+    if not is_dm and channel and (not session_id or session_id.startswith("discord:dm:")):
+        session_id = f"discord:channel:{channel}:{user_id}"
+    elif not session_id:
+        session_id = f"discord:dm:{user_id}"
 
     async def _send(reply: str) -> None:
         if is_dm or not channel:
@@ -726,7 +733,7 @@ async def _replay_held(message: Any, _request: Any) -> bool:
         thread_id=p.get("thread_id"),
         send_fn=_send,
         is_dm=is_dm,
-        session_id=str(p.get("session_id") or f"discord:dm:{user_id}"),
+        session_id=session_id,
         session_title=str(p.get("session_title") or "Discord"),
         author_display_name=p.get("author_display_name"),
     )
@@ -1448,8 +1455,18 @@ def create_discord_bot():
                     message_id=str(interaction.id),
                     thread_id=None,
                     is_dm=isinstance(interaction.channel, discord.DMChannel),
-                    session_id=f"discord:dm:{interaction.user.id}",
-                    session_title=f"Discord DM ({interaction.user.display_name})",
+                    # Replayed where it was asked, from that place's own
+                    # conversation: a channel's never reads the DM's.
+                    session_id=(
+                        f"discord:dm:{interaction.user.id}"
+                        if isinstance(interaction.channel, discord.DMChannel)
+                        else f"discord:channel:{interaction.channel_id}:{interaction.user.id}"
+                    ),
+                    session_title=(
+                        f"Discord DM ({interaction.user.display_name})"
+                        if isinstance(interaction.channel, discord.DMChannel)
+                        else f"Discord /ask ({interaction.user.display_name})"
+                    ),
                     author_display_name=getattr(interaction.user, "display_name", None),
                     send_ack=_already_acknowledged,
                 )
@@ -1471,8 +1488,9 @@ def create_discord_bot():
         # - DM: join the same conversation as regular DMs (discord:dm:{user_id}).
         # - Inside a bot-owned thread: join that thread's conversation so /ask
         #   sees the prior context (avoids a confusing fresh start).
-        # - Anywhere else: per-user rolling session — slash commands are
-        #   user-private and there's no shared thread to scope to.
+        # - Anywhere else: the person's rolling conversation in that channel,
+        #   the one an @mention there joins. The reply is posted in the
+        #   channel, so it never draws on their DM or another channel.
         if is_dm:
             ask_session_id = f"discord:dm:{user_id}"
             ask_title = f"Discord DM ({interaction.user.display_name})"
@@ -1484,7 +1502,7 @@ def create_discord_bot():
             ask_session_id = f"discord:thread:{interaction.channel.id}"
             ask_title = f"Discord #{interaction.channel.name}"
         else:
-            ask_session_id = f"discord:user:{user_id}"
+            ask_session_id = f"discord:channel:{interaction.channel_id}:{user_id}"
             ask_title = f"Discord /ask ({interaction.user.display_name})"
 
         await _handle_message(
