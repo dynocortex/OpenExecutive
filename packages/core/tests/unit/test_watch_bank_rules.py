@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from datetime import UTC, datetime, time
 from types import SimpleNamespace
 from typing import Any
@@ -876,3 +877,70 @@ def test_a_run_leaves_the_upkeep_notice_for_the_principal(
     assert len(shown) == 1 and shown[0].routed_to_person_id == team.principal
     assert "Withdraw? 2 of the bank lines" in shown[0].body and P1 in shown[0].body
     assert "servicefee" not in shown[0].body and "servicefee" not in shown[0].headline
+
+
+# oe_connector's own reading of the export (draft_chain.py): a proposed rule's
+# decision row made in the desk is excused only when the export lists the
+# rule's proposal row, and any other row it doesn't list is flagged.
+OE_LOCAL_ONLY_KEY = re.compile(r"rule:([^:]+):(enable|dismiss|stale|withdraw)")
+
+
+def _excused(key: str, expected: dict[str, Any]) -> bool:
+    match = OE_LOCAL_ONLY_KEY.fullmatch(key)
+    return bool(match and f"rule:{match.group(1)}:propose" in expected)
+
+
+def test_the_seals_export_lists_each_proposed_rule_as_oe_connector_keys_it(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0001", 42), _proposed("OE-RULE-0002", 43)])
+    _run(job_on)
+    expected = drafts.recorded_seals()
+    assert expected == {
+        "rule:OE-RULE-0001:propose": {"row_hash": SEAL, "chain_index": 42},
+        "rule:OE-RULE-0002:propose": {"row_hash": SEAL, "chain_index": 43},
+    }
+    # verify-drafts --expect: the proposal rows are listed, and the rule's
+    # decision rows made in the desk are excused; another rule's aren't.
+    for step in ("enable", "dismiss", "stale", "withdraw"):
+        assert _excused(f"rule:OE-RULE-0001:{step}", expected), step
+    assert not _excused("rule:OE-RULE-9999:enable", expected)
+    # As the export script writes it.
+    assert json.loads(json.dumps(expected, sort_keys=True)) == expected
+
+
+def test_only_a_sealed_proposal_that_answered_is_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace as Row
+
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    rows = [
+        # Newest first: a later row re-anchoring a rule already recorded.
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "e" * 64, "chain_index": 9}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "d" * 64, "chain_index": 50}),
+        Row(details={"outcome": "unknown", "name": "", }),  # timed out: may or may not be in the log
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0004"}),  # no seal
+        Row(details={"outcome": "proposed", "name": "OE:RULE", "row_hash": "d" * 64, "chain_index": 51}),
+        Row(details={"outcome": "proposed", "name": "rule x", "row_hash": "d" * 64, "chain_index": 53}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0005", "row_hash": "D" * 64, "chain_index": 52}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0006", "row_hash": "d" * 64, "chain_index": True}),
+        Row(details="not a dict"),
+    ]
+
+    class Audit:
+        """Pages of two, as a logger with a smaller cap would answer."""
+
+        def query(self, **kw: Any) -> list[Any]:
+            assert kw["event_type"] == "watch_proposal" and kw["include_private"] is True
+            offset = kw.get("offset", 0)
+            return rows[offset:offset + 2]
+
+    monkeypatch.setattr("openexecutive.audit.logger.get_audit_logger", lambda: Audit())
+    monkeypatch.setattr("openexecutive.memory.decision_ledger.list_instances", lambda *_a, **_k: [])
+    assert drafts.recorded_seals() == {
+        # The first recorded seal is kept; the later, different one is not.
+        "rule:OE-RULE-0003:propose": {"row_hash": "d" * 64, "chain_index": 50},
+        "rule:OE-RULE-0006:propose": {"row_hash": "d" * 64, "chain_index": 0},
+    }
