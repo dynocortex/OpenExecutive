@@ -583,7 +583,7 @@ async def test_the_brief_knows_now_and_who_reads_it(
     rendered = str(calls[-1]["rendered_context"])
     assert "\nNOW: " in rendered and " local time" in rendered
     assert "THE READER (the person this is written for" in rendered
-    assert "Pat Owner (pat@x.com)" in rendered
+    assert "Pat Owner" in rendered and "pat@x.com" not in rendered
     assert getattr(calls[-1]["reader"], "name", None) == "Pat Owner"
 
 
@@ -611,7 +611,7 @@ async def test_the_eod_digest_knows_who_reads_it(
 
     content = provider.calls[0]["messages"][0]["content"]  # type: ignore[index]
     assert content.startswith("THE READER (the person this is written for")
-    assert "Pat Owner (pat@x.com)" in content.splitlines()[0]
+    assert "Pat Owner" in content.splitlines()[0] and "pat@x.com" not in content.splitlines()[0]
     assert "pat@x.com" not in "\n".join(content.splitlines()[1:])
     assert "Never write their name" in str(provider.calls[0]["system"])
 

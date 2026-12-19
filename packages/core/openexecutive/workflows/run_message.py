@@ -65,7 +65,7 @@ async def message_for_run(
     the reader. Never raises: a failed write sends :func:`fallback_message`."""
     from openexecutive.agents.utility_fast import get_fast_model
     from openexecutive.audit.usage import log_model_usage
-    from openexecutive.briefing.reader import fix_slips, person_reader, reader_line
+    from openexecutive.briefing.reader import fix_slips, mask, person_reader, reader_line
     from openexecutive.memory.workspace_settings import get_user_timezone
     from openexecutive.providers import get_provider
 
@@ -81,7 +81,8 @@ async def message_for_run(
             f"Now: {datetime.now(tz).strftime('%A %Y-%m-%d %H:%M')} ({tz.key})",
             "",
             "THE RUN'S REPORT:",
-            artifact[:_MAX_REPORT_CHARS],
+            # Masked before the cut, which could leave half an address.
+            mask(artifact, reader)[:_MAX_REPORT_CHARS],
         ])
         model = get_fast_model()
         response = await get_provider(model).messages_create(
