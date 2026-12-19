@@ -262,16 +262,26 @@ UPKEEP_SUMMARY = "Bank rules you enabled: {n} worth a look"
 # principal to check, never says the rule is wrong. A row's line is not put
 # in the product's words (``runner`` rewords only the notes), so it says
 # "the ERP", never ERPNext's name.
+# {elsewhere} counts lines booked to another account, tagged with the rule or
+# not; {there} only the lines tagged with it, so it says so.
 WITHDRAW_LINE = (
-    "Withdraw? {elsewhere} of the bank lines this rule matches were booked to another account in the last year, "
-    "{there} to its own. Check whether it still fits."
+    "Withdraw? {elsewhere} of the bank lines this rule matches were booked to another account in the last year; "
+    "{there} tagged with it went to its own. Check whether it still fits."
+)
+WITHDRAW_ONE_LINE = (
+    "Withdraw? 1 of the bank lines this rule matches was booked to another account in the last year; "
+    "{there} tagged with it went to its own. Check whether it still fits."
 )
 UNCHECKED_LINE = (
     "Can't be checked yet: the ERP hasn't looked at a bank line with this rule since it was enabled."
 )
 UNTAGGED_LINE = (
-    "No bank line has been tagged with this rule yet, though the ERP looked at {evaluated} since it was "
-    "enabled. Check whether it still matches the lines it was meant for."
+    "No bank line has been tagged with this rule yet, though the ERP looked at {evaluated} bank lines since it "
+    "was enabled. Check whether it still matches the lines it was meant for."
+)
+UNTAGGED_ONE_LINE = (
+    "No bank line has been tagged with this rule yet, though the ERP looked at 1 bank line since it "
+    "was enabled. Check whether it still matches the lines it was meant for."
 )
 CHANGED_LINE = (
     "Needs a check: the rule was edited in the ERP since it was enabled, or its account may no longer be used."
@@ -304,6 +314,16 @@ def _upkeep_entry(item: Any) -> dict[str, Any] | None:
     return counts
 
 
+def withdraw_line(elsewhere: int, there: int) -> str:
+    if elsewhere == 1:
+        return WITHDRAW_ONE_LINE.format(there=there)
+    return WITHDRAW_LINE.format(elsewhere=elsewhere, there=there)
+
+
+def untagged_line(evaluated: int) -> str:
+    return UNTAGGED_ONE_LINE if evaluated == 1 else UNTAGGED_LINE.format(evaluated=evaluated)
+
+
 def _upkeep_line(entry: Mapping[str, Any]) -> str | None:
     """The line for one rule, or None when it needs no look. Lines booked
     elsewhere come first: an untagged one can count when ERPNext has
@@ -312,10 +332,10 @@ def _upkeep_line(entry: Mapping[str, Any]) -> str | None:
         return CHANGED_LINE
     elsewhere = entry["went_elsewhere"] + entry["untagged_elsewhere"]
     if elsewhere >= 1:
-        return WITHDRAW_LINE.format(elsewhere=elsewhere, there=entry["went_there"])
+        return withdraw_line(elsewhere, entry["went_there"])
     tagged = entry["went_there"] + entry["open_tagged"] + entry["unlisted_tagged"]
     if tagged == 0:
-        return UNCHECKED_LINE if entry["evaluated"] == 0 else UNTAGGED_LINE.format(evaluated=entry["evaluated"])
+        return UNCHECKED_LINE if entry["evaluated"] == 0 else untagged_line(entry["evaluated"])
     return None
 
 

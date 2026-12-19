@@ -762,7 +762,9 @@ def test_upkeep_lists_the_rules_worth_a_look_and_no_others() -> None:
     assert notice.summary.startswith("Bank rules you enabled: 3 worth a look")
     lines = {item.values[0][1]: item.summary for item in notice.items}
     assert set(lines) == {P1, P2, P3}
-    assert lines[P1] == bank_rules.WITHDRAW_LINE.format(elsewhere=3, there=8)
+    assert lines[P1] == bank_rules.withdraw_line(3, 8)
+    assert lines[P1].startswith("Withdraw? 3 of the bank lines this rule matches were booked")
+    assert "8 tagged with it went to its own" in lines[P1]
     assert lines[P2] == bank_rules.CHANGED_LINE
     assert lines[P3] == bank_rules.UNCHECKED_LINE
     assert all(item.values[0][0] == "OE Proposed Rule" for item in notice.items)
@@ -782,7 +784,10 @@ def test_the_rules_word_never_reaches_the_notice() -> None:
     shown = json.dumps([notice.summary, notice.notes, [(i.summary, i.values, dict(i.facts)) for i in notice.items]])
     assert "servicefee" not in shown and "Bank Charges" not in shown
     # A row's line isn't reworded for an install with a name: it never names ERPNext.
-    for line in (bank_rules.WITHDRAW_LINE, bank_rules.UNCHECKED_LINE, bank_rules.UNTAGGED_LINE, bank_rules.CHANGED_LINE):
+    for line in (
+        bank_rules.WITHDRAW_LINE, bank_rules.WITHDRAW_ONE_LINE, bank_rules.UNCHECKED_LINE,
+        bank_rules.UNTAGGED_LINE, bank_rules.UNTAGGED_ONE_LINE, bank_rules.CHANGED_LINE,
+    ):
         assert "ERPNext" not in line
 
 
@@ -795,7 +800,12 @@ def test_lines_booked_elsewhere_come_before_cant_be_checked() -> None:
         _with_upkeep(_counts(P1, untagged_elsewhere=1, evaluated=0)), "Acme", date(2026, 12, 21)
     )
     assert notice is not None
-    assert notice.items[0].summary == bank_rules.WITHDRAW_LINE.format(elsewhere=1, there=0)
+    # One line, untagged, booked elsewhere: the singular, and "tagged with it"
+    # says the 0 counts only tagged lines.
+    assert notice.items[0].summary == (
+        "Withdraw? 1 of the bank lines this rule matches was booked to another account in the last year; "
+        "0 tagged with it went to its own. Check whether it still fits."
+    )
 
 
 def test_a_rule_with_tagged_lines_and_none_elsewhere_needs_no_look() -> None:
@@ -810,7 +820,9 @@ def test_lines_looked_at_but_none_tagged_get_their_own_row() -> None:
 
     notice = bank_rules.upkeep_notice(_with_upkeep(_counts(P1, evaluated=5)), "Acme", date(2026, 12, 21))
     assert notice is not None
-    assert notice.items[0].summary == bank_rules.UNTAGGED_LINE.format(evaluated=5)
+    assert notice.items[0].summary == bank_rules.untagged_line(5)
+    assert "looked at 5 bank lines since" in notice.items[0].summary
+    assert "looked at 1 bank line since" in bank_rules.untagged_line(1)
 
 
 def test_auto_run_off_and_truncation_add_their_lines() -> None:
