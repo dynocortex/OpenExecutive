@@ -15246,8 +15246,10 @@ watch:
     "Close of October: 6 of 9 clear" or "... all clear" (subject_pattern),
     a row per item with state, figures and owner, and at all clear "Lock
     the period?" (it never locks), naming accounts_frozen_till_date first:
-    an Accounts User can lift an Accounting Period, only a manager can move
-    the date. A ToDo card per open item with an owner:
+    an Accounts User can lift an Accounting Period, while the date moves only
+    for those who may write the Company (Accounts Manager or System Manager,
+    HR Manager too by ERPNext's standard rights), and the roles allowed for
+    frozen entries still post. A ToDo card per open item with an owner:
     no reference, Medium, today, description code's template (month,
     counts, sums, dates; item_of and check_fields hold it to its item and
     owner); once per item and month (once, periodic_keys, key
