@@ -37,7 +37,9 @@ Endpoints:
 - POST   /artifacts/{composite_id}/restore   Un-archive
 - DELETE /artifacts/{composite_id}           Permanently delete the underlying row
 - POST   /artifacts/{composite_id}/share     Share by link (answers the link's path)
-- DELETE /artifacts/{composite_id}/share     Stop sharing: the link stops at once
+- DELETE /artifacts/{composite_id}/share     Stop sharing: the link stops at once (the
+                                             principal may stop any link, by id)
+- GET    /artifact-shares                    Every live link, ids only (principal only)
 - GET    /shared-documents/{key}             What a share link opens (public page)
 
 `GET /artifacts?q=` searches titles, sources and the documents' text within
@@ -141,6 +143,9 @@ class ArtifactSummary(BaseModel):
     # (on the app's own address) while it is shared.
     can_share: bool = False
     share_path: str | None = None
+    # Whether the caller may archive, restore or delete it (the rule
+    # _may_change applies): the principal or its owner, never a demo person.
+    can_change: bool = False
 
 
 class ArtifactDetail(ArtifactSummary):
@@ -247,6 +252,10 @@ def _may_change(composite_id: str, request: Request, viewer: Viewer) -> Artifact
     from openexecutive.api.routes.people import caller_is_principal
 
     rec = _mutate(lambda: load_artifact(composite_id, viewer=viewer))
+    if viewer.demo:
+        from openexecutive.api.demo_gate import DEMO_REFUSED
+
+        raise HTTPException(status_code=403, detail=DEMO_REFUSED)
     principal = viewer.is_principal or caller_is_principal(request)
     if not principal and (rec.owner_person_id is None or rec.owner_person_id != viewer.person_id):
         raise HTTPException(status_code=403, detail="Only the owner can change this.")
@@ -348,7 +357,12 @@ async def share_artifact(composite_id: str, request: Request) -> dict[str, str]:
 async def stop_sharing_artifact(composite_id: str, request: Request) -> dict[str, str]:
     """Stop sharing a document by link. The link stops working at once."""
     viewer = _viewer(request)
-    _mutate(lambda: _stop_share(composite_id, viewer))
+    try:
+        artifact_shares.stop_share(composite_id, viewer=viewer)
+    except MalformedArtifactId as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ArtifactNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     logger.info("artifact %s link stopped by person %s", composite_id, viewer.person_id)
     return {"status": "stopped", "id": composite_id}
 
@@ -361,6 +375,27 @@ class SharedDocument(BaseModel):
     format_label: str
     created_at: str
     body: str
+
+
+class ShareLink(BaseModel):
+    """A live share link, for the principal to stop: no title or body."""
+
+    id: str
+    shared_by: int | None = None
+    created_at: str | None = None
+
+
+@router.get("/artifact-shares")
+async def list_share_links(request: Request) -> dict[str, list[ShareLink]]:
+    """Every live share link, the principal's alone (403 for anyone else),
+    so any of them can be stopped (DELETE /artifacts/{id}/share), also on a
+    teammate's own document the principal can't open."""
+    from openexecutive.api.routes.people import caller_is_principal
+
+    viewer = _viewer(request)
+    if viewer.demo or not (viewer.is_principal or caller_is_principal(request)):
+        raise HTTPException(status_code=403, detail="Only the account owner sees every share link.")
+    return {"links": [ShareLink(**link) for link in artifact_shares.live_links()]}
 
 
 @router.get("/shared-documents/{key}")
@@ -427,11 +462,6 @@ async def _notify_collection(composite_id: str, request: Request, change: Change
         raise HTTPException(
             status_code=502, detail="That couldn't be done right now. Try again in a moment."
         ) from exc
-
-
-def _stop_share(composite_id: str, viewer: Viewer) -> ArtifactRecord:
-    artifact_shares.stop_share(composite_id, viewer=viewer)
-    return load_artifact(composite_id, viewer=viewer)
 
 
 def _body(rec: ArtifactRecord) -> str:
@@ -511,6 +541,9 @@ def _summary(
     group, group_label = _group(rec, collection_label, labels)
     # Share by link is offered only while links are on (SHARE_LINKS_ENABLED).
     can_share = links and viewer is not None and artifact_shares.may_share(rec, viewer)
+    can_change = viewer is not None and not viewer.demo and (
+        viewer.is_principal or (rec.owner_person_id is not None and rec.owner_person_id == viewer.person_id)
+    )
     key = (shared or {}).get(rec.id)
     return ArtifactSummary(
         id=rec.id,
@@ -534,4 +567,5 @@ def _summary(
         group_label=group_label,
         can_share=can_share,
         share_path=artifact_shares.public_path(key) if can_share and key else None,
+        can_change=can_change,
     )
