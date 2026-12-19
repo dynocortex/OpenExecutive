@@ -2158,3 +2158,92 @@ def test_today_answers_only_the_sender(monkeypatch: pytest.MonkeyPatch) -> None:
     interaction.response.defer.assert_awaited_once_with(thinking=True, ephemeral=True)
     sends = interaction.followup.send.await_args_list
     assert len(sends) >= 2 and all(call.kwargs.get("ephemeral") is True for call in sends)
+
+
+# ── a channel /ask never reads the DM's conversation ───────────────────────
+
+
+def _ask(monkeypatch: pytest.MonkeyPatch, channel: object, *, on_roster: bool) -> dict:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from openexecutive.config import get_settings
+    from openexecutive.integrations import discord_bot
+
+    settings = get_settings().model_copy(update={"discord_bot_token": "tok"})
+    monkeypatch.setattr("openexecutive.config.get_settings", lambda: settings)
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_person_by_discord_id",
+        lambda _id, include_contacts=False: SimpleNamespace(id=1) if on_roster else None,
+    )
+    seen: dict = {}
+
+    async def _capture(**kwargs: object) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(discord_bot, "_handle_message", _capture)
+    monkeypatch.setattr(discord_bot, "_hold_unknown_sender", _capture)
+    command = discord_bot.create_discord_bot().tree.get_command("ask")
+    assert command is not None
+    interaction = MagicMock()
+    interaction.user.id = 1001
+    interaction.user.display_name = "Sam"
+    interaction.channel = channel
+    interaction.channel_id = 555
+    interaction.id = 9
+    interaction.response.defer = AsyncMock()
+    interaction.response.send_message = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    asyncio.run(command.callback(interaction, prompt="What did I tell you?"))  # type: ignore[call-arg, arg-type]
+    return seen
+
+
+@pytest.mark.parametrize("on_roster", [True, False])
+def test_a_channel_ask_runs_in_that_channels_conversation(monkeypatch: pytest.MonkeyPatch, on_roster: bool) -> None:
+    """Its answer is posted in the channel, so it never draws on the DM (or
+    another channel), held or not."""
+    seen = _ask(monkeypatch, object(), on_roster=on_roster)
+    assert seen["session_id"] == "discord:channel:555:1001"
+    assert seen["is_dm"] is False
+
+
+def test_a_dm_ask_keeps_the_dms_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+
+    import discord
+
+    seen = _ask(monkeypatch, MagicMock(spec=discord.DMChannel), on_roster=True)
+    assert seen["session_id"] == "discord:dm:1001" and seen["is_dm"] is True
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        # Held in a channel with the DM's id, or with none: the channel's.
+        ({"is_dm": False, "discord_channel": "555", "session_id": "discord:dm:1001"}, "discord:channel:555:1001"),
+        ({"is_dm": False, "discord_channel": "555"}, "discord:channel:555:1001"),
+        # A DM's stays the DM's; a thread's stays the thread's.
+        ({"is_dm": True, "discord_channel": "777", "session_id": "discord:dm:1001"}, "discord:dm:1001"),
+        ({"is_dm": True, "discord_channel": "777"}, "discord:dm:1001"),
+        ({"is_dm": False, "discord_channel": "555", "session_id": "discord:thread:42"}, "discord:thread:42"),
+    ],
+)
+def test_a_held_message_replays_in_the_conversation_of_where_its_reply_goes(
+    monkeypatch: pytest.MonkeyPatch, payload: dict, expected: str,
+) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from openexecutive.integrations import discord_bot
+
+    seen: dict = {}
+
+    async def _capture(**kwargs: object) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(discord_bot, "_handle_message", _capture)
+    message = SimpleNamespace(payload={"discord_user_id": "1001", "text": "hello", **payload})
+    assert asyncio.run(discord_bot._replay_held(message, None)) is True
+    assert seen["session_id"] == expected
