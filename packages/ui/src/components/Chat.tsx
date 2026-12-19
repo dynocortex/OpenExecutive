@@ -72,6 +72,7 @@ import {
   settleQueue,
   type QueuedMessage,
 } from "@/lib/queuedMessages";
+import { AI_NOTICE, AI_NOTICE_ID } from "@/lib/aiNotice";
 import { afterCodeFill, afterInput, afterRestore, sendTyped } from "@/lib/composerOrigin";
 import { newClientTurnId } from "@/lib/turn-id";
 import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
@@ -1652,6 +1653,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 }
                 rows={1}
                 aria-label="Message"
+                aria-describedby={AI_NOTICE_ID}
                 className={
                   "col-start-1 row-start-1 w-full bg-transparent text-fg text-sm sm:text-base leading-relaxed resize-none focus:outline-none disabled:opacity-50 max-h-40 overflow-y-auto " +
                   (showFollowup ? "placeholder:text-transparent" : "placeholder:text-fg-muted")
@@ -1711,7 +1713,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               </button>
             )}
           </div>
-          <p className="text-center text-xs text-fg-muted mt-2 inline-flex items-center justify-center gap-1.5 w-full">
+          <p id={AI_NOTICE_ID} className="text-center text-xs text-fg-muted mt-2">
+            {AI_NOTICE}
+          </p>
+          <p className="text-center text-xs text-fg-muted mt-1 inline-flex items-center justify-center gap-1.5 w-full">
             <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
             <span className="sm:hidden">Tap send</span>
             {/* The suggestion's hint is also its button: Tab on a keyboard,

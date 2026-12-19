@@ -2,6 +2,7 @@
 
 import ProductName from "@/components/ProductName";
 import { useEffect, useState } from "react";
+import { AI_NOTICE, SETUP_AI_NOTICE_ID } from "@/lib/aiNotice";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import { recall, remember, STORAGE_KEYS } from "@/lib/firstRun";
 import {
@@ -167,8 +168,12 @@ export default function OnboardDescribe({ onReady, onLater }: DescribeProps) {
         disabled={busy}
         placeholder={EXAMPLE}
         aria-label={site ? "Anything the website doesn't say" : "Describe your work"}
+        aria-describedby={SETUP_AI_NOTICE_ID}
         className={`${site ? "mt-2" : "mt-6"} w-full rounded-lg border border-line-strong bg-surface-overlay px-3 py-2 text-sm text-fg placeholder-fg-subtle focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/50 resize-none transition-colors disabled:opacity-50`}
       />
+      <p id={SETUP_AI_NOTICE_ID} className="mt-2 text-xs text-fg-muted">
+        {AI_NOTICE}
+      </p>
       <div className="mt-2 flex items-center gap-3">
         <label className="text-xs text-indigo-400 hover:text-indigo-300 cursor-pointer transition-colors">
           ＋ Attach a one-pager, deck or CV (optional)

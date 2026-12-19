@@ -248,7 +248,7 @@ def test_the_reader_line_is_framing_and_the_rules_reach_every_brief() -> None:
         now_label="now", reader=Reader("Pat Owner", ("pat@x.com",)),
     )
     assert "THE READER (the person this is written for" in out
-    assert "Pat Owner (pat@x.com)" in out
+    assert "Pat Owner" in out and "pat@x.com" not in out
     assert "(No org activity, proposals, or at-risk goals this period.)" in out
     for prompt in (STANDALONE_BRIEF_SYSTEM, STANDALONE_BRIEF_SOLO_SYSTEM):
         assert READER_RULE in prompt and DATES_RULE in prompt
