@@ -1,13 +1,14 @@
 """What a person or the Executive can reach, listed from the code: the switch
 test's half that reads the code (``test_switch_list.py`` holds the rules).
 
-Six kinds of item, each a string:
+Seven kinds of item, each a string:
 
 - ``route:METHOD /path``, every API route (the ``/fixtures`` ones included);
 - ``tool:name``, every chat tool with a handler (a ``*_TOOL_HANDLERS`` map);
 - ``mcp:name``, every tool of Open Executive's own MCP server;
 - ``kind:name``, every scheduled kind the scheduler runs by name;
 - ``loop:name``, every task the API's lifespan starts;
+- ``sweep:name``, every job the scheduler's loop runs on its own clock;
 - ``page:/path``, every page of the web app.
 
 ``Code`` answers whether a function, or what it calls, reads a name: used to
@@ -352,6 +353,50 @@ def loops(code: Code) -> dict[str, Entry]:
     return out
 
 
+def sweeps(code: Code) -> dict[str, Entry]:
+    """Every job the scheduler's loop runs on its own clock rather than as a
+    queued kind: each ``with _sweep("label")`` block and each ``_maybe_*``
+    call in ``run_scheduler``, with the ``if`` tests around it."""
+    rel = "scheduler/runner.py"
+    tree = code.trees[rel]
+    run = next(n for n in ast.walk(tree) if isinstance(n, _DEFS) and n.name == "run_scheduler")
+    out: dict[str, Entry] = {}
+
+    def add(label: str, body: ast.AST, guards: list[ast.expr]) -> None:
+        code.place(body, rel)
+        entry = out.setdefault(f"sweep:{label}", Entry())
+        entry.functions.append(body)
+        entry.guards.extend(guards)
+
+    def walk(node: ast.AST, guards: list[ast.expr]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.If):
+                walk(ast.Module(body=child.body, type_ignores=[]), [*guards, child.test])
+                walk(ast.Module(body=child.orelse, type_ignores=[]), guards)
+                continue
+            if isinstance(child, (ast.With, ast.AsyncWith)):
+                labels = [
+                    item.context_expr.args[0].value
+                    for item in child.items
+                    if isinstance(item.context_expr, ast.Call)
+                    and ast.unparse(item.context_expr.func) == "_sweep"
+                    and item.context_expr.args
+                    and isinstance(item.context_expr.args[0], ast.Constant)
+                ]
+                if labels:
+                    for label in labels:
+                        add(str(label), ast.Module(body=child.body, type_ignores=[]), guards)
+                    continue
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name):
+                name = child.func.id
+                if name.startswith("_maybe_"):
+                    add(name.removeprefix("_maybe_").replace("_", "-"), child, guards)
+            walk(child, guards)
+
+    walk(run, [])
+    return out
+
+
 def pages() -> dict[str, Entry]:
     """Every page of the web app, by its URL (route groups left out)."""
     out: dict[str, Entry] = {}
@@ -364,5 +409,5 @@ def pages() -> dict[str, Entry]:
 def everything(code: Code) -> dict[str, Entry]:
     return {
         **routes(code), **tools(code), **extension_tools(code), **mcp_tools(code),
-        **kinds(code), **loops(code), **pages(),
+        **kinds(code), **loops(code), **sweeps(code), **pages(),
     }

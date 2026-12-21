@@ -6,10 +6,11 @@ the loop, not only in the web app, and a missing value reads as off.
 
 What this checks, item by item (``_switch_surfaces`` lists them from the
 code: routes, chat tools, the MCP server's tools, scheduled kinds, the
-lifespan's loops and the web app's pages):
+lifespan's loops, the scheduler's sweeps and the web app's pages):
 
 - an item that wasn't there before the rule (``switch_baseline.json``) is in
-  ``FEATURES``, with its switch;
+  ``FEATURES``, with its switch, and every baseline item is still there (a
+  removed one leaves the baseline, so its name can't come back unswitched);
 - each switch in ``FEATURES`` is off by default, or is one of the named
   default-on settings (``ACCEPTED_ON``, ``TIGHTENERS``);
 - the only bool settings that default to on are those named ones;
@@ -21,7 +22,7 @@ lifespan's loops and the web app's pages):
 
 To add a feature: give it a setting that defaults off, read it on the way in
 (a route, the tool's handler or ``offered``, the job's run, the loop's
-start), and add it to ``FEATURES``. A page needs a route or tool in the same
+start, the sweep), and add it to ``FEATURES``. A page needs a route or tool in the same
 entry. ``switch_baseline.json`` is the state before the rule and never grows.
 """
 from __future__ import annotations
@@ -44,7 +45,7 @@ BASELINE = Path(__file__).with_name("switch_baseline.json")
 # The baseline is the state on the day the rule began: it only ever loses
 # lines, through a change that removes the item. Raising this is a change
 # to the rule, not to a feature.
-BASELINE_SHA256 = "1211dd1e85abdcdb3e61696748faa565993cc42d2dc0861bd99342014788270c"
+BASELINE_SHA256 = "ea63bf41590c7a47d0ec5c27875480c5a005953b990d2b4bab1e3c46c598778f"
 # How many calls deep a gate may sit below an item's entry.
 DEPTH = 3
 
@@ -167,7 +168,7 @@ FEATURES: dict[str, Feature] = {
     ),
     "erpnext watch jobs": Feature(
         ("ERPNEXT_WATCH_JOBS_ENABLED",), "watch/settings.py::master_on",
-        ("route:GET /watch/jobs", "route:POST /watch/jobs/{job_id}/run"),
+        ("route:GET /watch/jobs", "route:POST /watch/jobs/{job_id}/run", "sweep:run-watch-jobs"),
     ),
     "erpnext panel": Feature(
         ("ERPNEXT_PANEL_PUBLIC_KEYS",), "integrations/erpnext_panel.py::panel_keys",
@@ -311,6 +312,16 @@ def test_every_new_item_has_a_switch(live: Any, baseline: set[str]) -> None:
     assert not new, (
         f"New without a switch: {new}. Give each a setting that defaults off, read it on "
         "the way in, and add it to FEATURES."
+    )
+
+
+def test_every_baseline_item_is_still_there(live: Any, baseline: set[str]) -> None:
+    _, items = live
+    gone = sorted(baseline - set(items))
+    assert not gone, (
+        f"Gone from the code but still in switch_baseline.json: {gone}. Remove those "
+        "lines and update BASELINE_SHA256, so a later item under the same name needs a "
+        "switch."
     )
 
 
