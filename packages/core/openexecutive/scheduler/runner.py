@@ -584,6 +584,23 @@ def _record_held_action(card_id: int | None, action_id: int) -> None:
         )
 
 
+def _retire_switched_off(action: ScheduledAction, switch: str) -> None:
+    """A heartbeat whose switch is off now: mark the row done without running
+    it and without chaining the next one, so turning the switch off stops
+    the chain at its next tick, not only at the next start-up. Turning it
+    back on seeds a new heartbeat at start-up, as before."""
+    assert action.id is not None
+    try:
+        mark_action_done(action.id)
+    except Exception:
+        logger.exception(
+            "scheduler: %s (action %d) — mark_done failed", action.kind, action.id
+        )
+    logger.info(
+        "scheduler: %s action %d retired — %s is off", action.kind, action.id, switch
+    )
+
+
 async def _execute_action(
     action: ScheduledAction, gateway: MCPGateway | None
 ) -> None:
@@ -894,6 +911,11 @@ async def _execute_action(
     # (which would re-run it inside the cooldown window, wasted work).
     # ------------------------------------------------------------------
     if action.kind == "nudge_scan":
+        from openexecutive.config import get_settings as _switches
+
+        if not _switches().nudge_scan_enabled:
+            _retire_switched_off(action, "NUDGE_SCAN_ENABLED")
+            return
         from openexecutive.scheduler.nudge_engine import (
             enqueue_next_scan,
             run_nudge_scan,
@@ -1019,6 +1041,11 @@ async def _execute_action(
     # successful scan as failed).
     # ------------------------------------------------------------------
     if action.kind == "external_monitor_scan":
+        from openexecutive.config import get_settings as _switches
+
+        if not _switches().external_monitor_enabled:
+            _retire_switched_off(action, "EXTERNAL_MONITOR_ENABLED")
+            return
         from openexecutive.monitoring.pipeline import (
             enqueue_next_external_monitor_scan,
             run_external_monitor_scan,
@@ -1056,6 +1083,11 @@ async def _execute_action(
     # interval can be aggressive (2h default) without burning tokens.
     # ------------------------------------------------------------------
     if action.kind == "watchlist_research_scan":
+        from openexecutive.config import get_settings as _switches
+
+        if not _switches().watchlist_research_enabled:
+            _retire_switched_off(action, "WATCHLIST_RESEARCH_ENABLED")
+            return
         from openexecutive.monitoring.research.scheduler import (
             enqueue_next_watchlist_research_scan,
             run_watchlist_research_scan,

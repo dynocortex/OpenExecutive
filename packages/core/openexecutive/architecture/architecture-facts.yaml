@@ -7419,7 +7419,7 @@ external_monitoring:
   config:
     settings_prefix: external_monitor_
     knobs:
-      - "external_monitor_enabled (EXTERNAL_MONITOR_ENABLED, default true) — master switch read at boot to decide whether to seed the heartbeat."
+      - "external_monitor_enabled (EXTERNAL_MONITOR_ENABLED, default true) — master switch read at boot to decide whether to seed the heartbeat, and by the runner when a row fires (off: the row is marked done without running or chaining)."
       - "external_monitor_scan_interval_minutes (default 5) — heartbeat tick floor."
       - "external_monitor_{vendor_status,rss,stock}_poll_minutes — per-source poll cadence floors. Heartbeat ticks at the scan interval but each watchlist row only re-polls when its own floor has elapsed."
       - "external_monitor_max_signals_per_scan (default 50) — global cap per tick. Misbehaving sources cannot flood the alert pipeline."
