@@ -8,6 +8,9 @@ The principal's alone, scripts included.
                                           and on or off for workflows
   POST /saved-tools/{name}/rollback     — {version}: make that version the one that runs
 
+While kept tools are off (``SAVED_TOOLS_ENABLED``) none of them runs, the
+list shows none, and the other routes answer 409.
+
 A tool is a script (run_script) or a Python job (run_python_job, ``kind``
 "python"); Python tools run only in chat, so they never turn on for workflows.
 
@@ -100,6 +103,16 @@ def _require_principal(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Only the account owner can see the tools I built.")
 
 
+OFF_TEXT = "Kept tools are turned off on this server."
+
+
+def _require_on() -> None:
+    from openexecutive.config import get_settings
+
+    if not get_settings().saved_tools_enabled:
+        raise HTTPException(status_code=409, detail=OFF_TEXT)
+
+
 def _out(tool: Any) -> SavedToolOut:
     return SavedToolOut(
         name=tool.name, description=tool.description, enabled=tool.enabled, version=tool.version,
@@ -137,15 +150,15 @@ def list_saved_tools(request: Request) -> SavedToolsOut:
     from openexecutive.workflows import saved_tools
 
     _require_principal(request)
-    return SavedToolsOut(
-        enabled=get_settings().saved_tools_enabled,
-        tools=[_out(t) for t in saved_tools.list_tools()],
-    )
+    if not get_settings().saved_tools_enabled:
+        return SavedToolsOut(enabled=False, tools=[])
+    return SavedToolsOut(enabled=True, tools=[_out(t) for t in saved_tools.list_tools()])
 
 
 @router.get("/saved-tools/{name}", response_model=SavedToolDetail)
 def get_saved_tool(name: str, request: Request) -> SavedToolDetail:
     _require_principal(request)
+    _require_on()
     return _detail(name)
 
 
@@ -162,6 +175,7 @@ def update_saved_tool(name: str, body: ToolUpdate, request: Request) -> SavedToo
     from openexecutive.workflows import saved_tools
 
     _require_principal(request)
+    _require_on()
     if body.enabled is None and body.workflows is None:
         raise HTTPException(status_code=422, detail="Nothing to change.")
     if body.workflows and body.version is None:
@@ -198,6 +212,7 @@ def rollback_saved_tool(name: str, body: RollbackIn, request: Request) -> SavedT
     from openexecutive.workflows import saved_tools
 
     _require_principal(request)
+    _require_on()
     try:
         tool = saved_tools.rollback(name, body.version)
     except saved_tools.SavedToolError:
