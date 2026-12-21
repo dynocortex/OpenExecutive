@@ -583,6 +583,8 @@ def test_the_route_lists_them_for_the_principal_alone(
 
     for var in ("OE_LOCAL_LOGIN", "OE_PUBLIC_DEPLOYMENT"):
         monkeypatch.delenv(var, raising=False)
+    # The bank-rules job's proposals: read while watch jobs are on.
+    monkeypatch.setenv("ERPNEXT_WATCH_JOBS_ENABLED", "true")
     app = FastAPI()
     app.include_router(drafts_route.router)
     client = TestClient(app)
@@ -591,6 +593,30 @@ def test_the_route_lists_them_for_the_principal_alone(
     assert [r["name"] for r in shown] == ["OE-RULE-0001"] and shown[0]["word"] == "servicefee"
     assert client.get("/erpnext/proposed-rules", headers={"x-caller-email": TEAM}).json() == {"rules": []}
     assert len(erp.calls) == 1
+
+
+def test_the_route_reads_nothing_while_approval_limits_and_watch_jobs_are_off(
+    erp: FakeErpnext, home: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openexecutive.api.routes import erpnext_drafts as drafts_route
+
+    for var in ("OE_LOCAL_LOGIN", "OE_PUBLIC_DEPLOYMENT"):
+        monkeypatch.delenv(var, raising=False)
+    app = FastAPI()
+    app.include_router(drafts_route.router)
+    client = TestClient(app)
+    monkeypatch.setenv("ERPNEXT_APPROVAL_RULES", "false")
+    monkeypatch.setenv("ERPNEXT_WATCH_JOBS_ENABLED", "false")
+    assert client.get("/erpnext/proposed-rules", headers={"x-caller-email": OWNER}).json() == {"rules": []}
+    assert erp.calls == []
+    # Either one on is enough to read them.
+    monkeypatch.setenv("ERPNEXT_APPROVAL_RULES", "true")
+    erp.replies.append(_waiting(RULE_ITEM))
+    shown = client.get("/erpnext/proposed-rules", headers={"x-caller-email": OWNER}).json()["rules"]
+    assert [r["name"] for r in shown] == ["OE-RULE-0001"]
 
 
 def test_a_head_gone_after_one_was_kept_tells_the_principal(job_on: WatchJob) -> None:

@@ -853,6 +853,8 @@ async def list_drive_documents() -> dict:
 async def get_drive_document(file_id: str) -> SyncedDocContent:
     from openexecutive.knowledge.drive_sync import read_synced_file
 
+    if not _source_enabled("drive"):
+        raise HTTPException(status_code=404, detail="Document not found")
     doc = await asyncio.to_thread(read_synced_file, file_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -869,6 +871,8 @@ async def list_onedrive_documents() -> dict:
 async def get_onedrive_document(file_key: str) -> SyncedDocContent:
     from openexecutive.knowledge.onedrive_sync import read_synced_file
 
+    if not _source_enabled("onedrive"):
+        raise HTTPException(status_code=404, detail="Document not found")
     doc = await asyncio.to_thread(read_synced_file, file_key)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -885,6 +889,8 @@ async def list_notion_documents() -> dict:
 async def get_notion_document(page_id: str) -> SyncedDocContent:
     from openexecutive.knowledge.notion_sync import read_synced_page
 
+    if not _source_enabled("notion"):
+        raise HTTPException(status_code=404, detail="Document not found")
     doc = await asyncio.to_thread(read_synced_page, page_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")

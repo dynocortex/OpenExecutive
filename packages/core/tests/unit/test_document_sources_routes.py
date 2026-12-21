@@ -180,7 +180,8 @@ def test_notion_pages_list_and_open(client: TestClient, company: Path) -> None:
     assert body["enabled"] is False
     assert body["files"][0]["name"] == "OKRs"
     assert body["files"][0]["synced_at"] == "2026-09-30T09:00:00+00:00"  # legacy fallback
-    assert "Ship it." in client.get(f"/documents/notion/{PAGE_ID}").json()["content"]
+    # The page itself stays closed while Notion sync is off (its own test opens it when on).
+    assert client.get(f"/documents/notion/{PAGE_ID}").status_code == 404
 
 
 def test_sources_report_status(client: TestClient, company: Path) -> None:
