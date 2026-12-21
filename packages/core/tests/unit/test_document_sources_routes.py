@@ -158,7 +158,11 @@ def test_onedrive_sync_now_runs_the_onedrive_tick(
     assert calls == ["onedrive"]
 
 
-def test_notion_pages_list_and_open(client: TestClient, company: Path) -> None:
+def test_notion_pages_list_and_open(
+    client: TestClient, company: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOTION_SYNC_ENABLED", "true")
+    monkeypatch.setenv("NOTION_API_KEY", "secret-test")  # gitleaks:allow
     (company / "docs" / "notion" / "notion-11111111-okrs.md").write_text(
         f"<!-- notion_page_id: {PAGE_ID} -->\n\n# OKRs\n\nShip it.\n"
     )
@@ -177,10 +181,15 @@ def test_notion_pages_list_and_open(client: TestClient, company: Path) -> None:
         )
     )
     body = client.get("/documents/notion").json()
-    assert body["enabled"] is False
+    assert body["enabled"] is True
     assert body["files"][0]["name"] == "OKRs"
     assert body["files"][0]["synced_at"] == "2026-09-30T09:00:00+00:00"  # legacy fallback
-    # The page itself stays closed while Notion sync is off (its own test opens it when on).
+    assert "Ship it." in client.get(f"/documents/notion/{PAGE_ID}").json()["content"]
+    # Switched off, the page is neither listed nor opened; the last run still shows.
+    monkeypatch.setenv("NOTION_SYNC_ENABLED", "false")
+    body = client.get("/documents/notion").json()
+    assert body["enabled"] is False and body["files"] == []
+    assert body["last_run"] == "2026-09-30T09:00:00+00:00"
     assert client.get(f"/documents/notion/{PAGE_ID}").status_code == 404
 
 

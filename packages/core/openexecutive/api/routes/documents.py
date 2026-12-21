@@ -764,6 +764,10 @@ def _list_source(source: str) -> dict[str, Any]:
     listing: dict[str, Any] = (
         module.list_synced_pages() if source == "notion" else module.list_synced_files()
     )
+    if not _source_enabled(source):
+        # Switched off: name no synced file (what was synced stays on disk
+        # for when it's turned back on); the last run and error still show.
+        listing = {**listing, "files": []}
     return listing
 
 
