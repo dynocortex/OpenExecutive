@@ -11,6 +11,8 @@ lifespan's loops, the scheduler's sweeps and the web app's pages):
 - an item that wasn't there before the rule (``switch_baseline.json``) is in
   ``FEATURES``, with its switch, and every baseline item is still there (a
   removed one leaves the baseline, so its name can't come back unswitched);
+- an item that only shows or stops what a feature did (``UNDO``) needs
+  no switch, so it works while the feature is off;
 - each switch in ``FEATURES`` is off by default, or is one of the named
   default-on settings (``ACCEPTED_ON``, ``TIGHTENERS``);
 - the only bool settings that default to on are those named ones;
@@ -239,6 +241,13 @@ NOT_AT_ENTRY: dict[str, str] = {
     "kind:watchlist_research_scan": "as kind:nudge_scan",
 }
 
+# Items that only show or stop what a feature already did. They take no
+# switch of their own and work while the feature's is off, so what it left
+# behind can still be found, checked and stopped.
+UNDO: dict[str, str] = {
+    "route:GET /erpnext/drafts/oversight": "erpnext drafts: the record of every past draft card and its outcome",
+}
+
 # Features with no switch, known since the inventory: each needs a decision.
 GAPS: dict[str, str] = {
     "route:* /workflows*": "workflows and the designer: caller only",
@@ -308,7 +317,7 @@ def test_the_baseline_is_the_one_the_rule_began_with() -> None:
 def test_every_new_item_has_a_switch(live: Any, baseline: set[str]) -> None:
     _, items = live
     featured = {i for f in FEATURES.values() for p in f.items for i in _matches(p, items)}
-    new = sorted(set(items) - baseline - featured)
+    new = sorted(set(items) - baseline - featured - set(UNDO))
     assert not new, (
         f"New without a switch: {new}. Give each a setting that defaults off, read it on "
         "the way in, and add it to FEATURES."
@@ -327,8 +336,14 @@ def test_every_baseline_item_is_still_there(live: Any, baseline: set[str]) -> No
 
 def test_every_listed_item_is_still_there(live: Any) -> None:
     _, items = live
-    listed = [p for f in FEATURES.values() for p in f.items] + list(GAPS) + list(NOT_AT_ENTRY)
+    listed = [p for f in FEATURES.values() for p in f.items]
+    listed += [*GAPS, *NOT_AT_ENTRY, *UNDO]
     assert not [p for p in listed if not _matches(p, items)]
+
+
+def test_no_undo_item_is_a_switched_feature() -> None:
+    featured = [p for f in FEATURES.values() for p in f.items]
+    assert not [u for u in UNDO if any(_glob(p).match(u) for p in featured)]
 
 
 def test_no_gap_has_a_switch_yet() -> None:
