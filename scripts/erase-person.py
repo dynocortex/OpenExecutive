@@ -143,7 +143,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     history_conversation_forgotten history_note_changed history_note_forgotten
     history_notes_added history_reminder_sent history_settings_changed mcp_runtime_server_failed
     mcp_runtime_tools_approved mcp_url_tool_not_allowed meeting_brief_offered
-    meeting_brief_prepared notification_settings_changed open_loops_deleted
+    meeting_brief_prepared notification_settings_changed
     outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
     person_restored person_suspended principal_set promise_checked promise_closed
     promise_forgotten promise_proposed promise_recorded promise_refused promise_reopened
@@ -151,6 +151,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     review_bulk_approve review_curate right_now_ping roster_ack_sent roster_ack_uncertain
     roster_ack_withheld roster_email_answer_refused roster_message_replayed
     roster_request_resolved saved_tool_changed session_rewound session_shared
+    standing_rule_deleted standing_rule_replaced
     take_the_lead_changed task_assignment_notice value_summary_not_sent value_summary_sent
     watch_job_check watch_job_configured watch_job_run_notice watch_job_run_now watch_proposal
     watch_row_dismissed watch_row_reopened watch_run watchlist_auto_disabled
