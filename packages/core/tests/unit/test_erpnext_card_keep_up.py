@@ -44,6 +44,7 @@ DUNNING_FIELDS = {"sales_invoice": INVOICE, "dunning_type": "First Notice"}
 @pytest.fixture
 def on(monkeypatch: pytest.MonkeyPatch, alerts_db: Path) -> None:
     monkeypatch.setenv("ERPNEXT_KEEP_UP", "overdue_receivable,dunning")
+    monkeypatch.setattr("openexecutive.integrations.erpnext_drafts.drafts_on", lambda: True)
     for name in ("_checked_at", "_viewer_checks"):
         monkeypatch.setattr(cku, name, {})
 
@@ -135,6 +136,18 @@ def test_the_post_checks_as_the_approver_and_closes_what_no_longer_applies(
     assert (_status(card) == STATUS_CLOSED_EXTERNALLY) is closed
     # A check that settled it clears the flag; one that couldn't tell keeps it.
     assert (card in cku.flagged([card])) is (outcome == "kept")
+
+
+def test_the_post_checks_nothing_while_drafts_are_off(
+    on: None, roster: SimpleNamespace, erp: FakeErpnext, signed: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = _card(roster.principal, "Dunning", DUNNING_FIELDS)
+    cku.flag_dunning(INVOICE)
+    monkeypatch.setattr("openexecutive.integrations.erpnext_drafts.drafts_on", lambda: False)
+    got = _client().post(f"/erpnext/drafts/{card}/recheck", headers={"x-caller-email": OWNER}).json()
+    assert got == {"outcome": "off"}
+    assert erp.calls == []
+    assert card in cku.flagged([card])
 
 
 def test_the_post_refuses_what_isnt_the_callers_own_flagged_card_and_paces_itself(
