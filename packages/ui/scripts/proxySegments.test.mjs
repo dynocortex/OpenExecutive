@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { upstreamSegment } from "../src/lib/proxySegments.ts";
+import { serverOnlyPath, upstreamSegment } from "../src/lib/proxySegments.ts";
 
 test("ordinary segments go on unchanged", () => {
   assert.equal(upstreamSegment("sessions"), "sessions");
@@ -18,4 +18,16 @@ test("an id holding a slash goes on as one base64url segment", () => {
 test("a slashed segment can't walk out of the path", () => {
   const out = upstreamSegment("../../auth/accounts");
   assert.ok(!out.includes("/") && !out.includes("."));
+});
+
+test("the browser proxy never forwards a post to the audit, but still reads it", () => {
+  assert.equal(serverOnlyPath(["audit", "log"]), true);
+  assert.equal(serverOnlyPath(["Audit", "Log", ""]), true);
+  assert.equal(serverOnlyPath(["audit", "x", "..", "log"]), true);
+  assert.equal(serverOnlyPath(["audit", "logs"]), false);
+  assert.equal(serverOnlyPath(["audit", "logs", "7"]), false);
+  // A newline left over from a double encoding (%250A) is refused anywhere.
+  assert.equal(serverOnlyPath(["audit", "log\n"]), true);
+  assert.equal(serverOnlyPath(["auth", "allowed-emails\t"]), true);
+  assert.equal(serverOnlyPath(["people", "7\u0000"]), true);
 });

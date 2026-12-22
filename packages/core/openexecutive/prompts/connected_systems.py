@@ -508,7 +508,7 @@ _ERPNEXT_GUIDE = (
 # it searched; on the pilot it guessed shapes and names, Oct 29, 2026).
 # Written for the pin below: a test fails when the pin moves, so a changed
 # definition gets these lines checked too. Process-constant.
-ERPNEXT_ARGS_WRITTEN_FOR = "facf494d025aabac2e52bdbdd19ce5a8352898c97f5e492b628bdd867eb0851e"
+ERPNEXT_ARGS_WRITTEN_FOR = "31eae3c8121a77b4e5f26de48e0a253e222b0c9f02f8231a2f77a9c9e8ef4368"
 _ERPNEXT_ARGS = (
     "  Their arguments, exactly these names, with objects and lists passed as JSON "
     "values, never as quoted strings: "
@@ -649,11 +649,18 @@ _ERPNEXT_STORY = (
     "(with dates), and what is open now. Say how many threads were left out and "
     "why, as the result counts them. Without `my_dealings_with`, say their own mail "
     "wasn't read and that Act as me (Delegate → Act as me) reads it. Where a part is "
-    "not shown or withheld, say so as the result does. Describe, don't advise: a "
-    "routine next step is fine, a verdict on the customer or supplier is not. The "
-    "story says nothing about credit: to a credit question give the figures and "
-    "say the person who holds credit decisions decides. When the call is refused "
-    "here, say in a sentence where to ask."
+    "not shown or withheld, say so as the result does. Describe, don't advise: say "
+    "what the records and the mail show, with dates, and leave the judgment to the "
+    "person. A next step that only finds something out is fine (whether a payment "
+    "has arrived, where an order stands). A verdict is not: never say whether to "
+    "keep, hold, stop or slow selling to, shipping to, buying from or paying them, "
+    "nor what terms, limit, deposit or prepayment to ask for, nor what a fact "
+    "means for the relationship or why they acted. The story says nothing about "
+    "credit: to a credit question (whether to keep supplying a late payer, change "
+    "their terms or limit), give the figures and say the person who holds credit "
+    "decisions decides (by that role, not as the asker's own call), with no lean "
+    "either way, not even as what you would do. "
+    "When the call is refused here, say in a sentence where to ask."
 )
 
 

@@ -12,6 +12,7 @@ import os
 import time
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -222,6 +223,42 @@ def test_failed_message_rolls_back_the_turn(client: TestClient, seeded: _Queue) 
     assert [t.role for t in transcript] == ["user", "assistant"]
 
 
+def test_someone_elses_session_is_404(client: TestClient, seeded: _Queue) -> None:
+    """Only whoever opened a design session continues, drafts, reads or saves
+    it; to anyone else it answers like a missing one."""
+    seeded += [wd.DesignerQuestion(question="Which competitors?")]
+    sid = _start(client)["session_id"]
+    other = {"x-caller-email": "alex@example.com"}
+    assert client.get(f"/workflows/designer/{sid}", headers=other).status_code == 404
+    resp = client.post("/workflows/designer/message", json={"session_id": sid, "message": "hi"}, headers=other)
+    assert resp.status_code == 404
+    assert client.post("/workflows/designer/draft", json={"session_id": sid}, headers=other).status_code == 404
+    assert route._designer_sessions[sid].transcript[-1].text == "Which competitors?"
+    assert client.get(f"/workflows/designer/{sid}").status_code == 200
+
+
+def test_one_person_holds_a_few_sessions_without_pushing_out_others(
+    client: TestClient, seeded: _Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(route, "_MAX_SESSIONS_PER_OWNER", 2)
+    seeded += [wd.DesignerQuestion(question="Q?") for _ in range(4)]
+    other = {"x-caller-email": "alex@example.com"}
+    resp = client.post("/workflows/designer/start", json={"message": "Alex's digest."}, headers=other)
+    alex = resp.json()["session_id"]
+    mine = [_start(client)["session_id"] for _ in range(3)]
+    assert list(route._designer_sessions) == [alex, *mine[1:]]
+
+
+def test_a_demo_person_reads_no_design_session(
+    client: TestClient, seeded: _Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded += [wd.DesignerQuestion(question="Which competitors?")]
+    sid = _start(client)["session_id"]
+    demo = SimpleNamespace(id=9, demo=True, is_principal=False)
+    monkeypatch.setattr("openexecutive.api.demo_gate._person", lambda email: demo if email == "demo@example.com" else None)
+    assert client.get(f"/workflows/designer/{sid}", headers={"x-caller-email": "demo@example.com"}).status_code == 403
+
+
 def test_unknown_session_is_404(client: TestClient, seeded: _Queue) -> None:
     assert client.get("/workflows/designer/nope").status_code == 404
     resp = client.post("/workflows/designer/message", json={"session_id": "nope", "message": "hi"})
@@ -267,12 +304,18 @@ def test_transcript_cap_wording_in_draft_phase(client: TestClient, seeded: _Queu
     assert "Create the workflow as it is" in resp.json()["detail"]
 
 
+# The owner's own request on this install, as the routes see it (no caller
+# named: ``identity_key`` "local").
+_OWNER: Any = SimpleNamespace(headers={}, state=SimpleNamespace())
+
+
 def _bare_session(monkeypatch: pytest.MonkeyPatch) -> tuple[str, route.DesignerSession]:
     """A session registered directly, for calling the route coroutines concurrently."""
     monkeypatch.setattr(route, "_designer_sessions", OrderedDict())
     session = route.DesignerSession(
         transcript=[Turn(role="user", text="Weekly digest."), Turn(role="assistant", text="How often?")],
         questions_asked=1,
+        owner_key="local",
     )
     route._designer_sessions["sid"] = session
     return "sid", session
@@ -289,14 +332,14 @@ async def test_second_turn_while_one_is_in_flight_is_409(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(route, "advance", _slow_advance)
     first = asyncio.create_task(
-        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="Weekly."))
+        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="Weekly."), _OWNER)
     )
     await asyncio.sleep(0)
     assert session.busy is True
 
     for call in (
-        route.designer_draft(WorkflowDesignerSessionRequest(session_id=sid)),
-        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="again")),
+        route.designer_draft(WorkflowDesignerSessionRequest(session_id=sid), _OWNER),
+        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="again"), _OWNER),
     ):
         with pytest.raises(HTTPException) as exc:
             await call
@@ -326,7 +369,7 @@ async def test_rollback_removes_the_failed_turn_not_the_last_one(
 
     monkeypatch.setattr(route, "advance", _failing_advance)
     with pytest.raises(HTTPException) as exc:
-        await route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message=SECRET))
+        await route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message=SECRET), _OWNER)
     assert exc.value.status_code == 502
     assert session.busy is False
     assert [t.text for t in session.transcript] == [
@@ -348,7 +391,7 @@ async def test_cancelled_turn_is_rolled_back_and_releases_the_session(
 
     monkeypatch.setattr(route, "advance", _hanging_advance)
     task = asyncio.create_task(
-        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="Weekly."))
+        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="Weekly."), _OWNER)
     )
     await started.wait()
     task.cancel()
@@ -373,12 +416,12 @@ async def test_concurrent_message_gets_409_before_the_length_cap(
 
     monkeypatch.setattr(route, "advance", _slow_advance)
     first = asyncio.create_task(
-        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="a" * 40))
+        route.designer_message(WorkflowDesignerMessageRequest(session_id=sid, message="a" * 40), _OWNER)
     )
     await asyncio.sleep(0)
     with pytest.raises(HTTPException) as exc:
         await route.designer_message(
-            WorkflowDesignerMessageRequest(session_id=sid, message="b" * 20)
+            WorkflowDesignerMessageRequest(session_id=sid, message="b" * 20), _OWNER
         )
     assert exc.value.status_code == 409
     release.set()
