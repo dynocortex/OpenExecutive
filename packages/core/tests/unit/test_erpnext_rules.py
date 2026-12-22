@@ -704,6 +704,10 @@ def test_the_route_lists_a_persons_own_cards(
     client = TestClient(app)
     listed = client.get("/erpnext/rule-cards", headers={"x-caller-email": OWNER}).json()["cards"]
     assert [c["decision_id"] for c in listed] == [card.id] and listed[0]["view"]["role"] == "Accounts Manager"
+    # Approval limits turned off: no card is listed, the principal's included.
+    with monkeypatch.context() as off:
+        off.setenv("ERPNEXT_APPROVAL_RULES", "false")
+        assert client.get("/erpnext/rule-cards", headers={"x-caller-email": OWNER}).json() == {"cards": []}
     assert client.get("/erpnext/rule-cards", headers={"x-caller-email": TEAM}).json() == {"cards": []}
     # Nobody else sees it, the principal included for a teammate's card.
     assert client.post(f"/decisions/{card.id}/approve", json={"edits": None},
