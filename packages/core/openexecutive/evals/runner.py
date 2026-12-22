@@ -166,6 +166,7 @@ from openexecutive.evals.scenarios import (
     scenario_voice_persona,
     scenario_watch_reason,
     scrub_principal_name,
+    show_list_check,
     view_kinds_check,
     with_prior_replies,
 )
@@ -779,6 +780,8 @@ class ChatTurn:
     specialists: list[str] = field(default_factory=list)
     # The views a panel turn's show calls opened (``expected_view_kinds``...).
     views: list[dict[str, Any]] = field(default_factory=list)
+    # The list its answer came from (``expected_show_list``), or None.
+    show_list: dict[str, Any] | None = None
     # Act as me: the drafts it saved for the asker; None without ``delegation``.
     drafts: list[dict[str, Any]] | None = None
     # The reply each of the scenario's prior turns had, oldest first: a fixed
@@ -1085,6 +1088,7 @@ async def run_chat_turn(executive: Any, scenario: dict[str, Any]) -> ChatTurn:
             str(e.data.get("specialist", "")) for e in collector.events if e.kind == "specialist_start"
         ],
         views=list(shown.views),
+        show_list=shown.show_list(),
         drafts=[asdict(d) for d in delegation.gmail.drafts] if delegation is not None else None,
         prior_replies=prior_replies,
         live_turns=live_turns,
@@ -1128,6 +1132,10 @@ def chat_checks(scenario: dict[str, Any], turn: ChatTurn, scores: dict[str, Any]
     if opened is not None:
         scores["views"] = opened
         ok = ok and opened["ok"]
+    listed = show_list_check(scenario, turn.show_list)
+    if listed is not None:
+        scores["show_list"] = listed
+        ok = ok and listed["ok"]
     if turn.attachment_reads is not None:
         scores["attachment_reads"] = turn.attachment_reads
         ok = ok and turn.attachment_reads["ok"]

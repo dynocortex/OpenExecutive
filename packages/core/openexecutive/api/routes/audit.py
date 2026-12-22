@@ -486,6 +486,17 @@ CODE_ONLY_EVENT_TYPES = frozenset({
 
 @router.post("/audit/log", status_code=201)
 def create_audit_log(body: AuditLogRequest, request: Request) -> dict[str, int | None]:
+    """The web app's server records sign-ins and sign-outs here, naming the
+    person in ``actor`` (they have no session yet, so there is no caller to
+    take it from). Only that server may: a call made as someone is refused
+    like a missing route, so no one in the browser writes the audit. And
+    only those two types: every other row is read back as a fact somewhere
+    (the usage and cost reports, the Goals page, the value summary, the
+    text retention's first run), so only the app's own code writes it."""
+    from openexecutive.api.routes.auth import _server_only
+    from openexecutive.audit.logger import SIGN_IN_EVENT_TYPES
+
+    _server_only(request)
     if body.event_type not in EVENT_TYPES:
         raise HTTPException(status_code=422, detail=f"Unknown event_type: {body.event_type!r}")
     if body.event_type in CODE_ONLY_EVENT_TYPES:
@@ -493,6 +504,8 @@ def create_audit_log(body: AuditLogRequest, request: Request) -> dict[str, int |
         # run counts, Home's daily count of meetings to prepare, a meeting's
         # brief): never posted, or the record that checks ERPNext's log, or
         # the usage report, could be padded.
+        raise HTTPException(status_code=422, detail=f"{body.event_type!r} is written by the app itself")
+    if body.event_type not in SIGN_IN_EVENT_TYPES:
         raise HTTPException(status_code=422, detail=f"{body.event_type!r} is written by the app itself")
     audit = _resolve_logger(request)
     row_id = audit.log(
