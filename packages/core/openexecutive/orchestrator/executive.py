@@ -2021,7 +2021,9 @@ class Executive:
             # Nor for a turn that read ERPNext: the pass reads the reply, and
             # a loop's summary is shown to other people (the nudges, the
             # principal's board), so it could repeat the asker's own figures.
-            if kept and not _conversation_read_erpnext(session):
+            # Nor for a demo person's turn: their words would sit in a loop
+            # someone else owns and reach the nudge prompt (people.demo).
+            if kept and not _conversation_read_erpnext(session) and not demo_turn(session):
                 schedule_open_loop_pass(
                     speaker_text, full_response, person_id=person_id,
                     session_id=session.session_id,
@@ -2750,7 +2752,9 @@ class Executive:
             # Nor for a turn that read ERPNext: the pass reads the reply, and
             # a loop's summary is shown to other people (the nudges, the
             # principal's board), so it could repeat the asker's own figures.
-            if kept and not _conversation_read_erpnext(session):
+            # Nor for a demo person's turn: their words would sit in a loop
+            # someone else owns and reach the nudge prompt (people.demo).
+            if kept and not _conversation_read_erpnext(session) and not demo_turn(session):
                 schedule_open_loop_pass(
                     speaker_text, final_response, person_id=person_id,
                     session_id=session.session_id, workspace_mode=workspace_mode,
