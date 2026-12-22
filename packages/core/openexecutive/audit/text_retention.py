@@ -38,6 +38,12 @@ disk on the first daily run after the upgrade. That first run also VACUUMs the
 live file once, so text cleared earlier, before ``secure_delete`` was on,
 leaves its free pages too.
 
+Records of decisions, which keep their words past the period, lose them
+after 6 months (``audit.decision_retention``), in the same daily pass, and in
+a slot copy whenever ``clear_file`` clears it (as for the period: on the
+first run, and when a copy is saved or restored; a copy at rest in between
+keeps what it had).
+
 Every clearing that changed something leaves one ``audit_text_cleared`` row,
 private to the principal: why, a count and the cutoff, never text.
 """
@@ -53,9 +59,10 @@ logger = logging.getLogger(__name__)
 
 STATE_LOGGER = "openexecutive.chat_text_hold"
 MARKER_EVENT = "audit_text_cleared"
-# What marks the first run done. Renamed when the kinds it clears grew, so an
-# installation that ran it before clears its slot copies of the others too.
-FIRST_RUN = "first_run_all_kinds"
+# What marks the first run done. Renamed when what it clears grew (all kinds,
+# then decision records after 6 months), so an installation that ran it
+# before clears its slot copies on disk of the rest too.
+FIRST_RUN = "first_run_decisions_6m"
 
 # The day the period was last applied, in this process.
 _cleared_on: date | None = None
@@ -163,6 +170,26 @@ def _archived_where(conn: sqlite3.Connection) -> str | None:
     return where
 
 
+def _clear_decisions(now: datetime) -> int:
+    """Records of decisions past ``decision_retention.DECISION_DAYS``, in the
+    live files (the hold is already checked). One marker row when any changed.
+    Never raises: the period's clearing above stands either way."""
+    from openexecutive.audit import decision_retention
+
+    try:
+        done = decision_retention.clear_live(now)
+    except Exception:
+        logger.warning("text_retention: clearing old decision records failed", exc_info=True)
+        return 0
+    if done.total:
+        _mark(
+            decision_retention.REASON, done.total, cutoff=_stamp(decision_retention.cutoff(now)),
+            days=decision_retention.DECISION_DAYS, audit_rows=done.audit, cards=done.cards,
+            approvals=done.approvals, signals=done.signals,
+        )
+    return done.total
+
+
 def clear_file(path: Path, now: datetime) -> int:
     """Clear a whole-database copy at ``path`` (a client slot's): rows past
     the period and archived people's, then VACUUM it, so the copy keeps no
@@ -186,6 +213,9 @@ def clear_file(path: Path, now: datetime) -> int:
         where = _archived_where(conn)
         if where:
             count += redact_text_rows(conn, where, (), why=": person removed", reason="removed")
+        from openexecutive.audit import decision_retention
+
+        count += decision_retention.clear_connection(conn, now).total
         conn.commit()
         conn.execute("VACUUM")
         return count
@@ -219,11 +249,17 @@ def clear_old_text(now: datetime, *, force: bool = False) -> int:
     today = now.astimezone(UTC).date()
     if not force and _cleared_on == today:
         return 0
-    _cleared_on = today
     try:
         days = text_days()
-        if days is None:
-            return 0
+    except Exception:
+        # A hold that can't be read counts as on.
+        logger.warning("text_retention: the hold couldn't be read; nothing cleared", exc_info=True)
+        return 0
+    if days is None:
+        # No day is marked done while held: the first run after a hold clears.
+        return 0
+    _cleared_on = today
+    try:
         from openexecutive.audit.logger import get_audit_logger
 
         audit = get_audit_logger()
@@ -252,7 +288,7 @@ def clear_old_text(now: datetime, *, force: bool = False) -> int:
                 addresses=addresses, removed=removed, slot_rows=slots, slot_failures=failed,
                 **{FIRST_RUN: first and not failed},
             )
-        return count + removed
+        return count + removed + _clear_decisions(now)
     except Exception:
         logger.warning("text_retention: clearing old conversation text failed", exc_info=True)
         return 0
