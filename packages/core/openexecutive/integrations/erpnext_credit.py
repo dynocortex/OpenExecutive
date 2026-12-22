@@ -38,8 +38,8 @@ as the approver.
 **Companies only**: oe_connector suggests a raise only for a customer that
 is a company, and refuses one for an individual or a partnership when the
 card is prepared, read again or approved (``NOT_A_COMPANY``). Here that
-refusal leaves no card (``prepare``), marks a waiting card changed
-(``recheck``) and closes it at approval, each saying why.
+refusal leaves no card and says why (``prepare``), marks a waiting card
+changed (``recheck``), and closes it at approval, saying why.
 
 **Read again on open** (``recheck``): the card list (``GET /erpnext/drafts``,
 never ``cards()``, which Home's count calls) reads up to ``RECHECK_PER_REQUEST``
