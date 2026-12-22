@@ -385,8 +385,8 @@ _DM_SESSION_PREFIXES = {"slack": "slack:dm:", "discord": "discord:dm:"}
 def private_conversation(session: Any) -> bool:
     """Whether only the speaker (and the Executive) can read this
     conversation: the web chat, a Slack or Discord DM, a Telegram chat with
-    one person (a group's chat id is negative, and everyone in the group
-    reads it), or one a channel adapter marked so (``Session.private_chat``) for a
+    one person (a positive chat id; a group's is negative, and everyone in
+    the group reads it), or one a channel adapter marked so (``Session.private_chat``) for a
     sender it verified (``Session.speaker_verified``).
     Also the morning brief's rule for reading what is private to the
     principal from a chat turn (``workflows.morning_brief``). A web chat
@@ -400,9 +400,10 @@ def private_conversation(session: Any) -> bool:
         return getattr(session, "speaker_verified", False) is True
     channel = str(getattr(session, "origin_channel", "") or "")
     if channel == "telegram":
-        session_id = str(getattr(session, "session_id", "") or "")
+        # Only a chat id known to be one person's (positive) is private; a
+        # missing or other one is not (as ``people_tools`` checks it).
         ref = str(getattr(session, "origin_channel_ref", "") or "")
-        return not (ref.startswith("-") or session_id.startswith("telegram:-"))
+        return ref.isdigit()
     prefix = _DM_SESSION_PREFIXES.get(channel)
     session_id = str(getattr(session, "session_id", "") or "")
     return prefix is not None and session_id.startswith(prefix)

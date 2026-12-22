@@ -746,11 +746,10 @@ def _small(value: Any) -> bool:
         return False
 
 
-def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool, refused: bool = False) -> None:
+def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool) -> None:
     """Called by the gateway after an ``erpnext__*`` call: on a panel turn,
-    keep what it showed. Nothing for a failed call, or outside the panel.
-    ``refused`` is a result that reads as an error (``failed`` or text
-    opening with one): such a read never names the turn's list."""
+    keep what it showed. Nothing for a failed call (an error result, or text
+    opening with one), or outside the panel."""
     from openexecutive.orchestrator.erpnext_caller import ASSERTION_ARG
     from openexecutive.prompts.connected_systems import ERPNEXT_SHOW_TOOL
 
@@ -765,9 +764,8 @@ def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool, refused:
     elif normalized in _READ_CALLS:
         if _small(plain):
             turn.call = {"tool": _READ_CALLS[normalized], "arguments": plain}
-        if not refused:
-            turn.note_read(_READ_CALLS[normalized], plain)
-    elif not refused and normalized not in _not_reads():
+        turn.note_read(_READ_CALLS[normalized], plain)
+    elif normalized not in _not_reads():
         # Any other ERPNext read (a party's story, an export, the approvals
         # waiting...): the answer isn't the one list's alone.
         turn.other_read = True

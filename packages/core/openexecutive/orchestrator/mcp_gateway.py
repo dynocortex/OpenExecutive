@@ -5867,12 +5867,13 @@ class MCPGateway:
             from openexecutive.orchestrator.answer_check import note_erpnext_result
 
             failed = bool(getattr(result, "isError", False)) or _is_error_payload(result_text)
-            # A refusal the MCP client renders as text ("Tool error: ...")
-            # never names the list an answer came from.
+            # A refusal the MCP client renders as text ("Tool error: ...") is
+            # no read either: it never names the list, call or view an answer
+            # came from, nor gives its figures.
             read_refused = failed or str(result_text).lstrip().startswith(_ERROR_TEXT_PREFIXES)
-            note_erpnext_call(normalized, arguments, failed=failed, refused=read_refused)
+            note_erpnext_call(normalized, arguments, failed=read_refused)
             # On a turn being checked, what its figures may come from.
-            note_erpnext_result(normalized, arguments, result_text, failed=failed)
+            note_erpnext_result(normalized, arguments, result_text, failed=failed, refused=read_refused)
         return result_text
 
     def _refuse_changed_erpnext_tool(self, tool_name: str) -> str:
