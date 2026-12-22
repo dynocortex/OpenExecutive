@@ -8987,8 +8987,16 @@ artifacts:
     key (`artifact_shares`, `token_urlsafe`) and answers `share_path`
     (`/shared/<key>`); `DELETE` stops it at once, and deleting the
     document does too. Only the document's owner, or the principal for a
-    team document, may share it (`may_share`); a link into another app and
-    an archived document are 409. The UI's public `/shared/<key>` page reads
+    team document, may share it (`may_share`), never a demo person
+    (`Viewer.demo`, also set when the roster can't be read); a link into
+    another app and an archived document are 409. The principal may stop
+    any link, also on a teammate's own document they can't open: by id,
+    without opening it, the audit row naming no title and private to the
+    sharer; `GET /artifact-shares` (principal only) lists every live link
+    as id, sharer and date. A link whose sharer is on the demo list is
+    paused (404) and opens again once they are off it. Each summary's
+    `can_change` mirrors who may archive, restore or delete (`_may_change`,
+    which refuses a demo person with the demo gate's 403). The UI's public `/shared/<key>` page reads
     `GET /shared-documents/{key}` (title, format, format_label, created_at,
     body; no-store, noindex). Never shared (409, `built_on_erp`): a document
     made from ERP files or an ERP job (`erp_files.made_from_erp`), one
