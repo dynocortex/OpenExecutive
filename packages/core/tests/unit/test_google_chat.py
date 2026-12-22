@@ -24,6 +24,7 @@ def _no_history_db(monkeypatch: pytest.MonkeyPatch) -> None:
     """Turns keep no history in the shared default DB."""
     monkeypatch.setattr(gc_module, "_load_history", lambda _sid: [])
     monkeypatch.setattr(gc_module, "_save_turn", lambda *a, **k: None)
+    monkeypatch.setattr(gc_module, "_turn_away_replied", {})
 
 
 def _make_settings(configured: bool = True) -> Any:
@@ -209,6 +210,11 @@ def test_valid_message_queues_background_task(monkeypatch: pytest.MonkeyPatch) -
 def test_process_calls_alert_pipeline_with_correct_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     """Alert pipeline receives source=google_chat and external_id=message_name."""
     recorded: list = []
+    bob = SimpleNamespace(id=3, full_name="Bob", is_principal=False)
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_person_by_email",
+        lambda email, **_kw: bob if email == "bob@acme.com" else None,
+    )
 
     monkeypatch.setattr(
         "openexecutive.alerts.pipeline.schedule_evaluation",
@@ -245,6 +251,7 @@ def test_process_calls_alert_pipeline_with_correct_fields(monkeypatch: pytest.Mo
                 message_name="spaces/BBB/messages/M99",
                 service_account_file="/fake/key.json",
                 service_account_email=None,
+                sender_email="bob@acme.com",
             )
         )
 
@@ -258,6 +265,10 @@ def test_process_calls_alert_pipeline_with_correct_fields(monkeypatch: pytest.Mo
 
 def test_process_sends_error_reply_on_executive_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """If Executive.chat() raises, an error message is sent via send_reply."""
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_person_by_email",
+        lambda email, **_kw: SimpleNamespace(id=3) if email == "bob@acme.com" else None,
+    )
     monkeypatch.setattr("openexecutive.alerts.pipeline.schedule_evaluation", lambda _: None)
     monkeypatch.setattr("openexecutive.knowledge.retriever.retrieve", lambda **_: "")
     monkeypatch.setattr("openexecutive.memory.episodic.format_for_prompt", lambda: "")
@@ -297,6 +308,7 @@ def test_process_sends_error_reply_on_executive_failure(monkeypatch: pytest.Monk
                 message_name="spaces/CCC/messages/M1",
                 service_account_file="/fake/key.json",
                 service_account_email=None,
+                sender_email="bob@acme.com",
             )
         )
 
@@ -558,22 +570,6 @@ def test_download_attachment_stops_past_the_size_cap(monkeypatch: pytest.MonkeyP
     assert len(chunks_read) == 3
 
 
-def test_files_from_someone_off_the_roster_are_not_downloaded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The webhook authenticates Google, not the sender: anyone in a space
-    can post. Their files are named to the Executive, never downloaded."""
-    def download(*_a: Any) -> bytes:
-        raise AssertionError("an off-roster sender's file must not be downloaded")
-
-    captured = _run_with_attachments(monkeypatch, [_UPLOADED], download, rostered=False)
-
-    assert captured["user_message"] == (
-        "(Attached files, not read — files are read only from people on the team: scan.pdf)"
-        "\n\nWhat is this worth?"
-    )
-
-
 @pytest.mark.parametrize(
     ("direct", "one_on_one"),
     [(True, True), (False, False), (True, False)],
@@ -621,31 +617,144 @@ def test_a_sender_on_people_is_signed_in_as_on_slack(
     assert captured["briefing_context"] == ("BOARD" if one_on_one else "")
 
 
-@pytest.mark.parametrize("direct", [True, False])
-def test_a_sender_off_people_stays_unverified(monkeypatch: pytest.MonkeyPatch, direct: bool) -> None:
-    """Anyone in a space can post, and the email of someone not on People
-    proves nothing about who they are to this company: no caller, nothing
-    private, and the department gate holds what they ask to send."""
-    from openexecutive.delegation.settings import private_conversation
-    from openexecutive.orchestrator.department_gate import speaker
-    from openexecutive.orchestrator.people_tools import _is_verified_speaker_surface
+def _turn_away(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    one_on_one: bool,
+    direct: bool,
+    sender_email: str = "eve@outside.com",
+    sender_user: str = "users/42",
+    lookup: Any = None,
+    attachments: list[dict] | None = None,
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
+    """Run one message from someone who isn't on People. Fails if anything of
+    the company's is read or a turn runs; returns the audit rows and what was
+    sent to the space."""
+    def must_not(name: str) -> Any:
+        def _call(*_a: Any, **_k: Any) -> Any:
+            raise AssertionError(f"{name} must not run for a sender off People")
+        return _call
 
-    captured = _run_with_attachments(
-        monkeypatch, [], lambda *_a: b"", rostered=False, direct=direct, one_on_one=direct,
-        briefing=lambda _s, *, is_dm, person: "BOARD" if is_dm else "",
+    rows: list[tuple[str, dict[str, Any]]] = []
+    sent: list[str] = []
+    monkeypatch.setattr(
+        "openexecutive.audit.log_event",
+        lambda kind, _summary, **kw: rows.append((kind, kw.get("details") or {})),
     )
+    monkeypatch.setattr("openexecutive.people.store.find_person_by_email", lookup or (lambda _e, **_k: None))
+    for target in (
+        "openexecutive.knowledge.retriever.retrieve",
+        "openexecutive.memory.episodic.format_for_prompt",
+        "openexecutive.onboarding.profile_builder.load_or_create_profile",
+        "openexecutive.alerts.pipeline.schedule_evaluation",
+        "openexecutive.integrations.channel_context.attach_briefing_context",
+    ):
+        monkeypatch.setattr(target, must_not(target))
+    monkeypatch.setattr(gc_module, "download_attachment", must_not("download_attachment"))
+    monkeypatch.setattr(gc_module, "_answer", must_not("_answer"))
 
-    session = captured["session"]
-    assert session.caller_person_id is None
-    assert captured["person_id"] is None
-    assert _is_verified_speaker_surface(session) is False
-    assert private_conversation(session) is False
-    assert captured["briefing_context"] == ""
-    held = speaker(session)
-    assert held is not None and held.id is None
+    def fake_send_reply(_space: str, _thread: str, text: str, *_a: Any) -> None:
+        sent.append(text)
+
+    with (
+        patch("openexecutive.orchestrator.executive.Executive", new=must_not("Executive")),
+        patch("openexecutive.integrations.google_chat.send_reply", new=fake_send_reply),
+    ):
+        asyncio.run(
+            _process_and_reply(
+                message_text="What did we quote Acme last month?",
+                sender_name="Eve",
+                space_name="spaces/AAA",
+                thread_name="spaces/AAA/threads/T1",
+                message_name="spaces/AAA/messages/MSG1",
+                service_account_file="/fake/key.json",
+                service_account_email=None,
+                attachments=attachments,
+                sender_email=sender_email,
+                sender_user=sender_user,
+                direct=direct,
+                one_on_one=one_on_one,
+            )
+        )
+    return rows, sent
 
 
-@pytest.mark.parametrize(("person", "expected"), [(SimpleNamespace(id=42), 42), (None, None)])
+@pytest.mark.parametrize(
+    ("direct", "one_on_one"),
+    [(True, True), (False, False), (True, False)],
+    ids=["dm-with-the-app", "space", "two-peoples-dm"],
+)
+def test_a_sender_off_people_gets_no_turn(
+    monkeypatch: pytest.MonkeyPatch, direct: bool, one_on_one: bool
+) -> None:
+    """As on Slack, Discord and Telegram: anyone Google lets write to the app,
+    an outside guest in a space included, gets no turn, so nothing of the
+    company's (documents, memory, initiatives, profile, files) is read for
+    them. Only their own DM with the app tells them why; a space or a DM two
+    people share hears nothing, so no one learns who is on the roster."""
+    rows, sent = _turn_away(monkeypatch, one_on_one=one_on_one, direct=direct, attachments=[_UPLOADED])
+
+    [(kind, details)] = rows
+    assert kind == "integration_inbound"
+    assert details["outcome"] == "rejected_unknown_sender"
+    assert details["channel"] == "google_chat"
+    assert details["google_user"] == "users/42"
+    assert sent == ([gc_module.NOT_ON_PEOPLE_REPLY] if one_on_one else [])
+
+
+def test_a_contact_off_the_team_hears_what_anyone_else_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One of the principal's contacts has no chat access, and the reply is
+    the same as a stranger's, so it can't tell them they are a contact."""
+    contact = SimpleNamespace(id=9, kind="contact")
+
+    def lookup(_email: str, *, include_contacts: bool = False) -> Any:
+        return contact if include_contacts else None
+
+    rows, sent = _turn_away(monkeypatch, one_on_one=True, direct=True, lookup=lookup)
+    assert [d["outcome"] for _k, d in rows] == ["rejected_unknown_sender"]
+    assert sent == [gc_module.NOT_ON_PEOPLE_REPLY]
+
+
+def test_a_sender_off_people_is_told_why_once_a_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loop of messages buys one reply a day, though each is audited."""
+    rows, sent = _turn_away(monkeypatch, one_on_one=True, direct=True)
+    more_rows, more_sent = _turn_away(monkeypatch, one_on_one=True, direct=True)
+    assert len(rows) == len(more_rows) == 1
+    assert sent == [gc_module.NOT_ON_PEOPLE_REPLY]
+    assert more_sent == []
+    _other_rows, other_sent = _turn_away(monkeypatch, one_on_one=True, direct=True, sender_user="users/43")
+    assert other_sent == [gc_module.NOT_ON_PEOPLE_REPLY]
+
+
+def test_the_turn_away_reply_comes_back_after_a_day_and_is_capped() -> None:
+    gc_module._turn_away_replied.clear()
+    assert gc_module._claim_turn_away_reply("users/1", now=0.0)
+    assert not gc_module._claim_turn_away_reply("users/1", now=60.0)
+    assert gc_module._claim_turn_away_reply("users/1", now=gc_module._TURN_AWAY_REPLY_EVERY_S + 1)
+    gc_module._turn_away_replied.clear()
+    for n in range(gc_module._TURN_AWAY_REPLY_DAILY_CAP):
+        assert gc_module._claim_turn_away_reply(f"users/{n}", now=1.0)
+    assert not gc_module._claim_turn_away_reply("users/one-more", now=2.0)
+
+
+def test_a_sender_people_cant_be_checked_for_gets_no_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """If People can't be read, the sender isn't known: no turn, fail closed."""
+    def lookup(_email: str, **_kw: Any) -> Any:
+        raise RuntimeError("db locked")
+
+    rows, sent = _turn_away(monkeypatch, one_on_one=True, direct=True, lookup=lookup)
+    assert [d["outcome"] for _k, d in rows] == ["rejected_unknown_sender"]
+    assert sent == []
+
+
+def test_a_message_without_a_sender_email_gets_no_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bot, or an event without the sender's email, is no one on People."""
+    rows, sent = _turn_away(monkeypatch, one_on_one=True, direct=True, sender_email="")
+    assert [d["outcome"] for _k, d in rows] == ["rejected_unknown_sender"]
+    assert sent == []
+
+
+@pytest.mark.parametrize(("person", "expected"), [(SimpleNamespace(id=42), 42)])
 def test_the_inbound_row_carries_the_senders_people_id(
     monkeypatch: pytest.MonkeyPatch, person: Any, expected: int | None,
 ) -> None:
@@ -698,6 +807,7 @@ def _run_turn(monkeypatch: pytest.MonkeyPatch, store: dict, seen: list, text: st
         lambda: SimpleNamespace(is_empty=lambda: True),
     )
     monkeypatch.setattr(gc_module, "_load_history", lambda sid: list(store.get(sid, [])))
+    monkeypatch.setattr("openexecutive.people.store.find_person_by_email", lambda _e, **_k: SimpleNamespace(id=3))
 
     def save(sid: str, _name: str, _person: Any, _session: Any, said: str, reply: str) -> None:
         store.setdefault(sid, []).extend(
@@ -721,6 +831,7 @@ def _run_turn(monkeypatch: pytest.MonkeyPatch, store: dict, seen: list, text: st
                 message_text=text, sender_name="Bob", space_name="spaces/DM1",
                 thread_name=thread, message_name=f"{thread}/messages/M",
                 service_account_file=None, service_account_email=None, direct=direct,
+                sender_email="bob@acme.com",
             )
         )
 

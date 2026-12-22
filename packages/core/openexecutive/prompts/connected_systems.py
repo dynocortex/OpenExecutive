@@ -649,11 +649,18 @@ _ERPNEXT_STORY = (
     "(with dates), and what is open now. Say how many threads were left out and "
     "why, as the result counts them. Without `my_dealings_with`, say their own mail "
     "wasn't read and that Act as me (Delegate → Act as me) reads it. Where a part is "
-    "not shown or withheld, say so as the result does. Describe, don't advise: a "
-    "routine next step is fine, a verdict on the customer or supplier is not. The "
-    "story says nothing about credit: to a credit question give the figures and "
-    "say the person who holds credit decisions decides. When the call is refused "
-    "here, say in a sentence where to ask."
+    "not shown or withheld, say so as the result does. Describe, don't advise: say "
+    "what the records and the mail show, with dates, and leave the judgment to the "
+    "person. A next step that only finds something out is fine (whether a payment "
+    "has arrived, where an order stands). A verdict is not: never say whether to "
+    "keep, hold, stop or slow selling to, shipping to, buying from or paying them, "
+    "nor what terms, limit, deposit or prepayment to ask for, nor what a fact "
+    "means for the relationship or why they acted. The story says nothing about "
+    "credit: to a credit question (whether to keep supplying a late payer, change "
+    "their terms or limit), give the figures and say the person who holds credit "
+    "decisions decides (by that role, not as the asker's own call), with no lean "
+    "either way, not even as what you would do. "
+    "When the call is refused here, say in a sentence where to ask."
 )
 
 

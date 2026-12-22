@@ -18,17 +18,17 @@ export default function PausedBanner() {
   return (
     <div
       role="status"
-      className="flex items-center gap-3 px-4 sm:px-6 py-2 border-b border-amber-500/30 bg-amber-500/10 text-amber-200 flex-shrink-0"
+      className="flex items-center gap-3 px-4 sm:px-6 py-2 border-b border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 flex-shrink-0"
     >
       <Icon name="pause" size="w-4 h-4" />
       <p className="flex-1 min-w-0 text-xs leading-snug">
         {/* The API's words (status.banner), the same a host's own strip shows. */}
         <span className="font-medium">{status.banner || `${product} paused.`}</span>
-        {since && <span className="text-amber-300/80"> · since {since}</span>}
+        {since && <span className="text-amber-700/90 dark:text-amber-300/80"> · since {since}</span>}
         {status.held_actions > 0 && (
-          <span className="text-amber-300/80"> · {status.held_actions} waiting</span>
+          <span className="text-amber-700/90 dark:text-amber-300/80"> · {status.held_actions} waiting</span>
         )}
-        {error && <span className="text-red-300"> · {error}</span>}
+        {error && <span className="text-red-700 dark:text-red-300"> · {error}</span>}
       </p>
       {status.can_resume && (
         <button

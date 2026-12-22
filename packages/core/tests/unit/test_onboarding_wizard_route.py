@@ -39,6 +39,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     monkeypatch.setattr(route, "_fire_post_onboarding_research", _no_research)
     monkeypatch.setattr(route, "_wizard_sessions", {})
+    monkeypatch.setattr(route, "_wizard_meta", {})
     monkeypatch.setattr(route, "_onboarding_research_fired", set())
     # /onboard/start reads the workspace mode; pin team so a stray local DB
     # cannot change the step count. The solo tests below switch it.
@@ -288,3 +289,74 @@ def test_before_there_is_an_owner_anyone_can_save_the_form(
     session_id = _answer_all_but_last(client)
     assert _finish(client, session_id, "sam@example.com").status_code == 200
     assert len(built) == 1
+
+
+# ── wizard sessions are bounded ─────────────────────────────────────────────
+
+
+def _start(client: TestClient, caller: str | None = None) -> str:
+    headers = {"x-caller-email": caller} if caller else {}
+    resp = client.get("/onboard/start", headers=headers)
+    assert resp.status_code == 200
+    return str(resp.json()["session_id"])
+
+
+def test_a_demo_person_cannot_start_the_wizard(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, roster: Path
+) -> None:
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    # Demo people come from the directory's demo group.
+    demo = people_store.upsert_person(full_name="Demo Dee", email="sam@example.com", role="Demo user")
+    people_store.link_directory(demo, "kc-dee")
+    assert people_store.set_directory_demo(demo, True)
+    people_registry.invalidate()
+    assert client.get("/onboard/start", headers={"x-caller-email": "sam@example.com"}).status_code == 403
+    assert route._wizard_sessions == {}
+    assert client.get("/onboard/start", headers={"x-caller-email": "bob@example.com"}).status_code == 200
+
+
+def test_each_opener_keeps_their_newest_wizards(client: TestClient, roster: Path) -> None:
+    mine = [_start(client, "bob@example.com") for _ in range(route._MAX_WIZARDS_PER_OPENER + 1)]
+    owners = _start(client, "dana@example.com")
+    # Bob's oldest went to make room for his newest; Dana's is untouched.
+    assert client.get(f"/onboard/status/{mine[0]}").status_code == 404
+    for sid in [*mine[1:], owners]:
+        assert client.get(f"/onboard/status/{sid}").status_code == 200
+    assert len(route._wizard_sessions) == route._MAX_WIZARDS_PER_OPENER + 1
+
+
+def test_no_more_than_the_cap_in_all(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(route, "_MAX_WIZARD_SESSIONS", 3)
+    monkeypatch.setattr(route, "_MAX_WIZARDS_PER_OPENER", 10)
+    first = _start(client)
+    for _ in range(3):
+        _start(client)
+    assert len(route._wizard_sessions) == 3
+    assert first not in route._wizard_sessions
+
+
+def test_a_burst_of_starts_never_takes_typed_answers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(route, "_MAX_WIZARD_SESSIONS", 3)
+    monkeypatch.setattr(route, "_MAX_WIZARDS_PER_OPENER", 100)
+    typed = _start(client)
+    assert client.post("/onboard/answer", json={"session_id": typed, "answer": "Acme"}).status_code == 200
+    for _ in range(10):
+        _start(client)
+    assert typed in route._wizard_sessions
+
+
+def test_a_wizard_unused_for_a_day_goes_and_answering_keeps_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1_000_000.0]
+    monkeypatch.setattr(route.time, "monotonic", lambda: now[0])
+    idle = _start(client)
+    busy = _start(client)
+    now[0] += route._WIZARD_TTL_SECONDS - 60
+    assert client.post("/onboard/answer", json={"session_id": busy, "answer": "x"}).status_code == 200
+    now[0] += 120
+    assert client.get(f"/onboard/status/{idle}").status_code == 404
+    assert client.post("/onboard/answer", json={"session_id": idle, "answer": "x"}).status_code == 404
+    assert client.get(f"/onboard/status/{busy}").status_code == 200
