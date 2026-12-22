@@ -2148,6 +2148,7 @@ def test_today_answers_only_the_sender(monkeypatch: pytest.MonkeyPatch) -> None:
         "openexecutive.people.store.find_person_by_discord_id", lambda _id: SimpleNamespace(id=1),
     )
     monkeypatch.setattr(discord_bot, "today_summary", lambda _pid: "At risk: 2\n" + "x" * 2500)
+    monkeypatch.setattr(discord_bot, "_served_here", lambda _interaction, _bot: True)
     command = discord_bot.create_discord_bot().tree.get_command("today")
     assert command is not None
     interaction = MagicMock()
