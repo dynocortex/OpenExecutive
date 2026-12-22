@@ -554,7 +554,138 @@ def test_a_panel_turn_keeps_its_views_and_last_read_call() -> None:
     assert shown.payload() == {
         "views": [view],
         "call": {"tool": "list_records", "arguments": {"doctype": "Sales Order"}},
+        "show_list": {"doctype": "Sales Order", "filters": []},
     }
+
+
+# ── "Show these in the list" ────────────────────────────────────────────────
+
+OVERDUE = {"outstanding_amount": [">", 0], "due_date": ["<", "2026-12-19"], "company": "Aurora Components"}
+
+
+def _reads(*calls: tuple[str, dict[str, Any], bool]) -> Any:
+    shown = _noted()
+    token = erpnext_panel._turn_views.set(shown)
+    try:
+        for tool, arguments, failed in calls:
+            erpnext_panel.note_erpnext_call(tool, arguments, failed=failed)
+    finally:
+        erpnext_panel._turn_views.reset(token)
+    return shown
+
+
+def test_a_sums_list_is_the_rows_it_summed() -> None:
+    """The overdue total's read: the link lists what was summed, from the
+    read's own doctype and filters, its aggregate and the rest dropped."""
+    shown = _reads((
+        "erpnext__list_records",
+        {
+            "doctype": "Sales Invoice", "filters": OVERDUE, "_oe_caller": "v1.secret",
+            "aggregates": [{"function": "sum", "field": "outstanding_amount"}],
+        },
+        False,
+    ))
+    assert shown.payload()["show_list"] == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
+def test_the_same_list_read_twice_still_names_it() -> None:
+    total = {"doctype": "Sales Invoice", "filters": OVERDUE, "aggregates": [{"function": "count"}]}
+    rows = {"doctype": "Sales Invoice", "filters": dict(reversed(OVERDUE.items())), "fields": ["name", "customer"],
+            "order_by": "due_date asc", "limit": 20}
+    shown = _reads(("erpnext__list_records", total, False), ("erpnext__list_records", rows, False))
+    assert shown.show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
+def test_looking_up_a_doctype_or_checking_the_answer_reads_no_other_list() -> None:
+    from openexecutive.prompts.connected_systems import ERPNEXT_CODE_ONLY_TOOLS
+
+    calls = [
+        ("erpnext__describe_doctype", {"doctype": "Sales Invoice"}, False),
+        ("erpnext__search_catalog", {"query": "overdue"}, False),
+        ("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+        ("erpnext__show_in_erpnext", {"view": {"kind": "list", "doctype": "Sales Invoice"}}, False),
+        *[(name, {"text": "x"}, False) for name in sorted(ERPNEXT_CODE_ONLY_TOOLS)],
+    ]
+    assert _reads(*calls).show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
+def test_a_refused_other_read_leaves_the_list() -> None:
+    shown = _noted()
+    token = erpnext_panel._turn_views.set(shown)
+    try:
+        erpnext_panel.note_erpnext_call("erpnext__party_activity", {"party": "Metro"}, failed=False, refused=True)
+        erpnext_panel.note_erpnext_call(
+            "erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, failed=False
+        )
+    finally:
+        erpnext_panel._turn_views.reset(token)
+    assert shown.show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
+def test_a_refused_try_then_its_retry_names_the_retry() -> None:
+    shown = _noted()
+    token = erpnext_panel._turn_views.set(shown)
+    try:
+        erpnext_panel.note_erpnext_call(
+            "erpnext__list_records", {"doctype": "Sales Invoice", "filters": {"status": "Late"}},
+            failed=False, refused=True,
+        )
+        erpnext_panel.note_erpnext_call(
+            "erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, failed=False
+        )
+    finally:
+        erpnext_panel._turn_views.reset(token)
+    assert shown.show_list() == {"doctype": "Sales Invoice", "filters": OVERDUE}
+
+
+@pytest.mark.parametrize(
+    "calls",
+    [
+        # Two different lists: which one the answer means is a guess.
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__list_records", {"doctype": "Sales Invoice", "filters": {"status": "Overdue"}}, False)],
+        # A report or a record read beside it: the answer isn't the list alone.
+        [("erpnext__list_records", {"doctype": "Bin", "filters": {"actual_qty": ["<", 0]}}, False),
+         ("erpnext__run_report", {"report_name": "Stock Balance"}, False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__get_record", {"doctype": "Customer", "name": "Metro"}, False)],
+        # Any other ERPNext read beside it: a party's story, an export.
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__party_activity", {"party_type": "Customer", "party": "Metro"}, False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__party_brief", {"party": "Metro"}, False)],
+        # A DocType never shown in a view.
+        [("erpnext__list_records", {"doctype": "Salary Slip", "filters": {"docstatus": 1}}, False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, False),
+         ("erpnext__list_records", {"doctype": "Bank Transaction"}, False)],
+        # Spelled with a space or another case, still never shown.
+        [("erpnext__list_records", {"doctype": "Salary Slip "}, False)],
+        [("erpnext__list_records", {"doctype": "salary slip"}, False)],
+        # Filters of a shape the desk's list can't take.
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": "status = 'Overdue'"}, False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": {"status": {"in": {"a": 1}}}}, False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": [["Sales Invoice", "status", "=", "X"]]},
+          False)],
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": 5}, False)],
+        # Only a failed read, or none.
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, True)],
+        [("erpnext__show_in_erpnext", {"view": {"kind": "list", "doctype": "Sales Invoice"}}, False)],
+        # A read too big to keep.
+        [("erpnext__list_records", {"doctype": "Sales Invoice", "filters": {"customer": ["in", ["x" * 140] * 30]}},
+          False)],
+    ],
+)
+def test_no_list_unless_the_turn_read_one(calls: list[tuple[str, dict[str, Any], bool]]) -> None:
+    shown = _reads(*calls)
+    assert shown.show_list() is None
+    assert "show_list" not in shown.payload()
+
+
+def test_the_never_shown_doctypes_are_oe_connectors_own() -> None:
+    from openexecutive.integrations.erpnext_changes import SENSITIVE_DOCTYPES
+
+    for doctype in ("Employee", "Salary Slip", "Payroll Entry", "Bank Account", "Bank Transaction"):
+        assert doctype in SENSITIVE_DOCTYPES
 
 
 def test_at_most_five_small_views_and_nothing_outside_the_panel() -> None:
@@ -805,6 +936,47 @@ def test_a_panel_turn_lists_records_it_never_searched_for(monkeypatch: pytest.Mo
     assert ran["tool_name"] == "erpnext__list_records"
     sent = dict(ran["arguments"])
     assert sent.pop(ASSERTION_ARG).startswith("v1.") and sent == arguments
+
+
+class _Refusing(_Extensible):
+    """oe_connector's refusal as the MCP client hands it back: plain text,
+    with no isError on the result."""
+
+    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        if name != "search_tools" and args["tool_name"] in self.discovered:
+            self.ran.append(args)
+            return SimpleNamespace(content=[SimpleNamespace(text="Tool error: Permission denied: Sales Invoice")])
+        return await super().call_tool(name, args)
+
+
+@pytest.mark.parametrize(("server_type", "listed"), [(_Extensible, True), (_Refusing, False)])
+def test_a_refused_read_names_no_list(
+    monkeypatch: pytest.MonkeyPatch, server_type: type[_Extensible], listed: bool,
+) -> None:
+    import asyncio
+
+    from openexecutive.orchestrator.mcp_gateway import MCPGateway
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from tests.unit._erpnext_pins import pin_listing
+
+    monkeypatch.setenv("ERPNEXT_CALLER_PRIVATE_KEY", CALLER_KEY)
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+    pin_listing(monkeypatch, _Extensible.LIST + _Extensible.OTHERS)
+    server = server_type()
+    gateway = MCPGateway()
+    gateway._session = server
+    gateway.server_names = ("erpnext",)
+    arguments = {"doctype": "Sales Invoice", "filters": OVERDUE, "aggregates": [{"function": "count"}]}
+    shown = _noted()
+    views_token = erpnext_panel._turn_views.set(shown)
+    token = current_session.set(Session(origin_channel="erpnext", erpnext_panel_email=ASKER))
+    try:
+        asyncio.run(gateway.call_tool({"name": "erpnext__list_records", "arguments": arguments}))
+    finally:
+        current_session.reset(token)
+        erpnext_panel._turn_views.reset(views_token)
+    assert len(server.ran) == 1
+    assert shown.show_list() == ({"doctype": "Sales Invoice", "filters": OVERDUE} if listed else None)
 
 
 def test_the_panel_without_drafts_says_never_to_offer_one() -> None:

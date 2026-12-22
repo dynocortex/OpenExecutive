@@ -653,9 +653,13 @@ def test_a_failing_principal_check_refuses(
     assert "error" in out
 
 
-def test_only_the_weekly_review_and_solo_brief_are_principal_only() -> None:
+def test_only_the_weekly_review_engagement_report_and_solo_brief_are_principal_only() -> None:
     from openexecutive.workflows import WORKFLOW_REGISTRY
 
     gated = {n: set(wf.principal_only_modes) for n, wf in WORKFLOW_REGISTRY.items()
              if wf.principal_only_modes}
-    assert gated == {"weekly_review": {"solo", "team"}, "morning_brief": {"solo"}}
+    assert gated == {
+        "weekly_review": {"solo", "team"},
+        "engagement_value_report": {"solo", "team"},
+        "morning_brief": {"solo"},
+    }
