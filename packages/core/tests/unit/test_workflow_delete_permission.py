@@ -256,6 +256,21 @@ def test_teammate_cannot_save_a_designer_edit_of_someone_elses(team: Path) -> No
     assert _title(client, "sams_digest") == "Sams Digest"
 
 
+def test_the_principal_cant_save_a_designer_edit_a_teammate_opened(team: Path) -> None:
+    """The principal may change any workflow, but through a conversation of
+    their own: a teammate's session answers them like a missing one."""
+    client = _designer_client()
+    _make(client, "sams_digest", MATE)
+    sid, reviewed = _staged_edit(client, MATE, "Rewritten by Jordan")
+    r = client.post(
+        "/workflows/custom/sams_digest/save-edit",
+        json={"session_id": sid, "definition": reviewed},
+        headers=_as(OWNER),
+    )
+    assert r.status_code == 404, r.text
+    assert _title(client, "sams_digest") == "Sams Digest"
+
+
 def test_creator_saves_their_own_designer_edit(team: Path) -> None:
     client = _designer_client()
     _make(client, "sams_digest", MATE)
