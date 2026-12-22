@@ -45,7 +45,6 @@ import asyncio
 import base64
 import hashlib
 import html
-import json
 import logging
 import re
 import time
@@ -470,10 +469,9 @@ def credential_provider(email: str, *, directory: Path | None = None) -> str:
     address = normalize_email(email)
     if not address:
         return PROVIDER
-    try:
-        data = json.loads(credential_path(address, directory=directory).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return PROVIDER
+    from openexecutive.delegation import credential_file
+
+    data = credential_file.read(credential_path(address, directory=directory))
     return "microsoft" if isinstance(data, dict) and data.get("provider") == "microsoft" else PROVIDER
 
 
@@ -483,15 +481,16 @@ def load_credential(email: str, *, directory: Path | None = None) -> GmailCreden
     address = normalize_email(email)
     if not address:
         return None
+    from openexecutive.delegation import credential_file
+
     path = credential_path(address, directory=directory)
     if not path.is_file():
         return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    data = credential_file.read(path)
+    if data is None:
         logger.warning("delegation.gmail: unreadable credential file %s", path.name)
         return None
-    if not isinstance(data, dict) or data.get("provider", PROVIDER) != PROVIDER:
+    if data.get("provider", PROVIDER) != PROVIDER:
         return None
     if normalize_email(str(data.get("email") or "")) != address:
         logger.warning("delegation.gmail: credential file %s is for another address", path.name)

@@ -571,6 +571,7 @@ def principal_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: AN
     from openexecutive.people import store as people_store
     from openexecutive.workflows import persistence
     from openexecutive.workflows.base import WorkflowEvent
+    from openexecutive.workflows.engagement_value_report import EngagementValueReportWorkflow
     from openexecutive.workflows.morning_brief import MorningBriefWorkflow
     from openexecutive.workflows.weekly_review import WeeklyReviewWorkflow
 
@@ -589,7 +590,15 @@ def principal_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: AN
         async def run(self, inputs, store):  # type: ignore[override]  # noqa: ANN001, ANN201
             yield WorkflowEvent(type="artifact", content="# Morning brief")
 
-    stubs = {"weekly_review": _Weekly(), "morning_brief": _Morning(), "plain": _PlainWorkflow()}
+    class _Report(EngagementValueReportWorkflow):
+        async def run(self, inputs, store):  # type: ignore[override]  # noqa: ANN001, ANN201
+            yield WorkflowEvent(type="result", data={"private_to_principal": True})
+            yield WorkflowEvent(type="artifact", content="# Engagement Value Report")
+
+    stubs = {
+        "weekly_review": _Weekly(), "morning_brief": _Morning(),
+        "engagement_value_report": _Report(), "plain": _PlainWorkflow(),
+    }
     monkeypatch.setattr(wf_routes, "get_workflow", lambda name: stubs[name])
     audit: list[tuple[str, dict]] = []
     monkeypatch.setattr(
@@ -631,6 +640,7 @@ def _refusals(audit: list[tuple[str, dict]]) -> list[dict]:
 
 PRINCIPAL_ONLY_CASES = [
     ("weekly_review", "solo"), ("weekly_review", "team"), ("morning_brief", "solo"),
+    ("engagement_value_report", "solo"), ("engagement_value_report", "team"),
 ]
 
 
@@ -673,6 +683,18 @@ def test_principal_only_run_allows_the_principal(
     runs = list_runs(db_path=principal_only.db)
     assert len(runs) == 2 and {r["status"] for r in runs} == {"done"}
     assert _refusals(principal_only.audit) == []
+
+
+def test_the_engagement_reports_text_stays_out_of_the_shared_run_history(principal_only: Any) -> None:
+    from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT, get_run
+
+    _roster()
+    _set_mode("team")
+    r = _start(principal_only.client, "engagement_value_report", PRINCIPAL_EMAIL)
+    assert r.status_code == 200, r.text
+    [run] = list_runs(db_path=principal_only.db)
+    stored = get_run(run["run_id"], db_path=principal_only.db)
+    assert stored is not None and stored["artifact"] == PRIVATE_RUN_ARTIFACT
 
 
 @pytest.mark.parametrize(("workflow", "mode"), PRINCIPAL_ONLY_CASES)

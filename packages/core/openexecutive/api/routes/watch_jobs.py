@@ -237,6 +237,7 @@ def update_watch_job(job_id: str, body: WatchJobUpdate, request: Request) -> Wat
         assign_problem,
         effective_settings,
         get_row,
+        master_on,
         save,
     )
 
@@ -244,6 +245,11 @@ def update_watch_job(job_id: str, body: WatchJobUpdate, request: Request) -> Wat
     job = registry.get(job_id)
     if job is None:
         raise _refuse(404, "unknown_job", "There's no such watch job.")
+    # With the master switch off only turning a job off is taken, so a job
+    # can always be stopped but nothing is set up while watch jobs are off.
+    only_off = body.enabled is False and body.settings is None and "reviewer_person_id" not in body.model_fields_set
+    if not master_on() and not only_off:
+        raise _refuse(409, "master_off", "Watch jobs are turned off on this server.")
     settings: dict[str, Any] | None = None
     if body.settings is not None:
         try:
