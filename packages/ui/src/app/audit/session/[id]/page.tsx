@@ -36,67 +36,69 @@ import { Spinner } from "@/components/ui/Spinner";
 // already used by /audit (TYPE_COLORS). Tailwind needs literal class strings
 // so they're enumerated here; the lookup falls back gracefully for unknown
 // kinds (future event types still render, just with neutral styling).
+// Each text colour needs a dark shade for light mode and a pale one for dark:
+// the pale ones alone vanish on the boxes' light tints.
 // ---------------------------------------------------------------------------
 
 const KIND_COLORS: Record<string, { ring: string; bg: string; text: string; label: string }> = {
   inbound: {
     ring: "ring-emerald-500/40",
     bg: "bg-emerald-500/20",
-    text: "text-emerald-200",
+    text: "text-emerald-800 dark:text-emerald-200",
     label: "Inbound",
   },
   memory: {
     ring: "ring-rose-500/40",
     bg: "bg-rose-500/15",
-    text: "text-rose-200",
+    text: "text-rose-800 dark:text-rose-200",
     label: "Memory",
   },
   knowledge: {
     ring: "ring-sky-500/40",
     bg: "bg-sky-500/15",
-    text: "text-sky-200",
+    text: "text-sky-800 dark:text-sky-200",
     label: "Knowledge",
   },
   specialist: {
     ring: "ring-violet-500/40",
     bg: "bg-violet-500/20",
-    text: "text-violet-200",
+    text: "text-violet-800 dark:text-violet-200",
     label: "Specialist",
   },
   tool: {
     ring: "ring-amber-500/40",
     bg: "bg-amber-500/20",
-    text: "text-amber-200",
+    text: "text-amber-800 dark:text-amber-200",
     label: "Tool",
   },
   cache: {
     ring: "ring-slate-500/40",
     bg: "bg-slate-500/20",
-    text: "text-slate-200",
+    text: "text-slate-800 dark:text-slate-200",
     label: "Cache",
   },
   committee: {
     ring: "ring-fuchsia-500/40",
     bg: "bg-fuchsia-500/15",
-    text: "text-fuchsia-200",
+    text: "text-fuchsia-800 dark:text-fuchsia-200",
     label: "Committee",
   },
   response: {
     ring: "ring-indigo-500/40",
     bg: "bg-indigo-500/20",
-    text: "text-indigo-200",
+    text: "text-indigo-800 dark:text-indigo-200",
     label: "Response",
   },
   alert: {
     ring: "ring-rose-500/40",
     bg: "bg-rose-500/20",
-    text: "text-rose-300",
+    text: "text-rose-800 dark:text-rose-300",
     label: "Alert",
   },
   scheduled: {
     ring: "ring-sky-500/40",
     bg: "bg-sky-500/15",
-    text: "text-sky-200",
+    text: "text-sky-800 dark:text-sky-200",
     label: "Scheduled",
   },
 };
@@ -194,7 +196,7 @@ function AuditNode({ data, selected }: NodeProps<Node<FlowNodeData>>) {
           >
             {style.label}
           </span>
-          <span className="font-mono text-[10px] opacity-50">
+          <span className="font-mono text-[10px] opacity-90 dark:opacity-50">
             {formatTs(data.ts)}
           </span>
         </div>
@@ -202,7 +204,7 @@ function AuditNode({ data, selected }: NodeProps<Node<FlowNodeData>>) {
           {data.label}
         </div>
         {data.actor && (
-          <div className="mt-1 font-mono text-[10px] opacity-60 truncate flex-shrink-0">
+          <div className="mt-1 font-mono text-[10px] opacity-90 dark:opacity-60 truncate flex-shrink-0">
             @{data.actor}
           </div>
         )}
@@ -863,7 +865,7 @@ export default function AuditSessionPage() {
           </div>
         )}
         {error && !loading && (
-          <div className="flex-1 flex items-center justify-center p-6 text-rose-300 text-sm">
+          <div className="flex-1 flex items-center justify-center p-6 text-rose-700 dark:text-rose-300 text-sm">
             {error}
           </div>
         )}
@@ -932,7 +934,7 @@ export default function AuditSessionPage() {
                   <>
                     <span className="text-fg-subtle">·</span>
                     <span
-                      className="text-amber-400"
+                      className="text-amber-700 dark:text-amber-400"
                       title={data.degradations
                         .map(
                           (d) =>
