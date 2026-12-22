@@ -1,0 +1,32 @@
+{
+ "about": "The two routes that archive a demo person, chosen by their sign-in id. Shared by both sides' tests, byte for byte.",
+ "ended": {
+  "path": "/webhook/erpnext/demo-people/archive-ended",
+  "audience": "openexecutive-erpnext-demo-people-archive-ended",
+  "subject_claim": "",
+  "min_suspended_days": 7,
+  "results": ["archived", "already", "unknown", "too_early", "refused", "on_hold"],
+  "while_on_hold": "on_hold for every person, known or not, and nothing is changed"
+ },
+ "console": {
+  "path": "/webhook/erpnext/demo-people/archive",
+  "audience": "openexecutive-erpnext-demo-people-archive",
+  "subject_claim": "the account owner's email",
+  "results": ["archived", "already", "unknown", "refused"]
+ },
+ "request": {"subject": "3f0c9a52-7d1e-4b86-9a3d-5c2e8f7b1a60"},
+ "request_bytes": "{\"subject\":\"3f0c9a52-7d1e-4b86-9a3d-5c2e8f7b1a60\"}",
+ "subject_pattern": "^[A-Za-z0-9-]{1,64}$",
+ "answer": {"result": "archived"},
+ "cases": [
+  {"person": "demo, directory-managed, suspended 8 days", "ended": "archived", "console": "archived"},
+  {"person": "demo, directory-managed, suspended exactly 7 days", "ended": "archived", "console": "archived"},
+  {"person": "demo, directory-managed, suspended 6 days", "ended": "too_early", "console": "archived"},
+  {"person": "demo, directory-managed, active", "ended": "too_early", "console": "archived"},
+  {"person": "demo, directory-managed, archived", "ended": "already", "console": "already"},
+  {"person": "nobody has this sign-in id", "ended": "unknown", "console": "unknown"},
+  {"person": "directory-managed, not a demo person", "ended": "refused", "console": "refused"},
+  {"person": "the account owner, also when marked demo", "ended": "refused", "console": "refused"},
+  {"person": "an archived person who wasn't a demo person", "ended": "refused", "console": "refused"}
+ ]
+}
