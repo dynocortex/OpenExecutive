@@ -235,11 +235,7 @@ FEATURES: dict[str, Feature] = {
 
 # Items whose switch is read only where the item is first set up, not on its
 # way in. Each is a finding with its fix to come; a fix removes the line.
-NOT_AT_ENTRY: dict[str, str] = {
-    "kind:nudge_scan": "seeded only while on (api/main.py lifespan); a seeded row runs and chains its next one after the switch goes off",
-    "kind:external_monitor_scan": "as kind:nudge_scan",
-    "kind:watchlist_research_scan": "as kind:nudge_scan",
-}
+NOT_AT_ENTRY: dict[str, str] = {}
 
 # Items that only show or stop what a feature already did. They take no
 # switch of their own and work while the feature's is off, so what it left
