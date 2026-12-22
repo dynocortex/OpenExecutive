@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from datetime import UTC, datetime, time
 from types import SimpleNamespace
 from typing import Any
@@ -725,3 +726,353 @@ def test_a_heads_table_from_before_the_pending_columns_is_brought_up_to_date(tmp
     conn.close()
     state = watch_settings.get_chain_state("bank-rules", "Acme", path=path)
     assert state is not None and (state.index, state.pending_key, state.pending_index) == (41, "", None)
+
+
+# --------------------------------------------------------------------------- #
+# The weekly recheck of the rules it proposed (upkeep)
+# --------------------------------------------------------------------------- #
+
+P1, P2, P3, P4 = "1a2b3c4d5e", "2b3c4d5e6f", "3c4d5e6f70", "4d5e6f7081"
+# oe_connector's rule name: "<word> to <account> - <abbr>", a word from bank-line text.
+RULE = "servicefee to Bank Charges - AC"
+
+
+def _counts(proposal: str, **kw: int) -> dict[str, Any]:
+    base = {"went_there": 0, "went_elsewhere": 0, "open_tagged": 0, "unlisted_tagged": 0,
+            "untagged_elsewhere": 0, "evaluated": 0}
+    return {"proposal": proposal, "rule": RULE, **base, **kw}
+
+
+def _with_upkeep(*entries: dict[str, Any], auto_run: bool = True, truncated: bool = False,
+                 company: str = "Acme") -> dict[str, Any]:
+    result = json.loads(_evidence(company=company))
+    result.update({"auto_run": auto_run, "upkeep": list(entries), "upkeep_truncated": truncated})
+    return result
+
+
+def test_upkeep_lists_the_rules_worth_a_look_and_no_others() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(
+        _counts(P1, went_there=8, went_elsewhere=1, untagged_elsewhere=2, evaluated=20),
+        {"proposal": P2, "rule": RULE, "changed": True},
+        _counts(P3, evaluated=0),
+        _counts(P4, went_there=12, evaluated=30),
+    ), "Acme", date(2026, 12, 21))
+    assert notice is not None and notice.to_principal
+    assert notice.summary.startswith("Bank rules you enabled: 3 worth a look")
+    lines = {item.values[0][1]: item.summary for item in notice.items}
+    assert set(lines) == {P1, P2, P3}
+    assert lines[P1] == bank_rules.withdraw_line(3, 8)
+    assert lines[P1].startswith("Withdraw? 3 of the bank lines this rule matches were booked")
+    assert "8 tagged with it went to its own" in lines[P1]
+    assert lines[P2] == bank_rules.CHANGED_LINE
+    assert lines[P3] == bank_rules.UNCHECKED_LINE
+    assert all(item.values[0][0] == "OE Proposed Rule" for item in notice.items)
+    # Keyed by the ISO week: the notice and each row by its proposal.
+    assert notice.key == "upkeep:Acme:2026-W52"
+    assert {item.key for item in notice.items} == {f"upkeep:{p}:2026-W52" for p in (P1, P2, P3)}
+    assert notice.audit == {"upkeep_rows": 3}
+
+
+def test_the_rules_word_never_reaches_the_notice() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(
+        _counts(P1, went_elsewhere=1, evaluated=3), {"proposal": P2, "rule": RULE, "changed": True},
+    ), "Acme", date(2026, 12, 21))
+    assert notice is not None
+    shown = json.dumps([notice.summary, notice.notes, [(i.summary, i.values, dict(i.facts)) for i in notice.items]])
+    assert "servicefee" not in shown and "Bank Charges" not in shown
+    # A row's line isn't reworded for an install with a name: it never names ERPNext.
+    for line in (
+        bank_rules.WITHDRAW_LINE, bank_rules.WITHDRAW_ONE_LINE, bank_rules.UNCHECKED_LINE,
+        bank_rules.UNTAGGED_LINE, bank_rules.UNTAGGED_ONE_LINE, bank_rules.CHANGED_LINE,
+    ):
+        assert "ERPNext" not in line
+
+
+def test_lines_booked_elsewhere_come_before_cant_be_checked() -> None:
+    """ERPNext tags a line only while it's open: one booked elsewhere first is
+    untagged, and counts even when no line was evaluated."""
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(
+        _with_upkeep(_counts(P1, untagged_elsewhere=1, evaluated=0)), "Acme", date(2026, 12, 21)
+    )
+    assert notice is not None
+    # One line, untagged, booked elsewhere: the singular, and "tagged with it"
+    # says the 0 counts only tagged lines.
+    assert notice.items[0].summary == (
+        "Withdraw? 1 of the bank lines this rule matches was booked to another account in the last year; "
+        "0 tagged with it went to its own. Check whether it still fits."
+    )
+
+
+def test_a_rule_with_tagged_lines_and_none_elsewhere_needs_no_look() -> None:
+    from datetime import date
+
+    for entry in (_counts(P1, went_there=3), _counts(P1, open_tagged=1), _counts(P1, unlisted_tagged=2, evaluated=4)):
+        assert bank_rules.upkeep_notice(_with_upkeep(entry), "Acme", date(2026, 12, 21)) is None
+
+
+def test_lines_looked_at_but_none_tagged_get_their_own_row() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(_with_upkeep(_counts(P1, evaluated=5)), "Acme", date(2026, 12, 21))
+    assert notice is not None
+    assert notice.items[0].summary == bank_rules.untagged_line(5)
+    assert "looked at 5 bank lines since" in notice.items[0].summary
+    assert "looked at 1 bank line since" in bank_rules.untagged_line(1)
+
+
+def test_auto_run_off_and_truncation_add_their_lines() -> None:
+    from datetime import date
+
+    notice = bank_rules.upkeep_notice(
+        _with_upkeep(_counts(P1), auto_run=False, truncated=True), "Acme", date(2026, 12, 21)
+    )
+    assert notice is not None
+    assert notice.notes == (bank_rules.AUTO_RUN_OFF_LINE, bank_rules.TRUNCATED_LINE)
+    quiet = bank_rules.upkeep_notice(_with_upkeep(_counts(P1)), "Acme", date(2026, 12, 21))
+    assert quiet is not None and quiet.notes == ()
+
+
+@pytest.mark.parametrize("entry", [
+    _counts("NOT-A-HASH", went_elsewhere=1),
+    _counts("", went_elsewhere=1),
+    {**_counts(P1), "went_elsewhere": -1},
+    {**_counts(P1), "went_elsewhere": True},
+    {**_counts(P1), "went_elsewhere": "1"},
+    {k: v for k, v in _counts(P1, went_elsewhere=1).items() if k != "evaluated"},
+    {"proposal": P1, "rule": RULE, "changed": "yes"},
+    "upkeep",
+    None,
+])
+def test_anything_not_oe_connectors_shape_is_left_out(entry: Any) -> None:
+    from datetime import date
+
+    assert bank_rules.upkeep_notice(_with_upkeep(entry), "Acme", date(2026, 12, 21)) is None
+
+
+def test_no_upkeep_another_company_or_a_repeat_says_nothing_more() -> None:
+    from datetime import date
+
+    day = date(2026, 12, 21)
+    assert bank_rules.upkeep_notice(json.loads(_evidence()), "Acme", day) is None
+    assert bank_rules.upkeep_notice(_with_upkeep(_counts(P1), company="Other"), "Acme", day) is None
+    twice = bank_rules.upkeep_notice(_with_upkeep(_counts(P1), _counts(P1)), "Acme", day)
+    assert twice is not None and len(twice.items) == 1
+    many = [_counts(f"{n:010x}") for n in range(bank_rules.UPKEEP_MAX + 5)]
+    capped = bank_rules.upkeep_notice(_with_upkeep(*many), "Acme", day)
+    assert capped is not None and len(capped.items) == bank_rules.UPKEEP_MAX
+
+
+def test_a_run_leaves_the_upkeep_notice_for_the_principal(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    erp.replies.append(json.dumps(_with_upkeep(_counts(P1, went_there=4, went_elsewhere=2, evaluated=9))))
+    _run(job_on, DAY)
+    shown = [a for a in _alerts() if "worth a look" in a.headline or "worth a look" in a.body]
+    assert len(shown) == 1 and shown[0].routed_to_person_id == team.principal
+    assert "Withdraw? 2 of the bank lines" in shown[0].body and P1 in shown[0].body
+    assert "servicefee" not in shown[0].body and "servicefee" not in shown[0].headline
+
+
+# oe_connector's own reading of the export (draft_chain.py): a proposed rule's
+# decision row made in the desk is excused only when the export lists the
+# rule's proposal row, and any other row it doesn't list is flagged.
+OE_LOCAL_ONLY_KEY = re.compile(r"rule:([^:]+):(enable|dismiss|stale|withdraw)")
+
+
+def _excused(key: str, expected: dict[str, Any]) -> bool:
+    match = OE_LOCAL_ONLY_KEY.fullmatch(key)
+    return bool(match and f"rule:{match.group(1)}:propose" in expected)
+
+
+def test_the_seals_export_lists_each_proposed_rule_as_oe_connector_keys_it(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0001", 42), _proposed("OE-RULE-0002", 43)])
+    _run(job_on)
+    expected = drafts.recorded_seals()
+    assert expected == {
+        "rule:OE-RULE-0001:propose": {"row_hash": SEAL, "chain_index": 42},
+        "rule:OE-RULE-0002:propose": {"row_hash": SEAL, "chain_index": 43},
+    }
+    # verify-drafts --expect: the proposal rows are listed, and the rule's
+    # decision rows made in the desk are excused; another rule's aren't.
+    for step in ("enable", "dismiss", "stale", "withdraw"):
+        assert _excused(f"rule:OE-RULE-0001:{step}", expected), step
+    assert not _excused("rule:OE-RULE-9999:enable", expected)
+    # As the export script writes it.
+    assert json.loads(json.dumps(expected, sort_keys=True)) == expected
+
+
+def test_only_a_sealed_proposal_that_answered_is_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace as Row
+
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    rows = [
+        # Newest first: a later row re-anchoring a rule already recorded.
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "e" * 64, "chain_index": 9}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0003", "row_hash": "d" * 64, "chain_index": 50}),
+        Row(details={"outcome": "unknown", "name": "", }),  # timed out: may or may not be in the log
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0004"}),  # no seal
+        Row(details={"outcome": "proposed", "name": "OE:RULE", "row_hash": "d" * 64, "chain_index": 51}),
+        Row(details={"outcome": "proposed", "name": "rule x", "row_hash": "d" * 64, "chain_index": 53}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0005", "row_hash": "D" * 64, "chain_index": 52}),
+        Row(details={"outcome": "proposed", "name": "OE-RULE-0006", "row_hash": "d" * 64, "chain_index": True}),
+        Row(details="not a dict"),
+    ]
+
+    class Audit:
+        """Pages of two, as a logger with a smaller cap would answer."""
+
+        def query(self, **kw: Any) -> list[Any]:
+            assert kw["event_type"] == "watch_proposal" and kw["include_private"] is True
+            offset = kw.get("offset", 0)
+            return rows[offset:offset + 2]
+
+    monkeypatch.setattr("openexecutive.audit.logger.get_audit_logger", lambda: Audit())
+    monkeypatch.setattr("openexecutive.memory.decision_ledger.list_instances", lambda *_a, **_k: [])
+    assert drafts.recorded_seals() == {
+        # The first recorded seal is kept; the later, different one is not.
+        "rule:OE-RULE-0003:propose": {"row_hash": "d" * 64, "chain_index": 50},
+        "rule:OE-RULE-0006:propose": {"row_hash": "d" * 64, "chain_index": 0},
+    }
+
+
+def test_an_answer_naming_a_rule_already_recorded_is_not_recorded_and_told(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    """A rule is named once and never proposed twice: a second answer with
+    its name would re-anchor a rewritten chain, so its seal isn't kept."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0001", 42), _proposed("OE-RULE-0001", 43)])
+    outcome = _run(job_on)
+    assert (outcome.proposed, outcome.proposal_refused) == (1, {"seal-recorded-already": 1})
+    assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 2
+    assert drafts.recorded_seals() == {"rule:OE-RULE-0001:propose": {"row_hash": SEAL, "chain_index": 42}}
+    outcomes = sorted(r.details["outcome"] for r in _audit_rows("watch_proposal"))
+    assert outcomes == ["not_recorded", "proposed"]
+    [notice] = _alerts()
+    assert "not recorded here" in notice.body and "oe-connector-verify-drafts" in notice.body
+
+
+@pytest.mark.parametrize("place", [41, 40, 1])
+def test_an_answer_placing_its_row_at_or_before_the_kept_head_is_not_recorded(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, place: int,
+) -> None:
+    """The read's head is row 41 (kept this run): a new proposal goes after it."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0007", place)])
+    outcome = _run(job_on)
+    assert (outcome.proposed, outcome.proposal_refused) == (0, {"seal-behind-head": 1})
+    assert "rule:OE-RULE-0007:propose" not in drafts.recorded_seals()
+
+
+def test_a_check_that_cant_be_read_records_nothing(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    def broken() -> Any:
+        raise RuntimeError("database is locked")
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0008", 42)])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(drafts, "recorded_seals", broken)
+        outcome = _run(job_on)
+    assert outcome.proposal_refused == {"seal-unchecked": 1}
+    # Read before anything is written: nothing was proposed in ERPNext at all.
+    assert PROPOSE_RULE_TOOL not in [name for name, _sent in erp.calls]
+    assert "rule:OE-RULE-0008:propose" not in drafts.recorded_seals()
+
+
+@pytest.mark.parametrize(("place", "code"), [
+    (41 + 5 + 100 + 1, "seal-out-of-window"),
+    (10**18, "seal-out-of-window"),
+])
+def test_an_answer_placing_its_row_too_far_on_is_not_recorded(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, place: int, code: str,
+) -> None:
+    """A place no day's rows could reach: never recorded, so it can't shut
+    later proposals out."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0009", place)])
+    assert _run(job_on).proposal_refused == {code: 1}
+    assert drafts.recorded_seals() == {}
+
+
+def test_a_refused_answer_stops_the_run_and_shuts_out_nothing_later(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    """The run proposes nothing after an answer it can't believe; the next
+    run's honest answers are recorded as ever."""
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0010", 10**9)])
+    first = _run(job_on)
+    assert first.proposal_refused == {"seal-out-of-window": 1} and first.proposed == 0
+    assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 1
+    erp.replies.extend([_evidence(FEE, INTEREST, head={"index": 43, "row_hash": "b" * 64}),
+                        _proposed("OE-RULE-0011", 44), _proposed("OE-RULE-0012", 45)])
+    second = _run(job_on, "2026-11-17")
+    assert second.proposed == 2
+    assert set(drafts.recorded_seals()) == {"rule:OE-RULE-0011:propose", "rule:OE-RULE-0012:propose"}
+
+
+def test_a_name_refused_before_is_never_recorded_later(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE), _proposed("OE-RULE-0013", 41)])
+    assert _run(job_on).proposal_refused == {"seal-behind-head": 1}
+    erp.replies.extend([_evidence(FEE, head={"index": 43, "row_hash": "b" * 64}), _proposed("OE-RULE-0013", 44)])
+    assert _run(job_on, "2026-11-17").proposal_refused == {"seal-recorded-already": 1}
+    assert drafts.recorded_seals() == {}
+
+
+def test_a_timeout_stops_the_run(job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """A proposal that may have been written: the run proposes nothing more,
+    so no later answer in it can claim that row."""
+    erp.replies.extend([_evidence(FEE, INTEREST), json.dumps({"timed_out": True})])
+    outcome = _run(job_on)
+    assert outcome.proposal_refused == {"timeout": 1}
+    assert [name for name, _sent in erp.calls].count(PROPOSE_RULE_TOOL) == 1
+
+
+def test_an_answer_at_a_place_already_recorded_is_not_recorded(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    from openexecutive.integrations import erpnext_drafts as drafts
+
+    erp.replies.extend([_evidence(FEE, INTEREST), _proposed("OE-RULE-0020", 42), _proposed("OE-RULE-0021", 42)])
+    outcome = _run(job_on)
+    assert (outcome.proposed, outcome.proposal_refused) == (1, {"seal-place-taken": 1})
+    assert set(drafts.recorded_seals()) == {"rule:OE-RULE-0020:propose"}
+
+
+def test_nothing_is_proposed_while_the_chain_reads_shorter(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace,
+) -> None:
+    """Kept at 41, then a read of 30: its notice goes out, and no proposal is
+    written, since its row would land behind the head kept."""
+    erp.replies.extend([_evidence(FEE)])
+    erp.replies.append(_proposed("OE-RULE-0022", 42))
+    _run(job_on)
+    erp.calls.clear()
+    erp.replies.clear()
+    erp.replies.extend([_evidence(FEE, head={"index": 30, "row_hash": "c" * 64})])
+    outcome = _run(job_on, "2026-11-17")
+    assert outcome.proposal_refused == {"chain-shorter": 1}
+    assert PROPOSE_RULE_TOOL not in [name for name, _sent in erp.calls]

@@ -379,7 +379,11 @@ def test_all_clear_says_lock_the_period_and_never_locks_it() -> None:
     assert isinstance(notice, CardSpec)
     assert notice.subject == "Close of October: all clear" and notice.count == 0
     assert any(line.startswith("All clear. Lock the period?") for line in notice.notes)
-    assert "October 2026" in " ".join(notice.notes)
+    said = " ".join(notice.notes)
+    # The firmer lock is the one recommended; the weaker one says why it is.
+    assert "Accounts Frozen Till Date to October 31, 2026" in said
+    assert said.index("Accounts Frozen Till Date") < said.index("Accounting Period is a weaker lock")
+    assert "never locks" in said
 
 
 # --------------------------------------------------------------------------- #
