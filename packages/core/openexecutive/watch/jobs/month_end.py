@@ -63,7 +63,8 @@ date) is reported, never required, and gets no task.
 **What it leaves:** one notice for the reviewer, kept current
 (``updates_notice``): "Close of October: 6 of 9 clear", a row per item
 with its state, figures and owner, and once all are clear, "All clear.
-Lock the period?" It never locks the period. A ToDo draft card per open
+Lock the period?", naming the company's frozen-till date before an
+Accounting Period. It never locks the period. A ToDo draft card per open
 item, for the reviewer to approve, assigned to the item's owner
 (``assign_to_<item>``, else the reviewer), its text code's template
 naming only the month, counts, sums and dates; once per item and month
@@ -892,9 +893,13 @@ def subject(found: Sequence[Check], today: date) -> str:
     return SOME_CLEAR.format(month=month_name(today), clear=clear, required=REQUIRED)
 
 
+# The company's date first: by ERPNext's standard rights an Accounts User may
+# edit or delete an Accounting Period, but only a manager may move that date.
+# The closing voucher is refused once the date covers its end.
 ALL_CLEAR_LINE = (
-    "All clear. Lock the period? Create an Accounting Period for {month} {year} in the ERP, listing the "
-    "document types to close: the job never locks it."
+    "All clear. Lock the period? Set the company's Accounts Frozen Till Date to {month} {day}, {year} in the ERP. "
+    "An Accounting Period is a weaker lock: it closes only the document types it lists, and an accounts user "
+    "can lift it. At a year end, submit the Period Closing Voucher first. The job never locks anything."
 )
 UNREAD_LINE = "A check shown as not read couldn't be read this run, so it isn't counted as clear."
 NO_OWNER_LINE = (
@@ -918,7 +923,7 @@ def build(
     if any(c.state == UNREAD for c in found):
         notes.append(UNREAD_LINE)
     if all(c.state == CLEAR for c in found):
-        notes.append(ALL_CLEAR_LINE.format(month=MONTHS[last.month - 1], year=last.year))
+        notes.append(ALL_CLEAR_LINE.format(month=MONTHS[last.month - 1], day=last.day, year=last.year))
     if any(c.state == OPEN and not who.get(c.item.key) for c in found):
         notes.append(NO_OWNER_LINE)
     rows = [_row(c, company, today, _owner_text(c.item.key, who, settings)) for c in found]
