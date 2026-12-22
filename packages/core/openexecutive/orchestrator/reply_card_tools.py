@@ -96,6 +96,12 @@ async def _artifact_files(ids: list[str], since: datetime | None) -> list[tuple[
             rec = await asyncio.to_thread(load_artifact, artifact_id, viewer=viewer)
             if rec.kind != "draft" or not _made_since(rec.created_at, since):
                 return f"{artifact_id}: only what draft_artifact made on this turn can go with the reply"
+            # One made from ERP data stays in the app, as for a share link
+            # (artifact_shares.built_on_erp; fails closed).
+            from openexecutive.orchestrator.artifact_shares import built_on_erp, erp_attach_refusal
+
+            if await asyncio.to_thread(built_on_erp, rec.id):
+                return erp_attach_refusal(rec.id)
             file = await asyncio.to_thread(render_artifact_file, rec, None)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
             return f"{artifact_id}: {exc}"
