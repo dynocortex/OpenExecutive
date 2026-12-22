@@ -618,6 +618,30 @@ class _TurnViews:
     views: list[dict[str, Any]] = field(default_factory=list)
     call: dict[str, Any] | None = None
     cards: list[int] = field(default_factory=list)
+    # The turn's list reads, each reduced to its doctype and filters,
+    # and whether it read anything else: a report, a record, a never-shown
+    # DocType or a read too big to keep.
+    lists: set[str] = field(default_factory=set)
+    other_read: bool = False
+
+    def note_read(self, tool: str, arguments: dict[str, Any]) -> None:
+        """Keep what a successful read call says about the list behind the
+        answer (``show_list``)."""
+        reduced = _list_reduced(arguments) if tool == "list_records" else None
+        if reduced is None:
+            self.other_read = True
+        else:
+            self.lists.add(reduced)
+
+    def show_list(self) -> dict[str, Any] | None:
+        """The one list the answer came from, as ``{"doctype", "filters"}``
+        from its read's own arguments: None unless every read on the turn
+        was a list read reducing to the same pair. oe_connector checks it
+        again as the desk user before it offers "Show these in the list"."""
+        if self.other_read or len(self.lists) != 1:
+            return None
+        loaded: dict[str, Any] = json.loads(next(iter(self.lists)))
+        return loaded
 
     def payload(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -627,7 +651,71 @@ class _TurnViews:
             out["call"] = self.call
         if self.cards:
             out["cards"] = self.cards
+        listed = self.show_list()
+        if listed is not None:
+            out["show_list"] = listed
         return out
+
+
+def _never_listed() -> frozenset[str]:
+    from openexecutive.integrations.erpnext_changes import SENSITIVE_DOCTYPES
+
+    return frozenset(name.casefold() for name in SENSITIVE_DOCTYPES)
+
+
+_NEVER_LISTED = _never_listed()
+_SCALARS = (str, int, float, bool, type(None))
+
+
+def _filter_value(value: Any) -> bool:
+    return isinstance(value, _SCALARS) or (
+        isinstance(value, list) and all(isinstance(v, _SCALARS) for v in value)
+    )
+
+
+def _filters_shaped(filters: Any) -> bool:
+    """Filters as oe_connector's views read them: a mapping of field to a
+    value or ``[op, value]``, or ``[field, op, value]`` rows, every value a
+    scalar or a flat list of them. Anything else names no list."""
+    if isinstance(filters, dict):
+        return all(
+            isinstance(name, str)
+            and (_filter_value(value) or (isinstance(value, list) and len(value) == 2
+                                          and isinstance(value[0], str) and _filter_value(value[1])))
+            for name, value in filters.items()
+        )
+    return isinstance(filters, list) and all(
+        isinstance(row, list) and len(row) == 3 and isinstance(row[0], str)
+        and isinstance(row[1], str) and _filter_value(row[2])
+        for row in filters
+    )
+
+
+def _list_reduced(arguments: dict[str, Any]) -> str | None:
+    """A list read as the rows it read from: its doctype and filters, as
+    canonical JSON; its fields, aggregates, grouping, order and limit
+    dropped (a sum's link lists what was summed). None for a DocType never
+    shown in a view (``erpnext_changes.SENSITIVE_DOCTYPES``, oe_connector's
+    own list, matched without case or spaces around it), filters of another
+    shape, or a read too big to keep."""
+    doctype = arguments.get("doctype")
+    if (
+        not isinstance(doctype, str)
+        or not doctype
+        or doctype != doctype.strip()
+        or doctype.casefold() in _NEVER_LISTED
+    ):
+        return None
+    filters = arguments.get("filters") or []
+    if not _filters_shaped(filters):
+        return None
+    pair = {"doctype": doctype, "filters": filters}
+    if not _small(pair):
+        return None
+    try:
+        return json.dumps(pair, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return None
 
 
 # The web chat route's name for it (F1): a fresh one per host page turn.
@@ -658,9 +746,11 @@ def _small(value: Any) -> bool:
         return False
 
 
-def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool) -> None:
+def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool, refused: bool = False) -> None:
     """Called by the gateway after an ``erpnext__*`` call: on a panel turn,
-    keep what it showed. Nothing for a failed call, or outside the panel."""
+    keep what it showed. Nothing for a failed call, or outside the panel.
+    ``refused`` is a result that reads as an error (``failed`` or text
+    opening with one): such a read never names the turn's list."""
     from openexecutive.orchestrator.erpnext_caller import ASSERTION_ARG
     from openexecutive.prompts.connected_systems import ERPNEXT_SHOW_TOOL
 
@@ -672,8 +762,31 @@ def note_erpnext_call(normalized: str, arguments: Any, *, failed: bool) -> None:
         view = plain.get("view")
         if isinstance(view, dict) and len(turn.views) < MAX_VIEWS and _small(view):
             turn.views.append(view)
-    elif normalized in _READ_CALLS and _small(plain):
-        turn.call = {"tool": _READ_CALLS[normalized], "arguments": plain}
+    elif normalized in _READ_CALLS:
+        if _small(plain):
+            turn.call = {"tool": _READ_CALLS[normalized], "arguments": plain}
+        if not refused:
+            turn.note_read(_READ_CALLS[normalized], plain)
+    elif not refused and normalized not in _not_reads():
+        # Any other ERPNext read (a party's story, an export, the approvals
+        # waiting...): the answer isn't the one list's alone.
+        turn.other_read = True
+
+
+def _not_reads() -> frozenset[str]:
+    """ERPNext calls that read no rows the answer could rest on: what a
+    DocType, report or catalogue holds, and those this app's own code makes
+    to check an answer or who may decide."""
+    from openexecutive.prompts.connected_systems import (
+        ERPNEXT_AUTHORITY_TOOL,
+        ERPNEXT_CODE_ONLY_TOOLS,
+        ERPNEXT_SHOW_TOOL,
+    )
+
+    return frozenset({
+        ERPNEXT_SHOW_TOOL, ERPNEXT_AUTHORITY_TOOL, *ERPNEXT_CODE_ONLY_TOOLS,
+        "erpnext__describe_doctype", "erpnext__describe_report", "erpnext__search_catalog",
+    })
 
 
 def note_panel_card(decision_id: int) -> None:

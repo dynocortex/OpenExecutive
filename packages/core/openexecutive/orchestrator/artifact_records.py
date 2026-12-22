@@ -70,11 +70,14 @@ class Viewer:
     the roster: they see team workflow outputs and nothing else.
     ``team_runs`` False keeps a workflow output to the runs ``person_id``
     started: the HTTP routes set it for anyone but the principal and an
-    active, non-demo teammate (``api.routes.workflows._run_reader``)."""
+    active, non-demo teammate (``api.routes.workflows._run_reader``).
+    ``demo`` is a person on the directory's demo list (never the principal):
+    they may read their own documents but not share or change them."""
 
     person_id: int | None
     is_principal: bool = False
     team_runs: bool = True
+    demo: bool = False
 
 
 NOBODY = Viewer(person_id=None)
@@ -82,7 +85,8 @@ NOBODY = Viewer(person_id=None)
 
 def viewer_for_person(person_id: int | None) -> Viewer:
     """The viewer for a resolved caller (None: nobody). Fails closed: a
-    roster that can't be read makes them no principal."""
+    roster that can't be read makes them no principal, and a demo person,
+    who may change nothing."""
     if person_id is None:
         return NOBODY
     from openexecutive.people.store import get_person
@@ -90,9 +94,10 @@ def viewer_for_person(person_id: int | None) -> Viewer:
     try:
         person = get_person(person_id)
     except Exception:
-        return Viewer(person_id=person_id)
+        return Viewer(person_id=person_id, demo=True)
     is_principal = bool(person is not None and person.is_principal and person.active)
-    return Viewer(person_id=person_id, is_principal=is_principal)
+    demo = bool(person is not None and getattr(person, "demo", False)) and not is_principal
+    return Viewer(person_id=person_id, is_principal=is_principal, demo=demo)
 
 
 def principal_viewer() -> Viewer:

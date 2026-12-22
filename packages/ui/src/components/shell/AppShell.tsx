@@ -25,6 +25,7 @@ import { useFirstRunRedirect } from "@/components/onboard/useFirstRunRedirect";
 import HubTabs from "@/components/ui/HubTabs";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import { isChatHomePath } from "@/lib/chatRoutes";
+import { useIsDemo } from "@/lib/useIsDemo";
 import { PRODUCT, withProduct } from "@/lib/productName";
 
 // Routes that own their full layout and should not be wrapped by the
@@ -125,6 +126,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() ?? "/";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const { mode, role, hasDepartments, promisesOn } = useWorkspace();
+  const isDemo = useIsDemo() === true;
   const redirecting = useFirstRunGate(pathname);
   const { embedded } = useEmbed();
   const product = useProductName();
@@ -142,7 +144,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <EmbeddedShell
             pathname={pathname}
             title={top ? labelFor(top, product) : "Home"}
-            hub={hubForPath(pathname, { mode, roleKind: role.role_kind, promisesOn })}
+            hub={hubForPath(pathname, { mode, roleKind: role.role_kind, promisesOn, isDemo })}
             bare={isExempt(pathname) || redirecting}
           >
             {redirecting ? <div className="h-full bg-surface" /> : children}
@@ -165,7 +167,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const segments = pathname.split("/").filter(Boolean);
-  const hub = hubForPath(pathname, { mode, roleKind: role.role_kind, hasDepartments, promisesOn });
+  const hub = hubForPath(pathname, { mode, roleKind: role.role_kind, hasDepartments, promisesOn, isDemo });
 
   return (
     <AskOEProvider>
