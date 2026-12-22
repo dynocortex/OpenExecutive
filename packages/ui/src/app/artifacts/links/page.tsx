@@ -1,13 +1,14 @@
 "use client";
 
-// The account owner's list of every live share link (GET /artifact-shares),
-// each with Stop: also a link on a teammate's own document, which the owner
+// The account owner's list of every share link (GET /artifact-shares), also
+// one that doesn't open right now, each with Stop: also a link on a teammate's own document, which the owner
 // can't open, so no link is ever left that nobody can take down.
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import {
+  getArtifact,
   getPeopleViewer,
   listArtifacts,
   listPeople,
@@ -18,7 +19,12 @@ import { usePageCrumb } from "@/components/shell/PageCrumb";
 import Button from "@/components/ui/Button";
 import { PageSpinner } from "@/components/ui/Spinner";
 import { formatRelativeTime } from "@/lib/relativeTime";
-import { type ShareLinkRow, UNOPENED_TITLE, shareLinkRows } from "@/lib/shareLinks";
+import {
+  type ShareLinkRow,
+  UNOPENED_TITLE,
+  idsWithoutTitle,
+  shareLinkRows,
+} from "@/lib/shareLinks";
 import { useIsPrincipal } from "@/lib/useIsPrincipal";
 
 async function loadRows(): Promise<ShareLinkRow[]> {
@@ -31,6 +37,17 @@ async function loadRows(): Promise<ShareLinkRow[]> {
     getPeopleViewer().catch(() => null),
   ]);
   const titles = new Map([...active, ...archived].map((a) => [a.id, a.title] as const));
+  // The lists stop at their first page: look up the rest one by one. One the
+  // owner can't open (a teammate's own document) answers 404 and stays untitled.
+  const found = await Promise.all(
+    idsWithoutTitle(links, titles).map((id) =>
+      getArtifact(id).then(
+        (a) => [id, a.title] as const,
+        () => null,
+      ),
+    ),
+  );
+  for (const hit of found) if (hit) titles.set(hit[0], hit[1]);
   const names = new Map(people.map((p) => [p.id, p.full_name] as const));
   return shareLinkRows(links, titles, names, viewer?.person_id ?? null);
 }
@@ -82,9 +99,10 @@ export default function ShareLinksPage() {
               Share links
             </h1>
             <p className="text-[15px] text-fg-muted">
-              Every document anyone has shared by link, newest first. Stop one and the link
-              stops working at once. A teammate&apos;s own document is listed without its
-              title, and you can still stop its link.
+              Every document anyone has shared by link, newest first, also a link that
+              doesn&apos;t open right now because its document is archived or sharing by link
+              is turned off. Stop one and the link is gone for good. A teammate&apos;s own
+              document is listed without its title, and you can still stop its link.
             </p>
           </div>
 
