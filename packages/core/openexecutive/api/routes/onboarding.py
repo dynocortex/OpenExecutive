@@ -10,9 +10,10 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 
 from openexecutive.api import caller as api_caller
+from openexecutive.api.demo_gate import refuse_demo_reader
 from openexecutive.api.intake_uploads import (
     _INTAKE_GEN_CHARS_PER_FILE,
     _INTAKE_MAX_DOC_CHARS,
@@ -68,6 +69,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _wizard_sessions: dict[str, WizardState] = {}
+# Each wizard session's opener (``api.caller.identity_key``) and when it was
+# last used: one unused for a day goes, and an opener keeps their newest few.
+_wizard_meta: dict[str, tuple[str, float]] = {}
+_WIZARD_TTL_SECONDS = 24 * 3600
+_MAX_WIZARDS_PER_OPENER = 3
+_MAX_WIZARD_SESSIONS = 200
 # Hold strong refs to background research runs so GC can't cancel
 # them mid-flight (mirrors alerts/pipeline.py). Auto-cleared via
 # add_done_callback after the task finishes.
@@ -84,6 +91,44 @@ _onboarding_research_fired: set[str] = set()
 _RESEARCH_WALLCLOCK_TIMEOUT_SECONDS = 600
 
 
+def _drop_wizard(session_id: str) -> None:
+    _wizard_sessions.pop(session_id, None)
+    _wizard_meta.pop(session_id, None)
+
+
+def _sweep_wizards(opener: str | None = None) -> None:
+    """Drop the wizard sessions unused for a day; with ``opener``, make room
+    for one more of theirs (their oldest goes) and for one more in all."""
+    now = time.monotonic()
+    for sid in _wizard_sessions:
+        # One stored before its opener was kept counts as used now.
+        _wizard_meta.setdefault(sid, ("", now))
+    for sid in [s for s in _wizard_sessions if now - _wizard_meta[s][1] > _WIZARD_TTL_SECONDS]:
+        _drop_wizard(sid)
+    if opener is None:
+        return
+    theirs = sorted(
+        (touched, sid) for sid, (who, touched) in _wizard_meta.items() if who == opener and sid in _wizard_sessions
+    )
+    for _touched, sid in theirs[: max(0, len(theirs) - _MAX_WIZARDS_PER_OPENER + 1)]:
+        _drop_wizard(sid)
+    while len(_wizard_sessions) >= _MAX_WIZARD_SESSIONS:
+        # One nobody has answered goes before any with answers, so a burst
+        # of starts can't take someone's typed answers.
+        oldest = min(_wizard_sessions, key=lambda s: (bool(_wizard_sessions[s].answers), _wizard_meta[s][1]))
+        _drop_wizard(oldest)
+
+
+def _live_wizard(session_id: str) -> WizardState | None:
+    """The wizard session ``session_id`` while it is in use, marked used now."""
+    _sweep_wizards()
+    state = _wizard_sessions.get(session_id)
+    if state is not None:
+        opener = _wizard_meta.get(session_id, ("", 0.0))[0]
+        _wizard_meta[session_id] = (opener, time.monotonic())
+    return state
+
+
 def _wizard_status(session_id: str, state: WizardState) -> OnboardStatusResponse:
     question = get_current_question(state) if not state.completed else None
     step = get_step(state.current_step)
@@ -98,21 +143,26 @@ def _wizard_status(session_id: str, state: WizardState) -> OnboardStatusResponse
     )
 
 
-@router.get("/onboard/start", response_model=OnboardStatusResponse)
-async def start_onboarding() -> OnboardStatusResponse:
+@router.get(
+    "/onboard/start", response_model=OnboardStatusResponse, dependencies=[Depends(refuse_demo_reader)],
+)
+async def start_onboarding(request: Request) -> OnboardStatusResponse:
     from openexecutive.memory.workspace_settings import get_workspace
 
+    opener = api_caller.identity_key(request)
+    _sweep_wizards(opener)
     session_id = str(uuid.uuid4())
     # The mode is read once, here: a solo workspace skips the team steps, and
     # the first-run choice screen sets it before this is called.
     state = WizardState(solo=get_workspace().mode == "solo")
     _wizard_sessions[session_id] = state
+    _wizard_meta[session_id] = (opener, time.monotonic())
     return _wizard_status(session_id, state)
 
 
 @router.post("/onboard/answer", response_model=OnboardStatusResponse)
 async def submit_answer(body: OnboardAnswerRequest, request: Request) -> OnboardStatusResponse:
-    state = _wizard_sessions.get(body.session_id)
+    state = _live_wizard(body.session_id)
     if state is None:
         raise HTTPException(status_code=404, detail="Onboarding session not found")
     if state.completed:
@@ -290,7 +340,7 @@ async def _post_onboarding_research(session_id: str) -> None:
 
 @router.get("/onboard/status/{session_id}", response_model=OnboardStatusResponse)
 async def get_onboard_status(session_id: str) -> OnboardStatusResponse:
-    state = _wizard_sessions.get(session_id)
+    state = _live_wizard(session_id)
     if state is None:
         raise HTTPException(status_code=404, detail="Onboarding session not found")
     return _wizard_status(session_id, state)

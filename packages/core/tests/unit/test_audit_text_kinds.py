@@ -54,7 +54,8 @@ NOT_EVENT_TYPES = frozenset("""
     demo_site_limit rate_limited tools_unverified
     add_watchlist_entry apply_failed assign_open_loop auto_reply_ignored awaiting_human cancel_followup
     expired_unkept forget_fact learn_lesson leave_out_of_brief likely_stale list_watchlist loop_assigned
-    loop_closed loop_opened move_followup never_checked no_answer no_live_token propose_watch
+    loop_closed loop_opened move_followup never_checked no_answer no_live_token open_loops_deleted
+    propose_watch
     refused_unauthenticated remember_fact remove_watchlist_entry reopen_open_loop reopened_by_owner
     replay_run retire_lesson style_conversation style_edit style_pass task_reopened task_updated
     tune_watchlist_entry update_company_profile update_open_loop
