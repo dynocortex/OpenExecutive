@@ -357,7 +357,7 @@ def test_the_principal_is_offered_it_in_a_chat_apps_private_message(
 ) -> None:
     dm = Session(
         session_id=session_id, origin_channel=session_id.split(":")[0], caller_person_id=roster.principal,
-        speaker_verified=True,
+        origin_channel_ref=session_id.split(":")[-1], speaker_verified=True,
     )
     pin_turn_delegation(dm, "a file of this month's sales invoices")
     assert erp_file_tools.offered(dm)
