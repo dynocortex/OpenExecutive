@@ -375,11 +375,15 @@ def test_no_address_counts_as_typed_beside_an_attachment(attachment: str) -> Non
     ("session_id", "ref", "private"),
     [
         ("telegram:5001", "5001", True),
-        ("telegram:5001~2", "", True),
+        ("telegram:5001~2", "5001", True),
         ("", "5001", True),
         ("telegram:-1001234", "-1001234", False),
         ("telegram:-1001234~3", "", False),
         ("", "-1001234", False),
+        # No chat id, or one that isn't a number: not known private.
+        ("telegram:5001~2", "", False),
+        ("telegram:5001", "@someone", False),
+        ("telegram:5001", " 5001", False),
     ],
 )
 def test_a_telegram_group_is_no_private_conversation(session_id: str, ref: str, private: bool) -> None:

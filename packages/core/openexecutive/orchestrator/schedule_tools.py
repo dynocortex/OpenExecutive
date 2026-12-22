@@ -1767,7 +1767,7 @@ def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -
             raise LookupError(
                 "its link would not open for this person, and a document made "
                 "from ERP data stays in the app: it is never emailed as a file. "
-                "Tell the owner they can download it from their Documents page "
+                "Tell the person you are talking to that they can download it from their Documents page "
                 "and send it themselves; don't paste it into the message instead"
             ) from exc
         raise LookupError(
