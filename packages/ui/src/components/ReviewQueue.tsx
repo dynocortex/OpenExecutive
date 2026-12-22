@@ -102,8 +102,11 @@ function ItemSlideOver({
   onFlag,
   onReject,
   onPriorityChange,
+  canCurate,
 }: {
   itemId: string;
+  /** Only the account owner may change the queue (api/routes/review.py). */
+  canCurate: boolean;
   onClose: () => void;
   onUpdated: (item: ReviewItem) => void;
   onApprove: (item: ReviewItem) => Promise<void>;
@@ -256,7 +259,7 @@ function ItemSlideOver({
         )
       }
       footer={
-        item && (
+        item && canCurate && (
           <div className="flex items-center gap-2">
             {item.status !== "approved" && (
               <Button
@@ -301,7 +304,7 @@ function ItemSlideOver({
             <section>
               <div className="flex items-center justify-between mb-2">
                 <p className="text-base font-semibold text-fg">Document content</p>
-                {!editing && content != null && (
+                {canCurate && !editing && content != null && (
                   <button
                     onClick={() => { setEditDraft(content); setEditing(true); }}
                     className="h-9 px-2 text-sm font-medium text-accent hover:underline"
@@ -380,16 +383,25 @@ function ItemSlideOver({
           )}
 
           {/* Notes */}
-          <section>
-            <p className="text-base font-semibold text-fg mb-2">Reviewer notes</p>
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              onBlur={handleSaveNotes}
-              placeholder="Add your review notes here…"
-              className="w-full h-24 bg-surface-elevated border border-line-strong rounded-xl px-3 py-2 text-[15px] text-fg resize-none focus:outline-none focus:ring-2 focus:ring-accent/50 placeholder:text-fg-subtle"
-            />
-          </section>
+          {canCurate ? (
+            <section>
+              <p className="text-base font-semibold text-fg mb-2">Reviewer notes</p>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                onBlur={handleSaveNotes}
+                placeholder="Add your review notes here…"
+                className="w-full h-24 bg-surface-elevated border border-line-strong rounded-xl px-3 py-2 text-[15px] text-fg resize-none focus:outline-none focus:ring-2 focus:ring-accent/50 placeholder:text-fg-subtle"
+              />
+            </section>
+          ) : (
+            notes && (
+              <section>
+                <p className="text-base font-semibold text-fg mb-2">Reviewer notes</p>
+                <p className="text-[15px] text-fg whitespace-pre-wrap">{notes}</p>
+              </section>
+            )
+          )}
 
           {/* Annotations */}
           <section>
@@ -411,6 +423,7 @@ function ItemSlideOver({
                       {ann.is_active ? "Active" : "Inactive"}
                     </p>
                   </div>
+                  {canCurate && (
                   <OverflowMenu
                     size="sm"
                     label="Correction actions"
@@ -426,8 +439,10 @@ function ItemSlideOver({
                       },
                     ]}
                   />
+                  )}
                 </div>
               ))}
+              {canCurate && (
               <div className="flex gap-2">
                 <input
                   value={newCorrection}
@@ -444,6 +459,7 @@ function ItemSlideOver({
                   Add
                 </Button>
               </div>
+              )}
             </div>
           </section>
         </div>
@@ -459,7 +475,10 @@ function ItemSlideOver({
 type Tab = "queue" | "all" | "annotations";
 type RejectModalState = { itemId: string; notes: string } | null;
 
-export default function ReviewQueue() {
+export default function ReviewQueue({ canCurate = false }: { canCurate?: boolean }) {
+  // canCurate: whether this viewer is the account owner. Everyone else reads
+  // the queue without its write controls: the server refuses their changes
+  // (api/routes/review.py).
   const [tab, setTab] = useState<Tab>("queue");
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [allItems, setAllItems] = useState<ReviewItem[]>([]);
@@ -608,6 +627,7 @@ export default function ReviewQueue() {
 
   const rowProps = (item: ReviewItem) => ({
     item,
+    canCurate,
     onApprove: () => handleApprove(item),
     onReject: () => setRejectModal({ itemId: item.item_id, notes: "" }),
     onFlag: () => void handleFlag(item),
@@ -635,6 +655,7 @@ export default function ReviewQueue() {
         <p className="text-[15px] text-fg-muted">
           Approve, reject, or correct knowledge before <ProductName /> relies on it.
           Pending and rejected items are withheld from retrieval.
+          {!canCurate && " Only the account owner can review and curate it."}
         </p>
       </div>
       <SectionTabs
@@ -656,7 +677,7 @@ export default function ReviewQueue() {
             <p className="text-[15px] text-fg-muted">
               {loading ? <Spinner /> : `${items.length} item${items.length !== 1 ? "s" : ""} need review`}
             </p>
-            {items.length > 0 && (
+            {canCurate && items.length > 0 && (
               <Button onClick={() => handleBulkApprove()}>Approve all pending</Button>
             )}
           </div>
@@ -671,7 +692,7 @@ export default function ReviewQueue() {
                   existing file, or deliberately send a domain for review.
                 </p>
               </div>
-              {curatable.length > 0 && (
+              {canCurate && curatable.length > 0 && (
                 <div className="mt-8 max-w-xl mx-auto border-t border-line pt-6">
                   <p className="text-base font-semibold text-fg">Review a domain yourself</p>
                   <p className="text-sm text-fg-muted mt-1 mb-3 leading-relaxed">
@@ -751,7 +772,7 @@ export default function ReviewQueue() {
 
           {/* Bulk actions for one domain at a time: approve what's queued, or
               start / stop curating it. */}
-          {domains.length > 0 && (
+          {canCurate && domains.length > 0 && (
             <div className="mb-5 flex flex-col sm:flex-row sm:items-center gap-2 rounded-2xl border border-line bg-surface-overlay/50 px-4 py-3">
               <span className="text-sm font-semibold text-fg">Bulk actions</span>
               <select
@@ -808,6 +829,7 @@ export default function ReviewQueue() {
                     Active
                   </p>
                 </div>
+                {canCurate && (
                 <OverflowMenu
                   label="Correction actions"
                   items={[
@@ -822,17 +844,20 @@ export default function ReviewQueue() {
                     },
                   ]}
                 />
+                )}
               </div>
             ))}
             {!loading && annotations.length === 0 && (
-              <p className="text-[15px] text-fg-subtle py-8 text-center">No active corrections. Open a review item to add one.</p>
+              <p className="text-[15px] text-fg-subtle py-8 text-center">
+                No active corrections.{canCurate && " Open a review item to add one."}
+              </p>
             )}
           </div>
         </div>
       )}
 
       {/* Reject modal */}
-      {rejectModal && (
+      {canCurate && rejectModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60" onClick={() => setRejectModal(null)} />
           <div
@@ -866,6 +891,7 @@ export default function ReviewQueue() {
       {selectedItemId && (
         <ItemSlideOver
           itemId={selectedItemId}
+          canCurate={canCurate}
           onClose={() => setSelectedItemId(null)}
           onUpdated={handleItemUpdated}
           onApprove={handleApprove}
@@ -884,6 +910,7 @@ export default function ReviewQueue() {
 
 function ItemRow({
   item,
+  canCurate,
   onApprove,
   onReject,
   onFlag,
@@ -891,6 +918,7 @@ function ItemRow({
   onPriorityChange,
 }: {
   item: ReviewItem;
+  canCurate: boolean;
   onApprove: () => void;
   onReject: () => void;
   onFlag: () => void;
@@ -924,7 +952,7 @@ function ItemRow({
       </div>
 
       <div className="flex items-center gap-1 flex-shrink-0">
-        {item.status !== "approved" ? (
+        {canCurate && item.status !== "approved" ? (
           <Button variant="primary" size="sm" className="!h-10" onClick={onApprove}>
             Approve
           </Button>
@@ -933,15 +961,17 @@ function ItemRow({
             View
           </Button>
         )}
-        <OverflowMenu
-          label={`More actions for ${item.filename}`}
-          items={itemMenu(item, {
-            onView: item.status !== "approved" ? onView : undefined,
-            onFlag,
-            onReject,
-            onPriorityChange,
-          })}
-        />
+        {canCurate && (
+          <OverflowMenu
+            label={`More actions for ${item.filename}`}
+            items={itemMenu(item, {
+              onView: item.status !== "approved" ? onView : undefined,
+              onFlag,
+              onReject,
+              onPriorityChange,
+            })}
+          />
+        )}
       </div>
     </div>
   );

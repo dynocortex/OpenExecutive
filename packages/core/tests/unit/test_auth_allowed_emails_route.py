@@ -26,6 +26,12 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
+def test_a_call_made_as_someone_is_refused(db: Path) -> None:
+    """The web app's server reads the list; no one in the browser does."""
+    resp = _client().get("/auth/allowed-emails", headers={"x-caller-email": "alex@example.com"})
+    assert resp.status_code == 404
+
+
 def test_empty_roster_returns_empty_list(db: Path) -> None:
     """Fresh install — no people, no allowlist via this endpoint."""
     resp = _client().get("/auth/allowed-emails")
