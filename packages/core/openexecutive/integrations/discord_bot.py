@@ -1544,7 +1544,9 @@ def create_discord_bot():
             )
             return
 
-        await interaction.response.defer(thinking=True)
+        # Only the sender sees it, wherever they typed it: the principal's
+        # counts cover every department.
+        await interaction.response.defer(thinking=True, ephemeral=True)
         try:
             summary = await asyncio.to_thread(today_summary, person.id)
         except Exception:
@@ -1552,7 +1554,7 @@ def create_discord_bot():
             summary = "Unable to load Today dashboard right now."
 
         for chunk in _split_message(summary):
-            await interaction.followup.send(chunk)
+            await interaction.followup.send(chunk, ephemeral=True)
 
     # ------------------------------------------------------------------ #
     # Gateway events
