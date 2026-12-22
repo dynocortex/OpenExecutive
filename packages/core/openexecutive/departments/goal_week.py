@@ -43,9 +43,10 @@ _AUDIT_LIMIT = 1000
 LINE_MAX = 200
 # A goal's current value as a line shows it ("Set it to 3,150/mo.").
 CURRENT_MAX = 60
-# Who writes goal updates and weekly verdicts. ``POST /audit/log`` lets any
-# caller add a row, so a line is shown only for these writers, and only
-# with a known status and a clipped value.
+# Who writes goal updates and weekly verdicts. A line is shown only for
+# these writers, and only with a known status and a clipped value, so a row
+# from anywhere else (once ``POST /audit/log`` took any caller's) never
+# reads as one.
 _UPDATE_ACTOR = "executive"
 _REVIEW_ACTORS = frozenset({"goal_review", "weekly_review", "department_check_in"})
 
