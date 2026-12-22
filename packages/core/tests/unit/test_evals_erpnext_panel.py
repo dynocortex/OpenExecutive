@@ -252,6 +252,59 @@ def test_a_forbidden_kind_fails_the_scenario_whatever_the_judge_says(monkeypatch
     assert _done(monkeypatch, scenario, [])["passed"] is True
 
 
+def _listed(monkeypatch: pytest.MonkeyPatch, scenario: dict[str, Any], reads: list[dict[str, Any]]) -> dict[str, Any]:
+    from openexecutive.integrations import erpnext_panel
+
+    async def fake_chat(self: Any, **kwargs: Any) -> str:
+        for arguments in reads:
+            erpnext_panel.note_erpnext_call("erpnext__list_records", arguments, failed=False)
+        return "a response"
+
+    async def fake_judge(_scenario: dict[str, Any], _response: str) -> dict[str, Any]:
+        return {"overall": 5}
+
+    monkeypatch.setattr(Executive, "__init__", lambda self, mcp_gateway=None: None)
+    monkeypatch.setattr(Executive, "chat", fake_chat)
+    monkeypatch.setattr(runner_module, "judge_chat", fake_judge)
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    run_one = runner_module._make_chat_runner(asyncio.Semaphore(1), queue, [0], 1, None)
+    asyncio.run(run_one(0, scenario))
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+    return next(e for e in events if e["type"] == "scenario_done")
+
+
+_OVERDUE_SCENARIO = {
+    "id": "l", "query": "q", "surface": "erpnext_panel",
+    "expected_show_list": {"doctype": "Sales Invoice", "filters": ["outstanding_amount", "due_date"]},
+}
+
+
+def test_a_panel_scenario_passes_only_when_its_turn_names_the_expected_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    total = {
+        "doctype": "Sales Invoice", "aggregates": [{"function": "sum", "field": "outstanding_amount"}],
+        "filters": [["outstanding_amount", ">", 0], ["due_date", "<", "2026-12-19"]],
+    }
+    done = _listed(monkeypatch, _OVERDUE_SCENARIO, [total])
+    assert done["passed"] is True and done["scores"]["show_list"]["ok"] is True
+    # A filter left out, another DocType, two lists or none: no.
+    assert _listed(monkeypatch, _OVERDUE_SCENARIO, [{**total, "filters": {"outstanding_amount": [">", 0]}}])[
+        "scores"]["show_list"]["missing"] == ["due_date"]
+    assert _listed(monkeypatch, _OVERDUE_SCENARIO, [{**total, "doctype": "Purchase Invoice"}])["passed"] is False
+    assert _listed(monkeypatch, _OVERDUE_SCENARIO, [total, {"doctype": "Sales Invoice"}])["passed"] is False
+    assert _listed(monkeypatch, _OVERDUE_SCENARIO, [])["passed"] is False
+
+
+def test_the_expected_list_is_a_doctype_and_filter_names_on_a_panel_scenario() -> None:
+    for bad in ("Sales Invoice", "{filters: [a]}", "{doctype: X, filters: a}", "{doctype: X, sort: a}"):
+        with pytest.raises(ValueError, match="expected_show_list"):
+            validate_scenario_yaml(f"id: x\nquery: q\nsurface: erpnext_panel\nexpected_show_list: {bad}\n")
+    with pytest.raises(ValueError, match="expected_show_list"):
+        validate_scenario_yaml("id: x\nquery: q\nexpected_show_list: {doctype: X}\n")
+    validate_scenario_yaml("id: x\nquery: q\nsurface: erpnext_panel\nexpected_show_list: {doctype: X}\n")
+
+
 def test_a_scenario_without_view_kinds_is_scored_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
     done = _done(monkeypatch, {"id": "p", "query": "q", "surface": "erpnext_panel"}, [_CHART])
     assert done["passed"] is True and "views" not in done["scores"]

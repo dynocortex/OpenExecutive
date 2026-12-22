@@ -20,12 +20,12 @@ import { useIsPrincipal } from "@/lib/useIsPrincipal";
 const PAGE_SIZE = 100;
 
 const TYPE_COLORS: Record<string, string> = {
-  chat_turn: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
-  specialist_consult: "bg-violet-500/20 text-violet-300 border-violet-500/30",
-  tool_invocation: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-  scheduled_action: "bg-sky-500/20 text-sky-300 border-sky-500/30",
-  alert: "bg-rose-500/20 text-rose-300 border-rose-500/30",
-  integration_inbound: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+  chat_turn: "bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border-indigo-500/30",
+  specialist_consult: "bg-violet-500/20 text-violet-700 dark:text-violet-300 border-violet-500/30",
+  tool_invocation: "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/30",
+  scheduled_action: "bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-500/30",
+  alert: "bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/30",
+  integration_inbound: "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
 };
 
 function typePillClass(t: string): string {
@@ -399,7 +399,7 @@ function AuditPageInner() {
                   e.stopPropagation();
                   focusSession(evt.session_id ?? "");
                 }}
-                className="text-indigo-300 hover:text-indigo-200 underline-offset-2 hover:underline"
+                className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 underline-offset-2 hover:underline"
                 title={`Filter by session ${evt.session_id}`}
               >
                 {evt.session_id.slice(0, 8)}
@@ -428,7 +428,7 @@ function AuditPageInner() {
                 <div className="mt-3 text-xs text-fg-muted"><Spinner label="Loading full payload" /></div>
               )}
               {detailError && expandedId === evt.id && !details[evt.id] && (
-                <div className="mt-3 text-xs text-rose-300">
+                <div className="mt-3 text-xs text-rose-700 dark:text-rose-300">
                   Failed to load full payload: {detailError}
                 </div>
               )}
@@ -578,7 +578,7 @@ function AuditPageInner() {
           </div>
 
           {error && (
-            <div className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">
+            <div className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-sm">
               {error}
             </div>
           )}
@@ -594,7 +594,7 @@ function AuditPageInner() {
                   <button
                     type="button"
                     onClick={() => setGroupBySession(false)}
-                    className="text-indigo-300 hover:text-indigo-200 underline-offset-2 hover:underline"
+                    className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 underline-offset-2 hover:underline"
                   >
                     Switch to Events view
                   </button>
@@ -629,7 +629,7 @@ function AuditPageInner() {
                         <button
                           type="button"
                           onClick={() => focusSession(g.sessionId ?? "")}
-                          className="font-mono text-indigo-300 hover:text-indigo-200 underline-offset-2 hover:underline truncate max-w-[40ch]"
+                          className="font-mono text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 underline-offset-2 hover:underline truncate max-w-[40ch]"
                           title={`Filter by ${g.sessionId}`}
                         >
                           {g.sessionId}
@@ -653,7 +653,7 @@ function AuditPageInner() {
                       {g.sessionId && (
                         <Link
                           href={`/audit/session/${encodeURIComponent(g.sessionId)}`}
-                          className="ml-auto text-indigo-300 hover:text-indigo-200 underline-offset-2 hover:underline whitespace-nowrap"
+                          className="ml-auto text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 underline-offset-2 hover:underline whitespace-nowrap"
                           title="Open the session flow chart"
                         >
                           Open flow chart →
@@ -719,7 +719,7 @@ function AuditPageInner() {
                                   <div className="mt-3 text-xs text-fg-muted"><Spinner label="Loading full payload" /></div>
                                 )}
                                 {detailError && expandedId === evt.id && !details[evt.id] && (
-                                  <div className="mt-3 text-xs text-rose-300">
+                                  <div className="mt-3 text-xs text-rose-700 dark:text-rose-300">
                                     Failed to load full payload: {detailError}
                                   </div>
                                 )}

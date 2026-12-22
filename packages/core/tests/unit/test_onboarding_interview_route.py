@@ -114,6 +114,7 @@ def client(
     monkeypatch.setattr(interview_store, "DB_PATH", tmp_path / "interviews.db")
     monkeypatch.setattr(route, "_onboarding_research_fired", set())
     monkeypatch.setattr(route, "_wizard_sessions", {})
+    monkeypatch.setattr(route, "_wizard_meta", {})
     # No people/department DB writes unless a test asks for them.
     monkeypatch.setattr(
         "openexecutive.onboarding.commit.save_onboarding_people", lambda d: {}
