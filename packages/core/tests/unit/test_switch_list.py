@@ -11,7 +11,7 @@ lifespan's loops, the scheduler's sweeps and the web app's pages):
 - an item that wasn't there before the rule (``switch_baseline.json``) is in
   ``FEATURES``, with its switch, and every baseline item is still there (a
   removed one leaves the baseline, so its name can't come back unswitched);
-- an item that only lists or stops what a feature made (``UNDO``) needs
+- an item that only shows or stops what a feature did (``UNDO``) needs
   no switch, so it works while the feature is off;
 - each switch in ``FEATURES`` is off by default, or is one of the named
   default-on settings (``ACCEPTED_ON``, ``TIGHTENERS``);
@@ -237,10 +237,11 @@ FEATURES: dict[str, Feature] = {
 # way in. Each is a finding with its fix to come; a fix removes the line.
 NOT_AT_ENTRY: dict[str, str] = {}
 
-# Items that only list or stop what a feature already made. They take no
-# switch of their own and work while the feature's is off, so whatever it
-# left behind can still be found and stopped.
+# Items that only show or stop what a feature already did. They take no
+# switch of their own and work while the feature's is off, so what it left
+# behind can still be found, checked and stopped.
 UNDO: dict[str, str] = {
+    "route:GET /erpnext/drafts/oversight": "erpnext drafts: the record of every past draft card and its outcome",
     "route:GET /artifact-shares": "share links: every live link, so the principal can stop any of them",
     "page:/artifacts/links": "share links: the page of that list",
 }
@@ -336,6 +337,11 @@ def test_every_listed_item_is_still_there(live: Any) -> None:
     listed = [p for f in FEATURES.values() for p in f.items]
     listed += [*GAPS, *NOT_AT_ENTRY, *UNDO]
     assert not [p for p in listed if not _matches(p, items)]
+
+
+def test_no_undo_item_is_a_switched_feature() -> None:
+    featured = [p for f in FEATURES.values() for p in f.items]
+    assert not [u for u in UNDO if any(_glob(p).match(u) for p in featured)]
 
 
 def test_no_gap_has_a_switch_yet() -> None:
