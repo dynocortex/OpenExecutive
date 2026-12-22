@@ -16,7 +16,8 @@ Before leaving a type out, check that nothing reads its text back.
 from __future__ import annotations
 
 # A record of what was decided or set up: its wording stays, because it says
-# what that was. Each with what the wording is.
+# what that was, for 183 days (audit.decision_retention). Each with what the
+# wording is.
 DECISION_RECORDS: dict[str, str] = {
     **dict.fromkeys(
         ("fact_retired", "fact_edited", "fact_reviewed"), "a company fact's subject and statement"),
@@ -44,7 +45,9 @@ DECISION_RECORDS: dict[str, str] = {
         ("external_monitor_poll", "external_signal_deferred", "external_signal_promoted",
          "external_signal_received", "external_signal_suppressed"),
         "what a watched public source said"),
-    **dict.fromkeys(("document_shared", "document_share_stopped", "record_tag_set"), "a document's name"),
+    **dict.fromkeys((
+        "document_shared", "document_share_stopped", "record_tag_set", "standing_rule_deleted",
+        "standing_rule_replaced"), "a document's name"),
     **dict.fromkeys(
         ("dynamic_workflow", "workflow_rerun", "workflow_run_stopped", "saved_tool_changed"),
         "a workflow's or tool's name"),
