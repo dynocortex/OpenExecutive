@@ -37,7 +37,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "audit_drafts": "086c6aaa377a06f3104d176d57cd9201ff14ab9e0f510a059e373df67d992149",
     "bank_line_candidates": "310b32757b2b53c3c2cd0603b16f7cbd719e01ed41f17d0c213bb033ccd42e74",
     "bank_lines_to_match": "f6d693c3f0bfc4bdd16e8ab2192aa1473ca02181cf98c94da09c5f65e3cbe609",
-    "bank_rule_evidence": "6f4ad32a5c88e39e360cade4c848bc4ed180cb4b4f2f4b0e77c6d80c8377828b",
+    "bank_rule_evidence": "b2077146edb04477690deaa2771742100f234486b4ec6ecce2d0105368e54ce3",
     "check_readers": "7a70c76709317e4715843736fb7119e4baef690ad8ce16c648b13abdf7a1d7e6",
     "confirm_figure": "3680631db90ef5811ffeae4883eeb8ff5fad7af48d3a1b18731045ead70cbcd3",
     "customer_payment_record": "bc44bdf75584cddd694be2ed385c750e0295075270789af7cd8cf7d8191849aa",
@@ -81,7 +81,7 @@ TOOL_DIGESTS: dict[str, str] = {
     "supplier_orders": "abfa94e11de532f9cf1531c221dd4f8e8120816c215fb4b2780fd2edc338c1f8",
 }
 # oe_connector's protocol.TOOLS_DIGEST for the definitions pinned above.
-TOOLS_DIGEST = "facf494d025aabac2e52bdbdd19ce5a8352898c97f5e492b628bdd867eb0851e"
+TOOLS_DIGEST = "31eae3c8121a77b4e5f26de48e0a253e222b0c9f02f8231a2f77a9c9e8ef4368"
 
 # The supplier tools as oe_connector serves them (its mcp/protocol.py
 # SUPPLIER_TOOLS), offered to the A2A agent from this copy rather than from
