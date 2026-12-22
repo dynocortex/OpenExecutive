@@ -58,6 +58,20 @@ test("team hubs: Work and Company tabs", () => {
   );
 });
 
+test("a demo person's Work hub has no Documents tab", () => {
+  const [work] = buildHubs({ isDemo: true });
+  assert.deepEqual(links(work.tabs), ["Tasks → /tasks", "Workflows → /jobs", "Watch list → /watchlist"]);
+  assert.doesNotMatch(work.description, /documents/i);
+  // With Promises on, it still comes last, and the menu entry opens Tasks.
+  assert.deepEqual(links(buildHubs({ isDemo: true, promisesOn: true })[0].tabs).at(-1), "Promises → /promises");
+  const entry = buildDestinations({ isDemo: true }).find((d) => d.key === "work");
+  assert.equal(entry.href, "/tasks");
+  assert.ok(!entry.alsoActiveOn.includes("/artifacts"));
+  // The Documents page is in no hub for them, so it shows no tab row.
+  assert.equal(hubForPath("/artifacts", { isDemo: true }), null);
+  assert.equal(hubForPath("/artifacts").key, "work");
+});
+
 test("Delegate is one page, not a hub of tab pages", () => {
   for (const opts of [{}, { mode: "solo", roleKind: "owner" }]) {
     assert.equal(buildHubs(opts).find((h) => h.key === "delegate"), undefined);
