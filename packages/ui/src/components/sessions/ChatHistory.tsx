@@ -26,6 +26,7 @@ import { formatRelativeTime } from "@/lib/relativeTime";
 import { highlightParts, matchLabel } from "@/lib/chatSearch";
 import { askedBeside, sessionChannel, sessionTitle } from "@/lib/sessionChannel";
 import { ChannelLogo } from "@/components/sessions/ChannelLogo";
+import { useMayShareChats } from "@/components/sessions/useMayShareChats";
 import {
   groupByDate,
   hydrateTopicLayout,
@@ -663,6 +664,8 @@ export function ChatRow({
   const [actionError, setActionError] = useState<string | null>(null);
   const channel = sessionChannel(session.session_id);
   const sharedWithYou = !!session.shared_with_you;
+  // No Share for a demo person (lib/shareAction.ts).
+  const mayShare = useMayShareChats();
   const messages =
     matchLabel(session.match_count) ??
     `${session.message_count} message${session.message_count === 1 ? "" : "s"}`;
@@ -727,7 +730,7 @@ export function ChatRow({
         { label: session.pinned_at ? "Unpin" : "Pin", onSelect: () => void togglePin() },
         { label: "Rename", onSelect: () => open("rename") },
         ...(topics ? [{ label: "Move to topic", onSelect: () => open("move") }] : []),
-        { label: "Share", onSelect: () => open("share") },
+        ...(mayShare ? [{ label: "Share", onSelect: () => open("share") }] : []),
         { label: "Download", onSelect: () => void download() },
         ...(onDelete ? [{ label: "Delete chat", danger: true, onSelect: () => open("delete") }] : []),
       ];
@@ -836,7 +839,7 @@ export function ChatRow({
           }}
         />
       )}
-      {panel === "share" && <SharePanel sessionId={session.session_id} onClose={() => setPanel(null)} />}
+      {panel === "share" && mayShare && <SharePanel sessionId={session.session_id} onClose={() => setPanel(null)} />}
     </div>
   );
 }

@@ -18,14 +18,19 @@ export function upstreamSegment(segment: string): string {
 // the sign-in list with each managed person's identity at the provider
 // (auth.ts reads it server-side; no page needs everyone's address), and the
 // sign-in's request to admit someone the directory just approved
-// (lib/directoryAdmit.ts).
-const SERVER_ONLY = ["auth/ended-sessions", "auth/allowed-emails", "auth/directory-admit"];
+// (lib/directoryAdmit.ts), and the audit rows it writes for sign-ins
+// (auth.ts).
+const SERVER_ONLY = ["auth/ended-sessions", "auth/allowed-emails", "auth/directory-admit", "audit/log"];
 
 /** Whether the proxy must refuse these segments: a server-only API path,
  *  or any `.` / `..` segment (which would otherwise resolve to one). Judge
  *  the path as the API will route it: resolved and percent-decoded. */
 export function serverOnlyPath(segments: readonly string[]): boolean {
-  if (segments.some((s) => s === "." || s === "..")) return true;
+  // A control character in a segment (a newline left over from a double
+  // encoding, say) could match a server-only route on the API, whose `$`
+  // also matches before a trailing newline: no API path holds one.
+  // eslint-disable-next-line no-control-regex
+  if (segments.some((s) => s === "." || s === ".." || /[\u0000-\u001f\u007f]/.test(s))) return true;
   const joined = segments.join("/").replace(/\/+$/, "").toLowerCase();
   return SERVER_ONLY.some((path) => joined === path || joined.startsWith(`${path}/`));
 }
