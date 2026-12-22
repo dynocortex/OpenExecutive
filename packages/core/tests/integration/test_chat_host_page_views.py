@@ -127,7 +127,27 @@ def test_a_host_page_turn_gets_the_show_tool_and_its_views_before_done(shows: li
     views = next(e for e in events if e["type"] == "erpnext_views")
     assert views["views"] == [VIEW]
     assert views["call"] == {"tool": "list_records", "arguments": {"doctype": "Sales Order"}}
+    assert views["show_list"] == {"doctype": "Sales Order", "filters": []}
     assert ASSERTION_ARG not in json.dumps(views)
+
+
+def test_a_sum_names_its_list_and_two_lists_name_none(shows: list[dict[str, Any]]) -> None:
+    """"Show these in the list": the overdue total's read names the
+    rows it summed; a turn that read two different lists names neither."""
+    overdue = {"outstanding_amount": [">", 0], "due_date": ["<", "2026-12-19"]}
+    total = {"doctype": "Sales Invoice", "filters": overdue, "aggregates": [{"function": "sum", "field": "outstanding_amount"}]}
+    other = {"doctype": "Purchase Invoice", "filters": overdue}
+    shows.extend([
+        {"calls": [("erpnext__list_records", {**total, ASSERTION_ARG: "signed.jwt"}, False)]},
+        {"calls": [("erpnext__list_records", total, False), ("erpnext__list_records", other, False)]},
+    ])
+    client = _client()
+    first = _events(client.post("/chat", json={"message": "overdue?", "erpnext_page": PAGE}, headers=HOST).text)
+    views = next(e for e in first if e["type"] == "erpnext_views")
+    assert views["show_list"] == {"doctype": "Sales Invoice", "filters": overdue}
+    assert ChatStreamEventSchema.model_validate(views).root.type == "erpnext_views"
+    second = _events(client.post("/chat", json={"message": "both?", "erpnext_page": PAGE}, headers=HOST).text)
+    assert "show_list" not in next(e for e in second if e["type"] == "erpnext_views")
 
 
 def test_a_host_turn_without_the_page_has_no_show_tool_and_no_event(shows: list[dict[str, Any]]) -> None:
@@ -148,6 +168,7 @@ def test_the_next_turn_does_not_repeat_the_last_turns_views(shows: list[dict[str
     )
     views = next(e for e in second if e["type"] == "erpnext_views")
     assert views["views"] == [] and views["call"] is None
+    assert "show_list" not in views
 
 
 def test_a_shared_chat_never_gets_the_event(shows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2551,6 +2551,11 @@ async def _chat_turn(
                     "call": turn_views.call,
                     "session_id": session.session_id,
                 }
+                listed = turn_views.show_list()
+                if listed is not None:
+                    # "Show these in the list": checked again by
+                    # oe_connector as the desk user, never opened by itself.
+                    views_evt["show_list"] = listed
                 if check_turn.whole_replaced and turn_views.call is not None:
                     # The reply says to open the report: the panel opens the
                     # last read beside it (question 9 of the answer check).

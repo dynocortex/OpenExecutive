@@ -553,6 +553,41 @@ def erp_files_command(delete_all: bool) -> None:
     console.print(f"{count} ERP file(s) kept. --delete-all deletes them all.", markup=False)
 
 
+@cli.command("delegation-credentials")
+@click.option("--encrypt", "encrypt", is_flag=True, help="Encrypt every plain credential file now.")
+@click.option("--dry-run", "dry_run", is_flag=True, help="With --encrypt: count, change nothing.")
+def delegation_credentials_command(encrypt: bool, dry_run: bool) -> None:
+    """Act as me's credential files (delegation/credential_file.py), counts
+    only. Without --encrypt, say how many are encrypted, plain, or can't be
+    opened with DELEGATION_CREDENTIALS_KEY. With it, encrypt the plain ones in
+    place (the API also does so the first time it reads one). Exits 1 when
+    the key isn't set or usable, or when any file stays plain or unopenable."""
+    from openexecutive.delegation import credential_file
+    from openexecutive.delegation.gmail import credentials_dir
+
+    directory = credentials_dir()
+    if encrypt:
+        try:
+            counts = credential_file.encrypt_folder(directory, dry_run=dry_run)
+        except credential_file.CredentialKeyError:
+            console.print("DELEGATION_CREDENTIALS_KEY isn't set to a usable key: nothing was changed.", markup=False)
+            raise SystemExit(1) from None
+        verb = "would encrypt" if dry_run else "encrypted"
+        console.print(
+            f"{verb} {counts['encrypted']}, already encrypted {counts['already']}, skipped {counts['skipped']}.",
+            markup=False,
+        )
+        if dry_run:
+            return
+    state = credential_file.folder_state(directory)
+    console.print(
+        f"{state.encrypted} encrypted, {state.plain} plain, {state.unreadable} can't be opened with this key.",
+        markup=False,
+    )
+    if not credential_file.key_set() or state.plain or state.unreadable:
+        raise SystemExit(1)
+
+
 @cli.command("draft-seals")
 def draft_seals_command() -> None:
     """Print the seals this app recorded for the ERPNext drafts it made,

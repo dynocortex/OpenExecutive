@@ -326,3 +326,144 @@ def test_the_gateway_gives_the_model_the_askers_words(erp: Any, roster: Any) -> 
         "Tool error: Permission denied: the asker's own access doesn't include Project 'PRJ-0001'"
     )
     assert asyncio.run(ask(_owner_turn(roster))).endswith("the asker's own access doesn't include Project 'PRJ-0001'")
+
+
+# ---------------------------------------------------------------------------
+# A number inside a customer's, supplier's, address's or project's name the
+# turn read ("Station 4 panels" came out "Station several panels", Dec 2026).
+
+
+def _rows(doctype: str, *rows: dict[str, object]) -> ErpnextResult:
+    return ErpnextResult(
+        "erpnext__list_records", {"doctype": doctype},
+        {"doctype": doctype, "rows": list(rows), "truncated": False},
+    )
+
+
+PLACES = (
+    _rows("Project", {"name": "PROJ-0004", "project_name": "Station 4", "status": "Open"}),
+    _rows("Sales Invoice", {"name": "SINV-0101", "customer": "Route 66 Supplies", "status": "Unpaid"}),
+    _rows("Address", {"name": "ADDR-9", "address_title": "Building 2"}),
+    ErpnextResult(
+        "erpnext__list_records", {"doctype": "Delivery Note"},
+        {"doctype": "Delivery Note", "rows": [{"name": "DN-1", "customer": "CUST-7"}],
+         "titles": {"Customer": {"CUST-7": "Unit 7 Fitters"}, "Supplier": {"SUP-1": "Bay 12 Timber"}},
+         "truncated": False},
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The Station 4 panels are due on Friday.",
+        "Station 4 panels are due on Friday.",
+        "Route 66 Supplies has open orders.",
+        "- Route 66 Supplies: open orders",
+        "The Building 2 lease is up for renewal.",
+        "Unit 7 Fitters signed for the delivery.",
+        "Ask **Bay 12 Timber** to recount.",
+    ],
+)
+def test_a_number_inside_a_name_the_turn_read_is_the_names(text: str) -> None:
+    assert _figures(text, *PLACES) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        # Without a name the data gives, a capital before a count changes nothing.
+        ("The Station 9 panels are due on Friday.", ["9"]),
+        ("Top customers — Acme 7 invoices, Birch 3 invoices.", ["7", "3"]),
+        ("Acme Ltd has Unpaid 7 invoices", ["7"]),
+        ("Total Approved 4 invoices", ["4"]),
+        ("Of these, Customers 5 owe money.", ["5"]),
+        ("Overdue 3 invoices | Paid 2 invoices", ["3", "2"]),
+        ("Found 12 Sales Invoices.", ["12"]),
+        ("Acme 4 Sales Orders", ["4"]),
+        ("Summary: Approved 4 Invoices.", ["4"]),
+        ("## Overdue 3 Bills", ["3"]),
+        ("we Approved 4 invoices", ["4"]),
+        ("Approved 4 invoices today.", ["4"]),
+        ("Birch Co: 3 orders are late.", ["3"]),
+        # Part of a name only: "Station 4" is not "Station 4 North".
+        ("Route 66 is closed for 3 deliveries.", ["3"]),
+        # A name's number with a mark is a figure.
+        ("Station $4 panels", ["$4"]),
+        # A document word after the name: its number counts those.
+        ("Two of the Building 2 invoices are still open.", ["2"]),
+        # A party's name matches only in its own letter case.
+        ("The station 4 panels are due on Friday.", ["4"]),
+    ],
+)
+def test_a_count_beside_a_capital_is_still_checked(text: str, flagged: list[str]) -> None:
+    assert _figures(text, *PLACES) == flagged
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Acme 7 Invoices",          # a document word after its number
+        "Acme 7 orders",
+        "Birch 3 days",             # a period, never a name's
+        "Zed paid 12,500",          # a separator
+        "Zed 12500.00",
+        "Pay $40 now",
+        "Note: Acme 7",             # a colon
+        "One two three four five six 7",  # too many words
+        "A" * 70 + " 7",             # too long
+        "Acme",                     # no number
+        "SO-0042 Acme 7x",           # a number joined to letters
+        # Words a reply puts before a count (the security review's probes).
+        "Has 4", "owes 2", "Total 12", "Overdue 3", "and 5", "7 Acme",
+    ],
+)
+def test_a_party_set_name_counts_only_when_it_looks_like_a_name(name: str) -> None:
+    from openexecutive.orchestrator.figure_check import _party_name
+
+    assert _party_name(name) == ""
+
+
+def test_a_party_named_like_a_count_never_hides_one() -> None:
+    planted = _rows("Customer", {"name": "Acme 7 Invoices", "customer_name": "Acme 7 Invoices"})
+    assert _figures("Acme 7 invoices are overdue.", planted) == ["7"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Acme 7 invoices are overdue.",
+        "Acme 7 orders shipped this week.",
+        "Acme 7 bills are due.",
+        "Acme 7 overdue invoices need a call.",
+        "Acme 7 open orders are late.",
+        "Acme 7 unpaid and overdue bills.",
+    ],
+)
+def test_a_party_name_followed_by_a_document_word_counts_it(text: str) -> None:
+    named = _rows("Customer", {"name": "CUST-1", "customer_name": "Acme 7"})
+    assert _figures(text, named) == ["7"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Has 4", "Birch has 4 invoices overdue."),
+        ("owes 2", "Birch owes 2 invoices."),
+        ("Total 12", "Total 12 invoices are open."),
+        ("Overdue 3", "You have overdue 3 invoices."),
+        ("and 5", "Acme and 5 other customers are waiting."),
+    ],
+)
+def test_a_party_named_with_count_words_never_hides_a_count(name: str, text: str) -> None:
+    planted = _rows("Customer", {"name": name, "customer_name": name})
+    assert _figures(text, planted) != []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Acme 7 still has open invoices.", "Acme 7 has overdue bills.", "Acme 7 is still owed orders."],
+)
+def test_a_verb_after_a_party_name_keeps_its_number(text: str) -> None:
+    named = _rows("Customer", {"name": "CUST-1", "customer_name": "Acme 7"})
+    assert _figures(text, named) == []
