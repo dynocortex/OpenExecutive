@@ -36,10 +36,21 @@ figure: "2.5" in "Panel wiring 2.5 mm2 (per metre)", only where the reply
 writes that whole name, as whole words (``_in_a_name``). Only the item and
 project masters count (``_item_names``: their titles and their own
 records), which the company's own staff set up, never a transaction line's
-item_name; never a party's, a contact's or a file's name, a description or a
-remark, which customers, suppliers and forms can write. Without it the check
-left out the one table row that named that item (where-is-my-order step 4,
-Nov 17, 2026: "covers every line" over three of four lines).
+item_name; never a contact's or a file's name, a description or a remark,
+which customers, suppliers and forms can write. Without it the check left out
+the one table row that named that item (where-is-my-order step 4, Nov 17,
+2026: "covers every line" over three of four lines).
+
+A customer's, supplier's, address's or project's name the turn read can hold
+a whole number too ("Station 4", "Route 66 Supplies"), and a reply writing it
+whole keeps it ("the Station 4 panels" was "Station several panels", Dec
+2026). Since whoever it names may write it, only a short one counts, of
+letters, spaces and whole numbers, with no document word after its number
+(``_party_names``): "Acme 7 invoices" stays a count, whatever a customer is
+called. It matches in its own letter case, never with a word before its number
+that a reply puts before a count ("Has 4", "Overdue 3"), and never followed in
+the reply by a document word ("Acme 7 invoices" counts invoices even when a
+customer is "Acme 7"). Nothing is guessed from capital letters.
 
 Each figure ends ``confirmed``, ``given``, ``from_text``, ``from_truncated`` (a
 sum, count or average over a result ERPNext cut off) or ``unconfirmed``. The
@@ -1155,6 +1166,9 @@ class Sources:
     # number inside one, where the reply writes the whole name, is the name's
     # (_in_a_name).
     names: list[str] = field(default_factory=list)
+    # The customer, supplier, address and project names that hold a number
+    # (_party_names): matched more strictly (_party_spans).
+    party_names: list[str] = field(default_factory=list)
     _complete_keys: list[float] = field(default_factory=list)
     _truncated_keys: list[float] = field(default_factory=list)
 
@@ -1319,6 +1333,7 @@ def sources_for(
     src.given = sorted({v for text in _capped(given) for v in numbers_in(text, fmt)})
     src.text = sorted({v for text in _capped(texts) for v in numbers_in(text, fmt)})
     src.names = _item_names(results)
+    src.party_names = _party_names(results)
     return src
 
 
@@ -1383,6 +1398,131 @@ def _item_names(results: Iterable[ErpnextResult]) -> list[str]:
             for key in _MASTER_NAME_FIELDS:
                 keep(record.get(key))
     return sorted(found)
+
+
+# Parties', places' and projects' names the turn read, which can hold a
+# whole number that is part of the name ("Station 4", "Route 66 Supplies",
+# "Building 2"): the rows' and records' own name fields, and the titles the
+# connector gives for these doctypes.
+_PARTY_DOCTYPES = frozenset({"Customer", "Supplier", "Address", "Project"})
+_PARTY_NAME_FIELDS = frozenset({
+    "customer", "customer_name", "supplier", "supplier_name", "party_name", "address_title",
+    "project", "project_name",
+})
+# Words a reply puts before a count: never the word before a party name's
+# number.
+_PARTY_STOP = frozenset({
+    "a", "about", "after", "all", "almost", "an", "and", "any", "approved", "are", "around", "at",
+    "before", "both", "but", "by", "cancelled", "closed", "completed", "count", "due", "each",
+    "every", "exactly", "few", "for", "from", "got", "had", "has", "have", "in", "is", "just",
+    "late", "less", "made", "many", "more", "most", "nearly", "new", "no", "of", "on", "only",
+    "open", "or", "other", "over", "overdue", "owe", "owed", "owes", "paid", "pay", "pending",
+    "plus", "received", "remaining", "sent", "shipped", "some", "still", "than", "the", "these",
+    "this", "those", "to", "top", "total", "totals", "unpaid", "under", "up", "was", "were",
+    "with", "within", "draft", "submitted", "returned", "billed", "delivered", "ordered", "sold",
+    "bought", "outstanding", "next", "last", "first", "another", "extra", "lost", "won", "found",
+})
+# Verbs in _PARTY_STOP: after a party's name they start what is said about
+# it, so a document word past them isn't counted by the name's number.
+_VERBS = frozenset({"has", "have", "had", "is", "are", "was", "were", "owe", "owes", "owed", "got", "made"})
+_PARTY_NAME_WORDS = 6
+_PARTY_NAME_CHARS = 60
+_PARTY_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9&'’.\- ]*")
+
+
+def _party_name(value: object) -> str:
+    """``value`` as a name that may hold a count-like number, or "". A party
+    or an address can be named by whoever writes it, so it counts only as a
+    short name with letters, spaces and whole numbers (no separators, no
+    colon, no money), and never with a document word right after its number
+    ("Acme 7 invoices" is a count, whatever a customer is called)."""
+    if not isinstance(value, str) or len(value) > _PARTY_NAME_CHARS:
+        return ""
+    name = " ".join(value.split())
+    words = name.split(" ")
+    if not name or len(words) > _PARTY_NAME_WORDS or not _PARTY_NAME_RE.fullmatch(name):
+        return ""
+    numbers = [i for i, w in enumerate(words) if w.isdigit()]
+    if not numbers or any(not w.isdigit() and any(c.isdigit() for c in w) for w in words):
+        return ""
+    if any(i == 0 or words[i - 1].casefold() in _PARTY_STOP for i in numbers):
+        # "Has 4", "owes 2", "Total 12", "Overdue 3", "and 5": words a
+        # reply puts before a real count, whatever a party is called.
+        return ""
+    for i in numbers:
+        after = words[i + 1].casefold().rstrip(".") if i + 1 < len(words) else ""
+        if after and (after in _RECORD_NOUNS or after.rstrip("s") in _RECORD_NOUNS
+                      or after.removesuffix("es") in _RECORD_NOUNS or after in _NOT_COUNTED):
+            return ""
+    return name
+
+
+def _party_names(results: Iterable[ErpnextResult]) -> list[str]:
+    """The customer, supplier, address and project names the turn's results
+    give that hold a whole number (``_party_name``)."""
+    found: set[str] = set()
+
+    def keep(value: object) -> None:
+        name = _party_name(value)
+        if name and len(found) < MAX_NAMES_WITH_NUMBERS:
+            found.add(name)
+
+    def fields(row: object, own: object) -> None:
+        if not isinstance(row, dict):
+            return
+        for key in _PARTY_NAME_FIELDS:
+            keep(row.get(key))
+        if isinstance(own, str) and own in _PARTY_DOCTYPES:
+            keep(row.get("name"))
+
+    for result in results:
+        payload = result.payload
+        if not isinstance(payload, dict):
+            continue
+        titles = payload.get("titles")
+        if isinstance(titles, dict):
+            for doctype in _PARTY_DOCTYPES:
+                by_id = titles.get(doctype)
+                for title in by_id.values() if isinstance(by_id, dict) else ():
+                    keep(title)
+        own = payload.get("doctype")
+        rows = payload.get("rows")
+        for row in rows if isinstance(rows, list) else ():
+            fields(row, own)
+        fields(payload.get("record"), own)
+    return sorted(found)
+
+
+def _party_spans(text: str, names: list[str]) -> list[tuple[int, int]]:
+    """Where ``text`` writes one of the party ``names`` whole, as written
+    (letter case too), and not followed by a word that makes its number a
+    count: "Acme 7 invoices" counts invoices even if a customer is "Acme 7"."""
+    spans: list[tuple[int, int]] = []
+    for name in names:
+        words = name.split()
+        if words[0] not in text:
+            continue
+        pattern = r"(?<![^\W_])" + r"[ \t]+".join(re.escape(w) for w in words) + r"(?![^\W_])"
+        ends_on_number = words[-1].isdigit()
+        for m in re.finditer(pattern, text):
+            # Only a name that ends on its number hands it to the next word.
+            following = _word_after(text, m.end()) if ends_on_number else ""
+            # Past status words between ("Acme 7 overdue invoices").
+            at, skipped = m.end(), 0
+            # A verb ends it: "Acme 7 still has open invoices" is about Acme 7.
+            while following in _PARTY_STOP and following not in _VERBS and skipped < 3:
+                step = re.match(r"[ \t*_]*[A-Za-z][A-Za-z'’-]*", text[at:at + 40])
+                if step is None:
+                    break
+                at += step.end()
+                following, skipped = _word_after(text, at), skipped + 1
+            if following and (
+                following in _NOT_COUNTED or following in _RECORD_NOUNS
+                or following.rstrip("s") in _RECORD_NOUNS or following.removesuffix("es") in _RECORD_NOUNS
+            ):
+                continue
+            spans.append(m.span())
+    return spans
 
 
 def _name_spans(text: str, names: list[str]) -> list[tuple[int, int]]:
@@ -1525,6 +1665,8 @@ def check_figures(text: str, sources: Sources, fmt: NumberFormat = PLAIN) -> lis
     inside a whole item or project name the reply writes is no figure
     (``_in_a_name``)."""
     spans = _name_spans(text, sources.names) if sources.names else []
+    if sources.party_names:
+        spans += _party_spans(text, sources.party_names)
     figures = [f for f in find_figures(text, fmt) if not _in_a_name(text, f, spans)][:MAX_FIGURES]
     for fig in figures:
         _classify(fig, sources)
