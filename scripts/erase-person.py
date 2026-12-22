@@ -30,12 +30,23 @@ never anyone else), it:
    database and the search index still contain their address or name.
 
 It prints counts and table names only, never a name, address or text. With
-no ``--apply`` it changes nothing and prints what it would do.
+no ``--apply`` it changes nothing and prints what it would do: it reads the
+database and the search index's own SQLite file opened immutable, so no file
+beside them is made or touched, and never opens the search index's client. A
+file with changes still waiting beside it (a ``-wal`` or ``-journal`` that
+holds any), or an index with queued writes its segment hasn't applied, both
+left by a process that didn't stop cleanly, can't be read that way: the
+report refuses, and starting the API and stopping it again writes them in.
 
 **Before running it:** delete (or disable) their user in the identity
 provider, or the directory sync brings them back. Stop the API, so nothing
-writes while it runs and the index isn't open twice. Then, in the API's image
-with the data volume mounted::
+writes while it runs and the index isn't open twice: both the report and
+``--apply`` take the demo reset's lock exclusively for the whole run, which a
+running API holds shared, so either refuses while the API is up. The lock's
+file must already be in the company folder, as a running API leaves it, and
+where there is no file lock (not Linux) the script refuses unless
+``--no-lock`` is given. Then, in the API's image with the data volume
+mounted::
 
     docker compose stop api
     docker compose run --rm --no-deps api python /data/erase-person.py --person-id N
@@ -67,7 +78,8 @@ import re
 import shutil
 import sqlite3
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -76,6 +88,8 @@ from typing import Any
 REASON = "removed"
 WHY = ": person removed"
 CHUNK = 500
+# cli.demo_reset.LOCK_NAME, in the company folder (a test holds them equal).
+LOCK_NAME = ".demo_reset.lock"
 
 # --------------------------------------------------------------------------- #
 # Clearing a row's words: the installed code's when it has it; else this
@@ -267,6 +281,58 @@ def clearing() -> tuple[Callable[..., int], Callable[[str], str], str]:
 
 class Refused(Exception):
     """The run can't go ahead; nothing was changed."""
+
+
+@contextmanager
+def reset_lock(paths: Paths, *, no_lock: bool = False) -> Iterator[None]:
+    """The demo reset's lock, taken exclusively for the whole run. A running
+    API holds it shared from the first step of its start to the last of its
+    stop, and a reset exclusively, so this refuses while either runs.
+
+    Its file must be there already, as a running API leaves it: one missing
+    means the API never ran with this folder, or the path is wrong, so the
+    run refuses and makes nothing. Where there is no flock (not Linux) it
+    refuses too, unless ``no_lock`` says the API is known to be stopped."""
+    try:
+        import fcntl
+    except ImportError:
+        if not no_lock:
+            raise Refused(
+                "there is no file lock here to keep the API out: stop the API and add --no-lock"
+            ) from None
+        yield
+        return
+    path = paths.company / LOCK_NAME
+    if not path.is_file():
+        raise Refused(
+            f"{LOCK_NAME} isn't in the company folder: the API has never run with this data, or the path is wrong"
+        )
+    handle = path.open("rb")
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("the API (or a demo reset) is running: stop it first") from None
+        yield
+    finally:
+        handle.close()
+
+
+def read_only(path: Path, *, at_rest: bool) -> sqlite3.Connection:
+    """The SQLite file ``path``, opened for reading only. At rest (a report)
+    it is opened immutable, so no lock, journal, ``-wal`` or ``-shm`` file is
+    made or touched; immutable reads the file alone, so one with changes
+    still waiting beside it is refused."""
+    if at_rest:
+        for suffix in ("-wal", "-journal"):
+            side = path.with_name(path.name + suffix)
+            if side.exists() and side.stat().st_size:
+                raise Refused(
+                    f"{path.name} has changes not yet written into it ({side.name}): start the API and stop "
+                    "it again, which writes them in, then run this again"
+                )
+        return sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
+    return sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
 
 
 @dataclass
@@ -518,35 +584,91 @@ def _store(paths: Paths) -> Any:
     return ChromaDBStore(persist_directory=paths.chroma)
 
 
-def _index_ids(store: Any, person: Person, held: Holdings) -> dict[str, list[str]]:
+# An entry's id in a collection whose metadata has ``key`` equal to a value:
+# read from the index's own SQLite file (its metadata segment, which a write
+# updates before it returns), so no index client is opened.
+_INDEX_IDS_SQL = (
+    "SELECT DISTINCT e.embedding_id FROM embeddings e"
+    " JOIN segments s ON s.id = e.segment_id AND s.scope = 'METADATA'"
+    " JOIN collections c ON c.id = s.collection"
+    " JOIN embedding_metadata m ON m.id = e.id"
+    " WHERE c.name = ? AND m.key = ? AND {match}"
+)
+
+
+def _index_waiting(conn: sqlite3.Connection, tables: dict[str, set[str]], names: Iterable[str]) -> bool:
+    """Whether the index's queue holds a write to one of these collections
+    that its metadata segment hasn't applied yet. The index queues each write
+    before it updates the segment, so a process stopped between the two
+    leaves one, which a read of the segment alone would miss. Its client
+    applies it on open; a report doesn't open the client."""
+    if "embeddings_queue" not in tables:
+        return False
+    for name in names:
+        row = conn.execute("SELECT id FROM collections WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            continue
+        done = conn.execute(
+            "SELECT m.seq_id FROM max_seq_id m JOIN segments s ON s.id = m.segment_id"
+            " WHERE s.collection = ? AND s.scope = 'METADATA'", (row[0],),
+        ).fetchone() if "max_seq_id" in tables else None
+        applied = done[0] if done is not None else 0
+        if not isinstance(applied, int):
+            return True  # a form this script can't read: treat as waiting
+        waiting = conn.execute(
+            "SELECT COUNT(*) FROM embeddings_queue WHERE topic LIKE ? AND seq_id > ?",
+            (f"%/{row[0]}", applied),
+        ).fetchone()[0]
+        if waiting:
+            return True
+    return False
+
+
+def _index_ids(paths: Paths, person: Person, held: Holdings, *, at_rest: bool) -> dict[str, list[str]]:
     """The search-index entries to remove, by collection: theirs by person id
     or document, and their uploads' chunks."""
     from openexecutive.knowledge.store import ChromaDBStore
 
+    path = paths.chroma / "chroma.sqlite3"
+    if not path.exists():
+        return {}
     found: dict[str, set[str]] = {}
+    conn = read_only(path, at_rest=at_rest)
+    try:
+        tables = _tables(conn)
+        if not {"embeddings", "segments", "collections", "embedding_metadata"} <= set(tables):
+            return {}
+        if at_rest and _index_waiting(conn, tables, (
+            ChromaDBStore.RESEARCH_COLLECTION, ChromaDBStore.COMPANY_COLLECTION, ChromaDBStore.RECORD_COLLECTION,
+        )):
+            raise Refused(
+                "the search index has writes not yet applied (its queue): start the API and stop it again, "
+                "which applies them, then run this again"
+            )
 
-    def add(collection: str, where: dict[str, Any]) -> None:
-        try:
-            col = store._client.get_collection(collection)
-        except Exception:  # noqa: BLE001 — no such collection
-            return
-        found.setdefault(collection, set()).update(col.get(where=where, include=[])["ids"])
+        def add(collection: str, key: str, value: int | str) -> None:
+            # As the index's own where: a whole number matches int_value, text string_value.
+            match = "m.int_value = ?" if isinstance(value, int) else "m.string_value = ?"
+            rows = conn.execute(_INDEX_IDS_SQL.format(match=match), (collection, key, value))
+            found.setdefault(collection, set()).update(str(r[0]) for r in rows)
 
-    add(ChromaDBStore.RESEARCH_COLLECTION, {"owner_person_id": person.id})
-    for artifact in held.artifact_ids:
-        add(ChromaDBStore.RESEARCH_COLLECTION, {"artifact_id": artifact})
-    for name in held.uploads:
-        add(ChromaDBStore.COMPANY_COLLECTION, {"filename": name})
-        add(ChromaDBStore.RECORD_COLLECTION, {"filename": name})
+        add(ChromaDBStore.RESEARCH_COLLECTION, "owner_person_id", person.id)
+        for artifact in held.artifact_ids:
+            add(ChromaDBStore.RESEARCH_COLLECTION, "artifact_id", artifact)
+        for name in held.uploads:
+            add(ChromaDBStore.COMPANY_COLLECTION, "filename", name)
+            add(ChromaDBStore.RECORD_COLLECTION, "filename", name)
+    finally:
+        conn.close()
     return {k: sorted(v) for k, v in found.items() if v}
 
 
-def text_hits(path: Path, needles: list[str]) -> dict[str, int]:
+def text_hits(path: Path, needles: list[str], *, at_rest: bool = False) -> dict[str, int]:
     """Rows, per table, of the SQLite file ``path`` whose text holds any of
     ``needles`` (case ignored). Counts only."""
     if not path.exists() or not needles:
         return {}
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = read_only(path, at_rest=at_rest)
     hits: dict[str, int] = {}
     try:
         for table, cols in _tables(conn).items():
@@ -572,8 +694,12 @@ def text_hits(path: Path, needles: list[str]) -> dict[str, int]:
 # --------------------------------------------------------------------------- #
 
 
-def survey(paths: Paths, person_id: int) -> tuple[Person, Holdings, dict[str, Any]]:
-    conn = sqlite3.connect(str(paths.db))
+def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Holdings, dict[str, Any]]:
+    """What they have, counts only. ``at_rest`` (a report): every file read
+    as ``read_only`` opens it at rest, so none is touched."""
+    if not paths.db.exists():
+        raise Refused("there is no database there")
+    conn = read_only(paths.db, at_rest=at_rest)
     try:
         person = load_person(conn, person_id)
         held = holdings(conn, person)
@@ -583,12 +709,11 @@ def survey(paths: Paths, person_id: int) -> tuple[Person, Holdings, dict[str, An
         }
     finally:
         conn.close()
-    store = _store(paths)
-    report["index"] = {k: len(v) for k, v in _index_ids(store, person, held).items()}
+    report["index"] = {k: len(v) for k, v in _index_ids(paths, person, held, at_rest=at_rest).items()}
     report["upload_files"] = sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file())
     report["conversation_folders"] = len(_conversation_folders(paths, held.sessions))
-    report["text_hits_db"] = text_hits(paths.db, person.needles)
-    report["text_hits_index"] = text_hits(paths.chroma / "chroma.sqlite3", person.needles)
+    report["text_hits_db"] = text_hits(paths.db, person.needles, at_rest=at_rest)
+    report["text_hits_index"] = text_hits(paths.chroma / "chroma.sqlite3", person.needles, at_rest=at_rest)
     return person, held, report
 
 
@@ -629,7 +754,7 @@ def remove_index_and_files(paths: Paths, person: Person, held: Holdings) -> dict
     done: dict[str, Any] = {}
     store = _store(paths)
     removed: dict[str, int] = {}
-    for collection, ids in _index_ids(store, person, held).items():
+    for collection, ids in _index_ids(paths, person, held, at_rest=False).items():
         col = store._client.get_collection(collection)
         for chunk in _chunks(ids):
             col.delete(ids=chunk)
@@ -773,14 +898,25 @@ def main(argv: list[str] | None = None) -> int:
         help="Skip rewriting both files afterwards (done by default with --apply; the search index's "
         "deletes leave text in free pages until then).",
     )
+    parser.add_argument(
+        "--no-lock", action="store_true",
+        help="Only where there is no file lock (not Linux): run without one. Stop the API first. On Linux the "
+        "lock is always taken.",
+    )
     args = parser.parse_args(argv)
 
     paths = Paths.from_settings()
     try:
-        person, held, before = survey(paths, args.person_id)
+        with reset_lock(paths, no_lock=args.no_lock):
+            return run(args, paths)
     except Refused as exc:
         print(f"Refused: {exc}. Nothing was changed.")
         return 2
+
+
+def run(args: argparse.Namespace, paths: Paths) -> int:
+    """The run, under the reset lock. Refused before any change."""
+    person, held, before = survey(paths, args.person_id, at_rest=not args.apply)
     print(json.dumps({"person_id": person.id, "before": before}, indent=2, sort_keys=True))
     if not args.apply:
         print("Report only: nothing was changed. Add --apply to erase.")
@@ -811,7 +947,7 @@ def main(argv: list[str] | None = None) -> int:
     after = {
         "tables": after_tables,
         "audit": {k: v for k, v in after_audit.items() if v},
-        "index": {k: len(v) for k, v in _index_ids(_store(paths), person, held).items()},
+        "index": {k: len(v) for k, v in _index_ids(paths, person, held, at_rest=False).items()},
         "conversation_folders": len(_conversation_folders(paths, held.sessions)),
         "upload_files": sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file()),
         "text_hits_db": text_hits(paths.db, person.needles),
