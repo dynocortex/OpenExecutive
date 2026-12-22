@@ -1261,9 +1261,11 @@ default); nothing else needs setting.
 
 A credit-hold alert (a draft Sales Order over its customer's credit limit)
 can suggest raising that customer's credit limit at its company, so the
-order fits. Off by default: it is the one card whose approval changes
-ERPNext at once, and the order itself is never submitted (its owner submits
-it in ERPNext). To turn it on:
+order fits, only for a customer that is a company (ERPNext's customer type
+Company): for an individual or a partnership the alert suggests nothing,
+and ERPNext refuses a raise. Off by default: it is the one card whose
+approval changes ERPNext at once, and the order itself is never submitted
+(its owner submits it in ERPNext). To turn it on:
 
 ```bash
 ERPNEXT_DRAFTS_ENABLED=true

@@ -12517,8 +12517,15 @@ integrations:
     credit, idempotency_key, asked_by, expected_fingerprint} as the approver
     (draft_executor_run); success is erpnext_changes.made("update", ..),
     created gains operation credit and credit {company, limit};
-    CHANGED_SINCE_PROPOSED and "Separation of duties" (SOD_REFUSED) close the
-    card. oe_connector checks the role, raise-only, the cap, the held draft
+    CHANGED_SINCE_PROPOSED, "Separation of duties" (SOD_REFUSED) and
+    NOT_A_COMPANY close the card (erpnext_credit.final_refusal). Companies
+    only (oe_connector#809): oe_connector sends no suggest
+    for a customer whose customer_type isn't Company and refuses the raise
+    at draft_check and draft_update with "A credit-limit raise is only for
+    a customer that is a company"; prepare() answers 409 not_a_company with
+    NOT_A_COMPANY_TEXT and leaves no card, recheck() counts it in
+    NO_LONGER_APPLIES (card changed), and approval closes the card with
+    NOT_A_COMPANY_CLOSED_TEXT, code not_a_company. oe_connector checks the role, raise-only, the cap, the held draft
     order and the fingerprint as the approver. Audit and oversight rows carry
     asked_by_person_id and the approver (oversight CSV columns
     asked_by_person_id, approver). Fresh check on open: only in GET

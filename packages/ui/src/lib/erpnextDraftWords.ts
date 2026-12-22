@@ -112,8 +112,8 @@ export function creditMadeLine(customer: string, company: string, limit: string,
 
 /** What a credit-limit raise the ERP now reads differently says on its card. */
 export const CREDIT_CHANGED_NOTE =
-  "This changed in the ERP since it was left (what the customer owes, the order or its limit). " +
-  "Approving it is refused: dismiss it and prepare the raise again from the alert.";
+  "This changed in the ERP since it was left (what the customer owes, the order, its limit or the customer). " +
+  "Approving it is refused: dismiss it, and if a raise is still needed, prepare it again from the alert.";
 
 /** The card's kind, over its headline: a new draft, a change, a comment, a raise, a hold, a bank match or a fill. */
 export function cardKind(doctype: string, words: string | undefined, operation: string | undefined, named: boolean): string {
