@@ -246,6 +246,8 @@ NOT_AT_ENTRY: dict[str, str] = {
 # behind can still be found, checked and stopped.
 UNDO: dict[str, str] = {
     "route:GET /erpnext/drafts/oversight": "erpnext drafts: the record of every past draft card and its outcome",
+    "route:GET /artifact-shares": "share links: every live link, so the principal can stop any of them",
+    "page:/artifacts/links": "share links: the page of that list",
 }
 
 # Features with no switch, known since the inventory: each needs a decision.
