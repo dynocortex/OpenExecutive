@@ -4283,6 +4283,9 @@ export interface ArtifactSummary {
   // app's address while it is shared.
   can_share?: boolean;
   share_path?: string | null;
+  // Whether you may archive, restore or delete it: the principal, or its
+  // owner, never a demo person (api/routes/artifacts.py `_may_change`).
+  can_change?: boolean;
 }
 
 export type ArtifactFormat = "docx" | "html" | "link" | "markdown" | "xlsx";
@@ -4390,6 +4393,22 @@ export async function stopSharingArtifact(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("The link couldn't be stopped. Try again.");
+}
+
+// Every live share link, for the principal to stop any of them: the
+// document's id, who shared it and when, never a title (GET /artifact-shares
+// is the principal's alone; anyone else gets 403).
+export interface ShareLinkEntry {
+  id: string;
+  shared_by: number | null;
+  created_at: string | null;
+}
+
+export async function listShareLinks(): Promise<ShareLinkEntry[]> {
+  const res = await fetch(`${API_BASE}/artifact-shares`);
+  if (!res.ok) throw new Error(res.status === 403 ? "Only the account owner sees every share link." : "The share links couldn't be loaded. Try again.");
+  const data = (await res.json()) as { links: ShareLinkEntry[] };
+  return data.links;
 }
 
 // The full link to give someone, on this app's own address.
