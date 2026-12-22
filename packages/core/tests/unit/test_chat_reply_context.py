@@ -257,6 +257,8 @@ def test_google_chat_turn_quotes_for_the_team_and_memory_keeps_their_words(on_ro
         _turn_stubs(stack, executive)
         stack.enter_context(patch.object(google_chat, "send_reply"))
         stack.enter_context(patch.object(google_chat, "_sender_on_roster", return_value=on_roster))
+        dana = SimpleNamespace(id=5, full_name="Dana", is_principal=False) if on_roster else None
+        stack.enter_context(patch("openexecutive.people.store.find_person_by_email", return_value=dana))
         stack.enter_context(patch.object(google_chat, "_load_history", return_value=[]))
         stack.enter_context(patch.object(google_chat, "_save_turn"))
         asyncio.run(
@@ -272,14 +274,13 @@ def test_google_chat_turn_quotes_for_the_team_and_memory_keeps_their_words(on_ro
                 reply_context=QUOTE,
             )
         )
-    kwargs = executive.return_value.chat.await_args.kwargs
     if on_roster:
+        kwargs = executive.return_value.chat.await_args.kwargs
         assert kwargs["user_message"] == f"{QUOTE}\n\nWhy?"
         assert kwargs["memory_text"] == "Why?"
     else:
-        # Someone off the team: their quote is text they chose, so it stays out.
-        assert kwargs["user_message"] == "Why?"
-        assert kwargs["memory_text"] is None
+        # Someone off the team gets no turn at all, quote or not.
+        executive.return_value.chat.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("turn_db")

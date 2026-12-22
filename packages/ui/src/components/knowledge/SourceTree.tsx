@@ -24,6 +24,8 @@ interface SourceTreeProps {
   filter: string;
   onFilterChange: (value: string) => void;
   onSelect: (sel: Selection) => void;
+  /** Whether the viewer may add files: the account owner only. */
+  canEdit: boolean;
 }
 
 // The built-in playbooks file tree: one group per domain, each with its
@@ -37,6 +39,7 @@ export default function SourceTree({
   filter,
   onFilterChange,
   onSelect,
+  canEdit,
 }: SourceTreeProps) {
   // Domains start folded so the tree reads as a short list; the open file's
   // domain starts open.
@@ -71,6 +74,7 @@ export default function SourceTree({
 
   return (
     <nav aria-label="Built-in playbooks" className="space-y-4">
+      {canEdit && (
       <div className="grid grid-cols-2 gap-2">
         <button
           data-closes-nav
@@ -89,6 +93,7 @@ export default function SourceTree({
           Failure case
         </button>
       </div>
+      )}
       <input
         value={filter}
         onChange={(e) => onFilterChange(e.target.value)}

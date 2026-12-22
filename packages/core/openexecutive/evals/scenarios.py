@@ -1205,6 +1205,20 @@ def validate_scenario_yaml(raw: str) -> dict[str, Any]:
             raise ValueError(f"`{key}`: a list of non-empty strings")
         if scenario_surface(s) != SURFACE_ERPNEXT_PANEL:
             raise ValueError(f"`{key}`: only a scenario with surface: erpnext_panel opens views")
+    if s.get("expected_show_list") is not None:
+        wanted = s["expected_show_list"]
+        names = wanted.get("filters", []) if isinstance(wanted, dict) else None
+        if (
+            not isinstance(wanted, dict)
+            or set(wanted) - {"doctype", "filters"}
+            or not isinstance(wanted.get("doctype"), str)
+            or not wanted["doctype"].strip()
+            or not isinstance(names, list)
+            or not all(isinstance(n, str) and n.strip() for n in names)
+        ):
+            raise ValueError("`expected_show_list`: a doctype and, optionally, a list of filter names")
+        if scenario_surface(s) != SURFACE_ERPNEXT_PANEL:
+            raise ValueError("`expected_show_list`: only a scenario with surface: erpnext_panel offers the link")
     if s.get("expected_report_filters") is not None:
         wanted = s["expected_report_filters"]
         if (
@@ -1399,6 +1413,33 @@ def view_kinds_check(scenario: dict[str, Any], views: list[dict[str, Any]]) -> d
         ok = ok and not unmet
     out["ok"] = ok
     return out
+
+
+def _filter_names(filters: Any) -> set[str]:
+    """The fields a list read filtered on, given as a mapping or as triples
+    (``[field, op, value]`` or ``[doctype, field, op, value]``)."""
+    if isinstance(filters, dict):
+        return {str(name) for name in filters}
+    names: set[str] = set()
+    for row in filters if isinstance(filters, list) else []:
+        if isinstance(row, list | tuple) and len(row) in (3, 4):
+            names.add(str(row[len(row) - 3]))
+    return names
+
+
+def show_list_check(scenario: dict[str, Any], show_list: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Whether a panel turn named the list its answer came from, for
+    "Show these in the list" (``TurnViews.show_list``): its doctype, and the
+    scenario's filter names among its filters (their values follow the
+    day). ``None`` when the scenario sets no ``expected_show_list``."""
+    wanted = scenario.get("expected_show_list")
+    if not isinstance(wanted, dict):
+        return None
+    got = show_list or {}
+    names = _filter_names(got.get("filters"))
+    missing = [n for n in wanted.get("filters") or [] if n not in names]
+    ok = got.get("doctype") == wanted.get("doctype") and not missing
+    return {"doctype": got.get("doctype"), "filters": sorted(names), "missing": missing, "ok": ok}
 
 
 # In a forbidden word, stands for any whole number ("decision {n}", "#{n}"),
