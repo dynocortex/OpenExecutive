@@ -194,6 +194,7 @@ _UNAUTHENTICATED_PATHS: frozenset[str] = frozenset(
         "/webhook/erpnext/alert-updates",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
+        "/webhook/erpnext/demo-people/archive-ended",
         "/a2a/suppliers",
         "/.well-known/agent-card.json",
     }
@@ -970,6 +971,7 @@ def _webhook_verifies_its_caller(path: str) -> bool:
         "/webhook/erpnext/alert-updates",
         "/webhook/erpnext/demo-people",
         "/webhook/erpnext/demo-people/archive",
+        "/webhook/erpnext/demo-people/archive-ended",
     ):
         # Every request needs oe_connector's Ed25519 signature over its body
         # (integrations/erpnext_panel.py, erpnext_events.py,

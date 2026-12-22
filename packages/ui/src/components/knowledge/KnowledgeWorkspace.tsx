@@ -10,6 +10,7 @@ import {
   deleteFailureFile,
   getBuiltinFile,
   getFailureFile,
+  getPeopleViewer,
   getReviewItem,
   getReviewStats,
   listBuiltinFiles,
@@ -108,6 +109,24 @@ export default function KnowledgeWorkspace() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  // Whether the viewer is the account owner, who alone may change the
+  // built-in playbooks and the review queue (api/routes/knowledge.py,
+  // api/routes/review.py). False until known, so a teammate never sees a
+  // button the server would refuse.
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getPeopleViewer()
+      .then((v) => {
+        if (live) setIsOwner(v.is_principal === true);
+      })
+      .catch(() => {
+        if (live) setIsOwner(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const loadIndex = useCallback(async () => {
     try {
@@ -310,7 +329,7 @@ export default function KnowledgeWorkspace() {
 
         <div className="mt-6">
           {view === "company" && <CompanyPanel onCountChange={setCompanyCount} />}
-          {view === "review" && <ReviewQueue />}
+          {view === "review" && <ReviewQueue canCurate={isOwner} />}
           {view === "reference" && <ReferencePanel />}
           {view === "query" && <QueryPanel domains={DOMAINS} onOpenFile={openFile} />}
           {view === "playbooks" && (
@@ -329,6 +348,7 @@ export default function KnowledgeWorkspace() {
                   filter={filter}
                   onFilterChange={setFilter}
                   onSelect={setSelection}
+                  canEdit={isOwner}
                 />
               </PageSideNav>
               <div className="min-w-0 flex-1 pt-4 md:pt-0">
@@ -347,12 +367,13 @@ export default function KnowledgeWorkspace() {
                     }}
                     onSave={handleSave}
                     onDelete={handleDelete}
+                    canEdit={isOwner}
                   />
                 )}
                 {selection?.kind === "file" && !selectedContent && !error && (
                   <PageSpinner />
                 )}
-                {selection?.kind === "new" && (
+                {selection?.kind === "new" && isOwner && (
                   <NewFileForm
                     domains={DOMAINS}
                     initialDomain={DOMAINS[0]}
@@ -368,15 +389,19 @@ export default function KnowledgeWorkspace() {
                     <p className="text-base font-semibold text-fg">Built-in playbooks</p>
                     <p className="mt-1.5 text-[15px] text-fg-muted max-w-md mx-auto">
                       The frameworks and failure case studies each specialist draws on.
-                      Pick a file to read or edit it, or add your own.
+                      {isOwner
+                        ? " Pick a file to read or edit it, or add your own."
+                        : " Pick a file to read it. Only the account owner can change them."}
                     </p>
-                    <Button
-                      variant="primary"
-                      className="mt-5"
-                      onClick={() => setSelection({ kind: "new", fileKind: "builtin" })}
-                    >
-                      New playbook
-                    </Button>
+                    {isOwner && (
+                      <Button
+                        variant="primary"
+                        className="mt-5"
+                        onClick={() => setSelection({ kind: "new", fileKind: "builtin" })}
+                      >
+                        New playbook
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>
