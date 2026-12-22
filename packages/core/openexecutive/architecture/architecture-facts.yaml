@@ -12874,7 +12874,18 @@ integrations:
     no job's exception, so the gateway refuses it on every path until a
     job that names readers beyond its reviewer is given it.
     POST /audit/log refuses the watch_* rows
-    (CODE_ONLY_EVENT_TYPES): only the app writes them.
+    (CODE_ONLY_EVENT_TYPES): only the app writes them. The route itself is
+    the web app's server's alone (auth._server_only, and SERVER_ONLY in the
+    UI proxy), which writes sign-in and sign-out rows with the person as
+    actor, and it takes only those two types (SIGN_IN_EVENT_TYPES): 422 for
+    any other. Why - any signed-in teammate could write a row of most types
+    with any actor, padding the usage and ERPNext cost reports, the value
+    summary or a Goals page line, or faking a settings change's record.
+    GET /auth/allowed-emails is server-only the same way. The UI proxy also
+    refuses any path segment holding a control character (a double-encoded
+    newline would otherwise reach /audit/log, whose route regex's $ matches
+    before one). _server_only still lets through any caller that names no
+    one (the shared secret without x-caller-email, or an open dev API).
     The phase 2 pin is aa01ad95, 30 tools:
     draft_check takes fill and match, and draft_match_bank_line and
     draft_fill_purchase_invoice are pinned (no card uses the fill yet).

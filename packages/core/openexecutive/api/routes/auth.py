@@ -61,9 +61,11 @@ class AllowedEmail(BaseModel):
 @router.get(
     "/auth/allowed-emails", response_model=list[AllowedEmail], response_model_exclude_none=True
 )
-def allowed_emails() -> list[AllowedEmail]:
+def allowed_emails(request: Request) -> list[AllowedEmail]:
     """Return ``[{email, person_id}]`` for every active (not archived, not
-    suspended) team member with an email.
+    suspended) team member with an email. For the web app's server only
+    (``_server_only``): a call made as someone is refused, as the proxy
+    refuses the path.
 
     Empty list when no people are seeded yet (fresh install); the UI then
     relies on ``ALLOWED_EMAILS`` alone, so a brand-new operator can sign in
@@ -77,6 +79,7 @@ def allowed_emails() -> list[AllowedEmail]:
     """
     from openexecutive.config import get_settings
 
+    _server_only(request)
     directory_on = get_settings().directory_sync_enabled
     return [
         AllowedEmail(
