@@ -27,6 +27,7 @@ from openexecutive.watch import registry, runner
 from openexecutive.watch import settings as watch_settings
 from openexecutive.watch.jobs import bank_rules
 from openexecutive.watch.registry import WatchJob, WatchRead
+from tests.legacy_rows import archive_the_principal
 
 from .test_delegation_tools import OWNER, TEAM, db, fresh_turn_state  # noqa: F401
 from .test_erpnext_drafts import FakeErpnext, _owner_turn, erp, extension, roster  # noqa: F401
@@ -705,10 +706,9 @@ def test_a_watch_row_is_never_posted_to_the_audit_log(tmp_path: Any) -> None:
 
 
 def test_a_configurer_no_longer_active_stops_the_proposals(job_on: WatchJob, team: SimpleNamespace) -> None:
-    from openexecutive.people import store as people_store
 
     assert bank_rules.configurer() == OWNER
-    people_store.archive_person(team.principal)
+    archive_the_principal(team.principal)
     assert bank_rules.configurer() == ""
     assert bank_rules.proposals((json.loads(_evidence(FEE)),), SETTINGS, TODAY) == ()
 

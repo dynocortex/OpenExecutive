@@ -30,6 +30,7 @@ from openexecutive.orchestrator.schedule_tools import current_session
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 
 @pytest.fixture(autouse=True)
@@ -478,7 +479,7 @@ def test_unlinked_web_user_is_told_how_to_prove_they_are_the_owner() -> None:
 
 
 def test_archived_owner_cannot_change_the_roster(owner_id: int) -> None:
-    people_store.archive_person(owner_id)
+    archive_the_principal(owner_id)
     result = _call(handle_upsert_person, {"full_name": "Cindy Lee"})
     assert result["status"] == "refused"
 

@@ -14,6 +14,7 @@ from openexecutive.api.routes import onboarding as route
 from openexecutive.onboarding import interview_store
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 from .principal_gate_support import CASES, EMAILS, app_client, headers, make_roster
 
@@ -126,7 +127,7 @@ def test_an_unclaimed_workspace_is_set_up_only_from_allowed_emails(
     told how the owner claims it."""
     from openexecutive.api.routes.chat import CLAIM_HINT
 
-    people_store.archive_person(setup["ids"]["principal"])
+    archive_the_principal(setup["ids"]["principal"])
     people_registry.invalidate()
     client = app_client(monkeypatch, signed=False)
     monkeypatch.delenv("ALLOWED_EMAILS", raising=False)

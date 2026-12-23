@@ -33,6 +33,7 @@ from openexecutive.orchestrator.schedule_tools import current_session
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 from tests.unit.offered_tools import capture_offered
 
 EXEC = "exec@example.com"
@@ -1269,7 +1270,7 @@ def test_audit_visibility_matches_the_other_principal_gated_routes(
     from openexecutive.api.routes import alerts as alerts_route
 
     if not claimed:
-        people_store.archive_person(roster.principal)
+        archive_the_principal(roster.principal)
         people_registry.invalidate()
         assert people_store.find_principal_person() is None
     monkeypatch.setattr(alert_store, "DB_PATH", db)

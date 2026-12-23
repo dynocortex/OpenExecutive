@@ -8,6 +8,7 @@ import pytest
 
 from openexecutive.people import store as people_store
 from openexecutive.people.models import AuthorityScope, AvailabilityWindow
+from tests.legacy_rows import archive_the_principal
 
 
 @pytest.fixture()
@@ -248,7 +249,7 @@ def test_find_principal_returns_none_when_absent(db: Path) -> None:
 
 def test_find_principal_skips_archived(db: Path) -> None:
     pid = people_store.upsert_person(full_name="Ex Boss", is_principal=True)
-    people_store.archive_person(pid)
+    archive_the_principal(pid)
     assert people_store.find_principal_person() is None
 
 
