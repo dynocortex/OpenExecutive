@@ -22,6 +22,7 @@ from openexecutive.orchestrator.schedule_tools import set_session
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 # ghostwrite_email's fakes, and its autouse fixtures (a temp DB, a fresh turn pin).
 from .test_delegation_tools import OWNER, FakeMailbox, _session, db, fresh_turn_state  # noqa: F401
@@ -205,7 +206,7 @@ def test_a_reminder_due_in_quiet_hours_waits_and_then_goes(
 
 def test_an_archived_person_gets_nothing(roster: SimpleNamespace, delivered: list[tuple[int, str]]) -> None:
     reminders.add(roster.principal, "x", NOW - timedelta(minutes=1), now=NOW)
-    people_store.archive_person(roster.principal)
+    archive_the_principal(roster.principal)
     people_registry.invalidate()
     asyncio.run(reminders.send_due(NOW))
     assert delivered == []

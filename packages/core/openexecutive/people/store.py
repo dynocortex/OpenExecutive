@@ -1132,14 +1132,26 @@ def archive_demo_person(person_id: int, db_path: Path | None = None) -> bool:
     return True
 
 
+class PrincipalArchiveError(ValueError):
+    """Raised when asked to archive the principal: the install would be left
+    with no one who owns it."""
+
+
 def archive_person(person_id: int, db_path: Path | None = None) -> bool:
-    """Soft-delete a person. Returns True if a row was found and archived."""
+    """Soft-delete a person. Returns True if a row was found and archived.
+    Raises ``PrincipalArchiveError`` for the principal, with nothing changed
+    (the principal moves to someone else first, ``transfer_principal``)."""
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
-            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0",
+            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0 AND is_principal = 0",
             (_now(), person_id),
         )
         archived = cursor.rowcount > 0
+        # The principal is never suspended, so the active one is the one there is.
+        if not archived and conn.execute(
+            "SELECT 1 FROM people WHERE id = ? AND is_principal = 1 AND " + ACTIVE_SQL, (person_id,)
+        ).fetchone():
+            raise PrincipalArchiveError(f"{ACCOUNT_OWNER} can't be archived")
     if archived:
         _after_archive(person_id, db_path)
     return archived
@@ -1200,6 +1212,13 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         email_replies.forget(addresses, db_path=db_path)
     except Exception:
         logger.warning("archive_person: dropping the replies kept for them failed", exc_info=True)
+    if db_path is None:
+        # Their Act as me mailbox credential (a refresh token, one file per
+        # address, delegation.gmail.credential_path): of no use once they're
+        # gone, and a live grant at rest. Only on the live store, whose
+        # credential folder it is. The grant itself is revoked at Google or
+        # Microsoft (docs/deployment.md, Act as me).
+        _forget_mailbox_credentials(person_id, addresses)
     # Their promises from customers and suppliers, and what was proposed to
     # them: theirs alone, with no use once they're gone. After the archive's
     # own transaction, since each proposal's card is closed first. A failure
@@ -1261,6 +1280,33 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
 
 
+
+
+def _forget_mailbox_credentials(person_id: int, addresses: list[str]) -> None:
+    """Delete the Act as me credential file of each of ``addresses`` and
+    audit how many went. Never a reason to fail the archive."""
+    try:
+        from openexecutive.delegation.gmail import credential_path
+
+        deleted = 0
+        for path in {credential_path(a) for a in addresses}:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            deleted += 1
+        if deleted:
+            from openexecutive.audit import log_event
+
+            log_event(
+                "delegation_credential_deleted",
+                f"person #{person_id} archived: their mailbox credential deleted",
+                actor="system",
+                details={"person_id": person_id, "files": deleted},
+                private=True,
+            )
+    except Exception:
+        logger.warning("archive_person: deleting their mailbox credential failed", exc_info=True)
 
 
 def _grant_wildcard(conn: sqlite3.Connection, person_id: int) -> None:

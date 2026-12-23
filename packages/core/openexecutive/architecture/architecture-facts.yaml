@@ -4990,6 +4990,16 @@ people:
     directory removing someone (the directory sync, which suspends with
     `by="directory"`) or the principal pausing someone must not use it.
 
+    Archiving the principal is refused too: `archive_person` raises
+    `PrincipalArchiveError` (the route answers 422, the Executive's
+    `archive_person` tool an error), because a roster with no active
+    principal is unclaimed and any signed-in teammate could claim it. The
+    principal moves first (`transfer_principal`, or setup's re-run). On the
+    live store, archiving also deletes the person's Act as me credential
+    file for each of their addresses (`delegation.gmail.credential_path`)
+    and audits `delegation_credential_deleted`; the grant itself is revoked
+    at Google or Microsoft.
+
     Columns (PRAGMA-guarded additive migration): `suspended`,
     `suspended_by` ("principal" | "directory"), `suspended_at`,
     `restored_at`, plus the directory link `directory_subject` (the

@@ -1263,6 +1263,17 @@ async def handle_archive_person(tool_input: dict[str, Any]) -> str:
         archived = people_store.archive_person(person_id)
         if archived:
             people_registry.invalidate()
+    except people_store.PrincipalArchiveError:
+        _audit(
+            "archive_person", "write", False,
+            f"archive_person id={person_id} refused: the principal",
+            {"person_id": person_id, "archived": False},
+        )
+        return json.dumps({
+            "error": "the principal can't be archived",
+            "person_id": person_id,
+            "detail": "make someone else the principal first",
+        })
     except Exception as exc:
         logger.exception("archive_person: failed")
         _audit("archive_person", "write", False, f"archive_person FAILED id={person_id}: {exc}", {"error": str(exc)[:300]})
