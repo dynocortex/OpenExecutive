@@ -194,6 +194,35 @@ def test_an_unacknowledged_sender_is_not_said_to_have_been_told(roster: SimpleNa
     assert "I told them" in roster_intake._chat_prompt(request)
 
 
+@pytest.mark.parametrize(
+    ("channel", "ref", "field"),
+    [
+        ("slack", "U_SARA", {"slack_user_id": "U_SARA"}),
+        ("telegram", "555", {"telegram_chat_id": "555"}),
+        ("discord", "D_SARA", {"discord_user_id": "D_SARA"}),
+        ("email", "sara@acme.com", {}),
+    ],
+)
+def test_a_suspended_sender_is_dropped_quietly(
+    roster: SimpleNamespace, channel: str, ref: str, field: dict[str, str]
+) -> None:
+    """No request, no card, no reply and no prompt to the principal: a
+    suspended person is out of every access decision."""
+    sara = people_store.upsert_person(full_name="Sara Kim", email="sara@acme.com", **field)
+    people_store.suspend_person(sara, by="principal")
+    ack = AsyncMock()
+    notify = AsyncMock()
+    with patch.object(roster_intake, "notify_principal", new=notify):
+        held = asyncio.run(roster_intake.intake(
+            channel, ref, external_id="m1", payload={"message_id": "m1"},
+            display_name="Sara Kim", send_ack=ack,
+        ))
+    assert held is None
+    ack.assert_not_called()
+    notify.assert_not_called()
+    assert rr.list_requests(None) == []
+
+
 def test_intake_without_a_principal_holds_nothing() -> None:
     assert asyncio.run(roster_intake.intake(
         "slack", "U1", external_id="1", payload={}, send_ack=AsyncMock(),
