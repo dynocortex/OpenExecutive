@@ -3300,22 +3300,20 @@ async def _carry_out(
         from openexecutive.integrations import erpnext_credit
 
         # Final either way: approving again would refuse again.
-        final_text = (
-            erpnext_credit.CHANGED_TEXT if CHANGED_SINCE_PROPOSED in reason
-            else erpnext_credit.SOD_TEXT if erpnext_credit.SOD_REFUSED in reason else None
-        )
-        if final_text is not None:
+        final = erpnext_credit.final_refusal(reason)
+        if final is not None:
+            code, final_text = final
             # Our own code for why it closed (decided_cards_note): a change
             # since the card was left is changed_since_proposed; a refusal
-            # for separation of duties has no code of its own, so the note
-            # gives no reason rather than a wrong one.
-            closed = {"closed_code": CLOSED_CHANGED} if final_text == erpnext_credit.CHANGED_TEXT else {}
+            # for separation of duties or a customer that isn't a company
+            # has no code of its own, so the note gives no reason rather
+            # than a wrong one.
+            closed = {"closed_code": CLOSED_CHANGED} if code == "changed_since_proposed" else {}
             finish_execution(instance.id, STATUS_FAILED, final_payload={**payload, "last_error": reason, **closed})
             audit("erpnext_draft_changed", f"Person {person.id}'s credit-limit raise wasn't made and its card closed", {
                 "person_id": person.id, "decision_id": instance.id, "doctype": doctype, "operation": operation,
                 **_identities(payload),
             })
-            code = "changed_since_proposed" if final_text == erpnext_credit.CHANGED_TEXT else "separation_of_duties"
             raise ApproveRefused(409, code, final_text)
     if operation == "block":
         from openexecutive.integrations import erpnext_block

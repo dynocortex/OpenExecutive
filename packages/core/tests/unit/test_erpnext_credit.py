@@ -272,6 +272,20 @@ def test_an_order_owner_without_the_role_gets_no_card_and_who_can_prepare(
     assert "Ask your credit controller to prepare it." in _prepare(alert, roster.ben).message
 
 
+NOT_A_COMPANY = f"{credit.NOT_A_COMPANY}; Harbor Ltd's customer type is Individual. Nothing was changed."
+
+
+def test_a_customer_that_isnt_a_company_gets_no_card_and_says_why(
+    raises: FakeErpnext, roster: SimpleNamespace,
+) -> None:
+    raises.replies.append(json.dumps({"error": NOT_A_COMPANY}))
+    with pytest.raises(drafts.ApproveRefused) as refused:
+        _prepare(_held(roster), roster.cara)
+    assert (refused.value.status, refused.value.code) == (409, "not_a_company")
+    assert refused.value.message == credit.NOT_A_COMPANY_TEXT
+    assert drafts.open_cards(roster.cara) == [] and drafts.open_cards(roster.principal) == []
+
+
 @pytest.mark.parametrize(("over", "said"), [
     ({"credit": {"order_fits": False}}, "still wouldn't fit"),
     ({"credit": {"order_fits": "yes"}}, "incomplete"),
@@ -404,18 +418,21 @@ def test_a_raise_prepared_by_someone_else_is_sent_as_the_approver_naming_the_ask
     assert raises.claims()["sub"] == OWNER and raises.calls[-1][1]["asked_by"] == TEAM
 
 
-@pytest.mark.parametrize("refusal", [
-    f"{drafts.CHANGED_SINCE_PROPOSED}: the document is not what the card showed.",
-    f"{credit.SOD_REFUSED}: you asked for this credit-limit raise, so someone else approves it.",
+@pytest.mark.parametrize(("refusal", "code", "text"), [
+    (f"{drafts.CHANGED_SINCE_PROPOSED}: the document is not what the card showed.",
+     "changed_since_proposed", credit.CHANGED_TEXT),
+    (f"{credit.SOD_REFUSED}: you asked for this credit-limit raise, so someone else approves it.",
+     "separation_of_duties", credit.SOD_TEXT),
+    (NOT_A_COMPANY, "not_a_company", credit.NOT_A_COMPANY_CLOSED_TEXT),
 ])
-def test_changed_since_proposed_and_sod_refused_close_the_card(
-    raises: FakeErpnext, roster: SimpleNamespace, refusal: str,
+def test_changed_since_proposed_sod_refused_and_not_a_company_close_the_card(
+    raises: FakeErpnext, roster: SimpleNamespace, refusal: str, code: str, text: str,
 ) -> None:
     card = _cara_card(raises, roster)
     raises.replies.append(json.dumps({"error": refusal}))
     with pytest.raises(drafts.ApproveRefused) as refused:
         _approve(card)
-    assert refused.value.code in ("changed_since_proposed", "separation_of_duties")
+    assert (refused.value.code, refused.value.message) == (code, text)
     assert _card(card.id).status == "failed" and drafts.open_cards(roster.cara) == []
 
 
@@ -557,13 +574,16 @@ def test_the_fresh_read_is_the_approvers_own_and_errors_change_nothing(
     assert len(raises.calls) == calls + 2
 
 
-def test_a_submitted_order_shows_the_card_changed_and_is_read_once_a_minute(
-    raises: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any], client: TestClient,
+@pytest.mark.parametrize("refusal", [
+    "Sales Order SAL-ORD-2026-00800 is submitted or cancelled; a raise is for a held draft.",
+    NOT_A_COMPANY,
+])
+def test_a_submitted_order_or_a_customer_no_longer_a_company_shows_the_card_changed_read_once_a_minute(
+    raises: FakeErpnext, roster: SimpleNamespace, signed: dict[str, Any], client: TestClient, refusal: str,
 ) -> None:
     _cara_card(raises, roster)
     calls = len(raises.calls)
-    raises.replies.append(json.dumps({"error": "Sales Order SAL-ORD-2026-00800 is submitted or cancelled; "
-                                                "a raise is for a held draft."}))
+    raises.replies.append(json.dumps({"error": refusal}))
     for _ in range(3):
         assert client.get("/erpnext/drafts", headers={"x-caller-email": CARA}).json()["cards"][0]["changed"] is True
     assert len(raises.calls) == calls + 1
