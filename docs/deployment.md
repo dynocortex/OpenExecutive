@@ -536,6 +536,13 @@ their own address, one file each in the same directory) and turns it on for
 themselves. A team member's mail, drafts, reply cards and audit rows are
 theirs alone: the owner sees only who uses it and how much.
 
+**When someone leaves.** Archiving a person on the People page deletes their
+credential file from `DELEGATION_GOOGLE_CREDENTIALS_DIR` (each of their
+addresses). That stops the Executive using the grant, but the grant itself
+lives at Google or Microsoft: revoke it there too (the Google account's
+third-party access, or the Microsoft account's app permissions). The owner
+can't be archived; make someone else the owner first.
+
 ---
 
 ## Upgrading

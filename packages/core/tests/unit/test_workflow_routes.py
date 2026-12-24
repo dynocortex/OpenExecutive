@@ -32,6 +32,7 @@ from openexecutive.workflows.persistence import (  # noqa: E402
     list_artifact_runs,
     list_runs,
 )
+from tests.legacy_rows import archive_the_principal  # noqa: E402
 
 # -----------------------------------------------------------------------------
 # Persistence
@@ -709,7 +710,7 @@ def test_principal_only_run_with_no_principal_on_the_roster(
 
     ids = _roster()
     _set_mode(mode)
-    people_store.archive_person(ids["principal"])
+    archive_the_principal(ids["principal"])
     for email in (TEAMMATE_EMAIL, PRINCIPAL_EMAIL):
         r = _start(principal_only.client, workflow, email)
         assert r.status_code == 403, (email, r.text)
