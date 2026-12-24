@@ -1,5 +1,5 @@
 """Whether a workflow's run must not go ahead because the person it runs as
-is suspended or archived (owner decision SU1a): the scheduler checks it as
+is suspended or archived: the scheduler checks it as
 each scheduled run fires (``scheduler.runner``), and the resumer as a paused
 run would pick up again (``workflows.resumer``), so a run that paused before
 the suspension never finishes as them, with nobody deciding.
@@ -18,27 +18,27 @@ logger = logging.getLogger(__name__)
 def paused_for(workflow_name: str, run_owner: int | None = None) -> tuple[int | None, str] | None:
     """``(person id, reason)`` when the run must not go ahead, else None.
 
-    The person is the run's owner when it has one (started by hand, or a
-    workflow that reads its creator's mail), else the workflow's creator.
-    A run with neither goes ahead as before. A roster that can't be read
-    answers ``(None, "unreadable")``: fail closed."""
+    Both people it may act as are checked: the run's owner when it has one
+    (started by hand, or a workflow that reads its creator's mail), and the
+    workflow's creator, whose tools its steps use. A run with neither goes
+    ahead as before. A roster that can't be read answers
+    ``(None, "unreadable")``: fail closed."""
     from openexecutive.people.store import get_person
     from openexecutive.workflows.dynamic_store import get_owner
 
     try:
-        person_id = run_owner if run_owner is not None else get_owner(workflow_name)
-        if person_id is None:
-            return None
-        person = get_person(person_id)
+        people = [p for p in dict.fromkeys((run_owner, get_owner(workflow_name))) if p is not None]
+        found = [(p, get_person(p)) for p in people]
     except Exception:
         logger.warning("workflows: who %r runs as couldn't be read", workflow_name, exc_info=True)
         return None, "unreadable"
-    if person is None:
-        return None
-    if person.suspended:
-        return person_id, "owner_suspended"
-    if person.archived:
-        return person_id, "owner_archived"
+    for person_id, person in found:
+        if person is None:
+            continue
+        if person.suspended:
+            return person_id, "owner_suspended"
+        if person.archived:
+            return person_id, "owner_archived"
     return None
 
 

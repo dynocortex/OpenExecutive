@@ -8672,7 +8672,7 @@ workflows:
     next occurrence chained (a Run again row isn't), so the first fire after
     a restore runs. The same check refuses a start by hand (409), from chat
     and Run again (rerun_target, 409, before queueing or closing the card),
-    and resumer._execute_resume ends a paused run whose owner, else creator,
+    and resumer._execute_resume ends a paused run whose owner or creator
     became suspended or archived (workflow_resume_skipped). An unreadable
     roster refuses or skips.
     A gate followed by more steps now resumes: the run pauses at

@@ -424,9 +424,10 @@ async def _execute_resume(
 
     run = _wf_persistence.get_run(row["run_id"], db_path=db_path) or {}
     owner = run.get("owner_person_id")
-    # Never picks up as someone suspended or archived since it paused (SU1a,
-    # ``workflows.paused_owner``): it ends, with its reason, and one audit
-    # row for the principal. Fails closed on a roster that can't be read.
+    # Never picks up as someone suspended or archived since it paused, its
+    # owner or the workflow's creator (``workflows.paused_owner``): it ends,
+    # with its reason, and one audit row for the principal. Fails closed on
+    # a roster that can't be read.
     from openexecutive.workflows.paused_owner import audit_skip, paused_for
 
     name = str(run.get("workflow_name") or row.get("workflow_name") or "")

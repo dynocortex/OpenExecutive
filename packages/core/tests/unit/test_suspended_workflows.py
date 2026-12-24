@@ -160,10 +160,13 @@ def test_a_run_that_paused_before_the_suspension_doesnt_resume_as_them(
         return True
 
     monkeypatch.setattr(resumer, "_drive_resume", drive)
-    for run_id, owner in (("r-scheduled", None), ("r-by-hand", setup.owner)):
+    mate = people_store.upsert_person(full_name="Sam Mate", email="sam@fernway.example", db_path=setup.path)
+    # Scheduled (no owner), started by the creator, and by an active teammate:
+    # its steps use the creator's tools either way.
+    for run_id, owner in (("r-scheduled", None), ("r-by-hand", setup.owner), ("r-by-mate", mate)):
         wf_persistence.create_run(run_id, "mail_digest", "Mail digest", {}, owner_person_id=owner, db_path=setup.path)
     people_store.suspend_person(setup.owner, by=by, db_path=setup.path)  # type: ignore[arg-type]
-    for run_id in ("r-scheduled", "r-by-hand"):
+    for run_id in ("r-scheduled", "r-by-hand", "r-by-mate"):
         row = {"run_id": run_id, "workflow_name": "mail_digest", "resume_state_json": "{}"}
         assert asyncio.run(resumer._execute_resume(row, "claim", db_path=setup.path)) is True
         run = wf_persistence.get_run(run_id, db_path=setup.path)
@@ -172,7 +175,7 @@ def test_a_run_that_paused_before_the_suspension_doesnt_resume_as_them(
     assert driven == []
     skipped = [k["details"] for e, k in setup.audited if e == "workflow_resume_skipped"]
     assert [(d["run_id"], d["reason"]) for d in skipped] == [
-        ("r-scheduled", "owner_suspended"), ("r-by-hand", "owner_suspended"),
+        ("r-scheduled", "owner_suspended"), ("r-by-hand", "owner_suspended"), ("r-by-mate", "owner_suspended"),
     ]
     # Restored, a run that pauses from now on resumes as before.
     people_store.restore_person(setup.owner, db_path=setup.path)
