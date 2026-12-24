@@ -202,10 +202,13 @@ def test_indexed_under_real_filename_not_temp_path(client: TestClient) -> None:
     assert not any(m["filename"].startswith("tmp") for m in store.added)
 
 
-def test_delete_removes_chunks_from_the_index(client: TestClient) -> None:
+def test_delete_removes_chunks_from_the_index(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The bug: DELETE matched on `filename`, which held the temp name, so it
     removed nothing, unlinked the on-disk copy and still returned 200 —
     leaving the chunks permanently unreachable."""
+    # Deleting is the uploader's or the owner's: here, local login's on an
+    # install nobody has claimed yet (documents._deleter).
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
     assert _upload(client).status_code == 200
     store: _CapturingStore = client.app.state.store  # type: ignore[attr-defined]
     assert store.rows
@@ -217,7 +220,10 @@ def test_delete_removes_chunks_from_the_index(client: TestClient) -> None:
     assert store.rows == {}, "DELETE must drop the document's chunks, not just the file"
 
 
-def test_delete_leaves_other_documents_indexed(client: TestClient) -> None:
+def test_delete_leaves_other_documents_indexed(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Deleting is the uploader's or the owner's: here, local login's on an
+    # install nobody has claimed yet (documents._deleter).
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
     files = {"file": ("other.md", io.BytesIO(b"# Other\nUnrelated content."), "text/markdown")}
     assert client.post("/documents", files=files, data={"domain": "hr"}).status_code == 200
     assert _upload(client).status_code == 200

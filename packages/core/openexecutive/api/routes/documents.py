@@ -947,12 +947,18 @@ async def delete_document(
     path = docs_dir / safe
     if not path.exists():
         raise HTTPException(status_code=404, detail="Document not found")
-    # A tagged document is deleted only by someone who may read its record.
     row = _row_of(safe)
-    if row is not None and row.tag is not None:
-        viewer = await asyncio.to_thread(_viewer, request)
-        if not await _may_read_tagged(viewer, row.tag):
-            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    viewer = await asyncio.to_thread(_viewer, request)
+    # A tagged document is deleted only by someone who may read its record.
+    if row is not None and row.tag is not None and not await _may_read_tagged(viewer, row.tag):
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    # And any document only by its uploader or the principal, as for its
+    # link (``_may_tag``): it is gone from everyone's knowledge base.
+    allowed, by = await asyncio.to_thread(_deleter, request, viewer, row)
+    if not allowed:
+        raise HTTPException(
+            status_code=403, detail="Only the person who uploaded this document, or the owner, can delete it.",
+        )
 
     store = (
         request.app.state.store
@@ -974,4 +980,48 @@ async def delete_document(
         await asyncio.to_thread(record_docs.forget, safe)
     except Exception:
         logger.warning("documents: a deleted document's row couldn't be dropped", exc_info=True)
+    _audit_delete(safe, by, request)
     return {"deleted": safe}
+
+
+def _deleter(request: Request | None, viewer: Any, row: Any) -> tuple[bool, int | None]:
+    """Whether the caller may delete a company document, and their People
+    id: its uploader or the principal (``_may_tag``), checked as the person
+    this page's request verifies (``_viewer``); and the principal as every
+    principal-only route resolves them too, an install nobody has claimed
+    yet included (``chat._caller_is_principal_or_unclaimed``: local login,
+    the CLI), since an upload there records no uploader. Fails closed."""
+    if viewer is not None and _may_tag(viewer, row):
+        return True, int(viewer.person_id)
+    if request is None:
+        return False, None
+    try:
+        from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+        from openexecutive.people.store import find_principal_person
+
+        if _caller_is_principal_or_unclaimed(request):
+            principal = find_principal_person()
+            return True, principal.id if principal is not None else None
+    except Exception:
+        logger.warning("documents: who may delete couldn't be checked", exc_info=True)
+    return False, None
+
+
+def _audit_delete(filename: str, by: int | None, request: Request | None) -> None:
+    """One row per deleted company document: its name and who deleted it.
+    Never a reason to fail the delete, which is done."""
+    try:
+        from openexecutive.api import caller as api_caller
+        from openexecutive.audit import log_event
+
+        log_event(
+            "document_deleted",
+            "Deleted a company document",
+            actor=api_caller.actor(request) if request is not None else "system",
+            details={"filename": filename[:200], "by": by},
+            # Nobody's on an install not claimed yet: then the principal's.
+            private_to_person=by,
+            principal_only=by is None,
+        )
+    except Exception:
+        logger.warning("documents: the deletion couldn't be audited", exc_info=True)

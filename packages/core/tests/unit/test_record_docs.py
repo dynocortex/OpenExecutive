@@ -875,3 +875,28 @@ def test_the_documents_read_row_is_never_left_open(monkeypatch: pytest.MonkeyPat
     else:
         assert rows[0]["private_to_person"] is None and rows[0]["private"] is True
 
+
+
+def test_a_document_is_deleted_only_by_its_uploader_or_the_owner_and_each_deletion_is_audited(
+    on: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    _add(on, uploaded_by=on.teammate)
+    _add(on, "owners.md", "The owner's notes.", uploaded_by=on.principal)
+    _add(on, "old.md", "From before uploaders were kept.")
+    # Not someone else's, nor one with no uploader; not for the operator acting
+    # for the teammate, nor the teammate on an unsigned request.
+    for name, headers in (("owners.md", MATE), ("old.md", MATE), (DOC, _as("operator", TEAM)),
+                          (DOC, {"x-caller-email": TEAM})):
+        got = client.delete(f"/documents/{name}", headers=headers)
+        assert got.status_code == 403 and "uploaded" in got.json()["detail"], (name, got.text)
+    assert {"owners.md", "old.md", DOC} <= {p.name for p in on.docs.iterdir()}
+    # The teammate deletes their own; the principal anyone's, an old one's included.
+    assert client.delete(f"/documents/{DOC}", headers=MATE).status_code == 200
+    for name in ("owners.md", "old.md"):
+        assert client.delete(f"/documents/{name}", headers=_as("operator")).status_code == 200
+    assert not any(p.name in {"owners.md", "old.md", DOC} for p in on.docs.iterdir())
+    deleted = [(k["details"]["filename"], k["details"]["by"], k["private_to_person"])
+               for e, _s, k in on.audited if e == "document_deleted"]
+    assert deleted == [(DOC, on.teammate, on.teammate), ("owners.md", on.principal, on.principal),
+                       ("old.md", on.principal, on.principal)]
