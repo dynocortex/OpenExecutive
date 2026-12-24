@@ -1315,6 +1315,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             party_cards.forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
+    # The cards only they could decide pass to the principal, to read and
+    # dismiss (people.leaver_cards). After the promise and party-link cards
+    # above are closed. Never a reason to fail the archive.
+    try:
+        from openexecutive.people.leaver_cards import pass_to_principal as pass_cards
+
+        pass_cards(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: passing their cards failed", exc_info=True)
     # Their saved workflows move to the principal; one that reads their mail
     # or writes email as them moves switched off (workflows.leaver). Never
     # raises for one workflow; never a reason to fail the archive.

@@ -3477,8 +3477,12 @@ async def dismissed(instance: Any) -> None:
     """After a card was dismissed: the audit row (nothing was written)."""
     payload = _payload(instance)
     person_id = payload.get("person_id")
-    audit("erpnext_draft_dismissed", f"Person {person_id} dismissed an ERPNext draft card", {
-        "person_id": person_id, "decision_id": instance.id, "doctype": payload.get("doctype"),
+    # Who tapped Dismiss: the principal, for a card passed to them when its
+    # person left (people.leaver_cards).
+    by = getattr(instance, "resolver_person_id", None) or person_id
+    audit("erpnext_draft_dismissed", f"Person {by} dismissed an ERPNext draft card", {
+        "person_id": person_id, "dismissed_by": by, "passed": bool(getattr(instance, "passed_at", None)),
+        "decision_id": instance.id, "doctype": payload.get("doctype"),
     })
 
 

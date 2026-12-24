@@ -63,7 +63,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     alert_ack alert_dismissed_own_copy alert_reopened alert_reopened_own_copy alert_snoozed
     alert_snoozed_own_copy alert_sweep alert_unsnoozed alert_unsnoozed_own_copy alerts_bulk_ack
     answer_check approvals_offer_kept artifact_archived artifact_deleted artifact_restored audit_text_cleared
-    auth_login auth_logout cache_event chat_card_sent
+    auth_login auth_logout cache_event cards_passed_to_principal chat_card_sent
     contact_change_accepted contact_change_dismissed contact_change_undone contact_note_edited
     contact_note_removed contacts_kept cost_cap_reached decision_class_mode_changed
     delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed
