@@ -2153,7 +2153,8 @@ knowledge:
         the principal's (documents._deleter: _may_tag, or the principal as
         principal-only routes resolve them, an unclaimed install included),
         403 otherwise, and writes a document_deleted audit row (name and
-        who, private to the deleter).
+        who, principal-only). Uploading over an existing document replaces
+        it and follows the same rule, with a document_replaced row.
 
         The knowledge page shows ONE Company documents list: these uploads
         plus synced Drive and OneDrive files and Notion pages (GET

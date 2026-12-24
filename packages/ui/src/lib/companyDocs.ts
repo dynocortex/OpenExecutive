@@ -18,6 +18,8 @@ export interface UploadedDocIn {
   record?: DocRecord | null;
   /** Whether the viewer may link it to a record or remove its link. */
   may_tag?: boolean;
+  /** Whether the viewer may delete it: its uploader or the owner. */
+  may_delete?: boolean;
 }
 
 /** The ERP record a document is linked to. */

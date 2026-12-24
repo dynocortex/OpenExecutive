@@ -275,6 +275,17 @@ async def _upload_checked(
             status_code=403,
             detail="A document with this name can't be replaced. Rename the file and upload it again.",
         )
+    # Uploading over any document replaces it for everyone, as a delete does:
+    # its uploader's or the principal's (``_deleter``).
+    replaced_by: int | None = None
+    if existed:
+        may_replace, replaced_by = await asyncio.to_thread(_deleter, request, viewer, row)
+        if not may_replace:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the person who uploaded this document, or the owner, can replace it. "
+                "Rename the file and upload it again.",
+            )
     if asked and existed and not _may_tag(viewer, row):
         raise HTTPException(
             status_code=403, detail="Only the person who uploaded this document, or the owner, can link it.",
@@ -367,6 +378,8 @@ async def _upload_checked(
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
         await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
+        if existed:
+            _audit_document("document_replaced", "Replaced a company document", safe_filename, replaced_by, request)
         if wanted is not None and tag is not None and viewer is not None:
             _audit_tag("record_tag_set", "Linked a document to an ERP record", viewer, safe_filename, tag.doctype, request)
 
@@ -993,7 +1006,7 @@ async def delete_document(
         await asyncio.to_thread(record_docs.forget, safe)
     except Exception:
         logger.warning("documents: a deleted document's row couldn't be dropped", exc_info=True)
-    _audit_delete(safe, by, request)
+    _audit_document("document_deleted", "Deleted a company document", safe, by, request)
     return {"deleted": safe}
 
 
@@ -1033,21 +1046,21 @@ def _deleter(request: Request | None, viewer: Any, row: Any) -> tuple[bool, int 
     return True, principal.id if principal is not None else None
 
 
-def _audit_delete(filename: str, by: int | None, request: Request | None) -> None:
-    """One row per deleted company document: its name and who deleted it.
-    Never a reason to fail the delete, which is done."""
+def _audit_document(event: str, summary: str, filename: str, by: int | None, request: Request | None) -> None:
+    """One row per company document deleted or replaced: its name and who.
+    The principal's to read in full (the document was everyone's), never
+    cut to the action as a teammate's private row is. Never a reason to
+    fail what is done."""
     try:
         from openexecutive.api import caller as api_caller
         from openexecutive.audit import log_event
 
         log_event(
-            "document_deleted",
-            "Deleted a company document",
+            event,
+            summary,
             actor=api_caller.actor(request) if request is not None else "system",
             details={"filename": filename[:200], "by": by},
-            # Nobody's on an install not claimed yet: then the principal's.
-            private_to_person=by,
-            principal_only=by is None,
+            principal_only=True,
         )
     except Exception:
-        logger.warning("documents: the deletion couldn't be audited", exc_info=True)
+        logger.warning("documents: %s couldn't be audited", event, exc_info=True)

@@ -177,9 +177,12 @@ def test_get_document_rejects_dotfile(client: TestClient) -> None:
 # ── #113: stable, filename-derived document identity ──────────────────────
 
 
-def test_reupload_upserts_instead_of_duplicating(client: TestClient) -> None:
+def test_reupload_upserts_instead_of_duplicating(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The bug: each upload staged to a fresh temp path, so chunk ids (an MD5
     of that path) never collided and the upsert always inserted."""
+    # Replacing is the uploader's or the owner's: here, local login's on an
+    # install nobody has claimed yet (documents._deleter).
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
     store: _CapturingStore = client.app.state.store  # type: ignore[attr-defined]
 
     assert _upload(client).status_code == 200
@@ -444,10 +447,13 @@ def test_a_pdf_met_by_busy_parsers_is_a_503_not_an_empty_index(
     assert not (tmp_path / "company" / "docs" / "lease.pdf").exists()
 
 
-def test_reupload_of_a_shorter_version_drops_the_old_tail(client: TestClient) -> None:
+def test_reupload_of_a_shorter_version_drops_the_old_tail(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Chunk ids are filename + position, so a shorter new version used to
     overwrite only the first positions and leave the old later chunks
     searchable."""
+    # Replacing is the uploader's or the owner's: here, local login's on an
+    # install nobody has claimed yet (documents._deleter).
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
     store: _CapturingStore = client.app.state.store  # type: ignore[attr-defined]
     long_text = " ".join(f"old{i}" for i in range(1500))
     files = {"file": ("plan.md", io.BytesIO(long_text.encode()), "text/markdown")}
