@@ -71,8 +71,11 @@ def schedule_dynamic_workflow_cadence(
 
 
 def _has_pending_row(name: str, db_path: Path | None) -> bool:
-    """Whether a pending dynamic_workflow row for ``name`` is queued."""
+    """Whether the next scheduled run of ``name`` is queued: a pending
+    dynamic_workflow row other than a Run again, which is a one-off
+    (``failure_alerts.RERUN_SCOPE_PREFIX``) and never chains."""
     from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+    from openexecutive.workflows.failure_alerts import RERUN_SCOPE_PREFIX
 
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
@@ -84,8 +87,8 @@ def _has_pending_row(name: str, db_path: Path | None) -> bool:
             return False
         return conn.execute(
             "SELECT 1 FROM scheduled_actions WHERE kind = 'dynamic_workflow' AND status = 'pending' "
-            "AND channel_ref = ? LIMIT 1",
-            (name,),
+            "AND channel_ref = ? AND COALESCE(scope_key, '') NOT LIKE ? LIMIT 1",
+            (name, RERUN_SCOPE_PREFIX + "%"),
         ).fetchone() is not None
 
 
