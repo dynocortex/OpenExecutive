@@ -378,3 +378,24 @@ def test_the_command_says_not_finished_when_the_file_isnt_rewritten(
     assert got.exit_code == 3  # type: ignore[attr-defined]
     assert got.output.startswith("Not finished") and "run the dry run and the erase again" in got.output.lower()  # type: ignore[attr-defined]
     assert "Erased:" not in got.output  # type: ignore[attr-defined]
+
+
+def test_a_held_file_never_holds_the_writers_lock_for_long(db: Path, team: dict[str, int]) -> None:
+    """Each checkpoint try waits about two seconds at most, not the minute
+    VACUUM may take: it holds the writer's lock while it waits, and the
+    running API's writes give up after five."""
+    import time
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("INSERT INTO chat_topics (owner_person_id, name, created_at) VALUES (1, 'x', 'now')")
+    reader = sqlite3.connect(db, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM chat_messages").fetchone()
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError):
+            erasure._scrub(db, tries=2, wait=0.01)
+        assert time.monotonic() - started < 15
+    finally:
+        reader.close()

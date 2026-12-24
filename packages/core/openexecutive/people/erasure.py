@@ -288,14 +288,19 @@ def _delete_local(listed: Plan, path: Path) -> None:
                 conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (listed.person_id,))  # noqa: S608 — constant names
 
 
-def _scrub(path: Path, *, tries: int = 5, wait: float = 1.0, timeout: float = 60.0) -> None:
+def _scrub(
+    path: Path, *, tries: int = 5, wait: float = 1.0, timeout: float = 60.0, checkpoint_timeout: float = 2.0,
+) -> None:
     """Leave none of the deleted bytes readable in the file: fold the
     write-ahead log in, rewrite the file without its free pages (VACUUM),
     and empty the log again. A checkpoint doesn't raise while a reader (the
     running API) holds a snapshot: it reports itself busy, and the old pages
     stay. So each is checked, and tried again a few times; still busy, or a
     file too busy to VACUUM, raises sqlite3.OperationalError. The rows are
-    gone either way: the operator runs the command again when it's quiet."""
+    gone either way: the operator runs the command again when it's quiet.
+    A checkpoint waits ``checkpoint_timeout`` at most, as it holds the
+    writer's lock while it waits and the running API's writes give up after
+    a few seconds; VACUUM gets ``timeout``."""
     import time
 
     conn = sqlite3.connect(str(path), timeout=timeout, isolation_level=None)
@@ -303,8 +308,10 @@ def _scrub(path: Path, *, tries: int = 5, wait: float = 1.0, timeout: float = 60
         for step in ("checkpoint", "vacuum", "checkpoint"):
             for attempt in range(tries):
                 if step == "vacuum":
+                    conn.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)}")
                     conn.execute("VACUUM")
                     break
+                conn.execute(f"PRAGMA busy_timeout = {int(checkpoint_timeout * 1000)}")
                 # (busy, frames in the log, frames checkpointed): done when not
                 # busy and every frame is in the file; -1s outside WAL mode.
                 row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
