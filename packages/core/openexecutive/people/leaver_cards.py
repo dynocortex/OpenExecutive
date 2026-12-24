@@ -138,8 +138,14 @@ def _invite(payload: dict[str, Any]) -> list[str]:
 def _actions(payload: dict[str, Any]) -> list[str]:
     lines = _why(payload)
     for action in payload.get("actions") or []:
-        if isinstance(action, dict) and _text(action.get("summary")):
+        if not isinstance(action, dict):
+            continue
+        if _text(action.get("summary")):
             lines.append(f"- {_text(action['summary'])}")
+        # What the action carries, as the card shows it (action_cards): the
+        # message to send, an invite's description, the files' names.
+        if _text(action.get("text")):
+            lines += [f"  {line}" for line in _text(action["text"]).split("\n")]
     return lines
 
 

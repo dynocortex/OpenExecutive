@@ -278,3 +278,21 @@ def test_a_passed_card_uses_the_installs_product_words(
     people_store.archive_person(roster["dana"])
     text = client.get(f"/decisions/{card_id}", headers=OWNER).json()["passed_text"]
     assert "ERPNext" not in text
+
+
+def test_a_passed_actions_card_shows_what_each_action_carries(roster: dict[str, int], client: TestClient) -> None:
+    from openexecutive.delegation import action_cards
+
+    message = "Hi Ben,\nThe Acme call moved to Tuesday 10:00. Can you bring the Q1 numbers?"
+    action = action_cards._check_message(
+        {"kind": "message", "person_id": roster["ben"], "text": message}, people_store.get_person(roster["dana"]),
+    )
+    assert isinstance(action, dict)
+    card_id = _card("delegation_actions", roster["dana"],
+                    {"person_id": roster["dana"], "why": "From Acme's mail", "actions": [action]})
+    people_store.archive_person(roster["dana"])
+    text = client.get(f"/decisions/{card_id}", headers=OWNER).json()["passed_text"]
+    assert text.split("\n") == [
+        "Actions from their mail", "From Acme's mail", "- Message Ben Teammate",
+        "  Hi Ben,", "  The Acme call moved to Tuesday 10:00. Can you bring the Q1 numbers?",
+    ]
