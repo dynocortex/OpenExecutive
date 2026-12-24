@@ -424,6 +424,25 @@ async def _execute_resume(
 
     run = _wf_persistence.get_run(row["run_id"], db_path=db_path) or {}
     owner = run.get("owner_person_id")
+    # Never picks up as someone suspended or archived since it paused (SU1a,
+    # ``workflows.paused_owner``): it ends, with its reason, and one audit
+    # row for the principal. Fails closed on a roster that can't be read.
+    from openexecutive.workflows.paused_owner import audit_skip, paused_for
+
+    name = str(run.get("workflow_name") or row.get("workflow_name") or "")
+    paused = paused_for(name, owner if isinstance(owner, int) and not isinstance(owner, bool) else None)
+    if paused is not None:
+        reason = (
+            "it stopped because the person it runs as was suspended or removed while it waited"
+            if paused[1] != "unreadable" else "it stopped because who it runs as couldn't be checked"
+        )
+        logger.info("resumer: run %s not resumed: %s (person %s)", row["run_id"], paused[1], paused[0])
+        _abandon_resume(row["run_id"], reason, db_path=db_path)
+        audit_skip(
+            "workflow_resume_skipped", "Didn't resume a paused workflow run: its owner is suspended or archived",
+            name, paused, run_id=row["run_id"],
+        )
+        return True
     # Spent for whoever started it: its owner when someone started it by
     # hand, else whoever tapped Run again (kept on its resume payload).
     spender = owner if isinstance(owner, int) and not isinstance(owner, bool) else _spent_for(row)

@@ -163,6 +163,12 @@ def rerun_target(run: dict[str, Any]) -> tuple[str, str, int | None]:
     if defn is not None and defn.cadence:
         if not defn.is_active:
             raise RerunRefused(409, "That workflow is switched off. Switch it on first.")
+        # Refused before anything is queued or closed: the scheduler would
+        # only skip it (``workflows.paused_owner``), with nobody told.
+        from openexecutive.workflows.paused_owner import start_refusal
+
+        if (paused := start_refusal(name)) is not None:
+            raise RerunRefused(409, paused)
         return "dynamic_workflow", name, defn.cadence_person_id
     raise RerunRefused(409, "Start this one again from its page.")
 

@@ -2859,33 +2859,19 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
 
 
 def _owner_paused(name: str, action: ScheduledAction) -> bool:
-    """Whether the creator of the workflow ``name`` is suspended, so this
-    fire is skipped: logged, with one audit row for the principal. A
-    workflow with no recorded creator, or one the roster can't place, runs
-    as before; a roster that can't be read skips, failing closed."""
-    from openexecutive.people.store import get_person
-    from openexecutive.workflows.dynamic_store import get_owner
+    """Whether this fire of the workflow ``name`` is skipped because its
+    creator is suspended or archived (``workflows.paused_owner``): logged,
+    with one audit row for the principal. A roster that can't be read
+    skips, failing closed."""
+    from openexecutive.workflows.paused_owner import audit_skip, paused_for
 
-    try:
-        owner_id = get_owner(name)
-        if owner_id is None:
-            return False
-        person = get_person(owner_id)
-        if person is None or not person.suspended:
-            return False
-    except Exception:
-        logger.warning("scheduler: dynamic_workflow %r: its creator couldn't be read; skipped", name, exc_info=True)
-        return True
-    logger.info("scheduler: dynamic_workflow %r skipped: its creator %d is suspended", name, owner_id)
-    from openexecutive.audit import log_event
-
-    log_event(
-        "workflow_run_skipped",
-        "Skipped a scheduled workflow run: its creator is suspended",
-        actor="scheduler",
-        details={"workflow": name[:200], "owner_person_id": owner_id, "reason": "owner_suspended",
-                 "action_id": action.id},
-        principal_only=True,
+    paused = paused_for(name)
+    if paused is None:
+        return False
+    logger.info("scheduler: dynamic_workflow %r skipped: %s (person %s)", name, paused[1], paused[0])
+    audit_skip(
+        "workflow_run_skipped", "Skipped a scheduled workflow run: its creator is suspended or archived",
+        name, paused, action_id=action.id,
     )
     return True
 
