@@ -386,6 +386,20 @@ def _gate_numbers(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _percent(rate: float) -> str:
+    """``rate`` (0 to 1) as a percentage to one decimal, without a trailing
+    ".0", and never rounded up to 100% or down to 0%, so a flag never reads
+    "100%" for a rate that wasn't."""
+    # Rounded to one decimal first, so 0.55 (55.00000000000001 in floating
+    # point) and 0.7895 both read whole: "55%", "79%".
+    pct = round(rate * 100, 1)
+    if pct >= 100 and rate < 1:
+        return "99.9%"
+    if pct <= 0 and rate > 0:
+        return "0.1%"
+    return f"{pct:.0f}%" if pct == round(pct) else f"{pct:.1f}%"
+
+
 def _by_person(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     """The decided cards in ``rows`` by who decided them."""
     found: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -412,7 +426,7 @@ def _gate_flags(
         flags.append({
             "resolved_by": person, "flag": "approving_more_faster",
             "why": (
-                f"Approved {rate:.0%} of {now['decided']} cards (before: {before['approval_rate']:.0%}), "
+                f"Approved {_percent(rate)} of {now['decided']} cards (before: {_percent(before['approval_rate'])}), "
                 f"deciding in a median {median:g}s (before: {before['median_seconds']:g}s)."
             ),
         })
