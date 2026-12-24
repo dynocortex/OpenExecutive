@@ -65,6 +65,9 @@ export interface DocRow {
   record: DocRecord | null;
   /** Upload: whether the viewer may link it or remove its link. */
   mayTag: boolean;
+  // Its uploader or the owner (DELETE /documents/{filename}); a server
+  // that doesn't say keeps Delete, and answers for itself.
+  mayDelete: boolean;
 }
 
 export const SOURCE_LABELS: Record<DocSource, string> = {
@@ -101,6 +104,7 @@ export function mergeDocs(
       standing: d.standing === true,
       record: d.record ?? null,
       mayTag: d.may_tag === true,
+      mayDelete: d.may_delete !== false,
     })),
     ...[
       ["drive", drive] as const,
@@ -122,6 +126,7 @@ export function mergeDocs(
         standing: false,
         record: null,
         mayTag: false,
+        mayDelete: false,
       })),
     ),
   ];

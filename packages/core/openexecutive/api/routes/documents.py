@@ -485,6 +485,18 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
             return True
         return uploaded.get(name) is not None and uploaded.get(name) == viewer.person_id
 
+    # Who may delete which (``_deleter``): the principal any, as principal-only
+    # routes resolve them; anyone else, verified, what they uploaded.
+    deleter = await asyncio.to_thread(_viewer, request) if docs and viewer is None else viewer
+    principal_deletes = bool(docs) and (
+        (deleter is not None and deleter.principal) or await asyncio.to_thread(_principal_or_unclaimed, request)
+    )
+
+    def delete_rights(name: str) -> bool:
+        if principal_deletes:
+            return True
+        return deleter is not None and uploaded.get(name) is not None and uploaded.get(name) == deleter.person_id
+
     out: dict[str, Any] = {
         "documents": [
             {
@@ -492,6 +504,7 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
                 "standing": doc["filename"] in standing,
                 "record": _tag_out(tagged[doc["filename"]]) if doc["filename"] in tagged else None,
                 "may_tag": tag_rights(doc["filename"]),
+                "may_delete": delete_rights(doc["filename"]),
             }
             for doc in docs
         ],
@@ -984,6 +997,21 @@ async def delete_document(
     return {"deleted": safe}
 
 
+def _principal_or_unclaimed(request: Request | None) -> bool:
+    """Whether the caller is the principal as every principal-only route
+    resolves them, an install nobody has claimed yet included
+    (``chat._caller_is_principal_or_unclaimed``). Fails closed."""
+    if request is None:
+        return False
+    try:
+        from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+
+        return _caller_is_principal_or_unclaimed(request)
+    except Exception:
+        logger.warning("documents: who may delete couldn't be checked", exc_info=True)
+        return False
+
+
 def _deleter(request: Request | None, viewer: Any, row: Any) -> tuple[bool, int | None]:
     """Whether the caller may delete a company document, and their People
     id: its uploader or the principal (``_may_tag``), checked as the person
@@ -993,18 +1021,16 @@ def _deleter(request: Request | None, viewer: Any, row: Any) -> tuple[bool, int 
     the CLI), since an upload there records no uploader. Fails closed."""
     if viewer is not None and _may_tag(viewer, row):
         return True, int(viewer.person_id)
-    if request is None:
+    if not _principal_or_unclaimed(request):
         return False, None
-    try:
-        from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
-        from openexecutive.people.store import find_principal_person
+    from openexecutive.people.store import find_principal_person
 
-        if _caller_is_principal_or_unclaimed(request):
-            principal = find_principal_person()
-            return True, principal.id if principal is not None else None
+    try:
+        principal = find_principal_person()
     except Exception:
-        logger.warning("documents: who may delete couldn't be checked", exc_info=True)
-    return False, None
+        logger.warning("documents: the principal couldn't be read", exc_info=True)
+        principal = None
+    return True, principal.id if principal is not None else None
 
 
 def _audit_delete(filename: str, by: int | None, request: Request | None) -> None:

@@ -884,6 +884,14 @@ def test_a_document_is_deleted_only_by_its_uploader_or_the_owner_and_each_deleti
     _add(on, uploaded_by=on.teammate)
     _add(on, "owners.md", "The owner's notes.", uploaded_by=on.principal)
     _add(on, "old.md", "From before uploaders were kept.")
+
+    def may_delete(headers: dict[str, str]) -> dict[str, bool]:
+        docs = client.get("/documents", headers=headers).json()["documents"]
+        return {d["filename"]: d["may_delete"] for d in docs}
+
+    # The list says so, so Delete is offered only where it works.
+    assert may_delete(MATE) == {DOC: True, "owners.md": False, "old.md": False}
+    assert may_delete(_as("operator")) == {DOC: True, "owners.md": True, "old.md": True}
     # Not someone else's, nor one with no uploader; not for the operator acting
     # for the teammate, nor the teammate on an unsigned request.
     for name, headers in (("owners.md", MATE), ("old.md", MATE), (DOC, _as("operator", TEAM)),
