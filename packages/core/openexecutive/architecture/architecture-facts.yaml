@@ -5000,6 +5000,24 @@ people:
     and audits `delegation_credential_deleted`; the grant itself is revoked
     at Google or Microsoft.
 
+    Archiving moves the person's saved workflows to the principal
+    (`workflows.leaver.pass_to_principal`, the last step of `_after_archive`):
+    `dynamic_store.set_owner` (the only owner write after insert) makes the
+    principal the owner, so runs, costs and first-write approvals are theirs;
+    `cadence_person_id` moves when it was the leaver, and the queued run is
+    re-made for the new recipient. The approved targets are forgotten
+    (`approved_targets.forget_all`). A workflow that reads the leaver's mail
+    or calendar (`workflow_reads.reads`) or drafts, sends or answers email as
+    them (`workflow_email.TOOLS`) moves switched off with its queued run
+    dropped: live, it would read the principal's own mailbox unseen.
+    Switching it on is the principal's review (the activate route's creator
+    check). Someone else's workflow that only sent results to the leaver
+    keeps its owner and sends them to that owner. Each workflow moves on its
+    own; one failure is logged and never fails the archive. The principal
+    gets a private Home card (alert source `workflows_passed`) naming what
+    moved and what is off, and a `workflows_passed_to_principal` audit row
+    (names only). Earlier runs keep their owner and stay private.
+
     Columns (PRAGMA-guarded additive migration): `suspended`,
     `suspended_by` ("principal" | "directory"), `suspended_at`,
     `restored_at`, plus the directory link `directory_subject` (the
