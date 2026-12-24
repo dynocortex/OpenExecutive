@@ -391,7 +391,7 @@ def test_the_approving_more_faster_flag_at_each_threshold(
 
 
 @pytest.mark.parametrize(("rate", "text"), [
-    (1.0, "100%"), (0.95, "95%"), (0.8, "80%"), (0.0, "0%"),
+    (1.0, "100%"), (0.95, "95%"), (0.8, "80%"), (0.0, "0%"), (0.55, "55%"), (0.57, "57%"), (0.28, "28%"),
     (0.9667, "96.7%"), (0.996, "99.6%"), (0.9997, "99.9%"), (0.0004, "0.1%"),
 ])
 def test_a_flag_rate_reads_whole_only_when_it_is_whole(rate: float, text: str) -> None:
