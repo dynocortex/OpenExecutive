@@ -265,11 +265,13 @@ def claim_for_execution(
     db_path: Path | None = None,
 ) -> bool:
     """proposed → executing, compare-and-set. True for the one caller that
-    claimed it; everyone else gets False and must not act."""
+    claimed it; everyone else gets False and must not act. A card passed to
+    the principal because its approver left (``passed_at``) is never
+    claimed: nothing carries it out, a tap or a path that acts on its own."""
     with _get_conn(db_path or _db_path()) as conn:
         result = conn.execute(
             "UPDATE decision_instances SET status = ?, resolver_person_id = ? "
-            "WHERE id = ? AND status = ?",
+            "WHERE id = ? AND status = ? AND passed_at IS NULL",
             (STATUS_EXECUTING, resolver_person_id, instance_id, STATUS_PROPOSED),
         )
         return result.rowcount == 1

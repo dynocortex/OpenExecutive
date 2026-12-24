@@ -196,3 +196,85 @@ def test_the_passed_classes_are_the_approver_only_ones() -> None:
     assert {"delegation_reply", "delegation_actions", "delegation_invite", "app_action", "erpnext_draft",
             "erpnext_rule"} <= set(classes)
     assert "meeting_scheduling" not in classes and "department_action" not in classes
+
+
+def test_a_passed_card_is_never_claimed_by_a_path_that_acts_on_its_own(roster: dict[str, int]) -> None:
+    card_id = _card("delegation_reply", roster["dana"], {"person_id": roster["dana"]})
+    other = _card("delegation_reply", roster["ben"], {"person_id": roster["ben"]})
+    people_store.archive_person(roster["dana"])
+    # Handle it, a follow-up or an invite accepted on its own claims first.
+    assert not decision_ledger.claim_for_execution(card_id, resolver_person_id=roster["dana"])
+    assert _get(card_id).status == decision_ledger.STATUS_PROPOSED
+    assert decision_ledger.claim_for_execution(other, resolver_person_id=roster["ben"])
+
+
+@pytest.mark.parametrize(("decision_class", "event"), [
+    ("erpnext_draft", "erpnext_draft_dismissed"), ("erpnext_rule", "erpnext_rule_dismissed"),
+])
+def test_a_dismissed_passed_card_is_audited_as_the_principals_dismissal(
+    roster: dict[str, int], client: TestClient, audited: list[tuple[str, dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch, decision_class: str, event: str,
+) -> None:
+    rows: list[tuple[str, str, dict[str, Any]]] = []
+    module = "erpnext_drafts" if decision_class == "erpnext_draft" else "erpnext_rules"
+    monkeypatch.setattr(f"openexecutive.integrations.{module}.audit",
+                        lambda kind, summary, details=None, **_: rows.append((kind, summary, details or {})))
+    card_id = _card(decision_class, roster["dana"])
+    people_store.archive_person(roster["dana"])
+    assert client.post(f"/decisions/{card_id}/reject", json={"reason": ""}, headers=OWNER).status_code == 200
+    (kind, summary, details) = [r for r in rows if r[0] == event][0]
+    assert summary.startswith(f"Person {roster['owner']} dismissed")
+    assert details["dismissed_by"] == roster["owner"] and details["person_id"] == roster["dana"] and details["passed"]
+
+
+LONG_BODY = "Thanks for the order. " * 120  # past a chat card's 1,800 characters
+
+
+@pytest.mark.parametrize(("decision_class", "payload", "expected"), [
+    ("delegation_reply",
+     {"from_name": "Acme", "draft_to": ["buyer@acme.example"], "draft_subject": "Re: order", "draft_body": LONG_BODY},
+     ["A reply to send from their mailbox", "In reply to: Acme", "To: buyer@acme.example", "Subject: Re: order",
+      LONG_BODY.strip()]),
+    ("app_action", {"action": "change_workflow", "card": "Change Weekly digest: add a step that emails Ben."},
+     ["A change they asked for in the app", "Change Weekly digest: add a step that emails Ben."]),
+    ("delegation_actions", {"why": "From Acme's mail", "actions": [{"summary": "Add the call to Tuesday"}]},
+     ["Actions from their mail", "From Acme's mail", "- Add the call to Tuesday"]),
+    ("delegation_invite", {"title": "Supplier review", "from_name": "Acme", "clashes": True},
+     ["An invitation in their calendar", "Supplier review", "From: Acme",
+      "It clashed with something in their calendar."]),
+    ("erpnext_draft",
+     {"why": "Restock ITEM-1", "doctype": "Material Request",
+      "view": {"fields": [{"label": "Required by", "value": "2027-01-08"}],
+               "lines": [{"item_code": "ITEM-1", "qty": "40", "warehouse": ""}], "notes": ["Stock is at 3."]}},
+     ["An ERPNext draft they asked for", "Restock ITEM-1", "Material Request", "Required by: 2027-01-08",
+      "- item code ITEM-1, qty 40", "Stock is at 3."]),
+    ("erpnext_rule",
+     {"view": {"rule": "Purchase orders over 5,000", "why": "Asked in chat", "company": "Acme Ltd",
+               "amount": "5,000.00", "role": "Purchase Manager", "exceptions": ["Not for Acme Supplies"],
+               "notes": ["Nothing is proposed in the ERP until approved."]}},
+     ["An approval limit they were asked to propose", "Purchase orders over 5,000", "Asked in chat",
+      "Company: Acme Ltd", "Amount: 5,000.00", "Role: Purchase Manager", "- Not for Acme Supplies",
+      "Nothing is proposed in the ERP until approved."]),
+])
+def test_a_passed_card_shows_everything_it_says_in_full(
+    roster: dict[str, int], client: TestClient, decision_class: str, payload: dict[str, Any], expected: list[str],
+) -> None:
+    card_id = _card(decision_class, roster["dana"], {"person_id": roster["dana"], **payload})
+    people_store.archive_person(roster["dana"])
+    text = client.get(f"/decisions/{card_id}", headers=OWNER).json()["passed_text"]
+    assert text.split("\n") == expected or all(line in text for line in expected), text
+    # About the leaver, never "your".
+    assert "your " not in text.lower()
+    # Still there after the dismissal, to redo what still matters.
+    client.post(f"/decisions/{card_id}/reject", json={"reason": ""}, headers=OWNER)
+    assert client.get(f"/decisions/{card_id}", headers=OWNER).json()["passed_text"] == text
+
+
+def test_a_passed_card_uses_the_installs_product_words(
+    roster: dict[str, int], client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.utils.product_name.configured_product_name", lambda: "Dynocortex")
+    card_id = _card("erpnext_draft", roster["dana"], {"person_id": roster["dana"], "why": "Copy the ERPNext order"})
+    people_store.archive_person(roster["dana"])
+    text = client.get(f"/decisions/{card_id}", headers=OWNER).json()["passed_text"]
+    assert "ERPNext" not in text

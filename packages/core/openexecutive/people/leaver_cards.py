@@ -22,7 +22,9 @@ closed or deleted by archiving before this runs.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -69,32 +71,122 @@ def pass_to_principal(person_id: int, db_path: Path | None = None) -> list[int]:
 
 
 def card_words(instance: object) -> str:
-    """What a passed card says, for the principal to read before dismissing
-    it: the chat app's text for the card when it has one
-    (``integrations.channel_cards.card_text``), else its kind and what it
-    was for. Never raises."""
+    """Everything a passed card says, in full and about the leaver ("their
+    mailbox"), for the principal to redo what still matters before
+    dismissing it: from the card's own stored payload, whatever its status,
+    so it still reads after the dismissal. In the install's own product
+    words (``connected_systems.in_product_reply``). Never raises."""
     import json
 
-    kind = str(getattr(instance, "decision_class", ""))
-    try:
-        from openexecutive.integrations.channel_cards import card_text
+    from openexecutive.prompts.connected_systems import in_product_reply
 
-        text = card_text(int(getattr(instance, "id", 0)))
-        if text:
-            return text
-    except Exception:
-        logger.debug("passed card: no chat text", exc_info=True)
+    kind = str(getattr(instance, "decision_class", ""))
     try:
         payload = json.loads(getattr(instance, "proposed_payload_json", "") or "{}")
     except ValueError:
         payload = {}
-    lines = [LABELS.get(kind, _OTHER)]
-    if isinstance(payload, dict):
-        for key in ("why", "doctype"):
-            value = str(payload.get(key) or "").strip()[:300]
-            if value:
-                lines.append(value)
-    return "\n".join(lines)
+    if not isinstance(payload, dict):
+        payload = {}
+    try:
+        lines = [LABELS.get(kind, _OTHER), *_RENDER.get(kind, _why)(payload)]
+    except Exception:
+        logger.debug("passed card %s: couldn't read its payload", getattr(instance, "id", None), exc_info=True)
+        lines = [LABELS.get(kind, _OTHER)]
+    return in_product_reply("\n".join(line for line in lines if line is not None).strip())
+
+
+def _text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _why(payload: dict[str, Any]) -> list[str]:
+    return [_text(payload.get("why"))] if _text(payload.get("why")) else []
+
+
+def _reply(payload: dict[str, Any]) -> list[str]:
+    lines = []
+    sender = _text(payload.get("from_name") or payload.get("from_email"))
+    if sender:
+        lines.append(f"In reply to: {sender}")
+    to = ", ".join(_text(a) for a in payload.get("draft_to") or [] if _text(a))
+    if to:
+        lines.append(f"To: {to}")
+    subject = _text(payload.get("draft_subject") or payload.get("subject"))
+    if subject:
+        lines.append(f"Subject: {subject}")
+    body = _text(payload.get("draft_body"))
+    if body:
+        lines += ["", body]
+    return lines
+
+
+def _invite(payload: dict[str, Any]) -> list[str]:
+    from openexecutive.integrations.channel_cards import _when
+
+    lines = [_text(payload.get("title")) or "Meeting"]
+    when = _when(payload.get("start"), payload.get("end"))
+    if when:
+        lines.append(when)
+    sender = _text(payload.get("from_name") or payload.get("from_email"))
+    if sender:
+        lines.append(f"From: {sender}")
+    if payload.get("clashes"):
+        lines.append("It clashed with something in their calendar.")
+    return lines
+
+
+def _actions(payload: dict[str, Any]) -> list[str]:
+    lines = _why(payload)
+    for action in payload.get("actions") or []:
+        if isinstance(action, dict) and _text(action.get("summary")):
+            lines.append(f"- {_text(action['summary'])}")
+    return lines
+
+
+def _app_action(payload: dict[str, Any]) -> list[str]:
+    return [_text(payload.get("card"))] if _text(payload.get("card")) else _why(payload)
+
+
+def _draft(payload: dict[str, Any]) -> list[str]:
+    lines = _why(payload)
+    raw = payload.get("view")
+    view: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    if _text(payload.get("doctype")):
+        lines.append(_text(payload.get("doctype")))
+    for field in view.get("fields") or []:
+        if isinstance(field, dict) and _text(field.get("value")):
+            lines.append(f"{_text(field.get('label'))}: {_text(field.get('value'))}")
+    for row in view.get("lines") or []:
+        if isinstance(row, dict):
+            cells = [f"{k.replace('_', ' ')} {_text(v)}" for k, v in row.items() if _text(v)]
+            if cells:
+                lines.append("- " + ", ".join(cells))
+    lines += [_text(n) for n in view.get("notes") or [] if _text(n)]
+    return lines
+
+
+def _rule(payload: dict[str, Any]) -> list[str]:
+    raw = payload.get("view")
+    view: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    lines = [_text(view.get(k)) for k in ("rule", "why", "preview") if _text(view.get(k))]
+    for label, key in (("Company", "company"), ("Transaction", "transaction"), ("Amount", "amount"),
+                       ("Role", "role")):
+        if _text(view.get(key)):
+            lines.append(f"{label}: {_text(view.get(key))}")
+    lines += [f"- {_text(e)}" for e in view.get("exceptions") or [] if _text(e)]
+    lines += [_text(n) for n in view.get("notes") or [] if _text(n)]
+    return lines
+
+
+# What each passed card shows, by class: its whole stored text.
+_RENDER: dict[str, Callable[[dict[str, Any]], list[str]]] = {
+    "delegation_reply": _reply,
+    "delegation_invite": _invite,
+    "delegation_actions": _actions,
+    "app_action": _app_action,
+    "erpnext_draft": _draft,
+    "erpnext_rule": _rule,
+}
 
 
 def notice_text(name: str, kinds: dict[int, str]) -> tuple[str, str]:
@@ -120,7 +212,10 @@ def _notice(person_id: int, principal_id: int, kinds: dict[int, str], db_path: P
 
         leaver = get_person(person_id, db_path=db_path)
         name = (getattr(leaver, "full_name", "") or "").strip() or "Someone who left"
+        from openexecutive.prompts.connected_systems import in_product_reply
+
         headline, body = notice_text(name, kinds)
+        body = in_product_reply(body)
         store.insert_alert(
             source=SOURCE,
             external_id=f"person:{person_id}",
