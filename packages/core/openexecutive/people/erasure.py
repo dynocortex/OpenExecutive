@@ -217,8 +217,9 @@ def erase(person_id: int, *, code: str, request_ref: str, db_path: Path | None =
     a bad reference, a stale code or a first audit row that can't be
     written; Interrupted when it stopped after it began (peer memory
     unreachable, before anything here; any other failure, partway);
-    NotRecorded or NotScrubbed, having deleted it all, when the closing row
-    or the file's rewrite failed."""
+    NotRecorded (saying whether the file was still rewritten) or
+    NotScrubbed, having deleted it all, when the closing row or the file's
+    rewrite failed."""
     ref = valid_ref(request_ref)
     listed = plan(person_id, db_path=db_path)
     if code.strip().lower() != listed.code:
@@ -239,15 +240,21 @@ def erase(person_id: int, *, code: str, request_ref: str, db_path: Path | None =
         raise
     except Exception as error:
         raise Interrupted(type(error).__name__) from error
+    not_recorded: str | None = None
     try:
         _audit("person_data_erased", "Erased a former teammate's chats and notes on the client's request",
                listed, ref, {"peer_memory": peer})
     except Exception as error:
-        raise NotRecorded(type(error).__name__) from error
+        not_recorded = type(error).__name__
+    # The file is rewritten whether or not the closing row was written.
     try:
         _scrub(path)
     except sqlite3.Error as error:
+        if not_recorded is not None:
+            raise NotRecorded(f"{not_recorded}; and the file wasn't rewritten: {error}") from error
         raise NotScrubbed(str(error)) from error
+    if not_recorded is not None:
+        raise NotRecorded(f"{not_recorded}; the file was rewritten")
     return listed, peer
 
 
@@ -281,16 +288,31 @@ def _delete_local(listed: Plan, path: Path) -> None:
                 conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (listed.person_id,))  # noqa: S608 — constant names
 
 
-def _scrub(path: Path) -> None:
+def _scrub(path: Path, *, tries: int = 5, wait: float = 1.0, timeout: float = 60.0) -> None:
     """Leave none of the deleted bytes readable in the file: fold the
     write-ahead log in, rewrite the file without its free pages (VACUUM),
-    and empty the log again. Raises if the file is busy: the rows are gone
-    either way, and the operator runs the command again, or VACUUM by hand."""
-    conn = sqlite3.connect(str(path), timeout=60.0, isolation_level=None)
+    and empty the log again. A checkpoint doesn't raise while a reader (the
+    running API) holds a snapshot: it reports itself busy, and the old pages
+    stay. So each is checked, and tried again a few times; still busy, or a
+    file too busy to VACUUM, raises sqlite3.OperationalError. The rows are
+    gone either way: the operator runs the command again when it's quiet."""
+    import time
+
+    conn = sqlite3.connect(str(path), timeout=timeout, isolation_level=None)
     try:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.execute("VACUUM")
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for step in ("checkpoint", "vacuum", "checkpoint"):
+            for attempt in range(tries):
+                if step == "vacuum":
+                    conn.execute("VACUUM")
+                    break
+                # (busy, frames in the log, frames checkpointed): done when not
+                # busy and every frame is in the file; -1s outside WAL mode.
+                row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if row is None or (not row[0] and row[1] == row[2]):
+                    break
+                if attempt == tries - 1:
+                    raise sqlite3.OperationalError("the write-ahead log is held open by another connection")
+                time.sleep(wait)
     finally:
         conn.close()
 

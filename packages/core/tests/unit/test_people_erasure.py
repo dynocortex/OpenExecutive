@@ -272,7 +272,10 @@ def test_a_failed_closing_row_is_reported_as_erased_but_not_recorded(
     monkeypatch.setattr(erasure, "_audit", closing_fails)
     got = _run(db, team["gone"])
     assert got.exit_code == 2  # type: ignore[attr-defined]
-    assert "Erased, but the audit row failed" in got.output and "TICKET-9" in got.output  # type: ignore[attr-defined]
+    assert "Erased, but the closing audit row failed" in got.output and "TICKET-9" in got.output  # type: ignore[attr-defined]
+    assert "the file was rewritten" in got.output  # type: ignore[attr-defined]
+    raw = b"".join(p.read_bytes() for p in db.parent.glob(db.name + "*"))
+    assert SECRET.encode() not in raw
     assert _count(db, "SELECT COUNT(*) FROM chat_messages WHERE session_id LIKE 'robin-%'") == 0
     # The started row has the request and every planned count.
     assert [(e, d["chats"], d["messages"]) for e, d, _a in _audit_rows(db)] == [("person_data_erasure_started", 2, 5)]
@@ -336,3 +339,42 @@ def test_peer_memory_that_cant_be_reached_stops_the_erase_before_anything_here_g
     monkeypatch.setattr(honcho_client, "forget_people", done)
     ok = _run(db, team["gone"])
     assert ok.exit_code == 0 and "Peer memory: ok" in ok.output  # type: ignore[attr-defined]
+
+
+def test_a_reader_holding_the_log_open_is_reported_not_scrubbed(
+    db: Path, team: dict[str, int], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A checkpoint under a reader's snapshot returns busy instead of
+    raising: the erase must say the file wasn't rewritten, not succeed."""
+    real = erasure._scrub
+    monkeypatch.setattr(erasure, "_scrub", lambda path: real(path, tries=2, wait=0.01, timeout=0.5))
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+    reader = sqlite3.connect(db, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM chat_messages").fetchone()
+        code = erasure.plan(team["gone"], db_path=db).code
+        with pytest.raises(erasure.NotScrubbed):
+            erasure.erase(team["gone"], code=code, request_ref="TICKET-7", db_path=db)
+    finally:
+        reader.close()
+    # The rows are gone and recorded; once nobody holds it, a scrub works.
+    assert _count(db, "SELECT COUNT(*) FROM chat_messages WHERE session_id LIKE 'robin-%'") == 0
+    assert [e for e, _d, _a in _audit_rows(db)] == ["person_data_erasure_started", "person_data_erased"]
+    real(db)
+    raw = b"".join(p.read_bytes() for p in db.parent.glob(db.name + "*"))
+    assert SECRET.encode() not in raw
+
+
+def test_the_command_says_not_finished_when_the_file_isnt_rewritten(
+    db: Path, team: dict[str, int], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def busy(path: Path) -> None:
+        raise sqlite3.OperationalError("the write-ahead log is held open by another connection")
+
+    monkeypatch.setattr(erasure, "_scrub", busy)
+    got = _run(db, team["gone"])
+    assert got.exit_code == 3  # type: ignore[attr-defined]
+    assert got.output.startswith("Not finished") and "run the dry run and the erase again" in got.output.lower()  # type: ignore[attr-defined]
+    assert "Erased:" not in got.output  # type: ignore[attr-defined]

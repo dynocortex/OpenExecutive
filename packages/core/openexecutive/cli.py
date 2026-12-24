@@ -593,14 +593,16 @@ def erase_former_teammate_command(person_id: int, request_ref: str | None, code:
         raise SystemExit(4) from None
     except erasure.NotRecorded as error:
         console.print(
-            f"Erased, but the audit row failed ({error}): record by hand that {request_ref} was erased now.",
+            f"Erased, but the closing audit row failed ({error}): record by hand that {request_ref} was erased now. "
+            "If the file wasn't rewritten, run the dry run and the erase again when the API is quiet.",
             markup=False, soft_wrap=True,
         )
         raise SystemExit(2) from None
     except erasure.NotScrubbed as error:
         console.print(
-            f"Erased and recorded, but the database file couldn't be rewritten ({error}), so deleted words may "
-            "still be readable in it. Run the command again when the API is quiet, or VACUUM the file by hand.",
+            f"Not finished: erased and recorded, but the database file couldn't be rewritten ({error}), so deleted "
+            "words may still be readable in it. Run the dry run and the erase again when the API is quiet (stop it "
+            "if need be); with nothing left to delete, it only rewrites the file.",
             markup=False, soft_wrap=True,
         )
         raise SystemExit(3) from None

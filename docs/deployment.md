@@ -2339,7 +2339,7 @@ deleted words aren't readable in it. It can't be undone.
 - A changed list makes the code stale: run the dry run again.
 - If peer memory can't be reached, it stops before deleting anything here: run it again.
 - If it stops partway, it says so: run the dry run again and erase what it lists. The started row keeps the full plan.
-- If the file is busy, it says the rewrite didn't happen: run it again when the API is quiet.
+- If another connection (the running API) holds the file, it retries, then exits with "Not finished": the rows are gone, but deleted words may still be in the file. Run the dry run and the erase again when the API is quiet (stop it if need be); with nothing left to delete, it only rewrites the file.
 
 **Backups.** There is no snapshot cron in this repo. `/data/episodic_memory.db`
 is the irreplaceable part (Chroma rebuilds from source documents), so back it up
