@@ -2303,6 +2303,24 @@ relying on it. Additive column migrations (the common case — every column has 
 default and older builds name their columns explicitly) are safe to roll back
 over; a rolled-back build simply ignores the newer columns.
 
+**Erasing a former teammate's chats and notes.** On the client's written
+request, and only for someone already archived:
+
+```bash
+# 1. Dry run: lists what would go (ids, dates, counts; never what was said) and prints a code
+docker compose exec api openexecutive erase-former-teammate --person-id 42
+# 2. Erase exactly that list, naming the request (a reference, never its text)
+docker compose exec api openexecutive erase-former-teammate --person-id 42 \
+  --code <the dry run's code> --request-ref <the request's reference>
+```
+
+It deletes their conversations, chat topics and notes (pinned ones
+included), and writes one `person_data_erased` audit row with the
+reference and counts. It can't be undone, and a backup still holds the data
+until it ages out. A changed list makes the code stale: run the dry run
+again. Under a legal hold (`CHAT_TURN_TEXT_DAYS=keep`) the audit log's
+words of those conversations stay.
+
 **Backups.** There is no snapshot cron in this repo. `/data/episodic_memory.db`
 is the irreplaceable part (Chroma rebuilds from source documents), so back it up
 with `sqlite3 /data/episodic_memory.db ".backup /tmp/backup.db"` and copy it off

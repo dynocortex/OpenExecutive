@@ -518,8 +518,13 @@ def test_only_the_delete_route_asks_a_delete_to_clear() -> None:
         for line in path.read_text(encoding="utf-8").splitlines():
             if "delete_session(" in line and "def delete_session" not in line and "drive_memory" not in line:
                 callers.setdefault(path.relative_to(root).as_posix(), []).append(line.strip())
-    assert sorted(callers) == ["api/routes/chat.py", "api/routes/sessions.py", "briefing/meeting_press.py"]
-    assert all("clear_audit_text=True" in line for line in callers["api/routes/sessions.py"])
+    assert sorted(callers) == [
+        "api/routes/chat.py", "api/routes/sessions.py", "briefing/meeting_press.py", "people/erasure.py",
+    ]
+    # A person deleting their own chat, and the operator's erasure of an
+    # archived teammate's on the client's request (people.erasure).
+    for rel in ("api/routes/sessions.py", "people/erasure.py"):
+        assert all("clear_audit_text=True" in line for line in callers[rel])
     for rel in ("api/routes/chat.py", "briefing/meeting_press.py"):
         assert not any("clear_audit_text" in line for line in callers[rel])
 

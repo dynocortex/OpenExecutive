@@ -553,6 +553,39 @@ def erp_files_command(delete_all: bool) -> None:
     console.print(f"{count} ERP file(s) kept. --delete-all deletes them all.", markup=False)
 
 
+@cli.command("erase-former-teammate")
+@click.option("--person-id", "person_id", required=True, type=int, help="The archived teammate's People id.")
+@click.option("--request-ref", "request_ref", default=None, help="The client's written request's reference (needed with --code).")
+@click.option("--code", default=None, help="The code the dry run printed; without it, nothing is deleted.")
+def erase_former_teammate_command(person_id: int, request_ref: str | None, code: str | None) -> None:
+    """Erase an archived teammate's chats and notes, on the client's written
+    request. Without --code it is a dry run: it lists what would go, by id,
+    date and count only, and prints a code. With --code (the dry run's, still
+    matching) and --request-ref, it deletes them and writes one audit row
+    naming the reference. It can't be undone."""
+    from openexecutive.people import erasure
+
+    try:
+        if code is None:
+            listed = erasure.plan(person_id)
+            for line in listed.lines():
+                console.print(line, markup=False, soft_wrap=True)
+            console.print(
+                f"Dry run: nothing deleted. To erase exactly this, run again with --code {listed.code}"
+                " --request-ref <the client's request reference>.",
+                markup=False,
+                soft_wrap=True,
+            )
+            return
+        if request_ref is None:
+            raise erasure.ErasureRefused("Give --request-ref, the client's written request's reference.")
+        done = erasure.erase(person_id, code=code, request_ref=request_ref)
+    except erasure.ErasureRefused as error:
+        console.print(f"Nothing erased: {error}", markup=False, soft_wrap=True)
+        raise SystemExit(1) from None
+    console.print(f"Erased: {done.lines()[0]} Audit row person_data_erased written.", markup=False, soft_wrap=True)
+
+
 @cli.command("draft-seals")
 def draft_seals_command() -> None:
     """Print the seals this app recorded for the ERPNext drafts it made,
