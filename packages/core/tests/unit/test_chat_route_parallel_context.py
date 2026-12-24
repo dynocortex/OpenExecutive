@@ -8,6 +8,7 @@ Running it serially before the model call paid the full latency every turn.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -110,10 +111,12 @@ def test_chat_route_runs_context_fetches_in_parallel(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """retrieve, format_for_prompt, and honcho.prefetch must run concurrently.
-    Each is given a controlled 2.0s delay; total wall-clock should be ~2s
-    (parallel) not ~6s (serial). Bound at 5s — gives FastAPI/SSE/TestClient
-    overhead room on loaded CI runners while still catching any serial
-    regression by a clear margin (a serial run would blow past 5s by ~1s+)."""
+
+    Each fake marks itself started, then waits until all three have started.
+    Run in parallel, they all get there at once; run one after another, the
+    first waits for the others, which never start while it runs, and times
+    out. So the check is about overlap, not wall-clock time, and a loaded CI
+    runner can't fail it (a 5s wall-clock bound did, once, in a full run)."""
     people_store.upsert_person(full_name="Alex", is_principal=True)
 
     _install_capturing_executive(monkeypatch, {})
@@ -122,37 +125,47 @@ def test_chat_route_runs_context_fetches_in_parallel(
     from openexecutive.memory import episodic as episodic_mod
     from openexecutive.memory import honcho_client as honcho_mod
 
-    SLEEP_S = 2.0
+    WAIT_S = 10.0
+    started = {name: threading.Event() for name in ("retrieve", "format", "prefetch")}
+    saw_all: dict[str, bool] = {}
 
-    def slow_retrieve(**_: Any) -> str:
-        time.sleep(SLEEP_S)
+    def wait_for_all() -> bool:
+        deadline = time.monotonic() + WAIT_S
+        return all(e.wait(max(0.0, deadline - time.monotonic())) for e in started.values())
+
+    def overlapping_retrieve(**_: Any) -> str:
+        started["retrieve"].set()
+        saw_all["retrieve"] = wait_for_all()
         return "rag"
 
-    def slow_format() -> str:
-        time.sleep(SLEEP_S)
+    def overlapping_format() -> str:
+        started["format"].set()
+        saw_all["format"] = wait_for_all()
         return "episodic"
 
-    async def slow_prefetch(*_a: Any, **_kw: Any) -> str:
-        await asyncio.sleep(SLEEP_S)
+    async def overlapping_prefetch(*_a: Any, **_kw: Any) -> str:
+        started["prefetch"].set()
+        deadline = time.monotonic() + WAIT_S
+        while not all(e.is_set() for e in started.values()) and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        saw_all["prefetch"] = all(e.is_set() for e in started.values())
         return "peer"
 
-    monkeypatch.setattr(retriever_mod, "retrieve", slow_retrieve)
-    monkeypatch.setattr(episodic_mod, "format_for_prompt", slow_format)
-    monkeypatch.setattr(honcho_mod, "prefetch", slow_prefetch)
+    monkeypatch.setattr(retriever_mod, "retrieve", overlapping_retrieve)
+    monkeypatch.setattr(episodic_mod, "format_for_prompt", overlapping_format)
+    monkeypatch.setattr(honcho_mod, "prefetch", overlapping_prefetch)
 
     app = FastAPI()
     app.include_router(chat_route.router)
     client = TestClient(app)
 
-    t0 = time.monotonic()
     resp = client.post("/chat", json={"message": "hi there team"})
     assert resp.status_code == 200
     _ = resp.text
-    elapsed = time.monotonic() - t0
 
-    # Serial would be ~6.0s; parallel ~2.0s. 5.0s ceiling absorbs CI-runner
-    # overhead variance while still catching a serial regression (~6s) by ~1s.
-    assert elapsed < 5.0, f"context fetches ran serially: {elapsed:.2f}s"
+    assert saw_all == {"retrieve": True, "format": True, "prefetch": True}, (
+        f"context fetches didn't overlap: {saw_all}"
+    )
 
 
 def test_chat_route_passes_briefing_context_to_executive(
