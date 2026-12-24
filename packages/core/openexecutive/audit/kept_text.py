@@ -54,7 +54,7 @@ DECISION_RECORDS: dict[str, str] = {
         "document_deleted", "document_replaced", "document_shared", "document_share_stopped", "record_tag_set",
         "standing_rule_deleted", "standing_rule_replaced"), "a document's name"),
     **dict.fromkeys(
-        ("dynamic_workflow", "workflow_rerun", "workflow_run_stopped", "saved_tool_changed"),
+        ("dynamic_workflow", "workflow_rerun", "workflow_run_skipped", "workflow_resume_skipped", "workflow_run_stopped", "saved_tool_changed"),
         "a workflow's or tool's name"),
     "watch_job_check": "the ERP's own reason for refusing a watch's card",
     "executive_paused": "the reason typed when pausing",

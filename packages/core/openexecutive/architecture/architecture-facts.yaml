@@ -8810,6 +8810,16 @@ workflows:
     `cadence_person_id`. `workflows.dynamic_cadence` enqueues a
     `dynamic_workflow` scheduled action; the scheduler runs the workflow and
     DMs the artifact to that person, then re-chains. See the `scheduler:` key.
+    A fire whose creator (dynamic_store.get_owner) is suspended or archived
+    is skipped as it fires (workflows.paused_owner.paused_for, from
+    scheduler.runner._owner_paused), by the principal or the directory sync
+    alike: marked done, a principal-only workflow_run_skipped audit row, the
+    next occurrence chained (a Run again row isn't), so the first fire after
+    a restore runs. The same check refuses a start by hand (409), from chat
+    and Run again (rerun_target, 409, before queueing or closing the card),
+    and resumer._execute_resume ends a paused run whose owner or creator
+    became suspended or archived (workflow_resume_skipped). An unreadable
+    roster refuses or skips.
     A gate followed by more steps now resumes: the run pauses at
     awaiting_human and, once answered, the resumer executes the remaining
     steps and produces the artifact (see `human_in_the_loop` -> RESUME).

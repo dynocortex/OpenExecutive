@@ -392,6 +392,10 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
     refusal = _principal_only_refusal(name, workflow)
     if refusal is not None:
         return refusal
+    from openexecutive.workflows.paused_owner import start_refusal
+
+    if (paused := start_refusal(name)) is not None:
+        return _err("run_workflow", paused, kind="write")
 
     from openexecutive.workflows.base import held_by_pause
 

@@ -23,6 +23,11 @@ _ARCHIVED_READ = re.compile(
 # module -> (how many reads it may keep, why)
 ALLOWED: dict[str, tuple[int, str]] = {
     "people/models.py": (1, "Person.active is defined from it"),
+    "workflows/paused_owner.py": (
+        1,
+        "names why a workflow doesn't run (owner_archived vs owner_suspended); it reads suspended first, "
+        "so neither alone decides",
+    ),
     "people/erasure.py": (
         1,
         "erasing chats and notes is for an archived teammate only; a suspended one keeps everything to restore",
