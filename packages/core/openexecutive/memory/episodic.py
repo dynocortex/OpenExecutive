@@ -685,6 +685,17 @@ def initialize_db(db_path: Path | None = None) -> None:
                 applied_at TEXT NOT NULL
             );
         """)
+        # When a card only its approver could decide was passed to the
+        # principal because that approver was archived (people.leaver_cards).
+        # NULL = never passed. The approver stays the leaver, so every list
+        # and executor that keys on the approver still reads it as theirs.
+        _di_existing = {row["name"] for row in conn.execute("PRAGMA table_info(decision_instances)")}
+        if "passed_at" not in _di_existing:
+            try:
+                conn.execute("ALTER TABLE decision_instances ADD COLUMN passed_at TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
 
 def _mirror_to_dept_honcho(

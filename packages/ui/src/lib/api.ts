@@ -7747,6 +7747,11 @@ export interface DecisionInstance {
   external_event_id: string | null;
   reversal_reason: string | null;
   severity: string;
+  // Passed to the account owner because the person it waited on left
+  // (people/leaver_cards.py): never approved, only read and dismissed.
+  passed_at?: string | null;
+  passed_from?: string | null;
+  passed_text?: string | null;
 }
 
 // Approve a proposal card that has no decision behind it: the server records

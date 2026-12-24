@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { ChatActionCards } from "@/components/ActionCards";
 import { DecidedHead, useCardPageReturn } from "@/components/cards/Decided";
 import { ErpnextDraftCardItem, useErpnextDraftCards } from "@/components/ErpnextDraftCards";
+import { PassedCard } from "@/components/PassedCard";
 import { ChatPromiseCard } from "@/components/PromiseCards";
 import { RuleCardItem, useRuleCards } from "@/components/RuleCards";
 import { ReplyCardItem, useReplyCards } from "@/components/RepliesWaiting";
@@ -74,6 +75,9 @@ export default function CardPage() {
         <p className="text-sm text-fg-muted">This card isn&rsquo;t here: it may be someone else&rsquo;s, or gone.</p>
       ) : instance === undefined ? (
         <PageSpinner label="Loading the card" />
+      ) : instance.passed_at ? (
+        // Waited on someone who has left: read and dismissed, never approved.
+        <PassedCard instance={instance} onDecided={setDecided} />
       ) : instance.decision_class === "mcp_server_tools" ? (
         // A tool server's tools to allow: the principal's, here alone.
         !waiting ? (
