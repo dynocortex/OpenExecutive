@@ -5000,6 +5000,26 @@ people:
     and audits `delegation_credential_deleted`; the grant itself is revoked
     at Google or Microsoft.
 
+    Archiving passes the cards still waiting on the person that only they
+    could decide (every `approver_only` class in `api/routes/decisions`) to
+    the principal (`people.leaver_cards.pass_to_principal`, after the promise
+    and party-link cards are closed): `decision_ledger.pass_waiting` sets the
+    additive `decision_instances.passed_at` on proposed rows and leaves
+    `approver_person_id` as the leaver, so every per-class list, cap and
+    executor keyed on the approver (or on the payload's person) still reads
+    the card as theirs and none offers the principal an Approve that would
+    act as someone else. The decisions routes let the principal see a passed
+    card (`_passed_to_caller`: `passed_at` set and the caller is the
+    principal), list it, and dismiss it (`/reject`, the class's
+    `pre_reject` skipped since it looks for the approver); `/approve` and a
+    chat app's tap refuse it with 409 for anyone (`PASSED_REFUSAL`). Served
+    passed cards carry `passed_from` (the leaver's name) and `passed_text`
+    (`channel_cards.card_text`, else the kind, why and doctype). The card
+    page shows them with Dismiss and Copy the text (`PassedCard.tsx`).
+    Cards the principal already decides stay as they are. A private Home
+    card (alert source `cards_passed`) links each passed card; the
+    `cards_passed_to_principal` audit row holds ids and kinds only.
+
     Archiving moves the person's saved workflows to the principal
     (`workflows.leaver.pass_to_principal`, the last step of `_after_archive`).
     For each, the leaver's approved targets are forgotten first
