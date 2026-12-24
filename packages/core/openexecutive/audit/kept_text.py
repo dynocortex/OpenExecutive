@@ -46,8 +46,8 @@ DECISION_RECORDS: dict[str, str] = {
          "external_signal_received", "external_signal_suppressed"),
         "what a watched public source said"),
     **dict.fromkeys((
-        "document_shared", "document_share_stopped", "record_tag_set", "standing_rule_deleted",
-        "standing_rule_replaced"), "a document's name"),
+        "document_deleted", "document_replaced", "document_shared", "document_share_stopped", "record_tag_set",
+        "standing_rule_deleted", "standing_rule_replaced"), "a document's name"),
     **dict.fromkeys(
         ("dynamic_workflow", "workflow_rerun", "workflow_run_stopped", "saved_tool_changed"),
         "a workflow's or tool's name"),
