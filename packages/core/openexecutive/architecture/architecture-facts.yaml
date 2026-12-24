@@ -5033,6 +5033,32 @@ people:
     and audits `delegation_credential_deleted`; the grant itself is revoked
     at Google or Microsoft.
 
+    Archiving moves the person's saved workflows to the principal
+    (`workflows.leaver.pass_to_principal`, the last step of `_after_archive`).
+    For each, the leaver's approved targets are forgotten first
+    (`approved_targets.forget_all`), then `dynamic_store.set_owner` (the only
+    owner write after insert) writes the principal as owner and the moved
+    body in one statement: `cadence_person_id` and approval steps' person_id
+    move when they were the leaver. A workflow with an action step moves
+    switched off and its queued run is dropped: its steps ran under the
+    leaver's department approval level (`chat_tools._team_member`,
+    `department_gate`) and Act as me mailbox, and as the principal's would
+    run with the principal's own scope, unseen (a broadcast held for the
+    leaver's department would go out). Switching it on is the principal's
+    review (the activate route's checks). With only specialist and synthesis
+    steps it stays as it was, its queued run re-made for the new recipient.
+    Someone else's workflow that only sent results to the leaver keeps its
+    owner and sends them to that owner. Each workflow moves on its own; a
+    failure is logged, leaves that workflow the leaver's less its targets,
+    and never fails the archive. `schedule_dynamic_workflow_cadence` queues
+    nothing while a pending row exists, so a run under way during the
+    archive can't chain a second schedule. The principal gets a private Home
+    card (alert source `workflows_passed`) naming what moved, what this
+    switched off and what was off already, and a
+    `workflows_passed_to_principal` audit row (names only). The People
+    page's archive confirmation says so. Earlier runs keep their owner and
+    stay private.
+
     Columns (PRAGMA-guarded additive migration): `suspended`,
     `suspended_by` ("principal" | "directory"), `suspended_at`,
     `restored_at`, plus the directory link `directory_subject` (the
