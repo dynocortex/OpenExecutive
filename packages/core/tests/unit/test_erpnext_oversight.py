@@ -390,6 +390,20 @@ def test_the_approving_more_faster_flag_at_each_threshold(
         assert flags[0]["resolved_by"] == ANN and "median 30s (before: 60s)" in flags[0]["why"]
 
 
+@pytest.mark.parametrize(("rate", "text"), [
+    (1.0, "100%"), (0.95, "95%"), (0.8, "80%"), (0.0, "0%"), (0.55, "55%"), (0.57, "57%"), (0.28, "28%"),
+    (0.9667, "96.7%"), (0.996, "99.6%"), (0.9997, "99.9%"), (0.0004, "0.1%"),
+])
+def test_a_flag_rate_reads_whole_only_when_it_is_whole(rate: float, text: str) -> None:
+    assert oversight._percent(rate) == text
+
+
+def test_the_flag_never_says_100_percent_for_a_rate_below_it() -> None:
+    # 299 of 300 approved is 99.7%: ".0%" printed it as 100%, next to a 99.6% before.
+    (flag,) = oversight.gate(_person(299, 1, 30), _person(249, 1, 60))["flags"]
+    assert "Approved 99.7% of 300 cards (before: 99.6%)" in flag["why"]
+
+
 def _submitted(n: int, seconds: float, unchanged: bool | None = True, state: str = "submitted") -> list[dict[str, Any]]:
     return [
         _decided(ANN, "approved_unchanged", seconds, erp={"state": state, "unchanged": unchanged}) for _ in range(n)
