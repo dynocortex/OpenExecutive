@@ -23,6 +23,10 @@ _ARCHIVED_READ = re.compile(
 # module -> (how many reads it may keep, why)
 ALLOWED: dict[str, tuple[int, str]] = {
     "people/models.py": (1, "Person.active is defined from it"),
+    "people/erasure.py": (
+        1,
+        "erasing chats and notes is for an archived teammate only; a suspended one keeps everything to restore",
+    ),
     "integrations/erpnext_demo_people.py": (
         1,
         "the demo admin console's archive answers \"already\" for an archived demo person",

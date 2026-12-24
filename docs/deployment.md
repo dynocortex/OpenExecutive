@@ -2303,6 +2303,44 @@ relying on it. Additive column migrations (the common case — every column has 
 default and older builds name their columns explicitly) are safe to roll back
 over; a rolled-back build simply ignores the newer columns.
 
+**Erasing a former teammate's chats and notes.** On the client's written
+request, and only for someone already archived:
+
+```bash
+# 1. Dry run: lists what would go (ids, dates, counts; never what was said) and prints a code
+docker compose exec api openexecutive erase-former-teammate --person-id 42
+# 2. Erase exactly that list, naming the request (a reference, never its text)
+docker compose exec api openexecutive erase-former-teammate --person-id 42 \
+  --code <the dry run's code> --request-ref <the request's reference>
+```
+
+The person id is on their People page, or in `GET /people?include_archived=true`
+as the owner.
+
+What goes: their conversations, and with them the words of those
+conversations in the audit log (not under a legal hold,
+`CHAT_TURN_TEXT_DAYS=keep`). **A chat they shared goes for everyone it was
+shared with.** Also what peer memory (Honcho) holds of them and of those
+chats, their chat topics, their notes (pinned ones included), their "How I
+write" profile, the lessons drawn from their chats and the figures worked
+out in them.
+
+What stays: their messages in chats other people own, and company facts
+recorded from their words, which are the company's. Backups taken before
+still hold the data until they age out (14 days for a hosted install's
+nightly backups); the command says so, for the answer to the client.
+
+It writes a `person_data_erasure_started` audit row with the reference and
+everything planned before it deletes anything, and `person_data_erased`
+with the counts and peer memory's status when it's done. Then it rewrites
+the database file (`VACUUM`, and empties its write-ahead log), so the
+deleted words aren't readable in it. It can't be undone.
+
+- A changed list makes the code stale: run the dry run again.
+- If peer memory can't be reached, it stops before deleting anything here: run it again.
+- If it stops partway, it says so: run the dry run again and erase what it lists. The started row keeps the full plan.
+- If another connection (the running API) holds the file, it retries, then exits with "Not finished": the rows are gone, but deleted words may still be in the file. Run the dry run and the erase again when the API is quiet (stop it if need be); with nothing left to delete, it only rewrites the file.
+
 **Backups.** There is no snapshot cron in this repo. `/data/episodic_memory.db`
 is the irreplaceable part (Chroma rebuilds from source documents), so back it up
 with `sqlite3 /data/episodic_memory.db ".backup /tmp/backup.db"` and copy it off

@@ -126,6 +126,8 @@ EVENT_TYPES: tuple[str, ...] = (
     "fact_confirmation",            # an emailed standing-fact change held, confirmed, cancelled or refused (integrations/fact_confirmation.py)
     # People (people/store.py) — private to the principal.
     "person_suspended",  # someone was taken out of every access decision, reversibly (details.by: principal | directory)
+    "person_data_erasure_started",  # an operator began that erasure (details: request_ref and the planned counts)
+    "person_data_erased",  # an operator erased a former teammate's chats and notes on the client's request (people.erasure; details: request_ref and counts, never content)
     "person_restored",   # a suspended person was brought back with everything they had
     "demo_person_archived",  # the demo admin console archived a demo person (integrations/erpnext_demo_people.py)
     "demo_person_archive_refused",  # it asked to archive someone it may not, or a non-principal signed it
