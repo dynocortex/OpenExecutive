@@ -104,13 +104,13 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     alert_snoozed alert_snoozed_own_copy alert_sweep alert_unsnoozed alert_unsnoozed_own_copy
     alerts_bulk_ack answer_check app_action_done app_action_proposed app_action_refused
     approvals_offer_allowed approvals_offer_kept artifact_archived artifact_deleted
-    artifact_restored audit_text_cleared auth_login auth_logout cache_event chat_card_sent
+    artifact_restored audit_text_cleared auth_login auth_logout cache_event cards_passed_to_principal chat_card_sent
     contact_change_accepted contact_change_dismissed contact_change_undone contact_note_edited
     contact_note_removed contacts_kept cost_cap_reached decision_class_mode_changed
     delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed
     delegation_actions_handled delegation_actions_held delegation_actions_proposed
     delegation_calendar_changed delegation_chat_draft_deleted delegation_chat_draft_edited
-    delegation_chat_draft_sent delegation_disclosure_changed delegation_draft_replaced
+    delegation_chat_draft_sent delegation_credential_deleted delegation_disclosure_changed delegation_draft_replaced
     delegation_drafted delegation_example_kept delegation_follow_up_drafted
     delegation_gmail_verified delegation_handle_it_changed delegation_handle_it_kept_on
     delegation_inbox_changed delegation_inbox_scanned delegation_invite_answered
@@ -126,7 +126,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     demo_reset_failed department_action_declined department_action_done department_action_failed
     department_action_held department_created department_deleted department_updated
     directory_admit directory_person_created directory_person_linked directory_person_restored
-    directory_person_suspended directory_person_unlinked directory_person_updated directory_sync
+    directory_person_suspended directory_person_unlinked directory_person_updated directory_sync document_deleted document_replaced
     document_share_stopped document_shared dynamic_workflow erp_file_deleted erp_file_downloaded
     erp_file_made erp_file_refused erp_file_used erpnext_a2a_exchange erpnext_a2a_refused
     erpnext_alert_kept_up erpnext_authority_read erpnext_carried erpnext_credit_approver_checked
@@ -144,7 +144,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     history_notes_added history_reminder_sent history_settings_changed mcp_runtime_server_failed
     mcp_runtime_tools_approved mcp_url_tool_not_allowed meeting_brief_offered
     meeting_brief_prepared notification_settings_changed
-    outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
+    outside_content_mode_changed party_link_answered party_links_forgotten party_list_read person_data_erased person_data_erasure_started
     person_restored person_suspended principal_set promise_checked promise_closed
     promise_forgotten promise_proposed promise_recorded promise_refused promise_reopened
     pushback_model python_job record_documents_read record_tag_removed record_tag_set
@@ -159,8 +159,8 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     watchlist_research_periodic_ran watchlist_research_periodic_skipped
     watchlist_research_rejected watchlist_research_suggested watchlist_suggestion_approved
     watchlist_suggestion_declined watchlist_suggestion_expired worked_out_added
-    worked_out_edited worked_out_forgotten workflow_rerun workflow_resume workflow_run_deleted
-    workflow_run_stopped workspace_settings_changed
+    worked_out_edited worked_out_forgotten workflow_rerun workflow_resume workflow_resume_skipped workflow_run_deleted workflow_run_skipped
+    workflow_run_stopped workflows_passed_to_principal workspace_settings_changed
 """.split())  # noqa: SIM905
 PERSON_TEXT_EVENT_TYPES: tuple[str, ...] = ('attunement', 'chat_review', 'delegation_inbox_mail', 'human_resolution', 'integration_inbound', 'peer_memory')
 

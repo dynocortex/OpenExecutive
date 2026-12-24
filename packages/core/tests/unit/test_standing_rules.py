@@ -149,6 +149,8 @@ def test_only_the_owner_adds_a_standing_rule(upload_client: Any, monkeypatch: py
 
 def _as_owner(monkeypatch: pytest.MonkeyPatch, owner: bool) -> None:
     monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda _r: owner)
+    # Deleting or replacing any document is its uploader's or the owner's.
+    monkeypatch.setattr("openexecutive.api.routes.documents._principal_or_unclaimed", lambda _r: owner)
 
 
 def _audited(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
@@ -173,13 +175,16 @@ def test_only_the_owner_deletes_a_standing_rule_and_it_is_audited(
     _as_owner(monkeypatch, False)
     refused = client.delete("/documents/rules.md")
     assert refused.status_code == 403 and (docs_dir / "rules.md").exists()
-    # Their own (or any plain) document, as before, with no rule's row.
-    assert client.delete("/documents/deals.md").status_code == 200
+    # The owner's plain document is theirs to delete too.
+    assert client.delete("/documents/deals.md").status_code == 403
     assert rows == []
     _as_owner(monkeypatch, True)
     assert client.delete("/documents/rules.md").status_code == 200
     assert not (docs_dir / "rules.md").exists()
     assert rows == [("standing_rule_deleted", {"filename": "rules.md"})]
+    # A plain one gets the plain row, not a rule's.
+    assert client.delete("/documents/deals.md").status_code == 200
+    assert [event for event, _ in rows] == ["standing_rule_deleted", "document_deleted"]
 
 
 def test_only_the_owner_replaces_a_standing_rule_and_it_is_audited(
@@ -199,10 +204,10 @@ def test_only_the_owner_replaces_a_standing_rule_and_it_is_audited(
     _as_owner(monkeypatch, True)
     assert _post(client, "rules.md", PLAIN).status_code == 200
     assert rows == [("standing_rule_replaced", {"filename": "rules.md"})]
-    # No longer a rule: anyone may replace it now, with no rule's row.
-    _as_owner(monkeypatch, False)
+    # No longer a rule: replacing it is a plain document's replacement, with
+    # no rule's row (and still its uploader's or the owner's).
     assert _post(client, "rules.md", PLAIN + "More.\n").status_code == 200
-    assert len(rows) == 1
+    assert [event for event, _ in rows] == ["standing_rule_replaced", "document_replaced"]
 
 
 def test_a_rule_left_out_of_turns_is_still_the_owners_to_delete(
@@ -235,7 +240,8 @@ def test_the_list_offers_delete_on_a_rule_to_the_owner_only(
 
     assert may_delete() == {"deals.md": True, "rules.md": True}
     _as_owner(monkeypatch, False)
-    assert may_delete() == {"deals.md": True, "rules.md": False}
+    # Neither is theirs: the owner uploaded both.
+    assert may_delete() == {"deals.md": False, "rules.md": False}
 
 
 def test_standing_file_reads_the_head_only_of_text_documents(tmp_path: Path) -> None:

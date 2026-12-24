@@ -262,7 +262,7 @@ def test_a_demo_person_approves_none_of_anyone_elses_cards(monkeypatch: pytest.M
 
     demo = _demo()
     monkeypatch.setattr(chat, "_resolve_caller_person_id", lambda _r: demo)
-    card = SimpleNamespace(id=1, decision_class="meeting_scheduling", approver_person_id=demo)
+    card = SimpleNamespace(id=1, decision_class="meeting_scheduling", approver_person_id=demo, passed_at=None)
     with pytest.raises(HTTPException) as refused:
         decisions._resolver(card, request=None)  # type: ignore[arg-type]
     assert refused.value.status_code == 403
