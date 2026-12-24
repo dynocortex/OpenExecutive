@@ -206,6 +206,21 @@ def test_a_run_under_way_never_leaves_a_second_queued_run() -> None:
     assert [r.assigned_to_person_id for r in _cadence_rows("daily_numbers")] == [principal]
 
 
+def test_a_queued_run_again_never_stops_the_schedule() -> None:
+    _, dana, _ = _team()
+    defn = _defn("daily_numbers", cadence="daily@07:00", cadence_person_id=dana)
+    dynamic_store.upsert_definition(defn, owner_person_id=dana)
+    # A Run again, due now, is a one-off: the scheduled run must still chain.
+    episodic.insert_scheduled_action(
+        run_at="2026-01-01T00:00:00+00:00", channel="__internal__", channel_ref="daily_numbers",
+        intent_text="Run again", kind="dynamic_workflow", assigned_to_person_id=dana, scope_key="rerun:abc",
+    )
+    from openexecutive.workflows.dynamic_cadence import schedule_dynamic_workflow_cadence
+
+    assert schedule_dynamic_workflow_cadence(defn) is not None
+    assert len(_cadence_rows("daily_numbers")) == 2
+
+
 def test_upsert_never_changes_an_owner_set_by_set_owner() -> None:
     principal, dana, _ = _team()
     dynamic_store.upsert_definition(_defn("weekly_summary"), owner_person_id=dana)
