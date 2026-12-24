@@ -2739,6 +2739,15 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
         )
         mark_action_done(action.id)
         return
+    # A suspended creator's workflows pause: checked as each one fires, so a
+    # suspension from the People page or the directory sync, before or
+    # during the schedule, always holds. The cadence keeps its place, and
+    # the next occurrence after they're restored runs (``_owner_paused``).
+    if _owner_paused(name, action):
+        mark_action_done(action.id)
+        if not is_rerun(getattr(action, "scope_key", None)):
+            schedule_dynamic_workflow_cadence(defn, after=datetime.now(UTC))
+        return
 
     from openexecutive.delegation.workflow_reads import owns_runs, private_run
     from openexecutive.orchestrator.artifact_records import pinned_viewer, viewer_for_person
@@ -2847,6 +2856,38 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
     # A Run again is a one-off: the cadence already has its next occurrence.
     if not is_rerun(getattr(action, "scope_key", None)):
         schedule_dynamic_workflow_cadence(defn, after=datetime.now(UTC))
+
+
+def _owner_paused(name: str, action: ScheduledAction) -> bool:
+    """Whether the creator of the workflow ``name`` is suspended, so this
+    fire is skipped: logged, with one audit row for the principal. A
+    workflow with no recorded creator, or one the roster can't place, runs
+    as before; a roster that can't be read skips, failing closed."""
+    from openexecutive.people.store import get_person
+    from openexecutive.workflows.dynamic_store import get_owner
+
+    try:
+        owner_id = get_owner(name)
+        if owner_id is None:
+            return False
+        person = get_person(owner_id)
+        if person is None or not person.suspended:
+            return False
+    except Exception:
+        logger.warning("scheduler: dynamic_workflow %r: its creator couldn't be read; skipped", name, exc_info=True)
+        return True
+    logger.info("scheduler: dynamic_workflow %r skipped: its creator %d is suspended", name, owner_id)
+    from openexecutive.audit import log_event
+
+    log_event(
+        "workflow_run_skipped",
+        "Skipped a scheduled workflow run: its creator is suspended",
+        actor="scheduler",
+        details={"workflow": name[:200], "owner_person_id": owner_id, "reason": "owner_suspended",
+                 "action_id": action.id},
+        principal_only=True,
+    )
+    return True
 
 
 async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
