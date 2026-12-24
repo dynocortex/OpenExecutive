@@ -22,7 +22,9 @@ DECISION_RECORDS: dict[str, str] = {
         ("fact_retired", "fact_edited", "fact_reviewed"), "a company fact's subject and statement"),
     # An erasure's record must outlast the erasure: what was asked (the
     # client's request reference) and how much went, never what was said.
-    "person_data_erased": "the client's request reference and the counts erased",
+    **dict.fromkeys(
+        ("person_data_erasure_started", "person_data_erased"),
+        "the client's request reference and the counts planned or erased"),
     **dict.fromkeys(
         ("alert_answered", "alert_approval_done", "alert_approval_failed", "alert_approved", "alert_dismissed",
          "alert_review", "alert_review_changed",

@@ -115,9 +115,10 @@ def clear_session(session_id: str, created_at: str) -> int:
     """Clear the words of the conversation ``session_id``'s rows, every
     speaker's, written since it began (``created_at``, its row's), unless a
     hold is set. Called by ``delete_session`` alone, and
-    only with ``clear_audit_text``, which ``DELETE /sessions/{id}`` alone
-    passes after its access check, before anything is deleted: a failure
-    raises, so the delete fails rather than leave the words."""
+    only with ``clear_audit_text``, which only ``DELETE /sessions/{id}``
+    (after its access check) and ``people.erasure`` (an archived teammate's
+    chats, on the client's request) pass, before anything is deleted: a
+    failure raises, so the delete fails rather than leave the words."""
     if on_hold() or not session_id:
         return 0
     began = _began(created_at)

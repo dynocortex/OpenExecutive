@@ -2314,12 +2314,32 @@ docker compose exec api openexecutive erase-former-teammate --person-id 42 \
   --code <the dry run's code> --request-ref <the request's reference>
 ```
 
-It deletes their conversations, chat topics and notes (pinned ones
-included), and writes one `person_data_erased` audit row with the
-reference and counts. It can't be undone, and a backup still holds the data
-until it ages out. A changed list makes the code stale: run the dry run
-again. Under a legal hold (`CHAT_TURN_TEXT_DAYS=keep`) the audit log's
-words of those conversations stay.
+The person id is on their People page, or in `GET /people?include_archived=true`
+as the owner.
+
+What goes: their conversations, and with them the words of those
+conversations in the audit log (not under a legal hold,
+`CHAT_TURN_TEXT_DAYS=keep`). **A chat they shared goes for everyone it was
+shared with.** Also what peer memory (Honcho) holds of them and of those
+chats, their chat topics, their notes (pinned ones included), their "How I
+write" profile, the lessons drawn from their chats and the figures worked
+out in them.
+
+What stays: their messages in chats other people own, and company facts
+recorded from their words, which are the company's. Backups taken before
+still hold the data until they age out (14 days for a hosted install's
+nightly backups); the command says so, for the answer to the client.
+
+It writes a `person_data_erasure_started` audit row with the reference and
+everything planned before it deletes anything, and `person_data_erased`
+with the counts and peer memory's status when it's done. Then it rewrites
+the database file (`VACUUM`, and empties its write-ahead log), so the
+deleted words aren't readable in it. It can't be undone.
+
+- A changed list makes the code stale: run the dry run again.
+- If peer memory can't be reached, it stops before deleting anything here: run it again.
+- If it stops partway, it says so: run the dry run again and erase what it lists. The started row keeps the full plan.
+- If the file is busy, it says the rewrite didn't happen: run it again when the API is quiet.
 
 **Backups.** There is no snapshot cron in this repo. `/data/episodic_memory.db`
 is the irreplaceable part (Chroma rebuilds from source documents), so back it up

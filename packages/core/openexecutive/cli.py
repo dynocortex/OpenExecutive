@@ -561,8 +561,9 @@ def erase_former_teammate_command(person_id: int, request_ref: str | None, code:
     """Erase an archived teammate's chats and notes, on the client's written
     request. Without --code it is a dry run: it lists what would go, by id,
     date and count only, and prints a code. With --code (the dry run's, still
-    matching) and --request-ref, it deletes them and writes one audit row
-    naming the reference. It can't be undone."""
+    matching) and --request-ref, it deletes them (people/erasure.py says
+    what goes and what stays), recording the reference in an audit row
+    before and after. It can't be undone."""
     from openexecutive.people import erasure
 
     try:
@@ -579,11 +580,35 @@ def erase_former_teammate_command(person_id: int, request_ref: str | None, code:
             return
         if request_ref is None:
             raise erasure.ErasureRefused("Give --request-ref, the client's written request's reference.")
-        done = erasure.erase(person_id, code=code, request_ref=request_ref)
+        done, peer = erasure.erase(person_id, code=code, request_ref=request_ref)
     except erasure.ErasureRefused as error:
         console.print(f"Nothing erased: {error}", markup=False, soft_wrap=True)
         raise SystemExit(1) from None
-    console.print(f"Erased: {done.lines()[0]} Audit row person_data_erased written.", markup=False, soft_wrap=True)
+    except erasure.Interrupted as error:
+        console.print(
+            f"Stopped partway ({error}): some of it may already be gone. The person_data_erasure_started row "
+            "records the request and everything planned. Run the dry run again and erase what it lists.",
+            markup=False, soft_wrap=True,
+        )
+        raise SystemExit(4) from None
+    except erasure.NotRecorded as error:
+        console.print(
+            f"Erased, but the audit row failed ({error}): record by hand that {request_ref} was erased now.",
+            markup=False, soft_wrap=True,
+        )
+        raise SystemExit(2) from None
+    except erasure.NotScrubbed as error:
+        console.print(
+            f"Erased and recorded, but the database file couldn't be rewritten ({error}), so deleted words may "
+            "still be readable in it. Run the command again when the API is quiet, or VACUUM the file by hand.",
+            markup=False, soft_wrap=True,
+        )
+        raise SystemExit(3) from None
+    console.print(
+        f"Erased: {done.lines()[0]} Peer memory: {peer}. Audit row person_data_erased written.",
+        markup=False, soft_wrap=True,
+    )
+    console.print(erasure.BACKUPS_NOTE, markup=False, soft_wrap=True)
 
 
 @cli.command("draft-seals")

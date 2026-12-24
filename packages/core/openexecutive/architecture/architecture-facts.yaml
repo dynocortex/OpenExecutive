@@ -6814,9 +6814,13 @@ audit:
     DELETE /sessions/{id} passes, after its access check, and the operator's
     erasure of an archived teammate's chats and notes on the client's
     written request (people.erasure, openexecutive erase-former-teammate: a
-    dry run whose code the erase must match, then their sessions, chat
-    topics and history notes, pinned ones included, and one principal-only
-    person_data_erased row with the request reference and counts); the chat route's
+    dry run whose code the erase must match; a person_data_erasure_started
+    row with the request reference and planned counts first, Honcho's copy
+    via forget_people, then their sessions, chat topics, history notes
+    with pinned ones, delegation_voice and its history, chat_review_lessons
+    and worked_out, a closing person_data_erased row, then VACUUM between
+    two wal_checkpoint(TRUNCATE) so no deleted bytes stay in free pages or
+    the WAL); the chat route's
     clean-up of an unowned id and a brief's rollback never clear), before it
     deletes anything, every speaker's rows written since the conversation's
     created_at (less a minute), never older ones under a reused id, and none
