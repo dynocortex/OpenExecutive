@@ -275,6 +275,17 @@ async def _upload_checked(
             status_code=403,
             detail="A document with this name can't be replaced. Rename the file and upload it again.",
         )
+    # Uploading over any document replaces it for everyone, as a delete does:
+    # its uploader's or the principal's (``_deleter``).
+    replaced_by: int | None = None
+    if existed:
+        may_replace, replaced_by = await asyncio.to_thread(_deleter, request, viewer, row)
+        if not may_replace:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the person who uploaded this document, or the owner, can replace it. "
+                "Rename the file and upload it again.",
+            )
     if asked and existed and not _may_tag(viewer, row):
         raise HTTPException(
             status_code=403, detail="Only the person who uploaded this document, or the owner, can link it.",
@@ -367,6 +378,8 @@ async def _upload_checked(
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
         await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
+        if existed:
+            _audit_document("document_replaced", "Replaced a company document", safe_filename, replaced_by, request)
         if wanted is not None and tag is not None and viewer is not None:
             _audit_tag("record_tag_set", "Linked a document to an ERP record", viewer, safe_filename, tag.doctype, request)
 
@@ -485,6 +498,18 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
             return True
         return uploaded.get(name) is not None and uploaded.get(name) == viewer.person_id
 
+    # Who may delete which (``_deleter``): the principal any, as principal-only
+    # routes resolve them; anyone else, verified, what they uploaded.
+    deleter = await asyncio.to_thread(_viewer, request) if docs and viewer is None else viewer
+    principal_deletes = bool(docs) and (
+        (deleter is not None and deleter.principal) or await asyncio.to_thread(_principal_or_unclaimed, request)
+    )
+
+    def delete_rights(name: str) -> bool:
+        if principal_deletes:
+            return True
+        return deleter is not None and uploaded.get(name) is not None and uploaded.get(name) == deleter.person_id
+
     out: dict[str, Any] = {
         "documents": [
             {
@@ -492,6 +517,7 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
                 "standing": doc["filename"] in standing,
                 "record": _tag_out(tagged[doc["filename"]]) if doc["filename"] in tagged else None,
                 "may_tag": tag_rights(doc["filename"]),
+                "may_delete": delete_rights(doc["filename"]),
             }
             for doc in docs
         ],
@@ -947,12 +973,18 @@ async def delete_document(
     path = docs_dir / safe
     if not path.exists():
         raise HTTPException(status_code=404, detail="Document not found")
-    # A tagged document is deleted only by someone who may read its record.
     row = _row_of(safe)
-    if row is not None and row.tag is not None:
-        viewer = await asyncio.to_thread(_viewer, request)
-        if not await _may_read_tagged(viewer, row.tag):
-            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    viewer = await asyncio.to_thread(_viewer, request)
+    # A tagged document is deleted only by someone who may read its record.
+    if row is not None and row.tag is not None and not await _may_read_tagged(viewer, row.tag):
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    # And any document only by its uploader or the principal, as for its
+    # link (``_may_tag``): it is gone from everyone's knowledge base.
+    allowed, by = await asyncio.to_thread(_deleter, request, viewer, row)
+    if not allowed:
+        raise HTTPException(
+            status_code=403, detail="Only the person who uploaded this document, or the owner, can delete it.",
+        )
 
     store = (
         request.app.state.store
@@ -974,4 +1006,61 @@ async def delete_document(
         await asyncio.to_thread(record_docs.forget, safe)
     except Exception:
         logger.warning("documents: a deleted document's row couldn't be dropped", exc_info=True)
+    _audit_document("document_deleted", "Deleted a company document", safe, by, request)
     return {"deleted": safe}
+
+
+def _principal_or_unclaimed(request: Request | None) -> bool:
+    """Whether the caller is the principal as every principal-only route
+    resolves them, an install nobody has claimed yet included
+    (``chat._caller_is_principal_or_unclaimed``). Fails closed."""
+    if request is None:
+        return False
+    try:
+        from openexecutive.api.routes.chat import _caller_is_principal_or_unclaimed
+
+        return _caller_is_principal_or_unclaimed(request)
+    except Exception:
+        logger.warning("documents: who may delete couldn't be checked", exc_info=True)
+        return False
+
+
+def _deleter(request: Request | None, viewer: Any, row: Any) -> tuple[bool, int | None]:
+    """Whether the caller may delete a company document, and their People
+    id: its uploader or the principal (``_may_tag``), checked as the person
+    this page's request verifies (``_viewer``); and the principal as every
+    principal-only route resolves them too, an install nobody has claimed
+    yet included (``chat._caller_is_principal_or_unclaimed``: local login,
+    the CLI), since an upload there records no uploader. Fails closed."""
+    if viewer is not None and _may_tag(viewer, row):
+        return True, int(viewer.person_id)
+    if not _principal_or_unclaimed(request):
+        return False, None
+    from openexecutive.people.store import find_principal_person
+
+    try:
+        principal = find_principal_person()
+    except Exception:
+        logger.warning("documents: the principal couldn't be read", exc_info=True)
+        principal = None
+    return True, principal.id if principal is not None else None
+
+
+def _audit_document(event: str, summary: str, filename: str, by: int | None, request: Request | None) -> None:
+    """One row per company document deleted or replaced: its name and who.
+    The principal's to read in full (the document was everyone's), never
+    cut to the action as a teammate's private row is. Never a reason to
+    fail what is done."""
+    try:
+        from openexecutive.api import caller as api_caller
+        from openexecutive.audit import log_event
+
+        log_event(
+            event,
+            summary,
+            actor=api_caller.actor(request) if request is not None else "system",
+            details={"filename": filename[:200], "by": by},
+            principal_only=True,
+        )
+    except Exception:
+        logger.warning("documents: %s couldn't be audited", event, exc_info=True)

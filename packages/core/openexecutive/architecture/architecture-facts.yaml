@@ -2149,7 +2149,12 @@ knowledge:
         the Knowledge UI can list (GET /documents), retrieve the extracted text
         for read-only viewing (GET /documents/{filename}), and delete
         (DELETE /documents/{filename}) individual docs. Synced Notion pages
-        do NOT land here — see NOTION_WIKI.
+        do NOT land here — see NOTION_WIKI. A delete is the uploader's or
+        the principal's (documents._deleter: _may_tag, or the principal as
+        principal-only routes resolve them, an unclaimed install included),
+        403 otherwise, and writes a document_deleted audit row (name and
+        who, principal-only). Uploading over an existing document replaces
+        it and follows the same rule, with a document_replaced row.
 
         The knowledge page shows ONE Company documents list: these uploads
         plus synced Drive and OneDrive files and Notion pages (GET
