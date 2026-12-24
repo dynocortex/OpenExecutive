@@ -33,6 +33,11 @@ def schedule_dynamic_workflow_cadence(
     """
     if not defn.cadence or defn.cadence_person_id is None:
         return None
+    if _has_pending_row(defn.name, db_path):
+        # One queued run per workflow: a run that started before its
+        # definition changed (an owner who left, workflows.leaver) chains
+        # from the copy it loaded, and the change already queued the next.
+        return None
 
     from openexecutive.departments.cadence import _parse_cadence_spec
     from openexecutive.memory.episodic import insert_scheduled_action
@@ -63,6 +68,25 @@ def schedule_dynamic_workflow_cadence(
     except Exception:
         logger.exception("dynamic_cadence: enqueue failed for %r", defn.name)
         return None
+
+
+def _has_pending_row(name: str, db_path: Path | None) -> bool:
+    """Whether a pending dynamic_workflow row for ``name`` is queued."""
+    from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
+        return False
+    with _get_conn(resolved) as conn:
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_actions'"
+        ).fetchone() is None:
+            return False
+        return conn.execute(
+            "SELECT 1 FROM scheduled_actions WHERE kind = 'dynamic_workflow' AND status = 'pending' "
+            "AND channel_ref = ? LIMIT 1",
+            (name,),
+        ).fetchone() is not None
 
 
 def cancel_cadence_rows(name: str, db_path: Path | None = None) -> int:

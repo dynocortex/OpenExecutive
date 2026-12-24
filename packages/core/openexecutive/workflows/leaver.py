@@ -1,17 +1,20 @@
 """A leaver's saved workflows move to the account owner.
 
 When someone is archived (``people.store._after_archive``), every saved
-("dynamic") workflow they created becomes the principal's: its runs, costs
-and approvals are the principal's from then on, and a schedule whose results
-went to the leaver now sends them to the principal.
+("dynamic") workflow they created becomes the principal's: its scheduled
+runs, costs and approvals are the principal's from then on, a schedule whose
+results went to the leaver now sends them to the principal, and an approval
+step that asked the leaver now asks the principal.
 
-One kind moves switched off: a workflow that reads its creator's mail or
-writes email as them (``delegation.workflow_reads``,
-``delegation.workflow_email``). Moved live, its next run would read the
-principal's own mailbox, or send as the principal, with nobody having looked
-at it. Switching it back on is the principal's review, the same check as for
-any workflow that works as its creator (``api/routes/workflows.py``,
-``activate``).
+A workflow with tool steps moves switched off. Its steps ran as the leaver,
+under the leaver's department approval level and Act as me mailbox; as the
+principal's they would run with the principal's own scope, mailbox and
+approvals (a broadcast held for the leaver's department goes straight out;
+a mail step reads the principal's mailbox) with nobody having looked at it.
+Switching it back on is the principal's review, with the same checks as any
+workflow that works as its creator (``api/routes/workflows.py``,
+``activate``). A workflow of only specialist and synthesis steps stays as it
+was, on or off.
 
 A workflow someone else created that only sends its results to the leaver
 keeps its owner, and its results go to that owner (or the principal when it
@@ -31,31 +34,52 @@ logger = logging.getLogger(__name__)
 @dataclass
 class Moved:
     """What moved for one leaver: the workflows now the principal's (by
-    name), the ones of those switched off because they used the leaver's
-    mail, and the ones that only changed who receives their results."""
+    name); of those, the ones this move switched off and the ones that were
+    already off; and the ones that only changed who receives their
+    results."""
 
     owned: list[str] = field(default_factory=list)
     switched_off: list[str] = field(default_factory=list)
+    already_off: list[str] = field(default_factory=list)
     recipient_only: list[str] = field(default_factory=list)
 
 
-def uses_creators_mail(defn: Any) -> bool:
-    """Whether a workflow reads its creator's mail or drafts, sends or
-    answers email as them."""
-    from openexecutive.delegation import workflow_email, workflow_reads
+def acts_with_tools(defn: Any) -> bool:
+    """Whether a workflow has a step that calls tools (an action step):
+    the steps that ran with its creator's scope, mailbox and approvals."""
+    from openexecutive.workflows.dynamic_models import ActionStepSpec
 
-    return workflow_reads.reads(defn) or any(
-        workflow_email.TOOLS & set(getattr(step, "tools", None) or []) for step in getattr(defn, "steps", [])
-    )
+    return any(isinstance(step, ActionStepSpec) for step in getattr(defn, "steps", []))
+
+
+def _moved_copy(defn: Any, person_id: int, principal_id: int) -> tuple[Any, bool]:
+    """``defn`` as the principal's, and whether this switched it off."""
+    from openexecutive.workflows.dynamic_models import ApprovalGateStepSpec
+
+    update: dict[str, Any] = {}
+    if defn.cadence_person_id == person_id:
+        update["cadence_person_id"] = principal_id
+    steps = [
+        step.model_copy(update={"person_id": principal_id})
+        if isinstance(step, ApprovalGateStepSpec) and step.person_id == person_id else step
+        for step in defn.steps
+    ]
+    if steps != list(defn.steps):
+        update["steps"] = steps
+    off = defn.is_active and acts_with_tools(defn)
+    if off:
+        update["is_active"] = False
+    return (defn.model_copy(update=update) if update else defn), off
 
 
 def pass_to_principal(person_id: int, db_path: Path | None = None) -> Moved:
     """Move archived ``person_id``'s saved workflows to the principal
     (module docstring). Nothing moves when there is no principal, or when
     the leaver is the principal. Each workflow is moved on its own, so one
-    failure leaves the rest moved; it is logged, and that workflow stays
-    as it was before archiving moved anything (its email-as-them steps
-    refuse for an archived creator, ``delegation.workflow_email``)."""
+    failure leaves the rest moved and is logged. For each, the leaver's
+    approved targets go first, then the owner and the new body are written
+    in one statement: a failure part-way leaves the workflow the leaver's,
+    as it was, less those targets."""
     from openexecutive.people.store import find_principal_person
     from openexecutive.workflows.approved_targets import forget_all
     from openexecutive.workflows.dynamic_store import (
@@ -73,21 +97,17 @@ def pass_to_principal(person_id: int, db_path: Path | None = None) -> Moved:
         try:
             owner = get_owner(defn.name, db_path=db_path)
             if owner == person_id:
-                update: dict[str, Any] = {}
-                if defn.cadence_person_id == person_id:
-                    update["cadence_person_id"] = principal.id
-                off = defn.is_active and uses_creators_mail(defn)
-                if off:
-                    update["is_active"] = False
-                if update:
-                    upsert_definition(defn.model_copy(update=update), db_path=db_path)
-                set_owner(defn.name, principal.id, db_path=db_path)
+                copy, off = _moved_copy(defn, person_id, principal.id)
                 # The targets the leaver approved were approved for their own
                 # runs: the principal approves each first write again.
                 forget_all(defn.name, db_path=db_path)
+                if not set_owner(defn.name, principal.id, db_path=db_path, definition=copy):
+                    continue
                 moved.owned.append(defn.name)
                 if off:
                     moved.switched_off.append(defn.name)
+                elif not copy.is_active:
+                    moved.already_off.append(defn.name)
             elif defn.cadence_person_id == person_id:
                 upsert_definition(
                     defn.model_copy(update={"cadence_person_id": owner if owner is not None else principal.id}),
@@ -130,16 +150,22 @@ def notice_text(name: str, moved: Moved, titles: dict[str, str]) -> tuple[str, s
     """The Home notice's headline and body for ``moved`` from ``name``."""
     count = len(moved.owned)
     headline = f"{name}'s {count} workflow{'s' if count != 1 else ''} {'are' if count != 1 else 'is'} now yours"
-    lines = [f"{name} has left, so the workflows they set up now run as you, and their results come to you."]
+    lines = [f"{name} has left, so the workflows they set up are now yours. Scheduled results that went to them come to you."]
+
+    def named(names: list[str]) -> str:
+        return ", ".join(titles.get(n, n) for n in names)
+
     if moved.switched_off:
-        off = ", ".join(titles.get(n, n) for n in moved.switched_off)
         lines.append(
-            f"Switched off until you look at them, because they used {name}'s email: {off}. "
-            "Switched on, they read your mail or send as you."
+            f"Switched off until you look at them, because their steps used {name}'s tools and approvals: "
+            f"{named(moved.switched_off)}. Switched on, they work as you."
         )
-    live = [titles.get(n, n) for n in moved.owned if n not in moved.switched_off]
+    if moved.already_off:
+        lines.append(f"Already switched off: {named(moved.already_off)}.")
+    off = set(moved.switched_off) | set(moved.already_off)
+    live = [n for n in moved.owned if n not in off]
     if live:
-        lines.append(f"Still running: {', '.join(live)}.")
+        lines.append(f"Still running: {named(live)}.")
     return headline, "\n\n".join(lines)
 
 
@@ -188,6 +214,7 @@ def _audit(person_id: int, principal_id: int, moved: Moved) -> None:
                 "to_person_id": principal_id,
                 "owned": moved.owned,
                 "switched_off": moved.switched_off,
+                "already_off": moved.already_off,
                 "recipient_only": moved.recipient_only,
             },
             principal_only=True,
