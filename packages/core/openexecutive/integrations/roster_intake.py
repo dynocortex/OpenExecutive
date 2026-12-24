@@ -3,6 +3,11 @@
 An inbound adapter that meets a sender who is not on the roster — and is not
 one of the principal's contacts — calls ``intake``. That:
 
+0. drops it quietly when the sender's account is already someone's on the
+   roster, a suspended person's (``people.store.chat_id_holder`` /
+   ``address_holder``): no request, no card, no reply. A suspended person
+   is out of every access decision, and a card or a reply would only say
+   who they are;
 1. holds the message on the sender's pending request (opening one if needed);
 2. on a new request, puts a private card on the principal's /today and tells
    the principal on their preferred channel (a chat DM they can answer in
@@ -139,6 +144,17 @@ async def intake(
         return None
 
 
+def _holder(channel: str, channel_ref: str) -> int | None:
+    """Who on the roster already holds this sender's account, a suspended
+    person included (an active one never reaches intake); else None."""
+    from openexecutive.people import store
+
+    if channel == "email":
+        return store.address_holder(channel_ref)
+    field = rr.CHANNEL_FIELD.get(channel)
+    return store.chat_id_holder(field, channel_ref) if field else None
+
+
 async def _intake(
     channel: str,
     channel_ref: str,
@@ -152,6 +168,10 @@ async def _intake(
 ) -> rr.RosterRequest | None:
     from openexecutive.people.store import find_principal_person
 
+    holder = await asyncio.to_thread(_holder, channel, channel_ref)
+    if holder is not None:
+        logger.info("roster_intake: a message on %s from person %s, who is suspended, dropped", channel, holder)
+        return None
     principal = await asyncio.to_thread(find_principal_person)
     if principal is None:
         return None

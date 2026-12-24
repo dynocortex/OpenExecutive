@@ -5229,7 +5229,10 @@ people:
     principal's contacts — writes in (an email address, a Slack or Discord
     user in a DM or mention, a private Telegram chat on a verified
     webhook), their message is HELD as a roster request instead of being
-    dropped. Tables (same DB as people, created by `initialize_db`):
+    dropped. A suspended person's account is the exception
+    (`roster_intake._holder`, via `people.store.chat_id_holder` or
+    `address_holder`): its message is dropped quietly, with no request, card or
+    reply, since that account is already someone's on the roster. Tables (same DB as people, created by `initialize_db`):
     `roster_requests` (one pending row per (channel, channel_ref) —
     partial unique index; display_name sanitised and unverified,
     profile_email, on_company_domain, suggested_kind "team" on a company
