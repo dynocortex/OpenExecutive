@@ -175,7 +175,7 @@ def test_only_the_owner_deletes_a_standing_rule_and_it_is_audited(
     _as_owner(monkeypatch, False)
     refused = client.delete("/documents/rules.md")
     assert refused.status_code == 403 and (docs_dir / "rules.md").exists()
-    # The owner's plain document is theirs to delete too.
+    # Nor the owner's plain document: only its uploader or the owner deletes it.
     assert client.delete("/documents/deals.md").status_code == 403
     assert rows == []
     _as_owner(monkeypatch, True)
