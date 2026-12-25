@@ -287,3 +287,36 @@ def test_a_fence_across_the_head_is_read_the_same_whole_or_in_part(tmp_path: Pat
     assert strip_standing(text) == text
     materialize_to_dir({"docs_json": json.dumps({"stacked.md": text})}, tmp_path)
     assert standing_rules(tmp_path / "docs") == []
+
+
+@pytest.mark.parametrize("how", ["delete", "replace"])
+def test_a_rule_over_a_teammates_upload_is_still_the_owners_alone(
+    upload_client: Any, monkeypatch: pytest.MonkeyPatch, how: str,
+) -> None:
+    """A teammate uploads a document and the owner then uploads a standing
+    rule over it: the teammate is still its uploader, so only the rule's own
+    check keeps them from deleting or replacing it."""
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import documents
+    from openexecutive.knowledge import record_docs
+
+    client, docs_dir = upload_client
+    rows = _audited(monkeypatch)
+    db = docs_dir.parent.parent / "rule-over-upload.db"
+    db.touch()
+    monkeypatch.setattr(record_docs, "_db", lambda: db)
+    who = {"viewer": SimpleNamespace(person_id=7, principal=False)}
+    monkeypatch.setattr(documents, "_viewer", lambda _r: who["viewer"])
+    _as_owner(monkeypatch, False)
+    assert _post(client, "rules.md", PLAIN).status_code == 200
+    who["viewer"] = SimpleNamespace(person_id=1, principal=True)
+    _as_owner(monkeypatch, True)
+    assert _post(client, "rules.md", OWNERS).status_code == 200
+    who["viewer"] = SimpleNamespace(person_id=7, principal=False)
+    _as_owner(monkeypatch, False)
+    refused = client.delete("/documents/rules.md") if how == "delete" else _post(client, "rules.md", PLAIN)
+    assert refused.status_code == 403 and "standing rule" in refused.json()["detail"]
+    assert (docs_dir / "rules.md").read_text(encoding="utf-8") == OWNERS
+    # The owner's upload replaced a plain document; the refusal wrote nothing.
+    assert [event for event, _ in rows] == ["document_replaced"]
