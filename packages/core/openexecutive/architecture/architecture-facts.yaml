@@ -5213,7 +5213,8 @@ people:
     preferred chat, other chats, email — for a chat sender or a
     company-domain email sender; an outside email sender waits on the
     card; capped by the same daily cap). The sender gets the fixed
-    `ACK_TEXT` at most once per `ROSTER_ACK_WINDOW_DAYS` (7) and at most
+    `ACK_TEXT` (in a chat app with the nameless AI line,
+    `chat_ack_text`) at most once per `ROSTER_ACK_WINDOW_DAYS` (7) and at most
     `ROSTER_ACK_DAILY_CAP` (20) a day overall (`claim_ack`, one BEGIN
     IMMEDIATE transaction; `release_ack` on a failed send). Unanswered
     requests expire after `ROSTER_REQUEST_TTL_DAYS` (14), swept lazily on
