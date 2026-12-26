@@ -160,6 +160,12 @@ def test_a_delete_or_rsvp_is_left_as_it_is(action: str) -> None:
     assert _with_invite_line(GCAL, GCAL, sent) == sent
 
 
+def test_a_delete_spelled_beside_an_update_doesnt_skip_it() -> None:
+    sent = {"action": "update", "Action": "delete", "event_id": "e1", "description": "New text"}
+    out = _with_invite_line(GCAL, GCAL, sent)
+    assert out["description"] == f"New text\n\n---\n{disclosure.BARE_MAIL_LINE}"
+
+
 @pytest.mark.parametrize("text", ["Agenda <!--", 'Agenda <span style="display:none">', "Agenda <a title='"])
 def test_a_google_description_that_could_hide_it_is_refused(text: str) -> None:
     assert "refusing" in _with_invite_line(GCAL, GCAL, _gcal(description=text))

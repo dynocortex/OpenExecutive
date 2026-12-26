@@ -3054,7 +3054,9 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
     if tool_name in _GATED_CALENDAR_TOOLS:
         actions = {str(v or "").strip().lower() for v in _arg_values(arguments, "action")}
         creates = "create" in actions or not actions - {""}
-        if not creates and actions & _NO_INVITE_TEXT_ACTIONS:
+        # Skipped only when every spelling says delete or RSVP: the server
+        # keeps one of them, and any other may write the description.
+        if actions and actions <= _NO_INVITE_TEXT_ACTIONS:
             return arguments
         keys = _keys_for(arguments, "description")
         texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
