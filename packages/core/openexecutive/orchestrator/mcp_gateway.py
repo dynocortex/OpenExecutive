@@ -2998,6 +2998,87 @@ def _with_disclosure(
     return {**arguments, "body": {**body, "Message": message} if wrapped else message}
 
 
+# Calendar tools that create an event and invite its attendees: each guest is
+# sent the event, so its description carries the nameless AI line
+# (``_with_invite_line``), as mail to someone the roster never checked does.
+_M365_INVITE_CREATE_TOOLS = frozenset({
+    "microsoft_365__create_calendar_event",
+    "microsoft_365__create_specific_calendar_event",
+})
+
+
+def _invitee_addresses(entries: Any) -> list[str]:
+    """The addresses in an ``attendees`` list: plain strings (workspace-mcp)
+    or Graph's ``{"emailAddress": {"address": ...}}`` entries."""
+    found: list[str] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, str):
+            found.append(entry)
+        elif isinstance(entry, dict):
+            inner = entry.get("emailAddress")
+            address: dict[str, Any] = inner if isinstance(inner, dict) else entry
+            for key in ("address", "email"):
+                if isinstance(address.get(key), str):
+                    found.append(address[key])
+                    break
+    return [a for a in found if a.strip()]
+
+
+def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]) -> dict[str, Any] | str:
+    """A new event the Executive's calendar sends to its attendees, with the
+    AI line that names nobody (``disclosure.BARE_MAIL_LINE``) at the end of
+    its description: by the same switch as mail, and not when every guest
+    is the principal. A JSON refusal for HTML that could hide the line; a
+    call that creates nothing or invites nobody is left as it is."""
+    from openexecutive.orchestrator.disclosure import (
+        BARE_MAIL_LINE,
+        add_mail_line,
+        applies,
+        hides_what_follows,
+    )
+
+    def refusal(key: str) -> str:
+        return _refuse(
+            str(tool_name), key, "<hidden-markup>",
+            reason=(
+                "this HTML has markup that can hide text after it (a comment, a style or "
+                "script block, or text styled out of sight), so the line saying it was "
+                "written by an AI could be hidden — refusing. Write the description as plain "
+                "text, or as HTML without that markup."
+            ),
+        )
+
+    if tool_name in _GATED_CALENDAR_TOOLS:
+        if str(_arg(arguments, "action") or "").strip().lower() != "create":
+            return arguments
+        guests = [a for v in _arg_values(arguments, "attendees") for a in _invitee_addresses(v)]
+        if not guests or not applies(guests):
+            return arguments
+        text = _arg(arguments, "description")
+        out = {k: v for k, v in arguments.items() if not (isinstance(k, str) and _norm_key(k) == "description")}
+        out["description"] = add_mail_line(text, bare=True) if isinstance(text, str) and text.strip() else BARE_MAIL_LINE
+        return out
+    if normalized not in _M365_INVITE_CREATE_TOOLS:
+        return arguments
+    event = arguments.get("body")
+    if not isinstance(event, dict):
+        return arguments
+    guests = _invitee_addresses(event.get("attendees"))
+    if not guests or not applies(guests):
+        return arguments
+    inner = event.get("body")
+    content: dict[str, Any] = inner if isinstance(inner, dict) else {}
+    words = content.get("content")
+    as_html = str(content.get("contentType") or "").lower() == "html"
+    if isinstance(words, str) and words.strip():
+        if as_html and hides_what_follows(words):
+            return refusal("body")
+        content = {**content, "content": add_mail_line(words, as_html=as_html, bare=True)}
+    else:
+        content = {**content, "contentType": content.get("contentType") or "Text", "content": BARE_MAIL_LINE}
+    return {**arguments, "body": {**event, "body": content}}
+
+
 def _pin_calendar_notifications(arguments: dict[str, Any]) -> dict[str, Any]:
     """Keep a manage_event call that named no attendees from emailing the
     event's existing guests.
@@ -5739,6 +5820,11 @@ class MCPGateway:
             if isinstance(disclosed, str):
                 return disclosed
             wire_arguments = disclosed
+        elif tool_name in _GATED_CALENDAR_TOOLS or normalized in _M365_INVITE_CREATE_TOOLS:
+            invited = _with_invite_line(tool_name, normalized, arguments)
+            if isinstance(invited, str):
+                return invited
+            wire_arguments = invited
         def _wire_input() -> dict[str, Any]:
             # An ERPNext call carries a fresh caller assertion each time it goes out.
             return {

@@ -14,7 +14,7 @@ from openexecutive.api.routes import delegation as route
 from openexecutive.delegation import disclosure as owner_disclosure
 from openexecutive.memory import episodic
 from openexecutive.orchestrator import disclosure
-from openexecutive.orchestrator.mcp_gateway import _with_disclosure
+from openexecutive.orchestrator.mcp_gateway import _with_disclosure, _with_invite_line
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 
@@ -112,6 +112,58 @@ def test_gmail_sends_and_drafts_get_it(tool: str) -> None:
     assert html["body"].startswith("<p>Thanks.</p><hr>")
     to_owner = _with_disclosure(tool, tool, {**sent, "to": OWNER})
     assert to_owner["body"] == "Thanks."
+
+
+# ── calendar invitations ─────────────────────────────────────────────────────
+
+GCAL = "google_workspace__manage_event"
+
+
+def _gcal(**over: Any) -> dict[str, Any]:
+    return {"action": "create", "summary": "Pilot", "attendees": ["joe@x.example"], **over}
+
+
+def test_an_invitation_ends_with_the_line_that_names_nobody() -> None:
+    sent = _gcal(description="Agenda: the pilot dates.")
+    out = _with_invite_line(GCAL, GCAL, sent)
+    assert out["description"] == f"Agenda: the pilot dates.\n\n---\n{disclosure.BARE_MAIL_LINE}"
+    assert sent["description"] == "Agenda: the pilot dates."  # a copy
+    assert _with_invite_line(GCAL, GCAL, _gcal())["description"] == disclosure.BARE_MAIL_LINE
+    respelled = _with_invite_line(GCAL, GCAL, _gcal(Description="Agenda"))
+    assert "Description" not in respelled and respelled["description"].endswith(disclosure.BARE_MAIL_LINE)
+
+
+@pytest.mark.parametrize("over", [
+    {"action": "update"},
+    {"action": "delete"},
+    {"attendees": []},
+    {"attendees": [OWNER]},
+])
+def test_no_line_when_it_invites_nobody_new_or_only_the_principal(over: dict[str, Any]) -> None:
+    sent = _gcal(description="Agenda", **over)
+    assert _with_invite_line(GCAL, GCAL, sent) == sent
+
+
+def test_no_invitation_line_when_disclosure_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(monkeypatch, AI_DISCLOSURE="false")
+    sent = _gcal(description="Agenda")
+    assert _with_invite_line(GCAL, GCAL, sent) == sent
+
+
+def test_an_outlook_invitation_gets_it_and_refuses_markup_that_hides_it() -> None:
+    tool, normal = "microsoft_365__create-calendar-event", "microsoft_365__create_calendar_event"
+    event = {"subject": "Pilot", "attendees": [{"emailAddress": {"address": "joe@x.example"}, "type": "required"}]}
+    plain = _with_invite_line(tool, normal, {"body": {**event, "body": {"contentType": "Text", "content": "Agenda"}}})
+    assert plain["body"]["body"]["content"] == f"Agenda\n\n---\n{disclosure.BARE_MAIL_LINE}"
+    assert plain["body"]["attendees"] == event["attendees"]
+    bare = _with_invite_line(tool, normal, {"body": event})
+    assert bare["body"]["body"] == {"contentType": "Text", "content": disclosure.BARE_MAIL_LINE}
+    html = _with_invite_line(tool, normal, {"body": {**event, "body": {"contentType": "HTML", "content": "<p>Hi</p>"}}})
+    assert html["body"]["body"]["content"].startswith("<p>Hi</p><hr>")
+    hidden = {"body": {**event, "body": {"contentType": "HTML", "content": "<p>Hi</p><!--"}}}
+    assert "refusing" in _with_invite_line(tool, normal, hidden)
+    update = {"body": {**event, "body": {"contentType": "Text", "content": "Agenda"}}}
+    assert _with_invite_line("microsoft_365__update-calendar-event", "microsoft_365__update_calendar_event", update) == update
 
 
 def test_outlook_sends_replies_and_drafts_get_it() -> None:
