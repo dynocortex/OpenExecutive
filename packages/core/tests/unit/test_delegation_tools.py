@@ -390,11 +390,14 @@ def test_a_draft_in_their_mailbox_follows_their_approved_sends_switch(
     monkeypatch.setenv("AI_DISCLOSURE_APPROVED_SENDS", approved_sends)
     mailbox = FakeMailbox()
 
-    assert _run(_session(mailbox), {"intent": "Send the Q3 numbers", "to": [TEAM]})["status"] == "drafted"
+    result = _run(_session(mailbox), {"intent": "Send the Q3 numbers", "to": [TEAM]})
+    assert result["status"] == "drafted"
 
     body = mailbox.drafts[0].body
     assert body.startswith("Hi Dana,")
     assert body.endswith(LINE) is (approved_sends == "true")
+    # The card's preview is the words the mailbox keeps, line included.
+    assert result["preview"] == body
 
 
 # --------------------------------------------------------------------------- #

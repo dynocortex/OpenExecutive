@@ -232,6 +232,16 @@ def test_sign_adds_the_line_by_the_kind_of_send(monkeypatch: pytest.MonkeyPatch)
     assert owner_disclosure.sign(7, "Thanks", on_its_own=True) == "Thanks"
 
 
+def test_the_sentence_inside_the_text_doesnt_stand_for_the_line() -> None:
+    """Only a closing line counts as already there, so words a model wrote
+    can't leave the line off a send nobody reads."""
+    line = owner_disclosure.LINE
+    body = f'I never say "{line}" myself.\n\nThanks,\nOlivia'
+    signed = owner_disclosure.sign(7, body, on_its_own=True)
+    assert signed == f"{body}\n\n{line}"
+    assert owner_disclosure.sign(7, f"{signed}\n", on_its_own=True) == f"{signed}\n"
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     async def status(email: str | None, *, gmail: Any = None) -> str:

@@ -549,11 +549,13 @@ async def _forward(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> 
         model=composer_model(),
         writer_person_id=writer.person.id,
     )
+    # Signed once, so the card's preview shows the words the mailbox keeps.
+    composed.body = _signed(writer, composed.body)
     draft = await writer.mailbox.create_draft(DraftSpec(
         to=to,
         cc=cc,
         subject=subject,
-        body=_signed(writer, composed.body),
+        body=composed.body,
         from_name=" ".join(names),
         forward=ForwardOf(
             message_id=original.id,
@@ -623,11 +625,13 @@ async def _draft(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> tu
         )
         if on_card is not None:
             return on_card, True
+    # Signed once, so the card's preview shows the words the mailbox keeps.
+    composed.body = _signed(writer, composed.body)
     draft = await writer.mailbox.create_draft(DraftSpec(
         to=plan["to"],
         cc=plan["cc"],
         subject=composed.subject,
-        body=_signed(writer, composed.body),
+        body=composed.body,
         thread_id=thread.id if thread is not None else None,
         in_reply_to=plan["in_reply_to"],
         references=plan["references"],
