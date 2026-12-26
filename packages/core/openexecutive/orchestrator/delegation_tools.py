@@ -326,6 +326,15 @@ class _Writer:
     mailbox: Any
 
 
+def _signed(writer: _Writer, body: str) -> str:
+    """``body`` with the person's AI line when their Approved sends switch is
+    on: a draft in their own mailbox is one they send themselves, as a reply
+    card's is (``card_drafts.from_chat``)."""
+    from openexecutive.delegation import disclosure as ai_disclosure
+
+    return ai_disclosure.sign(writer.person.id, body, on_its_own=False)
+
+
 def _writer(tool_name: str = GHOSTWRITE_EMAIL) -> _Writer | str:
     """The speaker and their mailbox for this call, or the refusal to return."""
     from openexecutive.delegation.gmail import gmail_for, normalize_email
@@ -544,7 +553,7 @@ async def _forward(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> 
         to=to,
         cc=cc,
         subject=subject,
-        body=composed.body,
+        body=_signed(writer, composed.body),
         from_name=" ".join(names),
         forward=ForwardOf(
             message_id=original.id,
@@ -618,7 +627,7 @@ async def _draft(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> tu
         to=plan["to"],
         cc=plan["cc"],
         subject=composed.subject,
-        body=composed.body,
+        body=_signed(writer, composed.body),
         thread_id=thread.id if thread is not None else None,
         in_reply_to=plan["in_reply_to"],
         references=plan["references"],
