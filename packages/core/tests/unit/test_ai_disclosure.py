@@ -134,14 +134,41 @@ def test_an_invitation_ends_with_the_line_that_names_nobody() -> None:
 
 
 @pytest.mark.parametrize("over", [
-    {"action": "update"},
-    {"action": "delete"},
     {"attendees": []},
     {"attendees": [OWNER]},
+    {"attendees": [{"email": "joe@x.example", "address": OWNER}]},
+    {"attendees": '["eve@x.example"]'},
+    {"action": None, "Action": "create"},
 ])
-def test_no_line_when_it_invites_nobody_new_or_only_the_principal(over: dict[str, Any]) -> None:
-    sent = _gcal(description="Agenda", **over)
+def test_every_new_event_gets_it_whoever_it_invites(over: dict[str, Any]) -> None:
+    """No guest list is read, so a guest added later, or one in an odd shape,
+    is never sent an event without it."""
+    out = _with_invite_line(GCAL, GCAL, _gcal(description="Agenda", **over))
+    assert out["description"] == f"Agenda\n\n---\n{disclosure.BARE_MAIL_LINE}"
+
+
+def test_an_update_that_writes_a_description_gets_it_and_one_that_doesnt_is_left() -> None:
+    rewritten = _with_invite_line(GCAL, GCAL, {"action": "update", "event_id": "e1", "description": "New text"})
+    assert rewritten["description"] == f"New text\n\n---\n{disclosure.BARE_MAIL_LINE}"
+    added_guest = {"action": "update", "event_id": "e1", "attendees": ["joe@x.example"], "send_updates": "all"}
+    assert _with_invite_line(GCAL, GCAL, added_guest) == added_guest
+
+
+@pytest.mark.parametrize("action", ["delete", "rsvp"])
+def test_a_delete_or_rsvp_is_left_as_it_is(action: str) -> None:
+    sent = {"action": action, "event_id": "e1", "description": "x"}
     assert _with_invite_line(GCAL, GCAL, sent) == sent
+
+
+@pytest.mark.parametrize("text", ["Agenda <!--", 'Agenda <span style="display:none">', "Agenda <a title='"])
+def test_a_google_description_that_could_hide_it_is_refused(text: str) -> None:
+    assert "refusing" in _with_invite_line(GCAL, GCAL, _gcal(description=text))
+
+
+def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
+    assert disclosure.hides_what_follows("<p>Hi</p><a title='")
+    assert disclosure.hides_what_follows("<p>Hi</p><title>")
+    assert not disclosure.hides_what_follows("<p>Costs < 5k</p>")
 
 
 def test_no_invitation_line_when_disclosure_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,8 +189,22 @@ def test_an_outlook_invitation_gets_it_and_refuses_markup_that_hides_it() -> Non
     assert html["body"]["body"]["content"].startswith("<p>Hi</p><hr>")
     hidden = {"body": {**event, "body": {"contentType": "HTML", "content": "<p>Hi</p><!--"}}}
     assert "refusing" in _with_invite_line(tool, normal, hidden)
-    update = {"body": {**event, "body": {"contentType": "Text", "content": "Agenda"}}}
-    assert _with_invite_line("microsoft_365__update-calendar-event", "microsoft_365__update_calendar_event", update) == update
+    upd, upd_n = "microsoft_365__update-calendar-event", "microsoft_365__update_calendar_event"
+    update = {"body": {**event, "body": {"contentType": "Text", "content": "New text"}}}
+    assert _with_invite_line(upd, upd_n, update)["body"]["body"]["content"].endswith(disclosure.BARE_MAIL_LINE)
+    times_only = {"body": {"start": {"dateTime": "2026-01-01T10:00:00"}}}
+    assert _with_invite_line(upd, upd_n, times_only) == times_only
+
+
+def test_an_outlook_invitation_in_any_key_case_gets_one_body_with_it() -> None:
+    tool, normal = "microsoft_365__create-calendar-event", "microsoft_365__create_calendar_event"
+    event = {"Attendees": [{"EmailAddress": {"Address": "joe@x.example"}}], "Body": {"ContentType": "HTML", "Content": "<p>Hi</p>"}}
+    out = _with_invite_line(tool, normal, {"Body": event})
+    assert list(out) == ["body"] and "Body" not in out["body"]
+    assert out["body"]["body"]["contentType"] == "HTML"
+    assert out["body"]["body"]["content"].startswith("<p>Hi</p><hr>")
+    hidden = {"body": {"Body": {"ContentType": "HTML", "Content": "<p>Hi</p><!--"}}}
+    assert "refusing" in _with_invite_line(tool, normal, hidden)
 
 
 def test_outlook_sends_replies_and_drafts_get_it() -> None:

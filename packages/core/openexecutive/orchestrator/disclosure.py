@@ -125,15 +125,19 @@ BARE_MAIL_LINE = "This message was sent by an AI assistant."
 # style or script, or text styled away. An HTML body with any of it isn't sent
 # (``hides_what_follows``), so the line can't be hidden after it.
 _HIDING = re.compile(
-    r"<!--|<style|<script|<template|<noscript|<iframe|<object|display\s*:\s*none|visibility\s*:\s*hidden"
+    r"<!--|<style|<script|<template|<noscript|<iframe|<object|<title|<textarea"
+    r"|display\s*:\s*none|visibility\s*:\s*hidden"
     r"|(?:font-size|opacity|height)\s*:\s*0(?![.\d])|mso-hide",
     re.IGNORECASE,
 )
+# A tag still open at the end (``<a title='``): what follows would land inside it.
+_OPEN_TAG = re.compile(r"<[A-Za-z!/][^>]*$")
 
 
 def hides_what_follows(html_body: str) -> bool:
     """Whether HTML mail carries markup that could hide the line after it."""
-    return bool(_HIDING.search(html_body or ""))
+    text = html_body or ""
+    return bool(_HIDING.search(text) or _OPEN_TAG.search(text))
 
 
 def _ends_with_line(body: str, line: str, *, as_html: bool) -> bool:

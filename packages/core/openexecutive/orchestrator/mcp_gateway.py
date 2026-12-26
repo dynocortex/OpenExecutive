@@ -2998,85 +2998,100 @@ def _with_disclosure(
     return {**arguments, "body": {**body, "Message": message} if wrapped else message}
 
 
-# Calendar tools that create an event and invite its attendees: each guest is
-# sent the event, so its description carries the nameless AI line
-# (``_with_invite_line``), as mail to someone the roster never checked does.
+# Calendar tools that write an event the Executive's calendar sends to its
+# guests: its description carries the nameless AI line (``_with_invite_line``).
 _M365_INVITE_CREATE_TOOLS = frozenset({
     "microsoft_365__create_calendar_event",
     "microsoft_365__create_specific_calendar_event",
 })
+_M365_INVITE_UPDATE_TOOLS = frozenset({
+    "microsoft_365__update_calendar_event",
+    "microsoft_365__update_specific_calendar_event",
+})
+_M365_INVITE_TOOLS = _M365_INVITE_CREATE_TOOLS | _M365_INVITE_UPDATE_TOOLS
+# manage_event actions that write no event text a guest is sent.
+_NO_INVITE_TEXT_ACTIONS = frozenset({"delete", "rsvp"})
 
 
-def _invitee_addresses(entries: Any) -> list[str]:
-    """The addresses in an ``attendees`` list: plain strings (workspace-mcp)
-    or Graph's ``{"emailAddress": {"address": ...}}`` entries."""
-    found: list[str] = []
-    for entry in entries if isinstance(entries, list) else []:
-        if isinstance(entry, str):
-            found.append(entry)
-        elif isinstance(entry, dict):
-            inner = entry.get("emailAddress")
-            address: dict[str, Any] = inner if isinstance(inner, dict) else entry
-            for key in ("address", "email"):
-                if isinstance(address.get(key), str):
-                    found.append(address[key])
-                    break
-    return [a for a in found if a.strip()]
+def _keys_for(mapping: dict[str, Any], name: str) -> list[str]:
+    """Every key of ``mapping`` that spells ``name``, in any case or form."""
+    target = _norm_key(name)
+    return [k for k in mapping if isinstance(k, str) and _norm_key(k) == target]
 
 
 def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]) -> dict[str, Any] | str:
-    """A new event the Executive's calendar sends to its attendees, with the
-    AI line that names nobody (``disclosure.BARE_MAIL_LINE``) at the end of
-    its description: by the same switch as mail, and not when every guest
-    is the principal. A JSON refusal for HTML that could hide the line; a
-    call that creates nothing or invites nobody is left as it is."""
+    """An event the Executive's calendar sends, with the AI line that names
+    nobody (``disclosure.BARE_MAIL_LINE``) at the end of its description, by
+    the same switch as mail.
+
+    Every new event gets it, whoever it invites, so a guest added later is
+    sent it too. An update that writes a description gets it at the end of
+    that text; one that leaves the description alone keeps the event's own.
+    No guest list is read, so no shape of one can skip it. A delete or an
+    RSVP is left as it is. HTML that could hide the line is refused on both
+    calendars, as for mail."""
     from openexecutive.orchestrator.disclosure import (
         BARE_MAIL_LINE,
         add_mail_line,
-        applies,
+        enabled,
         hides_what_follows,
     )
+
+    if not enabled():
+        return arguments
 
     def refusal(key: str) -> str:
         return _refuse(
             str(tool_name), key, "<hidden-markup>",
             reason=(
-                "this HTML has markup that can hide text after it (a comment, a style or "
-                "script block, or text styled out of sight), so the line saying it was "
-                "written by an AI could be hidden — refusing. Write the description as plain "
-                "text, or as HTML without that markup."
+                "this text has markup that can hide what follows it (a comment, a style or "
+                "script block, an unclosed tag, or text styled out of sight), so the line saying "
+                "it was written by an AI could be hidden — refusing. Write the description as "
+                "plain text, or as HTML without that markup."
             ),
         )
 
     if tool_name in _GATED_CALENDAR_TOOLS:
-        if str(_arg(arguments, "action") or "").strip().lower() != "create":
+        actions = {str(v or "").strip().lower() for v in _arg_values(arguments, "action")}
+        creates = "create" in actions or not actions - {""}
+        if not creates and actions & _NO_INVITE_TEXT_ACTIONS:
             return arguments
-        guests = [a for v in _arg_values(arguments, "attendees") for a in _invitee_addresses(v)]
-        if not guests or not applies(guests):
+        keys = _keys_for(arguments, "description")
+        texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
+        if not keys and not creates:
             return arguments
-        text = _arg(arguments, "description")
-        out = {k: v for k, v in arguments.items() if not (isinstance(k, str) and _norm_key(k) == "description")}
-        out["description"] = add_mail_line(text, bare=True) if isinstance(text, str) and text.strip() else BARE_MAIL_LINE
+        if any(hides_what_follows(t) for t in texts):
+            return refusal("description")
+        text = "\n\n".join(texts)
+        out = {k: v for k, v in arguments.items() if k not in keys}
+        out["description"] = add_mail_line(text, bare=True) if text else BARE_MAIL_LINE
         return out
-    if normalized not in _M365_INVITE_CREATE_TOOLS:
+    if normalized not in _M365_INVITE_TOOLS:
         return arguments
-    event = arguments.get("body")
+    event = _ci_get(arguments, "body")
     if not isinstance(event, dict):
         return arguments
-    guests = _invitee_addresses(event.get("attendees"))
-    if not guests or not applies(guests):
+    creates = normalized in _M365_INVITE_CREATE_TOOLS
+    body_keys = _keys_for(event, "body")
+    contents = [event[k] for k in body_keys if isinstance(event[k], dict)]
+    if not body_keys and not creates:
         return arguments
-    inner = event.get("body")
-    content: dict[str, Any] = inner if isinstance(inner, dict) else {}
-    words = content.get("content")
-    as_html = str(content.get("contentType") or "").lower() == "html"
-    if isinstance(words, str) and words.strip():
-        if as_html and hides_what_follows(words):
-            return refusal("body")
-        content = {**content, "content": add_mail_line(words, as_html=as_html, bare=True)}
-    else:
-        content = {**content, "contentType": content.get("contentType") or "Text", "content": BARE_MAIL_LINE}
-    return {**arguments, "body": {**event, "body": content}}
+    words: list[str] = []
+    as_html = False
+    for content in contents:
+        for k in _keys_for(content, "content"):
+            if isinstance(content[k], str) and content[k].strip():
+                words.append(content[k])
+        if any(str(content[k] or "").lower() == "html" for k in _keys_for(content, "contentType")):
+            as_html = True
+    if any(hides_what_follows(w) for w in words):
+        return refusal("body")
+    joined = ("<br>" if as_html else "\n\n").join(words)
+    line = add_mail_line(joined, as_html=as_html, bare=True) if joined else BARE_MAIL_LINE
+    new_event = {k: v for k, v in event.items() if k not in body_keys}
+    new_event["body"] = {"contentType": "HTML" if as_html else "Text", "content": line}
+    outer = [k for k in arguments if isinstance(k, str) and k.lower() == "body"]
+    return {**{k: v for k, v in arguments.items() if k not in outer}, "body": new_event}
 
 
 def _pin_calendar_notifications(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -5820,7 +5835,7 @@ class MCPGateway:
             if isinstance(disclosed, str):
                 return disclosed
             wire_arguments = disclosed
-        elif tool_name in _GATED_CALENDAR_TOOLS or normalized in _M365_INVITE_CREATE_TOOLS:
+        elif tool_name in _GATED_CALENDAR_TOOLS or normalized in _M365_INVITE_TOOLS:
             invited = _with_invite_line(tool_name, normalized, arguments)
             if isinstance(invited, str):
                 return invited
