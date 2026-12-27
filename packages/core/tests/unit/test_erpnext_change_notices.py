@@ -500,7 +500,8 @@ def test_woken_runs_are_capped_and_spaced(wakeable: WatchJob, monkeypatch: pytes
         runner._finish("example", DAY, runner.RunOutcome("done"), [], path=None, slot=f"now@20:0{i}:00")
 
 
-def test_two_wakes_racing_for_one_job_start_one_run(wakeable: WatchJob, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("_round", range(250))  # TEMPORARY: stability run, removed before merge
+def test_two_wakes_racing_for_one_job_start_one_run(_round: int, wakeable: WatchJob, monkeypatch: pytest.MonkeyPatch) -> None:
     # The run doesn't end until both wakes have answered. With a timed run
     # instead, a slow host could end it before the second wake's claim, which
     # then (rightly) sees a finished run inside the gap: "too_soon".
