@@ -300,7 +300,7 @@ def test_html_that_could_hide_the_line_is_refused() -> None:
                    '<span style="font-size:0">'):
         out = _with_disclosure(tool, tool, {"to": "joe@x.example", "body": hiding, "body_format": "html"})
         assert isinstance(out, str) and "plain text" in out
-    fine = _with_disclosure(tool, tool, {"to": "joe@x.example", "body": '<p style="font-size:0.9em">Hi</p>',
+    fine = _with_disclosure(tool, tool, {"to": "joe@x.example", "body": '<p style="font-size:14px">Hi</p>',
                                          "body_format": "html"})
     assert isinstance(fine, dict)
     # The owner's own HTML (a brief) goes as it is.

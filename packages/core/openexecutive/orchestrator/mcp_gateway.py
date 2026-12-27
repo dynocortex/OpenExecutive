@@ -2935,20 +2935,23 @@ def _with_disclosure(
     that could hide it. Runs after every gate, on a copy; a shape it doesn't
     know is left as it is. ``bare``: the acknowledgement to a new sender,
     whose line names nobody."""
-    from openexecutive.orchestrator.disclosure import applies, hides_what_follows, with_mail_line
+    from openexecutive.orchestrator import disclosure
+    from openexecutive.orchestrator.disclosure import applies, with_mail_line
 
     def html_refusal(key: str, text: str, recipients: list[str] | None) -> str | None:
-        if applies(recipients) and hides_what_follows(text):
-            return _refuse(
-                str(tool_name), key, "<hidden-markup>",
-                reason=(
-                    "this HTML has markup that can hide text after it (a comment, a style or "
-                    "script block, or text styled out of sight), so the line saying it was "
-                    "written by an AI could be hidden — refusing. Send it as plain text, or "
-                    "as HTML without that markup."
-                ),
-            )
-        return None
+        if not applies(recipients):
+            return None
+        what = disclosure.html_refusal(text)
+        if what is None:
+            return None
+        return _refuse(
+            str(tool_name), key, "<hidden-markup>",
+            reason=(
+                f"this HTML has {what}, which could hide the line saying it was written by an "
+                "AI, so it isn't sent — refusing. Send it as plain text, or as HTML with only "
+                "simple formatting, every tag closed."
+            ),
+        )
 
     if tool_name in _GATED_GMAIL_TOOLS:
         out = dict(arguments)
@@ -3035,19 +3038,19 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
         add_mail_line,
         enabled,
         hides_what_follows,
+        html_refusal,
     )
 
     if not enabled():
         return arguments
 
-    def refusal(key: str) -> str:
+    def refusal(key: str, what: str) -> str:
         return _refuse(
             str(tool_name), key, "<hidden-markup>",
             reason=(
-                "this text has markup that can hide what follows it (a comment, a style or "
-                "script block, an unclosed tag, or text styled out of sight), so the line saying "
-                "it was written by an AI could be hidden — refusing. Write the description as "
-                "plain text, or as HTML without that markup."
+                f"this text has {what}, which could hide the line saying it was written by an "
+                "AI — refusing. Write it as plain text, or as HTML with only simple formatting, "
+                "every tag closed."
             ),
         )
 
@@ -3064,8 +3067,10 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
         if not creates and all(arguments[k] is None for k in keys):
             return arguments
         texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
-        if any(hides_what_follows(t) for t in texts):
-            return refusal("description")
+        for t in texts:
+            what = html_refusal(t, description=True)
+            if what is not None:
+                return refusal("description", what)
         text = "\n\n".join(texts)
         out = {k: v for k, v in arguments.items() if k not in keys}
         out["description"] = add_mail_line(text, bare=True) if text else BARE_MAIL_LINE
@@ -3093,8 +3098,10 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
     given = any(isinstance(c[k], str) for c in contents for k in _keys_for(c, "content"))
     if not creates and not given:
         return arguments
-    if any(hides_what_follows(w) for w in words):
-        return refusal("body")
+    for w in words:
+        what = html_refusal(w) if as_html else ("markup that can hide what follows" if hides_what_follows(w) else None)
+        if what is not None:
+            return refusal("body", what)
     joined = ("<br>" if as_html else "\n\n").join(words)
     line = add_mail_line(joined, as_html=as_html, bare=True) if joined else BARE_MAIL_LINE
     new_event = {k: v for k, v in event.items() if k not in body_keys}
