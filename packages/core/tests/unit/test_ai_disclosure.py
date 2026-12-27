@@ -206,6 +206,12 @@ def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
         "<a\xa0b=' c='y>",
         "<a\x0bb=' c='y>",
         "<a\u2003b=' c='y>",
+        "</ x='> <b t='>",
+        "<? <b t='> <i q='>",
+        "<!doctype x='> <b t='>",
+        "<\u00e9 x='> <b t='>",
+        "<a x=\u00a0'>a</a> <b t='>",
+        "<a x=\x0b'>a</a> <b t='>",
     ):
         assert disclosure.hides_what_follows(odd), odd
     for fine in (

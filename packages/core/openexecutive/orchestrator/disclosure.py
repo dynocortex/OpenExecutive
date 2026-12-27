@@ -140,6 +140,10 @@ _QUOTES = "\"'"
 _SPACE = "\t\n\f\r "
 
 
+def _ascii_letter(ch: str) -> bool:
+    return ch.isascii() and ch.isalpha()
+
+
 def _ends_inside_tag(text: str) -> bool:
     """Whether ``text`` ends inside a tag, or has a tag a browser could read
     differently from this scan: what follows could land inside it.
@@ -148,19 +152,32 @@ def _ends_inside_tag(text: str) -> bool:
     value only right after an attribute's ``=``; a quote, ``=`` or ``<``
     anywhere else in a tag, and any ``<!`` but a doctype, count as hiding,
     so whatever this scan can't place for sure is refused."""
-    out, name, before, attr, after, value_next, quoted, after_quoted, unquoted = range(9)
+    out, name, before, attr, after, value_next, quoted, after_quoted, unquoted, doctype = range(10)
     state, quote = out, ""
     n = len(text)
     for i, ch in enumerate(text):
         if state == out:
             if ch == "<" and i + 1 < n:
                 nxt = text[i + 1]
-                if (nxt.isascii() and nxt.isalpha()) or nxt == "/":
+                if _ascii_letter(nxt):
                     state = name
+                elif nxt == "/":
+                    # "</" before anything but a letter is a comment to a browser.
+                    if i + 2 < n and not _ascii_letter(text[i + 2]):
+                        return True
+                    state = name
+                elif nxt == "?":
+                    return True
                 elif nxt == "!":
                     if text[i : i + 9].lower() != "<!doctype":
                         return True
-                    state = name
+                    state = doctype
+        elif state == doctype:
+            # A doctype ends at the first ">", quotes or not: refuse a quote.
+            if ch in _QUOTES:
+                return True
+            if ch == ">":
+                state = out
         elif state == quoted:
             if ch == quote:
                 state = after_quoted
