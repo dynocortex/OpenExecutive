@@ -135,25 +135,78 @@ _HIDING = re.compile(
     r"|(?:font-size|opacity|height)\s*:\s*0(?![.\d])|mso-hide",
     re.IGNORECASE,
 )
+_QUOTES = "\"'"
+
+
 def _ends_inside_tag(text: str) -> bool:
-    """Whether ``text`` ends inside a tag (``<a title='x>``): what follows
-    would land in it. One pass; as a browser reads it, a quote opens a value
-    only right after ``=`` (elsewhere it is part of a name)."""
-    in_tag, quote, last = False, "", ""
+    """Whether ``text`` ends inside a tag, or has a tag a browser could read
+    differently from this scan: what follows could land inside it.
+
+    One pass over the attributes as a browser reads them. A quote opens a
+    value only right after an attribute's ``=``; a quote, ``=`` or ``<``
+    anywhere else in a tag, and any ``<!`` but a doctype, count as hiding,
+    so whatever this scan can't place for sure is refused."""
+    out, name, before, attr, after, value_next, quoted, after_quoted, unquoted = range(9)
+    state, quote = out, ""
+    n = len(text)
     for i, ch in enumerate(text):
-        if not in_tag:
-            if ch == "<" and i + 1 < len(text) and (text[i + 1].isalpha() or text[i + 1] in "!/"):
-                in_tag, last = True, ""
-        elif quote:
+        if state == out:
+            if ch == "<" and i + 1 < n:
+                nxt = text[i + 1]
+                if nxt.isalpha() or nxt == "/":
+                    state = name
+                elif nxt == "!":
+                    if text[i : i + 9].lower() != "<!doctype":
+                        return True
+                    state = name
+        elif state == quoted:
             if ch == quote:
-                quote, last = "", ch
-        elif ch in "\"'" and last == "=":
-            quote = ch
+                state = after_quoted
         elif ch == ">":
-            in_tag = False
-        elif not ch.isspace():
-            last = ch
-    return in_tag
+            state = out
+        elif state == name:
+            if ch.isspace():
+                state = before
+            elif ch in _QUOTES or ch in "=<":
+                return True
+        elif state == before:
+            if ch in _QUOTES or ch in "=<":
+                return True
+            if not ch.isspace() and ch != "/":
+                state = attr
+        elif state == attr:
+            if ch.isspace():
+                state = after
+            elif ch == "=":
+                state = value_next
+            elif ch == "/":
+                state = before
+            elif ch in _QUOTES or ch == "<":
+                return True
+        elif state == after:
+            if ch == "=":
+                state = value_next
+            elif ch in _QUOTES or ch == "<":
+                return True
+            elif not ch.isspace():
+                state = before if ch == "/" else attr
+        elif state == value_next:
+            if ch in _QUOTES:
+                state, quote = quoted, ch
+            elif ch in "=<`":
+                return True
+            elif not ch.isspace():
+                state = unquoted
+        elif state == after_quoted:
+            if ch in _QUOTES or ch in "=<":
+                return True
+            state = before if ch.isspace() or ch == "/" else attr
+        elif state == unquoted:
+            if ch.isspace():
+                state = before
+            elif ch in _QUOTES or ch in "=<`":
+                return True
+    return state != out
 
 
 def hides_what_follows(html_body: str) -> bool:

@@ -193,10 +193,24 @@ def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
     # value 'x" > never closes and the tag never ends.
     assert disclosure.hides_what_follows("""<a b"c='x" >""")
     assert disclosure.hides_what_follows("<a title = 'x>")
-    assert not disclosure.hides_what_follows("""<a b"c=d>ok</a>""")
-    # A quote inside an unquoted value opens nothing either.
-    assert disclosure.hides_what_follows("Agenda <a x=y'>a</a> <b t='>")
-    assert not disclosure.hides_what_follows("<a href=x' >t")
+    # A quote, "=" or "<!" where a browser could read the tag differently is
+    # refused, whichever way the browser would go.
+    for odd in (
+        """<a b"c=d>ok</a>""",
+        "Agenda <a x=y'>a</a> <b t='>",
+        "<a href=x' >t",
+        "A <a x=a='b>a</a> <b t='>",
+        "A <a x=='b>a</a> <b t='>",
+        "A <!x='> <b t='>",
+    ):
+        assert disclosure.hides_what_follows(odd), odd
+    for fine in (
+        "<!DOCTYPE html><p>Hi</p>",
+        '<p style="color:#666;font-size:12px">Hi</p><br/><img src=x alt="">',
+        "A <b t='x'>ok</b> </a >",
+        "it's 5<6 isn't it",
+    ):
+        assert not disclosure.hides_what_follows(fine), fine
 
 
 def test_the_open_tag_check_is_linear() -> None:
