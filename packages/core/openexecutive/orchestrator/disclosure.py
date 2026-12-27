@@ -135,19 +135,22 @@ _HIDING = re.compile(
 )
 def _ends_inside_tag(text: str) -> bool:
     """Whether ``text`` ends inside a tag (``<a title='x>``): what follows
-    would land in it. One pass, quotes respected."""
-    in_tag, quote = False, ""
+    would land in it. One pass; as a browser reads it, a quote opens a value
+    only right after ``=`` (elsewhere it is part of a name)."""
+    in_tag, quote, last = False, "", ""
     for i, ch in enumerate(text):
         if not in_tag:
             if ch == "<" and i + 1 < len(text) and (text[i + 1].isalpha() or text[i + 1] in "!/"):
-                in_tag = True
+                in_tag, last = True, ""
         elif quote:
             if ch == quote:
-                quote = ""
-        elif ch in "\"'":
+                quote, last = "", ch
+        elif ch in "\"'" and last == "=":
             quote = ch
         elif ch == ">":
             in_tag = False
+        elif not ch.isspace():
+            last = ch
     return in_tag
 
 

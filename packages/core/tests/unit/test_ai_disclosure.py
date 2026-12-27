@@ -187,6 +187,11 @@ def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
     assert not disclosure.hides_what_follows("<p>Costs < 5k</p>")
     assert disclosure.hides_what_follows("Agenda <a title='x>")
     assert not disclosure.hides_what_follows("<a title='x>y'>link</a>")
+    # A quote opens a value only after "=": here it is part of a name, so the
+    # value 'x" > never closes and the tag never ends.
+    assert disclosure.hides_what_follows("""<a b"c='x" >""")
+    assert disclosure.hides_what_follows("<a title = 'x>")
+    assert not disclosure.hides_what_follows("""<a b"c=d>ok</a>""")
 
 
 def test_the_open_tag_check_is_linear() -> None:
