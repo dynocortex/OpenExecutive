@@ -2917,13 +2917,24 @@ def _mail_recipients(*values: Any) -> list[str]:
 
 
 def _m365_recipients(message: dict[str, Any]) -> list[str]:
+    """Every address on a Graph message, its keys read in any case or form:
+    a list spelled another way still counts, so mail that also goes to
+    others never looks as if it goes only to the principal. An entry that
+    can't be read counts as someone else."""
     found: list[str] = []
-    for key in ("toRecipients", "ccRecipients", "bccRecipients"):
-        entries = message.get(key)
-        for entry in entries if isinstance(entries, list) else []:
-            address = entry.get("emailAddress") if isinstance(entry, dict) else None
-            if isinstance(address, dict) and isinstance(address.get("address"), str):
-                found.append(address["address"])
+    for list_key in ("toRecipients", "ccRecipients", "bccRecipients"):
+        for key in _keys_for(message, list_key):
+            entries = message[key]
+            if entries is None:
+                continue
+            for entry in entries if isinstance(entries, list) else [entries]:
+                addresses: list[Any] = []
+                if isinstance(entry, dict):
+                    for ek in _keys_for(entry, "emailAddress"):
+                        if isinstance(entry[ek], dict):
+                            addresses += [entry[ek][ak] for ak in _keys_for(entry[ek], "address")]
+                strings = [a for a in addresses if isinstance(a, str)]
+                found += strings or ["<unreadable recipient>"]
     return found
 
 

@@ -446,3 +446,17 @@ def test_the_size_limit_counts_every_spelling_together() -> None:
     google = "google_workspace__manage_event"
     text = "a" * 60000
     assert "90 KB" in _with_invite_line(google, google, {"action": "create", "description": text, "Description": text})
+
+
+@pytest.mark.parametrize("cc_key", ["CcRecipients", "ccrecipients", "cc_recipients"])
+def test_a_respelled_recipient_list_still_counts_for_the_line(cc_key: str) -> None:
+    message = {
+        "body": {"contentType": "Text", "content": "Plan attached."},
+        "toRecipients": [{"emailAddress": {"address": OWNER}}],
+        cc_key: [{"EmailAddress": {"Address": "joe@x.example"}}],
+    }
+    out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": message}})
+    assert out["body"]["Message"]["body"]["content"].endswith(disclosure.mail_line())
+    only_owner = {**message, cc_key: []}
+    out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": only_owner}})
+    assert out["body"]["Message"]["body"]["content"] == "Plan attached."
