@@ -216,6 +216,8 @@ def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
         assert disclosure.hides_what_follows(odd), odd
     for fine in (
         "<!DOCTYPE html><p>Hi</p>",
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" '
+        '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><p>Hi</p>',
         '<p style="color:#666;font-size:12px">Hi</p><br/><img src=x alt="">',
         "A <b t='x'>ok</b> </a >",
         "it's 5<6 isn't it",

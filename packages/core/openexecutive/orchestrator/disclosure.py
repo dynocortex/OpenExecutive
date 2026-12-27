@@ -173,9 +173,7 @@ def _ends_inside_tag(text: str) -> bool:
                         return True
                     state = doctype
         elif state == doctype:
-            # A doctype ends at the first ">", quotes or not: refuse a quote.
-            if ch in _QUOTES:
-                return True
+            # A doctype ends at the first ">", quotes or not, as a browser reads it.
             if ch == ">":
                 state = out
         elif state == quoted:
