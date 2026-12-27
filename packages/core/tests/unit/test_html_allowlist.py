@@ -246,18 +246,21 @@ def test_t27_plain_text_mail_is_unchanged() -> None:
     assert out == f"Hi <b>there\n\n---\n{disclosure.BARE_MAIL_LINE}"
 
 
-def test_t28_one_pass_on_a_megabyte() -> None:
-    hostile = ("<a x=" + "'" * 3 + "<b " * 50) * 4000 + "<p style='" + "a:" * 100000
+def test_t28_one_pass_whatever_the_input() -> None:
+    # Anything over 90 KB is refused before it is read, so a megabyte costs nothing.
     started = time.perf_counter()
-    refusal(hostile[: 1_000_000])
-    from openexecutive.orchestrator.html_allowlist import _tokens
+    assert refusal("<a x='" * 200_000) == "a body over 90 KB"
+    assert time.perf_counter() - started < 0.05
+    # Just under the limit, the read is one pass: twice the input, about twice the time.
+    def timed(repeat: int) -> float:
+        body = "<div>" + '<p style="color:#333">x <b>y</b></p>' * repeat + "</div>"
+        started = time.perf_counter()
+        assert refusal(body) is None
+        return time.perf_counter() - started
 
-    try:
-        for _ in _tokens(("<p>" + "<b>x</b>" * 120000)[:1_000_000], description=False, own=()):
-            pass
-    except Exception:  # noqa: BLE001 - only the time matters here
-        pass
-    assert time.perf_counter() - started < 0.5
+    small, large = timed(1000), timed(2000)
+    assert large < 0.5
+    assert large < small * 4
 
 
 @pytest.mark.parametrize("text", [
@@ -270,3 +273,54 @@ def test_t28_one_pass_on_a_megabyte() -> None:
 ])
 def test_t29_ordinary_composer_html_passes(text: str) -> None:
     ok(text)
+
+
+# From the security pass before review.
+
+
+@pytest.mark.parametrize("text", ["<blockquote></bloc\u212aquote>", "Agenda<strike></stri\u212ae>"])
+def test_names_are_lowercased_as_a_browser_does_ascii_only(text: str) -> None:
+    no(text)
+    no(text, description=True)
+
+
+@pytest.mark.parametrize("text", [
+    '<font face="' + "a ," * 40 + '$">x</font>',
+    '<p style="font-family:' + "a ," * 40 + '#">x</p>',
+    '<p style="color:a' + " " * 40000 + 'b">x</p>',
+    '<font face="a' + " " * 20000 + '$">x</font>',
+    "<p " + "a " * 40000 + ">x</p>",
+])
+def test_no_pattern_backtracks(text: str) -> None:
+    started = time.perf_counter()
+    refusal(text)
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("text", ["Agenda<del><p></del>", "<sub>" * 20 + "<p>" + "</sub>" * 20, '<b><p dir="rtl"></b>',
+                                  "<span><p>x</span>"])
+def test_an_inline_end_tag_over_an_open_p_is_refused(text: str) -> None:
+    no(text)
+    no(text, description=True)
+    ok("<div><p>x</div>")
+
+
+@pytest.mark.parametrize("text", [
+    '<meta http-equiv="refresh" content="0;url=https://example.org/" http-equiv="content-type" '
+    'content="text/html; charset=utf-8">',
+    '<meta charset="iso-2022-jp" charset="utf-8">',
+    '<p style="color:#000" style="display:none">x</p>',
+])
+def test_an_attribute_given_twice_is_refused(text: str) -> None:
+    no(text, "twice")
+
+
+@pytest.mark.parametrize("text", ['<table width="²"><tr><td>x</td></tr></table>', '<font size="²">x</font>',
+                                  '<table width="' + "9" * 5000 + '"><tr><td>x</td></tr></table>'])
+def test_odd_digits_are_refused_not_raised(text: str) -> None:
+    assert refusal(text) is not None
+
+
+def test_a_lone_surrogate_doesnt_raise() -> None:
+    refusal("<p>\ud800</p>")
+    refusal("\ud800" * 10)

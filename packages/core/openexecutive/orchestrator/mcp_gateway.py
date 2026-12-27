@@ -2970,35 +2970,58 @@ def _with_disclosure(
         return out
     if normalized not in _GATED_M365_MAIL_TOOLS or normalized == _M365_SEND_DRAFT_TOOL:
         return arguments
-    body = arguments.get("body")
-    if not isinstance(body, dict):
+    # Keys are read in any case or form, as Graph reads them; more than one
+    # spelling of one is refused, so the check and the line can't be sent
+    # under one spelling while the server reads another.
+    def one_key(mapping: dict[str, Any], name: str) -> str | None:
+        keys = _keys_for(mapping, name)
+        if len(keys) > 1:
+            raise ValueError(name)
+        return keys[0] if keys else None
+
+    try:
+        body_key = one_key(arguments, "body")
+        body = arguments.get(body_key) if body_key else None
+        if not isinstance(body, dict):
+            return arguments
+        body = dict(body)
+        # A reply or forward carries its words as Comment, which Graph puts in
+        # the HTML reply; a new message or a draft as a Graph message (under
+        # Message for send_mail).
+        comment_key = one_key(body, "Comment")
+        if comment_key and isinstance(body[comment_key], str) and body[comment_key]:
+            refused = html_refusal(comment_key, body[comment_key], None)
+            if refused is not None:
+                return refused
+            body[comment_key] = with_mail_line(body[comment_key], as_html=True)
+            return {**arguments, str(body_key): body}
+        message_key = one_key(body, "Message")
+        wrapped = message_key is not None and isinstance(body[message_key], dict)
+        message = dict(body[message_key]) if wrapped and message_key else body
+        content_key = one_key(message, "body")
+        content = message.get(content_key) if content_key else None
+        if not isinstance(content, dict):
+            return arguments
+        text_key = one_key(content, "content")
+        type_key = one_key(content, "contentType")
+    except ValueError as twice:
+        return _refuse(
+            str(tool_name), str(twice), "<respelled>",
+            reason=f"{twice} is given in more than one spelling — refusing. Give it once.",
+        )
+    if not (text_key and isinstance(content[text_key], str) and content[text_key]):
         return arguments
-    body = dict(body)
-    # A reply or forward carries its words as Comment, which Graph puts in
-    # the HTML reply; a new message or a draft as a Graph message (under
-    # Message for send_mail).
-    if isinstance(body.get("Comment"), str) and body["Comment"]:
-        refused = html_refusal("Comment", body["Comment"], None)
-        if refused is not None:
-            return refused
-        body["Comment"] = with_mail_line(body["Comment"], as_html=True)
-        return {**arguments, "body": body}
-    wrapped = isinstance(body.get("Message"), dict)
-    message = body["Message"] if wrapped else body
-    content = message.get("body")
-    if not (isinstance(content, dict) and isinstance(content.get("content"), str) and content["content"]):
-        return arguments
-    as_html = str(content.get("contentType") or "").lower() == "html"
+    as_html = str(content.get(type_key) or "").lower() == "html" if type_key else False
     recipients = _m365_recipients(message)
-    refused = html_refusal("body", content["content"], recipients) if as_html else None
+    refused = html_refusal("body", content[text_key], recipients) if as_html else None
     if refused is not None:
         return refused
     content = {
         **content,
-        "content": with_mail_line(content["content"], recipients=recipients, as_html=as_html),
+        text_key: with_mail_line(content[text_key], recipients=recipients, as_html=as_html),
     }
-    message = {**message, "body": content}
-    return {**arguments, "body": {**body, "Message": message} if wrapped else message}
+    message = {**message, str(content_key): content}
+    return {**arguments, str(body_key): {**body, str(message_key): message} if wrapped else message}
 
 
 # Calendar tools that write an event the Executive's calendar sends to its
@@ -3067,11 +3090,11 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
         if not creates and all(arguments[k] is None for k in keys):
             return arguments
         texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
-        for t in texts:
-            what = html_refusal(t, description=True)
-            if what is not None:
-                return refusal("description", what)
         text = "\n\n".join(texts)
+        # Checked as it is sent: every spelling joined into one.
+        what = html_refusal(text, description=True) if text else None
+        if what is not None:
+            return refusal("description", what)
         out = {k: v for k, v in arguments.items() if k not in keys}
         out["description"] = add_mail_line(text, bare=True) if text else BARE_MAIL_LINE
         return out
@@ -3098,11 +3121,14 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
     given = any(isinstance(c[k], str) for c in contents for k in _keys_for(c, "content"))
     if not creates and not given:
         return arguments
-    for w in words:
-        what = html_refusal(w) if as_html else ("markup that can hide what follows" if hides_what_follows(w) else None)
-        if what is not None:
-            return refusal("body", what)
     joined = ("<br>" if as_html else "\n\n").join(words)
+    # Checked as it is sent: every spelling joined into one.
+    if as_html:
+        what = html_refusal(joined) if joined else None
+    else:
+        what = "markup that can hide what follows" if hides_what_follows(joined) else None
+    if what is not None:
+        return refusal("body", what)
     line = add_mail_line(joined, as_html=as_html, bare=True) if joined else BARE_MAIL_LINE
     new_event = {k: v for k, v in event.items() if k not in body_keys}
     new_event["body"] = {"contentType": "HTML" if as_html else "Text", "content": line}

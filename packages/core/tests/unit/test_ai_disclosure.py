@@ -421,3 +421,28 @@ def test_turning_one_off_needs_a_caller_the_api_can_vouch_for(
     assert resp.status_code == 409 and resp.json()["detail"]["code"] == "caller_signing_required"
     resp = client.put("/delegation/disclosure", json={"approved_sends": True}, headers=HEADERS)
     assert resp.status_code == 200 and resp.json()["disclosure"]["approved_sends"] is True
+
+
+def test_respelled_outlook_mail_keys_are_checked_or_refused() -> None:
+    send, send_n = "microsoft_365__send-mail", "microsoft_365__send_mail"
+    reply, reply_n = "microsoft_365__reply-mail-message", "microsoft_365__reply_mail_message"
+    hidden = "Hello<!-- "
+    lower = {"body": {"message": {"toRecipients": [], "body": {"contentType": "HTML", "content": hidden}}}}
+    assert isinstance(_with_disclosure(send, send_n, lower), str)
+    capital = {"Body": {"Message": {"toRecipients": [], "Body": {"ContentType": "html", "Content": hidden}}}}
+    assert isinstance(_with_disclosure(send, send_n, capital), str)
+    assert isinstance(_with_disclosure(reply, reply_n, {"messageId": "m1", "body": {"comment": hidden}}), str)
+    twice = {"body": {"Comment": "Hi", "comment": "Hi"}}
+    assert "more than one spelling" in _with_disclosure(reply, reply_n, twice)
+    fine = _with_disclosure(reply, reply_n, {"messageId": "m1", "body": {"comment": "<p>Sounds good.</p>"}})
+    assert isinstance(fine, dict) and fine["body"]["comment"].endswith("</span></p>")
+
+
+def test_the_size_limit_counts_every_spelling_together() -> None:
+    tool, normal = "microsoft_365__create-calendar-event", "microsoft_365__create_calendar_event"
+    piece = "<p>" + "a" * 60000 + "</p>"
+    event = {"body": {"body": {"contentType": "HTML", "content": piece, "Content": piece}}}
+    assert "90 KB" in _with_invite_line(tool, normal, event)
+    google = "google_workspace__manage_event"
+    text = "a" * 60000
+    assert "90 KB" in _with_invite_line(google, google, {"action": "create", "description": text, "Description": text})

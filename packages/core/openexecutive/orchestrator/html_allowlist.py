@@ -46,6 +46,9 @@ VOID = frozenset({"br", "hr", "img", "col", "meta"})
 # A start tag of one of these closes an open p (in mail; see _Tree.start).
 _CLOSES_P = _names("p div table ul ol dl blockquote pre hr h1 h2 h3 h4 h5 h6 center")
 _TABLE_SECTIONS = frozenset({"thead", "tbody", "tfoot"})
+_BLOCK_ENDS = _names(
+    "blockquote center div dl ol ul pre h1 h2 h3 h4 h5 h6 li dd dt td th tr table thead tbody tfoot caption colgroup"
+)
 
 ATTRIBUTES = _names(
     "align alt bgcolor border cellpadding cellspacing color colspan dir face height href lang rowspan "
@@ -80,10 +83,9 @@ _HEX = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 _RGB = re.compile(r"rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", re.IGNORECASE)
 _NUMBER = re.compile(r"(\d+(?:\.\d+)?|\.\d+)")
 _LENGTH = re.compile(r"(\d+(?:\.\d+)?|\.\d+)(px|pt|em|%)?", re.IGNORECASE)
-_FONT_NAME = r"""(?:"[A-Za-z0-9 \-]+"|'[A-Za-z0-9 \-]+'|[A-Za-z0-9][A-Za-z0-9 \-]*)"""
-_FONT_FAMILY = re.compile(rf"\s*{_FONT_NAME}\s*(?:,\s*{_FONT_NAME}\s*)*")
+_FONT_NAME = re.compile(r"""[A-Za-z0-9][A-Za-z0-9 \-]*|"[A-Za-z0-9 \-]+"|'[A-Za-z0-9 \-]+'""")
 _STYLE_FORBIDDEN = re.compile(r"/\*|\\|!|url\(|expression\(|var\(|@|<", re.IGNORECASE)
-_DECLARATION = re.compile(r"\s*([A-Za-z-]+)\s*:\s*(.*?)\s*")
+_PROPERTY = re.compile(r"[A-Za-z-]+")
 
 # Google description shapes, matched whole from "<" to ">": text, not tags.
 _ADDRESS = re.compile(r"<[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+>")
@@ -101,10 +103,19 @@ class _Tag:
     name: str
     end: bool
     attrs: list[tuple[str, str]] = field(default_factory=list)
+    seen: set[str] = field(default_factory=set)
 
 
 def _ascii_letter(ch: str) -> bool:
     return ch.isascii() and ch.isalpha()
+
+
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _lower(name: str) -> str:
+    """As a browser lowercases tag and attribute names: ASCII letters only."""
+    return name.translate(_ASCII_LOWER)
 
 
 def _google_text(text: str, i: int) -> int:
@@ -177,7 +188,7 @@ def _read_tag(text: str, i: int, *, end: bool) -> tuple[_Tag, int]:
         if text[i] in _QUOTES or text[i] in "=<":
             raise Refused("a quote, = or < in a tag name")
         i += 1
-    tag = _Tag(text[start:i].lower(), end)
+    tag = _Tag(_lower(text[start:i]), end)
     while True:
         while i < n and (text[i] in _SPACE or text[i] == "/"):
             i += 1
@@ -192,7 +203,7 @@ def _read_tag(text: str, i: int, *, end: bool) -> tuple[_Tag, int]:
             if text[i] in _QUOTES or text[i] == "<":
                 raise Refused("a quote or < in an attribute name")
             i += 1
-        name = text[name_start:i].lower()
+        name = _lower(text[name_start:i])
         while i < n and text[i] in _SPACE:
             i += 1
         value = ""
@@ -220,7 +231,16 @@ def _read_tag(text: str, i: int, *, end: bool) -> tuple[_Tag, int]:
                         raise Refused("a quote, = or < in an unquoted attribute value")
                     i += 1
                 value = text[value_start:i]
+        if name in tag.seen:
+            raise Refused(f"the attribute {name} given twice")
+        tag.seen.add(name)
         tag.attrs.append((name, html.unescape(value)))
+
+
+def _font_family(value: str) -> bool:
+    """A comma list of font names: each part on its own, so no pattern
+    backtracks over the whole value."""
+    return all(_FONT_NAME.fullmatch(part.strip()) for part in value.split(","))
 
 
 def _colour(value: str) -> bool:
@@ -287,7 +307,7 @@ _PROPERTIES: dict[str, Callable[[str], bool]] = {
     "color": _colour,
     "background-color": _colour,
     "background": _colour,
-    "font-family": lambda v: bool(_FONT_FAMILY.fullmatch(v)),
+    "font-family": _font_family,
     "font-weight": _words("normal", "bold", "bolder", "lighter", *(str(w) for w in range(100, 1000, 100))),
     "font-style": _words("normal", "italic"),
     "text-decoration": _words("none", "underline"),
@@ -320,10 +340,10 @@ def _check_style(value: str, *, root: bool) -> None:
     for declaration in value.split(";"):
         if not declaration.strip():
             continue
-        m = _DECLARATION.fullmatch(declaration)
-        if not m:
+        prop, colon, val = declaration.partition(":")
+        prop, val = _lower(prop.strip()), val.strip()
+        if not colon or not _PROPERTY.fullmatch(prop):
             raise Refused("a style that isn't plain property: value pairs")
-        prop, val = m.group(1).lower(), m.group(2)
         rule = _PROPERTIES.get(prop)
         if rule is None or (root and prop in _ROOT_REFUSED):
             raise Refused(f"the style property {prop}")
@@ -339,11 +359,14 @@ _ALIGN = {"left", "right", "center", "justify", "top", "middle", "bottom"}
 _VALIGN = {"top", "middle", "bottom", "baseline"}
 
 
+_DIGITS = re.compile(r"[0-9]{1,6}")
+
+
 def _number_at_most(value: str, limit: int, *, pct: bool = False) -> bool:
     value = value.strip()
     if pct and value.endswith("%"):
-        return value[:-1].isdigit() and int(value[:-1]) <= 100
-    return value.isdigit() and int(value) <= limit
+        return bool(_DIGITS.fullmatch(value[:-1])) and int(value[:-1]) <= 100
+    return bool(_DIGITS.fullmatch(value)) and int(value) <= limit
 
 
 def _check_attributes(tag: _Tag, *, description: bool) -> None:
@@ -390,10 +413,10 @@ def _check_attributes(tag: _Tag, *, description: bool) -> None:
             if not _colour(value):
                 raise Refused(f"the value of {name}")
         elif name == "size":
-            if tag.name != "font" or not value.strip().isdigit() or not 2 <= int(value) <= 6:
+            if tag.name != "font" or not _DIGITS.fullmatch(value.strip()) or not 2 <= int(value) <= 6:
                 raise Refused("the value of size")
         elif name == "face":
-            if not _FONT_FAMILY.fullmatch(value):
+            if not _font_family(value):
                 raise Refused("the value of face")
         elif name == "align":
             if value.strip().lower() not in _ALIGN:
@@ -512,7 +535,11 @@ class _Tree:
         if name == "p" and "p" not in self.open:
             return  # a browser makes an empty p: nothing to hide
         if self.top == "p" and name != "p":
-            self.open.pop()  # a p closes when its parent does
+            # Only a block's end tag closes a p inside it; a browser ignores
+            # an inline element's end tag when a p is in the way.
+            if name not in _BLOCK_ENDS:
+                raise Refused(f"the end of {name} with a p still open inside it")
+            self.open.pop()
         if name in {"ul", "ol"}:
             self._pop_if("li")
         elif name == "dl":
@@ -542,7 +569,7 @@ def refusal(text: str, *, description: bool = False, own: tuple[str, ...] = ()) 
     """What in ``text`` is refused, in a few words, or ``None`` when the AI
     line can go under it as it is. ``own``: our own line blocks, recognised
     only between tags, where a tag could start."""
-    if len(text.encode("utf-8")) + _LINE_ROOM > MAX_HTML_BYTES:
+    if len(text.encode("utf-8", "surrogatepass")) + _LINE_ROOM > MAX_HTML_BYTES:
         return "a body over 90 KB"
     tree = _Tree(description=description)
     try:
@@ -562,4 +589,6 @@ def refusal(text: str, *, description: bool = False, own: tuple[str, ...] = ()) 
         tree.finish()
     except Refused as refused:
         return str(refused)
+    except Exception:  # noqa: BLE001 - whatever can't be read is refused, with a reason
+        return "markup that couldn't be read"
     return None
