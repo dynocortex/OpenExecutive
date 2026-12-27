@@ -136,6 +136,8 @@ _HIDING = re.compile(
     re.IGNORECASE,
 )
 _QUOTES = "\"'"
+# A browser's tag whitespace: only these, not every Unicode space.
+_SPACE = "\t\n\f\r "
 
 
 def _ends_inside_tag(text: str) -> bool:
@@ -153,7 +155,7 @@ def _ends_inside_tag(text: str) -> bool:
         if state == out:
             if ch == "<" and i + 1 < n:
                 nxt = text[i + 1]
-                if nxt.isalpha() or nxt == "/":
+                if (nxt.isascii() and nxt.isalpha()) or nxt == "/":
                     state = name
                 elif nxt == "!":
                     if text[i : i + 9].lower() != "<!doctype":
@@ -165,17 +167,17 @@ def _ends_inside_tag(text: str) -> bool:
         elif ch == ">":
             state = out
         elif state == name:
-            if ch.isspace():
+            if ch in _SPACE:
                 state = before
             elif ch in _QUOTES or ch in "=<":
                 return True
         elif state == before:
             if ch in _QUOTES or ch in "=<":
                 return True
-            if not ch.isspace() and ch != "/":
+            if ch not in _SPACE and ch != "/":
                 state = attr
         elif state == attr:
-            if ch.isspace():
+            if ch in _SPACE:
                 state = after
             elif ch == "=":
                 state = value_next
@@ -188,21 +190,21 @@ def _ends_inside_tag(text: str) -> bool:
                 state = value_next
             elif ch in _QUOTES or ch == "<":
                 return True
-            elif not ch.isspace():
+            elif ch not in _SPACE:
                 state = before if ch == "/" else attr
         elif state == value_next:
             if ch in _QUOTES:
                 state, quote = quoted, ch
             elif ch in "=<`":
                 return True
-            elif not ch.isspace():
+            elif ch not in _SPACE:
                 state = unquoted
         elif state == after_quoted:
             if ch in _QUOTES or ch in "=<":
                 return True
-            state = before if ch.isspace() or ch == "/" else attr
+            state = before if ch in _SPACE or ch == "/" else attr
         elif state == unquoted:
-            if ch.isspace():
+            if ch in _SPACE:
                 state = before
             elif ch in _QUOTES or ch in "=<`":
                 return True

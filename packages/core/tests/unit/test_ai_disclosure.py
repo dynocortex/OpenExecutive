@@ -202,6 +202,10 @@ def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
         "A <a x=a='b>a</a> <b t='>",
         "A <a x=='b>a</a> <b t='>",
         "A <!x='> <b t='>",
+        # Only TAB, LF, FF, CR and space end a name; other spaces are part of it.
+        "<a\xa0b=' c='y>",
+        "<a\x0bb=' c='y>",
+        "<a\u2003b=' c='y>",
     ):
         assert disclosure.hides_what_follows(odd), odd
     for fine in (
