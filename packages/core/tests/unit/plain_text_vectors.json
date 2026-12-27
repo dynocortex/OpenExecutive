@@ -1,5 +1,5 @@
 {
- "about": "plain() cases, oe_connector's plain_text.plain against OpenExecutive's utils/prompt_blocks.plain (ladislav-urban/OpenExecutive#228, main adbcb295): each input and what plain() makes of it. A draft's text is accepted only when plain(text) == text.",
+ "about": "plain() cases, oe_connector's plain_text.plain against OpenExecutive's utils/prompt_blocks.plain: each input and what plain() makes of it. A draft's text is accepted only when plain(text) == text.",
  "cases": [
   {
    "note": "already plain, with a newline and a tab",
