@@ -3089,6 +3089,10 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
                 words.append(content[k])
         if any(str(content[k] or "").lower() == "html" for k in _keys_for(content, "contentType")):
             as_html = True
+    # On an update a body whose content is null or missing writes no text.
+    given = any(isinstance(c[k], str) for c in contents for k in _keys_for(c, "content"))
+    if not creates and not given:
+        return arguments
     if any(hides_what_follows(w) for w in words):
         return refusal("body")
     joined = ("<br>" if as_html else "\n\n").join(words)

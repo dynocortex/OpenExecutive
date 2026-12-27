@@ -21,9 +21,11 @@ model writes can't leave it out:
 Sends *as a person* (Act as me) are ``delegation.disclosure``'s.
 
 ``AI_DISCLOSURE`` turns it all off. ``AI_DISCLOSURE_MAIL_TEXT`` /
-``AI_DISCLOSURE_CHAT_TEXT`` reword the lines; a text that doesn't say "AI"
-is ignored for the built-in one. Everything here fails open: a line that
-can't be built is left off, never a send refused.
+``AI_DISCLOSURE_CHAT_TEXT`` reword the mail and chat lines (never the
+calendar one, which is always ``BARE_MAIL_LINE``); a text that doesn't say
+"AI" is ignored for the built-in one. A line that can't be built is left
+off, never a send refused for it; HTML that could hide the line is refused
+(``hides_what_follows``).
 """
 from __future__ import annotations
 
