@@ -3059,9 +3059,11 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
         if actions and actions <= _NO_INVITE_TEXT_ACTIONS:
             return arguments
         keys = _keys_for(arguments, "description")
-        texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
-        if not keys and not creates:
+        # On an update a null description is not given (the server keeps the
+        # event's own text), so it stays as it is.
+        if not creates and all(arguments[k] is None for k in keys):
             return arguments
+        texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
         if any(hides_what_follows(t) for t in texts):
             return refusal("description")
         text = "\n\n".join(texts)
@@ -3076,7 +3078,8 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
     creates = normalized in _M365_INVITE_CREATE_TOOLS
     body_keys = _keys_for(event, "body")
     contents = [event[k] for k in body_keys if isinstance(event[k], dict)]
-    if not body_keys and not creates:
+    # On an update a null body is not given: the event keeps its own text.
+    if not creates and all(event[k] is None for k in body_keys):
         return arguments
     words: list[str] = []
     as_html = False

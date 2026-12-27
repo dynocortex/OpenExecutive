@@ -160,6 +160,16 @@ def test_a_delete_or_rsvp_is_left_as_it_is(action: str) -> None:
     assert _with_invite_line(GCAL, GCAL, sent) == sent
 
 
+def test_an_update_with_a_null_description_keeps_the_events_own_text() -> None:
+    moved = {"action": "update", "event_id": "e1", "start_time": "2026-01-02T10:00:00Z", "description": None}
+    assert _with_invite_line(GCAL, GCAL, moved) == moved
+    respelled = {"action": "update", "event_id": "e1", "Description": None}
+    assert _with_invite_line(GCAL, GCAL, respelled) == respelled
+    upd, upd_n = "microsoft_365__update-calendar-event", "microsoft_365__update_calendar_event"
+    outlook = {"body": {"start": {"dateTime": "2026-01-02T10:00:00"}, "body": None}}
+    assert _with_invite_line(upd, upd_n, outlook) == outlook
+
+
 def test_a_delete_spelled_beside_an_update_doesnt_skip_it() -> None:
     sent = {"action": "update", "Action": "delete", "event_id": "e1", "description": "New text"}
     out = _with_invite_line(GCAL, GCAL, sent)
@@ -175,6 +185,16 @@ def test_mail_html_ending_in_an_open_tag_is_refused() -> None:
     assert disclosure.hides_what_follows("<p>Hi</p><a title='")
     assert disclosure.hides_what_follows("<p>Hi</p><title>")
     assert not disclosure.hides_what_follows("<p>Costs < 5k</p>")
+    assert disclosure.hides_what_follows("Agenda <a title='x>")
+    assert not disclosure.hides_what_follows("<a title='x>y'>link</a>")
+
+
+def test_the_open_tag_check_is_linear() -> None:
+    import time
+
+    started = time.perf_counter()
+    disclosure.hides_what_follows("<a" * 20000 + ">")
+    assert time.perf_counter() - started < 0.5
 
 
 def test_no_invitation_line_when_disclosure_is_off(monkeypatch: pytest.MonkeyPatch) -> None:

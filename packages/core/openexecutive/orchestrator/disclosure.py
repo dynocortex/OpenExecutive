@@ -9,6 +9,9 @@ model writes can't leave it out:
   after the outbound gates pass (``with_mail_line``), which covers replies
   the model writes and the fixed mails code sends (``send_from_executive``).
   Mail only to the principal goes without it: they know.
+- **Calendar invitations** get ``BARE_MAIL_LINE`` at the end of the event's
+  description: every new event, and an update that writes one
+  (``mcp_gateway._with_invite_line``).
 - **Chat** (Slack, Telegram, Discord, Google Chat) gets the shorter
   ``chat_line()`` on the first message in a conversation, then again after
   ``CHAT_REPEAT`` of quiet (``with_chat_line``), so a busy channel isn't
@@ -130,14 +133,28 @@ _HIDING = re.compile(
     r"|(?:font-size|opacity|height)\s*:\s*0(?![.\d])|mso-hide",
     re.IGNORECASE,
 )
-# A tag still open at the end (``<a title='``): what follows would land inside it.
-_OPEN_TAG = re.compile(r"<[A-Za-z!/][^>]*$")
+def _ends_inside_tag(text: str) -> bool:
+    """Whether ``text`` ends inside a tag (``<a title='x>``): what follows
+    would land in it. One pass, quotes respected."""
+    in_tag, quote = False, ""
+    for i, ch in enumerate(text):
+        if not in_tag:
+            if ch == "<" and i + 1 < len(text) and (text[i + 1].isalpha() or text[i + 1] in "!/"):
+                in_tag = True
+        elif quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == ">":
+            in_tag = False
+    return in_tag
 
 
 def hides_what_follows(html_body: str) -> bool:
     """Whether HTML mail carries markup that could hide the line after it."""
     text = html_body or ""
-    return bool(_HIDING.search(text) or _OPEN_TAG.search(text))
+    return bool(_HIDING.search(text) or _ends_inside_tag(text))
 
 
 def _ends_with_line(body: str, line: str, *, as_html: bool) -> bool:

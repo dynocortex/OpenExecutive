@@ -633,8 +633,8 @@ class Settings(BaseSettings):
     # make or recommend a tax, legal, credit or investment decision
     # (prompts.advice_policy). Unset: the persona's usual advice boundary.
     advice_policy: str = Field("", alias="ADVICE_POLICY")
-    # AI disclosure (orchestrator.disclosure): a line on the mail and chat
-    # messages the Executive sends saying it is an AI assistant. On unless
+    # AI disclosure (orchestrator.disclosure): a line on the mail, calendar
+    # invitations and chat messages the Executive sends saying it is an AI assistant. On unless
     # turned off. The texts replace the built-in wording; one that doesn't
     # say "AI" is ignored, so the line can't be reworded into hiding it.
     ai_disclosure: bool = Field(True, alias="AI_DISCLOSURE")
