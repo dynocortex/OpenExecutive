@@ -460,3 +460,10 @@ def test_a_respelled_recipient_list_still_counts_for_the_line(cc_key: str) -> No
     only_owner = {**message, cc_key: []}
     out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": only_owner}})
     assert out["body"]["Message"]["body"]["content"] == "Plan attached."
+
+
+@pytest.mark.parametrize("kind", ["1", " html ", "HTML5", None])
+def test_outlook_mail_gets_a_content_type_graph_documents(kind: Any) -> None:
+    message = {"body": {"contentType": kind, "content": "<p>Hi</p>"}, "toRecipients": [{"emailAddress": {"address": "joe@x.example"}}]}
+    out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": message}})
+    assert out["body"]["Message"]["body"]["contentType"] == "Text"

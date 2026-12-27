@@ -71,7 +71,7 @@ ELEMENT_NAMES = _names(
     "listing marquee menuitem multicol nextid nobr noembed noframes plaintext rb rtc spacer strike "
     "tt xmp "
     # not HTML, but read as their own by a browser
-    "svg math fencedframe geolocation install usermedia"
+    "svg math fencedframe geolocation install usermedia permission selectedcontent attachment model portal"
 )
 
 _COLOUR_NAMES = _names(
@@ -328,7 +328,8 @@ for _side in ("", "-top", "-right", "-bottom", "-left"):
     ) and 1 <= len(v.split()) <= 4
     _PROPERTIES[f"border{_side}-color"] = lambda v: 1 <= len(v.split()) <= 4 and all(_colour(p) for p in v.split())
 for _w in ("width", "min-width", "max-width"):
-    _PROPERTIES[_w] = lambda v: _length(v, px=800, em=50, pct=100, auto=True)
+    # px or % only: an em width grows with the font size.
+    _PROPERTIES[_w] = lambda v: not v.strip().lower().endswith("em") and _length(v, px=800, em=0, pct=100, auto=True)
 
 # html and body reach the line even when the body closes them.
 _ROOT_REFUSED = frozenset({"text-decoration", "width", "min-width", "max-width"})
@@ -445,14 +446,22 @@ class _Tree:
     def __init__(self, *, description: bool) -> None:
         self.open: list[str] = []
         self.description = description
+        self.ps = 0  # open p elements, so no step scans the stack
 
     @property
     def top(self) -> str:
         return self.open[-1] if self.open else ""
 
+    def _push(self, name: str) -> None:
+        self.open.append(name)
+        self.ps += name == "p"
+
+    def _pop(self) -> None:
+        self.ps -= self.open.pop() == "p"
+
     def _pop_if(self, *names: str) -> None:
         while self.open and self.open[-1] in names:
-            self.open.pop()
+            self._pop()
 
     def own_block(self) -> None:
         # Our own block starts with <hr>, which closes an open p, and leaves
@@ -467,25 +476,26 @@ class _Tree:
         if name == "html":
             if self.open:
                 raise Refused("html inside something")
-            self.open.append(name)
+            self._push(name)
             return
         if name == "body":
             self._pop_if("head")
         if name in {"head", "body"}:
             if self.open not in ([], ["html"]):
                 raise Refused(f"{name} inside something")
-            self.open.append(name)
+            self._push(name)
             return
         if name == "meta":
             return
         if self.top == "head":
-            self.open.pop()  # anything else ends the head, as in a browser
-        if name in _CLOSES_P and "p" in self.open:
+            self._pop()  # anything else ends the head, as in a browser
+        if name in _CLOSES_P and self.ps:
             if self.top != "p":
                 raise Refused(f"{name} inside an open p with something still open in it")
-            if self.description and name == "table":
-                raise Refused("a table inside an open p in a description")
-            self.open.pop()
+            if name == "table":
+                # Without a doctype a browser keeps the p open around a table.
+                raise Refused("a table inside an open p")
+            self._pop()
         if name in {"li", "dt", "dd", "td", "th", "tr", "caption", "colgroup", *_TABLE_SECTIONS}:
             self._pop_if("p")  # a browser closes an open p first
         if name == "li":
@@ -517,29 +527,25 @@ class _Tree:
         elif self.top in {"table", "tr", "colgroup", *_TABLE_SECTIONS}:
             raise Refused(f"{name} directly inside {self.top}")
         if name not in VOID:
-            self.open.append(name)
+            self._push(name)
 
     def end(self, name: str) -> None:
         if name not in TAGS or name in VOID:
             raise Refused(f"the end tag {name}")
-        if name in {"html", "body", "head"}:
-            self._pop_if("p")
-            if self.top == "head" and name != "head":
-                self.open.pop()
-            if name in self.open:
-                while self.open and self.open[-1] != name:
-                    if self.open[-1] not in {"head", "body"}:
-                        raise Refused(f"{self.open[-1]} still open at the end of {name}")
-                    self.open.pop()
-            return
-        if name == "p" and "p" not in self.open:
+        if name == "head":
+            if self.top == "head":
+                self._pop()
+            return  # in the body a browser ignores it
+        if name in {"html", "body"}:
+            return  # a browser closes nothing here: what's open stays open
+        if name == "p" and not self.ps:
             return  # a browser makes an empty p: nothing to hide
         if self.top == "p" and name != "p":
             # Only a block's end tag closes a p inside it; a browser ignores
             # an inline element's end tag when a p is in the way.
             if name not in _BLOCK_ENDS:
                 raise Refused(f"the end of {name} with a p still open inside it")
-            self.open.pop()
+            self._pop()
         if name in {"ul", "ol"}:
             self._pop_if("li")
         elif name == "dl":
@@ -555,7 +561,7 @@ class _Tree:
             self._pop_if(*_TABLE_SECTIONS, "caption", "colgroup")
         if self.top != name:
             raise Refused(f"{self.top or 'nothing'} still open where {name} closes")
-        self.open.pop()
+        self._pop()
 
     def finish(self) -> None:
         left = [n for n in self.open if n not in {"html", "body"}]

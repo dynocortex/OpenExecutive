@@ -324,3 +324,33 @@ def test_odd_digits_are_refused_not_raised(text: str) -> None:
 def test_a_lone_surrogate_doesnt_raise() -> None:
     refusal("<p>\ud800</p>")
     refusal("\ud800" * 10)
+
+
+@pytest.mark.parametrize("style", ["width:50em", "max-width:10em", "min-width:1em"])
+def test_widths_in_em_are_refused(style: str) -> None:
+    no(f'<div style="font-size:48px;{style}">x</div>', "width")
+
+
+@pytest.mark.parametrize("word", ["permission", "selectedcontent", "attachment", "model", "portal"])
+def test_newer_browser_elements_arent_text_in_a_description(word: str) -> None:
+    no(f"Notes <{word}>", description=True)
+
+
+@pytest.mark.parametrize("end", ["</body>", "</html>", "</head>"])
+def test_body_html_and_head_end_tags_close_no_p(end: str) -> None:
+    no("Agenda" + "<sub>" * 20 + "<p>" + end + "</sub>" * 20, description=True)
+    no(f"Agenda<del><p>{end}</del>", description=True)
+    no(f"<p>x{end}", description=True)
+    no(f"Agenda<del><p>{end}</del>")
+
+
+def test_a_table_inside_an_open_p_is_refused_in_mail_too() -> None:
+    no("<del><p><table></table></del>", "table inside an open p")
+    ok("<p>a</p><table><tr><td>x</td></tr></table>")
+
+
+def test_deep_nesting_is_one_pass() -> None:
+    started = time.perf_counter()
+    refusal("<div>" * 17000)
+    refusal("<div>" * 17000 + "<p>x" + "</div>" * 17000)
+    assert time.perf_counter() - started < 0.5

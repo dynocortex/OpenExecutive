@@ -3027,8 +3027,11 @@ def _with_disclosure(
     refused = html_refusal("body", content[text_key], recipients) if as_html else None
     if refused is not None:
         return refused
+    # contentType is written as one of the two values Graph documents, so
+    # the server can't read as HTML a body that was checked as text.
     content = {
-        **content,
+        **{k: v for k, v in content.items() if k != type_key},
+        "contentType": "HTML" if as_html else "Text",
         text_key: with_mail_line(content[text_key], recipients=recipients, as_html=as_html),
     }
     message = {**message, str(content_key): content}
