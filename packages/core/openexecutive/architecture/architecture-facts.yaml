@@ -5483,7 +5483,10 @@ people:
     cached in the `person_insights` table (openexecutive.people.insights_cache,
     shares episodic_memory.db) keyed by person_id and an input_hash over that
     person's structured signals plus a daily bucket — so a note regenerates
-    when the person's situation changes or at least once a day. The /today
+    when the person's situation changes or at least once a day. The person's
+    "Share my work style with the team" switch is one of those signals
+    (off when it can't be read), so turning it off stops the cached note
+    from showing on the next /today instead of at the day's turn. The /today
     route serves cached notes inline and regenerates stale ones in a
     background task; the hot request never makes an LLM call. Stale notes
     are only collected when the roster has more than one person: the UI
@@ -16407,8 +16410,8 @@ clients:
     one's narrative under the incoming one. Do not assume person_insights'
     input_hash self-guards: that hash covers role, is_principal, status,
     awaiting/reply counters, overdue, on_leave_until, reachable_now,
-    authority_scope, department_slugs, four hour-bucketed timestamps and the
-    UTC day — all per-person signals, and NOT person, name or company
+    authority_scope, department_slugs, four hour-bucketed timestamps, the
+    work-style sharing switch and the UTC day — all per-person signals, and NOT person, name or company
     identity. The key is a reused autoincrement person_id, so an outgoing
     principal and a freshly seeded incoming principal hash identically
     whenever those signals coincide. Ordinary steady state, not a collision.

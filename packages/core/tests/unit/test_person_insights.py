@@ -109,6 +109,34 @@ def test_hash_changes_when_status_changes() -> None:
         insights.build_insight_input_hash(_signals(status="clear"))
 
 
+def test_hash_changes_when_work_style_sharing_flips() -> None:
+    """Turning sharing off must not leave yesterday's note on Today."""
+    assert insights.build_insight_input_hash(_signals(shares_work_style=True)) != \
+        insights.build_insight_input_hash(_signals(shares_work_style=False))
+    assert insights.build_insight_input_hash(_signals()) == \
+        insights.build_insight_input_hash(_signals(shares_work_style=False))
+
+
+def test_today_reads_sharing_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import today
+    from openexecutive.memory import history
+
+    person = SimpleNamespace(id=4)
+    monkeypatch.setattr(history, "can_share_work_style", lambda p: True)
+    monkeypatch.setattr(history, "shares_work_style", lambda pid: pid == 4)
+    assert today._shares_work_style_now(person) is True
+    monkeypatch.setattr(history, "can_share_work_style", lambda p: False)
+    assert today._shares_work_style_now(person) is False
+
+    def boom(_p: Any) -> bool:
+        raise RuntimeError("roster unreadable")
+
+    monkeypatch.setattr(history, "can_share_work_style", boom)
+    assert today._shares_work_style_now(person) is False
+
+
 def test_hash_changes_across_the_hour_boundary() -> None:
     a = _signals(last_contact_at="2026-05-25T12:59:00+00:00")
     b = _signals(last_contact_at="2026-05-25T13:00:00+00:00")
