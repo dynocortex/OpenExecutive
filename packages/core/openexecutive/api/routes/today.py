@@ -2292,6 +2292,10 @@ async def _regen_stale_insights(stale: list[StaleInsight]) -> None:
             logger.exception("today: insight regen failed for person_id=%s", person.id)
             return
         if text and person.id:
+            if _shares_work_style_now(person) != bool(signals.get("shares_work_style")):
+                # The switch changed while the note was written: it may not
+                # match the hash, so leave it for the next load to rebuild.
+                return
             insights_cache.put(insights_cache.PersonInsight(
                 person_id=person.id,
                 input_hash=input_hash,

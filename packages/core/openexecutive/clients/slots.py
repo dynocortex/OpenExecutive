@@ -106,7 +106,8 @@ _BLANK_WIPE_TABLES = (
     # status, awaiting_count, awaiting_reply_count, overdue, on_leave_until,
     # reachable_now, authority_scope, department_slugs, the hour-bucketed
     # soonest_sla_at / oldest_awaiting_reply_at / next_window_at /
-    # last_contact_at, and the UTC day — every one of them a per-person signal,
+    # last_contact_at, shares_work_style, and the UTC day — every one of them a
+    # per-person signal,
     # and NOT the person's name, the person's id, or the company. The cache key
     # is person_id, a reused autoincrement PK. So an outgoing principal and a
     # freshly seeded incoming principal hash identically whenever those signals

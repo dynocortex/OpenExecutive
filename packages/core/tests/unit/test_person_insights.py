@@ -137,6 +137,26 @@ def test_today_reads_sharing_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -
     assert today._shares_work_style_now(person) is False
 
 
+@pytest.mark.parametrize(("now_on", "kept"), [(False, True), (True, False)])
+async def test_regen_keeps_a_note_only_under_the_switch_it_was_hashed_with(
+    db: Path, monkeypatch: pytest.MonkeyPatch, now_on: bool, kept: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import today
+
+    person = SimpleNamespace(id=9)
+
+    async def fake_generate(_person: Any, _signals: dict[str, Any]) -> str:
+        return "Owes two replies."
+
+    monkeypatch.setattr(insights, "generate_person_insight", fake_generate)
+    monkeypatch.setattr(today, "_shares_work_style_now", lambda _p: now_on)
+    await today._regen_stale_insights([(person, _signals(shares_work_style=False), "h-off")])  # type: ignore[list-item]
+    cached = insights_cache.get(9, db_path=db)
+    assert (cached is not None and cached.input_hash == "h-off") is kept
+
+
 def test_hash_changes_across_the_hour_boundary() -> None:
     a = _signals(last_contact_at="2026-05-25T12:59:00+00:00")
     b = _signals(last_contact_at="2026-05-25T13:00:00+00:00")
