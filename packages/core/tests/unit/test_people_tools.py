@@ -11,6 +11,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -528,13 +529,15 @@ from openexecutive.orchestrator import people_tools as _people_tools_module  # n
 def _ask_call(
     input_dict: dict, answer: str = "synthesized answer", *, asker: object = "self", shared: bool = False,
     local: str = "",
+    session: object | None = None,
 ) -> dict:
     """Invoke handle_ask_about_person with directional_chat mocked.
 
     ``asker`` is the verified person asking: by default the person whose
     memory is asked about (their own), else an id or None. ``shared`` is
     whether that person shares their work style with the team. ``local``
-    is what our own stores know (``memory.person_recall``).
+    is what our own stores know (``memory.person_recall``). ``session`` is
+    this turn's conversation (default: the web chat, which only the asker reads).
 
     Returns the handler's JSON response merged with `_captured` so tests
     can assert both the wire shape and the values that flowed through
@@ -560,12 +563,25 @@ def _ask_call(
     except (TypeError, ValueError):
         own_id = None
     asker_id = own_id if asker == "self" else asker
+    token = current_session.set(session if session is not None else SimpleNamespace(from_web_chat=True))
+    try:
+        return _ask_with_patches(input_dict, asker_id, shared, local, _fake_chat, captured)
+    finally:
+        current_session.reset(token)
+
+
+def _ask_with_patches(
+    input_dict: dict, asker_id: object, shared: bool, local: str, _fake_chat: Any, captured: dict,
+) -> dict:
     with (
         patch.object(_people_tools_module, "directional_chat", _fake_chat),
         patch.object(_people_tools_module, "_verified_asker_id", lambda: asker_id),
         patch.object(_people_tools_module, "_shares_work_style", lambda _pid: shared),
         patch.object(_people_tools_module, "_person_name", lambda _pid: "Alice"),
-        patch("openexecutive.memory.person_recall.own_memory", lambda _pid, _q: local and f"own:{local}"),
+        patch(
+            "openexecutive.memory.person_recall.own_memory",
+            lambda _pid, _q, *, with_notes: local and (f"own:{local}" if with_notes else f"style-only:{local}"),
+        ),
         patch("openexecutive.memory.person_recall.work_style", lambda _pid: local and f"style:{local}"),
     ):
         result_str = asyncio.run(
@@ -652,6 +668,29 @@ def test_ask_handler_falls_back_to_our_own_memory() -> None:
     # A question about their view of someone else isn't answered from notes.
     view = _ask_call({"person_id": 7, "question": "q", "target_person_id": 8}, answer="", local="x")
     assert view["found"] is False
+
+
+def test_ask_handler_keeps_own_notes_out_of_a_conversation_others_read() -> None:
+    """A verified asker about themselves, but in a conversation others can
+    read (a channel, a shared web chat): how they like replies, never their
+    notes, as the notes tool itself requires a private conversation."""
+    channel = SimpleNamespace(
+        origin_channel="slack", session_id="slack-channel-C1", speaker_verified=True, private_chat=False,
+    )
+    shared_web = SimpleNamespace(from_web_chat=True, shared_chat=True)
+    for session in (channel, shared_web):
+        result = _ask_call({"person_id": 7, "question": "what did I promise?"}, answer="", local="n", session=session)
+        assert result["answer"] == "style-only:n"
+    # A DM the adapter marked private, for the verified sender: their notes.
+    dm = SimpleNamespace(origin_channel="slack", session_id="x", speaker_verified=True, private_chat=True)
+    assert _ask_call({"person_id": 7, "question": "q"}, answer="", local="n", session=dm)["answer"] == "own:n"
+
+
+def test_ask_handler_leaves_notes_out_when_privacy_cannot_be_told() -> None:
+    """The check failing counts as not private."""
+    with patch("openexecutive.memory.history_chat.private_chat", side_effect=RuntimeError("boom")):
+        result = _ask_call({"person_id": 7, "question": "q"}, answer="", local="n")
+    assert result["answer"] == "style-only:n"
 
 
 def test_ask_handler_rejects_missing_person_id() -> None:

@@ -1433,6 +1433,23 @@ def _verified_asker_id() -> int | None:
         return None
 
 
+def _private_conversation_now() -> bool:
+    """Whether nobody but the asker (and the Executive) reads this turn's
+    conversation, as the notes tool requires (``history_chat.private_chat``).
+    Fails closed."""
+    try:
+        from openexecutive.memory.history_chat import private_chat
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        return private_chat(current_session.get())
+    except Exception:
+        logger.warning(
+            "ask_about_person: couldn't tell whether the chat is private — leaving notes out",
+            exc_info=True,
+        )
+        return False
+
+
 def _shares_work_style(person_id: int) -> bool:
     """Whether ``person_id`` shares how they work with the team: their switch
     is on and they still may (a team member, in a team workspace). Fails closed."""
@@ -1576,11 +1593,11 @@ async def handle_ask_about_person(input: dict[str, Any]) -> str:
         reasoning_level=reasoning_level,
     )
     if not answer and target_person_id is None:
-        # Peer memory off or empty: their own notes and how they like
-        # replies, from our own stores.
+        # Peer memory off or empty: how they like replies, from our own
+        # stores, and their notes only where nobody else reads the answer.
         from openexecutive.memory.person_recall import own_memory
 
-        answer = own_memory(person_id, question)
+        answer = own_memory(person_id, question, with_notes=_private_conversation_now())
     # Empty answer is a normal outcome (Honcho disabled, no data, error
     # swallowed by the wrapper) — surface `found: false` rather than a
     # raw "" so the model knows it's an empty result, not a tool failure.

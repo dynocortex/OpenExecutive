@@ -3,10 +3,11 @@
 ``ask_about_person`` answers from here when the peer-memory service has
 nothing (it is off, or knows nothing yet). Two answers, by who is asking:
 
-* :func:`own_memory`: for the person themselves, their own private notes
-  ("Keep track of what happens", ``memory.history``) that match the
-  question, newest first, and how they like replies written (their style
-  rules, ``attunement.style``).
+* :func:`own_memory`: for the person themselves, how they like replies
+  written (their style rules, ``attunement.style``) and, only in a
+  conversation nobody else can read, their own private notes ("Keep track
+  of what happens", ``memory.history``) that match the question, newest
+  first.
 * :func:`work_style`: for a teammate, when the person shares their work
   style: their role, their departments and how they like replies written.
   Never their notes.
@@ -89,11 +90,13 @@ def _cap(text: str) -> str:
     return text if len(text) <= MAX_CHARS else text[: MAX_CHARS - 1].rstrip() + "…"
 
 
-def own_memory(person_id: int, question: str) -> str:
-    """What is remembered for ``person_id`` themselves. Empty when nothing."""
+def own_memory(person_id: int, question: str, *, with_notes: bool) -> str:
+    """What is remembered for ``person_id`` themselves. Empty when nothing.
+    Their notes only with ``with_notes``, which the caller sets only for a
+    conversation nobody else can read (``history_chat.private_chat``)."""
     try:
         parts: list[str] = []
-        notes = _matching_notes(person_id, question)
+        notes = _matching_notes(person_id, question) if with_notes else []
         if notes:
             parts.append("Your notes (private to you):\n" + "\n".join(_note_line(n) for n in notes))
         style = _style_lines(person_id)

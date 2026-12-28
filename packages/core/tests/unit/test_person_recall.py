@@ -45,20 +45,28 @@ def _add(person: int, summary: str, *, counterpart: str = "", ago: int = 0) -> N
 def test_own_memory_finds_matching_notes_and_style() -> None:
     _add(1, "Send the venue deposit to Sam on Friday.", ago=2)
     _add(1, "Agreed to move the customer review to Tuesday.", ago=1)
-    text = pr.own_memory(1, "what did I say about the venue?")
+    text = pr.own_memory(1, "what did I say about the venue?", with_notes=True)
     assert "venue deposit" in text and "customer review" not in text
     assert "Keep it short." in text
     # Nothing specific asked: the newest notes.
-    assert "customer review" in pr.own_memory(1, "what do you know about me?")
+    assert "customer review" in pr.own_memory(1, "what do you know about me?", with_notes=True)
+
+
+def test_own_memory_without_notes_keeps_only_style() -> None:
+    """Outside a conversation nobody else reads: how they like replies, never a note."""
+    _add(1, "Send the venue deposit to Sam on Friday.", ago=2)
+    text = pr.own_memory(1, "what did I say about the venue?", with_notes=False)
+    assert "Keep it short." in text
+    assert "venue" not in text and "Your notes" not in text
 
 
 def test_own_memory_is_only_their_own() -> None:
     _add(2, "The venue is booked.")
-    assert "venue" not in pr.own_memory(1, "venue")
+    assert "venue" not in pr.own_memory(1, "venue", with_notes=True)
 
 
 def test_own_memory_empty_when_nothing_known() -> None:
-    assert pr.own_memory(3, "anything about the venue?") == ""
+    assert pr.own_memory(3, "anything about the venue?", with_notes=True) == ""
 
 
 def test_work_style_never_includes_notes() -> None:
@@ -76,7 +84,7 @@ def test_work_style_empty_for_a_contact_or_unknown() -> None:
 def test_answers_are_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     for i in range(20):
         _add(1, f"Long venue note {i} " + "x" * 400)
-    assert len(pr.own_memory(1, "venue")) <= pr.MAX_CHARS
+    assert len(pr.own_memory(1, "venue", with_notes=True)) <= pr.MAX_CHARS
 
 
 def test_brief_insight_uses_work_style_only_when_shared(monkeypatch: pytest.MonkeyPatch) -> None:
