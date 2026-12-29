@@ -976,6 +976,14 @@ def _apply_suggest_workflow(ctx: _MoveContext) -> None:
            {**ctx.base_details, "workflow_name": v.workflow_name})
 
 
+def _held_during_pause(alert: Alert) -> bool:
+    """Whether a pause kept this alert from being pushed (``dispatcher.held_note``).
+    The mark stays until it is raised again and pushed after Resume."""
+    from openexecutive.alerts.dispatcher import HELD_WHILE_PAUSED
+
+    return HELD_WHILE_PAUSED in (alert.channels_attempted or [])
+
+
 async def apply_verdict(
     alert: Alert,
     verdict: AlertVerdict,
@@ -1033,16 +1041,19 @@ async def apply_verdict(
     # `close` is only ever a consequence of a resolved / stale verdict
     # (handled above); as a standalone move it means nothing.
     move = "none" if verdict.recommended_move == "close" else verdict.recommended_move
+    # An alert that came in during a pause reaches nobody, then or later
+    # (Settings says so): no move that messages someone, only bookkeeping.
+    reaches_out = ctx.can_move and not _held_during_pause(alert)
     if move == "merge":
         if _apply_merge(ctx):
             return "merged"
-    elif move == "route" and ctx.can_move:
+    elif move == "route" and reaches_out:
         await _apply_route(ctx)
-    elif move == "nudge" and ctx.can_move:
+    elif move == "nudge" and reaches_out:
         await _apply_nudge(ctx)
-    elif move == "escalate" and ctx.can_move:
+    elif move == "escalate" and reaches_out:
         await _apply_escalate(ctx)
-    elif move == "draft" and ctx.can_move:
+    elif move == "draft" and reaches_out:
         await _apply_draft(ctx)
     elif move == "suggest_workflow":
         _apply_suggest_workflow(ctx)
