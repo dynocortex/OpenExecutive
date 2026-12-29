@@ -4706,23 +4706,23 @@ export async function* runWorkflow(
   );
 
   if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    // A refusal is a sentence for the person, so it shows as is rather than as
+    // a request failure: a 403 ("Only the account owner can run this
+    // workflow."), or a 409 for a pause ({code, message}, scheduler/pause.py)
+    // or a suspended or archived creator (a string, workflows/paused_owner.py).
+    if (response.status === 403 || response.status === 409) {
+      const refusal = plainRefusal(text, "");
+      if (refusal) throw new Error(refusal);
+    }
     let detail = response.statusText;
-    let refusal: string | null = null;
     try {
-      const body = await response.json();
+      const body = JSON.parse(text);
       detail = JSON.stringify(body.detail ?? body);
-      // A 403 ("Only the account owner can run this workflow.") is a sentence
-      // for the person, so show it as is rather than as a request failure.
-      if (response.status === 403 && typeof body.detail === "string") {
-        refusal = body.detail;
-      } else if (response.status === 409 && typeof body.detail?.message === "string") {
-        // Paused: a run that acts on its own isn't started (scheduler/pause.py).
-        refusal = body.detail.message;
-      }
     } catch {
       // body wasn't JSON
     }
-    throw new Error(refusal ?? `Workflow request failed: ${detail}`);
+    throw new Error(`Workflow request failed: ${detail}`);
   }
 
   const reader = response.body?.getReader();
