@@ -412,6 +412,41 @@ def test_escalate_raises_severity_sets_due_and_dms_only_the_principal(db: Path, 
     assert row2 is not None and row2.severity == "urgent" and row2.due_at == "2026-09-12T09:00:00+00:00"
 
 
+@pytest.mark.parametrize("move", ["route", "nudge", "escalate", "draft"])
+def test_an_alert_held_during_a_pause_is_never_messaged_about_later(
+    db: Path, audit_events, dms, monkeypatch, move: str
+) -> None:
+    """Settings promises that nobody is messaged about an alert that comes in
+    during a pause, then or later. After Resume the review still keeps the
+    card (closes, merges, notes), but it makes no move that reaches someone."""
+    from openexecutive.alerts import dispatcher
+    from openexecutive.departments import authority
+    from openexecutive.departments.authority import GateDecision
+
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    dana = _person(full_name="Dana", role="CFO", department_slugs=["finance"])
+    monkeypatch.setattr(authority, "gate_action", lambda slug, kind, **kw: GateDecision(allowed=True, action="execute"))
+    drafted: list[int] = []
+
+    async def fake_draft(*a: Any, **kw: Any) -> None:
+        drafted.append(1)
+
+    if move == "draft":
+        monkeypatch.setattr(review, "_apply_draft", fake_draft)
+    aid = _insert(db, "Came in while paused", topic_tags=["department:finance"],
+                  routed_to_person_id=dana if move == "nudge" else None)
+    alert_store.mark_held(aid, dispatcher.HELD_WHILE_PAUSED, db_path=db)
+    summary = review.ReviewSummary()
+    _apply(db, aid, _verdict(aid, recommended_move=move, target_person_id=dana,
+                             message="Dana, can you take this?"), summary=summary)
+    assert dms == []
+    assert drafted == []
+    assert summary.moves_used == 0
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and row.last_reviewed_at  # still reviewed, only not sent
+    assert row.severity == "medium"  # an escalation's bump is a move too
+
+
 def test_draft_calls_draft_artifact_and_marks_source(db: Path, audit_events, monkeypatch) -> None:
     drafted: list[dict] = []
 
