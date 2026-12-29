@@ -3,10 +3,19 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from openexecutive.alerts import sse_bus
 from openexecutive.alerts.models import Alert, AlertChannel, body_for_people
-from openexecutive.alerts.store import DB_PATH, mark_held, update_delivery
+from openexecutive.alerts.store import (
+    CAME_IN_WHILE_PAUSED,
+    DB_PATH,
+    HELD_WHILE_PAUSED,
+    PAUSE_MARKS,
+    mark_held,
+    paused_alert_ids,
+    update_delivery,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -169,9 +178,7 @@ def _violates_privacy_invariant(alert: Alert) -> bool:
     return any(tag.lower() in _PRIVACY_SENSITIVE_TAGS for tag in alert.topic_tags)
 
 
-# On ``channels_attempted`` of an alert raised while the Executive was paused:
-# it would have been pushed, and wasn't. Home's card says so (``held_note``).
-HELD_WHILE_PAUSED = "held_while_paused"
+# HELD_WHILE_PAUSED and CAME_IN_WHILE_PAUSED are the marks ``store`` defines.
 # Dispatchers that reach nobody: the card on Home and the live feed.
 _STAYS_HERE = frozenset({AlertChannel.WEB, AlertChannel.PERSISTED})
 
@@ -187,6 +194,27 @@ def held_note(alert: Alert) -> str:
     if _pushed(alert.channels_delivered):
         return f"This came in again while {product_name()} was paused, so nobody was messaged about it that time."
     return f"This came in while {product_name()} was paused, so nobody was messaged about it."
+
+
+def came_in_while_paused(alert: Alert) -> bool:
+    """Whether the alert came in, or a pause held it, while the Executive was
+    paused. Nobody is messaged about it later either (the review, the
+    reflection, the briefs), until it is raised again and pushed after Resume."""
+    return any(m in (alert.channels_attempted or []) for m in PAUSE_MARKS)
+
+
+def without_paused(items: list[dict[str, Any]], db_path: Path | None = None) -> list[dict[str, Any]]:
+    """``items`` (dicts with an ``alert_id``) minus the alerts that came in
+    while paused (``came_in_while_paused``). A failed read keeps none."""
+    ids = [int(i["alert_id"]) for i in items if i.get("alert_id") is not None]
+    if not ids:
+        return items
+    try:
+        paused = paused_alert_ids(ids, db_path=db_path)
+    except Exception:
+        logger.exception("without_paused: couldn't read the pause marks")
+        return [i for i in items if i.get("alert_id") is None]
+    return [i for i in items if i.get("alert_id") is None or int(i["alert_id"]) not in paused]
 
 
 def _pushed(delivered: list[str]) -> list[str]:
@@ -433,6 +461,7 @@ async def dispatch_all(
     delivered: list[str] = []
     # Once held, the card says so until it is raised again and pushed.
     held = HELD_WHILE_PAUSED in alert.channels_attempted
+    came_in_paused = CAME_IN_WHILE_PAUSED in alert.channels_attempted
     if any(ch not in _STAYS_HERE for ch in channels) and is_paused():
         held = held or any(_would_push(alert, ch) for ch in channels)
         channels = [ch for ch in channels if ch in _STAYS_HERE]
@@ -467,6 +496,8 @@ async def dispatch_all(
         earlier = _pushed(alert.channels_delivered)
         attempted += [*earlier, HELD_WHILE_PAUSED]
         delivered += earlier
+    if came_in_paused and not _pushed(delivered):
+        attempted.append(CAME_IN_WHILE_PAUSED)
     if alert.id is not None:
         update_delivery(alert.id, attempted, delivered, db_path=db_path)
     return attempted, delivered

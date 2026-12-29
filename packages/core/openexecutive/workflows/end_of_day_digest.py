@@ -550,6 +550,11 @@ class EndOfDayDigestWorkflow(Workflow):
                 p for p in today_data["proposals"]
                 if p.get("category", "action") == "action"
             ]
+            # An alert that came in while paused is messaged to nobody, then or
+            # later (``dispatcher.came_in_while_paused``); its card stays on Home.
+            from openexecutive.alerts.dispatcher import without_paused
+
+            today_data["proposals"] = without_paused(today_data["proposals"])
         except Exception:
             logger.exception("eod_digest: /today aggregation failed")
             today_data = {"departments": [], "people": [], "proposals": []}

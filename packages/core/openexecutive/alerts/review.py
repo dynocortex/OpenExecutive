@@ -777,6 +777,9 @@ def _apply_merge(ctx: _MoveContext) -> bool:
     if (
         survivor is None or not lifecycle.is_live(survivor, ctx.now)
         or survivor.source in TTL_EXEMPT_SOURCES
+        # A card that came in while paused reaches nobody: folding one that
+        # may still reach someone into it would silence that one too.
+        or (_held_during_pause(survivor) and not _held_during_pause(alert))
         or not alert_store.mark_superseded(ctx.alert_id, survivor.id or -1, db_path=ctx.db_path)
     ):
         return False
@@ -977,11 +980,12 @@ def _apply_suggest_workflow(ctx: _MoveContext) -> None:
 
 
 def _held_during_pause(alert: Alert) -> bool:
-    """Whether a pause kept this alert from being pushed (``dispatcher.held_note``).
-    The mark stays until it is raised again and pushed after Resume."""
-    from openexecutive.alerts.dispatcher import HELD_WHILE_PAUSED
+    """Whether the alert came in, or a pause held it, while the Executive was
+    paused (``dispatcher.came_in_while_paused``). The mark stays until it is
+    raised again and pushed after Resume."""
+    from openexecutive.alerts.dispatcher import came_in_while_paused
 
-    return HELD_WHILE_PAUSED in (alert.channels_attempted or [])
+    return came_in_while_paused(alert)
 
 
 async def apply_verdict(
