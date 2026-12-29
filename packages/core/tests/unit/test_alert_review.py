@@ -512,6 +512,34 @@ def test_a_card_filed_straight_while_paused_is_never_messaged_about_later(
     assert len(dms) == 1
 
 
+@pytest.mark.parametrize("move", ["route", "nudge", "escalate"])
+async def test_an_older_alert_raised_again_while_paused_is_never_messaged_about_later(
+    db: Path, audit_events, dms, monkeypatch, move: str
+) -> None:
+    """Filed before the pause, dispatched during it: the dispatch marks it."""
+    from openexecutive.alerts import dispatcher
+    from openexecutive.alerts.models import AlertChannel
+
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    dana = _person(full_name="Dana", role="CFO", department_slugs=["finance"])
+    _paused(monkeypatch, False)
+    aid = _insert(db, "Filed before the pause", topic_tags=["department:finance"],
+                  routed_to_person_id=dana if move == "nudge" else None)
+    _paused(monkeypatch, True)
+    alert = alert_store.get_alert(aid, db_path=db)
+    assert alert is not None and not dispatcher.came_in_while_paused(alert)
+    await dispatcher.dispatch_all(alert, [AlertChannel.WEB, AlertChannel.PERSISTED], db_path=db)
+    _paused(monkeypatch, False)
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and dispatcher.came_in_while_paused(row)
+    summary = review.ReviewSummary()
+    await review.apply_verdict(
+        row, _verdict(aid, recommended_move=move, target_person_id=dana, message="take this"),
+        review.gather_evidence(row, NOW, db_path=db), now=NOW, settings=_settings(), summary=summary, db_path=db,
+    )
+    assert dms == []
+
+
 async def test_a_push_after_resume_clears_the_pause_mark(db: Path, audit_events, monkeypatch) -> None:
     from openexecutive.alerts import dispatcher
     from openexecutive.alerts.models import AlertChannel

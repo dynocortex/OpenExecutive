@@ -560,7 +560,7 @@ async def test_the_standup_knows_its_principal_and_drops_stale_flags(
 
 @pytest.mark.asyncio
 async def test_the_standup_never_sees_an_alert_that_came_in_while_paused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The standup may message people. An alert that came in during a pause
     reaches nobody, then or later, so it is in neither the open alerts nor
@@ -569,10 +569,18 @@ async def test_the_standup_never_sees_an_alert_that_came_in_while_paused(
     _setup_isolated_db(db, monkeypatch)
     from openexecutive import providers
     from openexecutive.alerts import store as alert_store
+    from openexecutive.departments import store as dept_store
+    from openexecutive.people import store as people_store
     from openexecutive.scheduler import pause
+    from openexecutive.workflows import persistence as wf_persistence
 
-    monkeypatch.setattr(alert_store, "DB_PATH", db)
+    # Every store the activity feed reads, so the feed is really built.
+    for module in (alert_store, dept_store, people_store, wf_persistence):
+        monkeypatch.setattr(module, "DB_PATH", db)
     alert_store.initialize_db(db)
+    dept_store.initialize_db(db)
+    people_store.initialize_db(db)
+    wf_persistence.initialize_runs_db(db)
     for headline, paused in (("Pallet count wrong", True), ("Invoice disputed", False)):
         monkeypatch.setattr(pause, "is_paused", lambda paused=paused: paused)
         alert_store.insert_alert(
@@ -595,6 +603,8 @@ async def test_the_standup_never_sees_an_alert_that_came_in_while_paused(
     ):
         pass
 
+    assert "aggregation failed" not in caplog.text
     content = calls[0]["messages"][0]["content"]
+    assert "alert_raised: Invoice disputed" in content  # the activity feed was built
     assert "Invoice disputed" in content
     assert "Pallet count wrong" not in content

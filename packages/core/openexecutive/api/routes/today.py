@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from openexecutive.alerts.dispatcher import held_note
+from openexecutive.alerts.dispatcher import came_in_while_paused, held_note
 from openexecutive.api.zones import TzQuery, caller_zone
 from openexecutive.briefing.home_rules import (
     CardAction,
@@ -1922,6 +1922,7 @@ def _build_activity(
     include_alert_raised: bool = True,
     exclude_workflows: frozenset[str] = frozenset(),
     audience: ActivityAudience | None = None,
+    without_paused: bool = False,
 ) -> ActivityResponse:
     """Aggregate recent self-initiated Executive activity across sources.
 
@@ -1951,6 +1952,9 @@ def _build_activity(
     header and the briefs pass ``RHYTHM_WORKFLOWS``).
 
     ``include_alert_raised=False`` omits the ``alert_raised`` source entirely.
+    ``without_paused`` leaves out the alerts that came in while paused
+    (``alerts.dispatcher.came_in_while_paused``): the briefs and the reflection
+    message people, and nobody is messaged about those, then or later.
     The rail wants it — a raise really happened, even if the card is gone — but
     the briefing narrative wants neither half of it. A *closed* alert read as
     live work the principal had already settled. A *live* one is worse than
@@ -2212,6 +2216,8 @@ def _build_activity(
     ) if include_alert_raised else []):
         if is_private_alert(alert) or not visible_alert(alert, None):
             continue  # the rail is shown to everyone
+        if without_paused and came_in_while_paused(alert):
+            continue
         routed = alert.routed_to_person_id
         theirs = viewer_id is not None and routed == viewer_id
         if not (everything or theirs or (teammate and routed is None)):
@@ -2301,6 +2307,22 @@ def _viewer_for(
     return next((p for p in response.people if p.id == caller_person_id), None)
 
 
+def _not_paused(proposals: list[ProposalItem]) -> list[ProposalItem]:
+    """``proposals`` minus the alerts that came in while paused
+    (``alerts.dispatcher.came_in_while_paused``). The header feeds the
+    "Right now" ping, which messages the principal, and nobody is messaged
+    about those alerts, then or later; their cards stay on Home. A failed
+    read keeps none."""
+    from openexecutive.alerts.store import paused_alert_ids
+
+    try:
+        marked = paused_alert_ids(p.alert_id for p in proposals)
+    except Exception:
+        logger.exception("today: couldn't read the pause marks")
+        return []
+    return [p for p in proposals if p.alert_id not in marked]
+
+
 def _action_proposals(
     proposals: list[ProposalItem], *, include_private: bool = False
 ) -> list[ProposalItem]:
@@ -2319,11 +2341,11 @@ def _action_proposals(
 
     # A roster-request card names a stranger by the name they gave: it stays
     # a card and never reaches the narrative model.
-    return [
+    return _not_paused([
         p for p in proposals
         if p.category == "action" and (include_private or not is_private_alert(p))
         and p.roster_request is None
-    ]
+    ])
 
 
 # How recent a monitoring signal must be to reach the header's EXTERNAL block.
@@ -2340,7 +2362,7 @@ def _fresh_external(
     from openexecutive.alerts.models import is_private_alert
 
     fresh = [
-        p for p in proposals
+        p for p in _not_paused(proposals)
         if p.category == "monitoring"
         and (include_private or not is_private_alert(p))
         and (at := _parse_aware(p.created_at)) is not None

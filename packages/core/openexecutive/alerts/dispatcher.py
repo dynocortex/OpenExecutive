@@ -461,8 +461,11 @@ async def dispatch_all(
     delivered: list[str] = []
     # Once held, the card says so until it is raised again and pushed.
     held = HELD_WHILE_PAUSED in alert.channels_attempted
-    came_in_paused = CAME_IN_WHILE_PAUSED in alert.channels_attempted
-    if any(ch not in _STAYS_HERE for ch in channels) and is_paused():
+    paused_now = is_paused()
+    # Raised (or raised again) while paused: nobody is messaged about it
+    # later either, pushed or not, until a real push after Resume.
+    came_in_paused = paused_now or CAME_IN_WHILE_PAUSED in alert.channels_attempted
+    if any(ch not in _STAYS_HERE for ch in channels) and paused_now:
         held = held or any(_would_push(alert, ch) for ch in channels)
         channels = [ch for ch in channels if ch in _STAYS_HERE]
     for ch in channels:
