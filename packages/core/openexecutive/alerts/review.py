@@ -373,11 +373,17 @@ def gather_evidence(
 
     pool = all_live if all_live is not None else lifecycle.list_live_alerts(limit=200, db_path=db_path, now=now)
     tags = set(alert.topic_tags or [])
+    # The review may message someone about an alert that didn't come in while
+    # paused, in words the model writes from this evidence: one that did is
+    # never named there (nobody is messaged about it, then or later).
+    reaches_out = not _held_during_pause(alert)
     for other in pool:
         if other.id == alert.id:
             continue
         # A private alert is never evidence for one the team may act on.
         if is_private_alert(other):
+            continue
+        if reaches_out and _held_during_pause(other):
             continue
         other_created = parse_aware(other.created_at)
         if other_created is None or other_created <= created:
@@ -394,7 +400,7 @@ def gather_evidence(
     try:
         from openexecutive.api.routes import today as today_route
 
-        items = today_route._build_activity(30, since=created).items
+        items = today_route._build_activity(30, since=created, without_paused=reaches_out).items
         # Activity is company-wide; only items that plainly mention this
         # alert's subject are citable evidence for closing it.
         subject_terms = _subject_terms(f"{alert.headline} {alert.suggested_action}")

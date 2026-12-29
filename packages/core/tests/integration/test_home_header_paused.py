@@ -1,6 +1,6 @@
 """An alert that came in while paused never reaches the principal by
-message later: not through Home's header and its "Right now" ping either.
-The card itself stays on Home."""
+message later, not through the "Right now" ping either. Home itself still
+shows it: its card, and the header's point about it."""
 from __future__ import annotations
 
 from typing import Any
@@ -15,9 +15,11 @@ from openexecutive.scheduler import pause, runner
 from .test_home_header_company import ids  # noqa: F401 — the roster and stores
 
 
+@pytest.mark.parametrize("next_to_an_older_item", [False, True])
 @pytest.mark.parametrize("filed_while_paused", [True, False])
 async def test_the_right_now_ping_never_names_an_alert_that_came_in_while_paused(
-    ids: dict[str, int], monkeypatch: pytest.MonkeyPatch, filed_while_paused: bool  # noqa: F811
+    ids: dict[str, int], monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+    filed_while_paused: bool, next_to_an_older_item: bool,
 ) -> None:
     import openexecutive.briefing.narrative as narrative
     from openexecutive.api.routes import today
@@ -47,9 +49,14 @@ async def test_the_right_now_ping_never_names_an_alert_that_came_in_while_paused
         scope=narrative_cache.DEFAULT_SCOPE, input_hash="old",
         narrative_text="Quiet.", generated_at=narrative_cache.utc_now_iso(),
     ))
+    if next_to_an_older_item:
+        alert_store.insert_alert(
+            source="triage", external_id="older", severity="high",
+            headline="Approve the Q3 budget", body="Needs a decision.",
+        )
     monkeypatch.setattr(pause, "is_paused", lambda: filed_while_paused)
     aid = alert_store.insert_alert(
-        source="triage", external_id="p1", severity="medium",
+        source="triage", external_id="p1", severity="urgent",
         headline="Pallet count wrong", body="b", suggested_action="Fix it",
     )
     assert aid is not None
@@ -61,6 +68,9 @@ async def test_the_right_now_ping_never_names_an_alert_that_came_in_while_paused
     assert principal is not None and principal.id is not None
     await today._regen_briefing_narrative(principal.id, narrative_cache.DEFAULT_SCOPE)
 
+    # Home says what is there, never "quiet" above the card.
+    header = narrative_cache.get(narrative_cache.DEFAULT_SCOPE)
+    assert header is not None and "Pallet count" in header.narrative_text
     if filed_while_paused:
         assert sent == []
     else:

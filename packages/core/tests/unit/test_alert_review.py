@@ -540,6 +540,35 @@ async def test_an_older_alert_raised_again_while_paused_is_never_messaged_about_
     assert dms == []
 
 
+def test_the_review_never_shows_a_paused_alert_as_evidence_for_one_it_may_message_about(
+    db: Path, monkeypatch
+) -> None:
+    """The model writes the route, nudge and escalation messages from the
+    evidence, so an alert that came in while paused is not in it, neither as
+    a related alert nor in the activity, unless the reviewed one came in
+    while paused too (then the review messages nobody anyway)."""
+    _paused(monkeypatch, False)
+    before = _insert(db, "Pallet count at the north dock", hours_ago=10, topic_tags=["watch:dock"])
+    _paused(monkeypatch, True)
+    during = _insert(db, "Pallet count wrong again at the north dock", hours_ago=3, topic_tags=["watch:dock"])
+    _paused(monkeypatch, False)
+    _insert(db, "Pallet count fixed at the north dock", hours_ago=1, topic_tags=["watch:dock"])
+
+    alert = alert_store.get_alert(before, db_path=db)
+    assert alert is not None
+    ev = review.gather_evidence(alert, NOW, db_path=db)
+    related = [r["headline"] for r in ev["related_alerts"]]
+    activity = [a["summary"] for a in ev["activity_since"]]
+    assert "Pallet count fixed at the north dock" in related
+    assert "Pallet count fixed at the north dock" in activity  # the feed was built
+    assert "Pallet count wrong again at the north dock" not in related + activity
+
+    paused_one = alert_store.get_alert(during, db_path=db)
+    assert paused_one is not None
+    ev = review.gather_evidence(paused_one, NOW, db_path=db)
+    assert "Pallet count fixed at the north dock" in [r["headline"] for r in ev["related_alerts"]]
+
+
 async def test_a_push_after_resume_clears_the_pause_mark(db: Path, audit_events, monkeypatch) -> None:
     from openexecutive.alerts import dispatcher
     from openexecutive.alerts.models import AlertChannel

@@ -1952,9 +1952,6 @@ def _build_activity(
     header and the briefs pass ``RHYTHM_WORKFLOWS``).
 
     ``include_alert_raised=False`` omits the ``alert_raised`` source entirely.
-    ``without_paused`` leaves out the alerts that came in while paused
-    (``alerts.dispatcher.came_in_while_paused``): the briefs and the reflection
-    message people, and nobody is messaged about those, then or later.
     The rail wants it — a raise really happened, even if the card is gone — but
     the briefing narrative wants neither half of it. A *closed* alert read as
     live work the principal had already settled. A *live* one is worse than
@@ -1963,6 +1960,11 @@ def _build_activity(
     the header prompt forbids re-listing the cards. Dropping the source is also
     why this is not a post-pull filter: ``recent_alerts`` would otherwise burn
     the whole pool on closed rows and starve the live ones out of the feed.
+
+    ``without_paused`` leaves out the alerts that came in while paused
+    (``alerts.dispatcher.came_in_while_paused``): the briefs, the reflection
+    and the alert review message people, and nobody is messaged about those,
+    then or later.
 
     Sources, all pulled from the shared SQLite database:
       • scheduled_actions with status='done' — fired follow-ups, nudges,
@@ -2307,20 +2309,29 @@ def _viewer_for(
     return next((p for p in response.people if p.id == caller_person_id), None)
 
 
-def _not_paused(proposals: list[ProposalItem]) -> list[ProposalItem]:
-    """``proposals`` minus the alerts that came in while paused
-    (``alerts.dispatcher.came_in_while_paused``). The header feeds the
-    "Right now" ping, which messages the principal, and nobody is messaged
-    about those alerts, then or later; their cards stay on Home. A failed
-    read keeps none."""
+def _cites_paused_alert(text: str, sources: dict[str, dict[str, Any]]) -> set[str]:
+    """The ``right_now.point_key`` of each point of ``text`` that cites an
+    alert that came in while paused (``alerts.dispatcher.came_in_while_paused``;
+    ``sources`` is the header's tag → item). Nobody is messaged about those,
+    then or later, so the "Right now" ping leaves them out; Home still shows
+    them. A failed read counts every point that cites an alert."""
     from openexecutive.alerts.store import paused_alert_ids
+    from openexecutive.briefing.header_context import point_citations
+    from openexecutive.briefing.right_now import point_key
 
+    alert_of = {
+        tag: src["alert_id"] for tag, src in sources.items()
+        if src.get("kind") == "alert" and isinstance(src.get("alert_id"), int)
+    }
+    if not alert_of:
+        return set()
     try:
-        marked = paused_alert_ids(p.alert_id for p in proposals)
+        marked = paused_alert_ids(alert_of.values())
     except Exception:
         logger.exception("today: couldn't read the pause marks")
-        return []
-    return [p for p in proposals if p.alert_id not in marked]
+        marked = set(alert_of.values())
+    held_tags = {tag for tag, aid in alert_of.items() if aid in marked}
+    return {point_key(point) for point, cited in point_citations(text) if cited & held_tags}
 
 
 def _action_proposals(
@@ -2341,11 +2352,11 @@ def _action_proposals(
 
     # A roster-request card names a stranger by the name they gave: it stays
     # a card and never reaches the narrative model.
-    return _not_paused([
+    return [
         p for p in proposals
         if p.category == "action" and (include_private or not is_private_alert(p))
         and p.roster_request is None
-    ])
+    ]
 
 
 # How recent a monitoring signal must be to reach the header's EXTERNAL block.
@@ -2362,7 +2373,7 @@ def _fresh_external(
     from openexecutive.alerts.models import is_private_alert
 
     fresh = [
-        p for p in _not_paused(proposals)
+        p for p in proposals
         if p.category == "monitoring"
         and (include_private or not is_private_alert(p))
         and (at := _parse_aware(p.created_at)) is not None
@@ -3032,6 +3043,8 @@ async def _regen_briefing_narrative_locked(
     started = time.monotonic()
     # The new points that need the principal, by key (right_now_ping).
     important: set[str] = set()
+    # The points about an alert that came in while paused (never pinged).
+    held: set[str] = set()
     # Tag → item for the lines Home can open, and point key → item.
     sources: dict[str, dict[str, Any]] = {}
     pointed: dict[str, dict[str, Any]] = {}
@@ -3114,6 +3127,7 @@ async def _regen_briefing_narrative_locked(
 
                     needs_you = needs_you_tags(context)
                     important = {point_key(p) for p, cited in point_citations(text) if cited & needs_you}
+                    held = await asyncio.to_thread(_cites_paused_alert, text, sources)
                 # Right now: a point must cite a line of what moved today.
                 # A draft with nothing left is still cached (as the fixed
                 # line), or every view would pay for the same draft again.
@@ -3139,7 +3153,10 @@ async def _regen_briefing_narrative_locked(
     if scope == narrative_cache.DEFAULT_SCOPE and recorded.new:
         from openexecutive.briefing.right_now_ping import maybe_ping
 
-        ping = await maybe_ping(recorded.new, important, earlier_today=_written_earlier_today(cached))
+        # Home shows these points; the ping, a message, never names an alert
+        # that came in while paused (``_cites_paused_alert``).
+        new_points = [p for p in recorded.new if right_now.point_key(p) not in held]
+        ping = await maybe_ping(new_points, important, earlier_today=_written_earlier_today(cached))
         logger.info("today: right now ping %s", ping.status)
     logger.info(
         "today: narrative regenerated scope=%s ms=%d quiet=%s context_chars=%d",
