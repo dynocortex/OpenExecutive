@@ -2309,20 +2309,16 @@ def _viewer_for(
     return next((p for p in response.people if p.id == caller_person_id), None)
 
 
-def _cites_paused_alert(text: str, sources: dict[str, dict[str, Any]]) -> set[str]:
+def _cites_paused_alert(text: str, alert_of: dict[str, int]) -> set[str]:
     """The ``right_now.point_key`` of each point of ``text`` that cites an
     alert that came in while paused (``alerts.dispatcher.came_in_while_paused``;
-    ``sources`` is the header's tag → item). Nobody is messaged about those,
+    ``alert_of`` is the header's tag → alert id, outside signals included). Nobody is messaged about those,
     then or later, so the "Right now" ping leaves them out; Home still shows
     them. A failed read counts every point that cites an alert."""
     from openexecutive.alerts.store import paused_alert_ids
     from openexecutive.briefing.header_context import point_citations
     from openexecutive.briefing.right_now import point_key
 
-    alert_of = {
-        tag: src["alert_id"] for tag, src in sources.items()
-        if src.get("kind") == "alert" and isinstance(src.get("alert_id"), int)
-    }
     if not alert_of:
         return set()
     try:
@@ -2603,6 +2599,7 @@ def _narrative_context(
     scope: str | None = None,
     reader: Reader | None | object = _LOOKUP,
     sources_out: dict[str, dict[str, Any]] | None = None,
+    alerts_out: dict[str, int] | None = None,
 ) -> tuple[str, list[dict[str, Any]] | None]:
     """``(context, activity)`` — the exact user turn the model would receive.
 
@@ -2630,7 +2627,7 @@ def _narrative_context(
     today_data = _with_due_soon(today_data, mode, viewer_desc, scope)
     resolved = _narrative_reader(scope, viewer) if reader is _LOOKUP else reader
     if viewer_desc is None:
-        return _header_context(today_data, viewer, mode, scope, resolved, sources_out)  # type: ignore[arg-type]
+        return _header_context(today_data, viewer, mode, scope, resolved, sources_out, alerts_out)  # type: ignore[arg-type]
     if _nothing_needs_attention(today_data, mode):
         return narrative_cache.QUIET_CONTEXT, None
     activity = _narrative_activity(viewer, viewer_desc)
@@ -2665,6 +2662,7 @@ def _header_context(
     scope: str | None,
     reader: Reader | None,
     sources_out: dict[str, dict[str, Any]] | None = None,
+    alerts_out: dict[str, int] | None = None,
 ) -> tuple[str, list[dict[str, Any]] | None]:
     """Right now's context for a whole-company scope
     (``briefing.header_context``). With nothing moved today it is one of the
@@ -2736,6 +2734,8 @@ def _header_context(
         return narrative_cache.NOTHING_MOVED_CONTEXT, None
     if sources_out is not None:
         sources_out.update(ctx.sources)
+    if alerts_out is not None:
+        alerts_out.update(ctx.alerts)
     return ctx.text, activity
 
 
@@ -3048,6 +3048,8 @@ async def _regen_briefing_narrative_locked(
     # Tag → item for the lines Home can open, and point key → item.
     sources: dict[str, dict[str, Any]] = {}
     pointed: dict[str, dict[str, Any]] = {}
+    # Tag → alert id for every line about an alert (the ping's pause check).
+    alert_tags: dict[str, int] = {}
 
     def prepare() -> tuple[Any, ...] | None:
         # The SQLite reads behind the context: seconds on a slow disk, so run
@@ -3075,6 +3077,7 @@ async def _regen_briefing_narrative_locked(
         reader = _narrative_reader(scope, viewer)
         context, activity = _narrative_context(
             today_data, viewer, viewer_desc, mode, scope, reader=reader, sources_out=sources,
+            alerts_out=alert_tags,
         )
         input_hash = narrative_cache.build_narrative_input_hash(context, scope=scope, mode=mode)
         cached = narrative_cache.get(scope)
@@ -3127,7 +3130,7 @@ async def _regen_briefing_narrative_locked(
 
                     needs_you = needs_you_tags(context)
                     important = {point_key(p) for p, cited in point_citations(text) if cited & needs_you}
-                    held = await asyncio.to_thread(_cites_paused_alert, text, sources)
+                    held = await asyncio.to_thread(_cites_paused_alert, text, alert_tags)
                 # Right now: a point must cite a line of what moved today.
                 # A draft with nothing left is still cached (as the fixed
                 # line), or every view would pay for the same draft again.
