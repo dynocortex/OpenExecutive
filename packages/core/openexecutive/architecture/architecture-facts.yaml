@@ -11796,6 +11796,11 @@ integrations:
     credit_hold (a draft Sales Order over its customer's credit limit; key
     company:<sales order>) may name who it is for: for_users, at most five
     ERPNext users oe_connector checked can read everything the text says.
+    for_users holds User IDs; an event that carries users (one row of id,
+    email and full_name per user it names) is read through it, since with
+    random IDs an ID is no address: an ID without a row or an address names
+    no one, a users list not in that shape names no one at all, and
+    full_name is never read. Without users an ID is the address.
     erpnext_events.named_person_ids matches each to an active team member on
     People by email or alias (never a mail contact, kind "contact"; the
     principal and anyone not on People left out). The alert stays private
