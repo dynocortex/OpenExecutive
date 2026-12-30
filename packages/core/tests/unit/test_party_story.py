@@ -1596,6 +1596,17 @@ def test_the_addendum_is_constant_and_says_what_the_turn_does() -> None:
     assert "at most the three newest threads" in text
     assert "company, currency and period" in text
     assert "Describe, don't advise" in text and "nothing about credit" in text
+    # No verdict on the party, by name: supplying, buying, paying, terms, and
+    # no lean on a credit question, not even as what it would do itself.
+    for words in (
+        "keep, hold, stop or slow selling to, shipping to, buying from or paying them",
+        "terms, limit, deposit or prepayment",
+        "what a fact means for the relationship or why they acted",
+        "the person who holds credit decisions decides (by that role, not as the asker's own call), with no lean "
+        "either way, not even as what you would do",
+        "A next step that only finds something out is fine",
+    ):
+        assert words in text, words
     assert "Delegate → Act as me" in text
 
 
@@ -1673,7 +1684,7 @@ def test_the_gateway_notes_the_storys_result_for_the_answer_check(
     noted: list[tuple[str, Any, bool]] = []
     monkeypatch.setattr(
         answer_check, "note_erpnext_result",
-        lambda name, arguments, text, *, failed: noted.append((name, arguments, failed)),
+        lambda name, arguments, text, *, failed, refused=False: noted.append((name, arguments, failed)),
     )
     from tests.unit import test_erpnext_drafts
 

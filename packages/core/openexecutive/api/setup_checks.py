@@ -945,6 +945,42 @@ def check_gmail(snap: Snapshot) -> SetupCheck:
 _INBOX_WARN = frozenset({"error", "rate_limited", "backlog_full"})
 
 
+def _credential_folder_problem() -> SetupCheck | None:
+    """Act as me's credential files at rest (delegation.credential_file),
+    counts only: an error for a file no key opens, or a plain one where the
+    key is required (a public deployment) or set; None when all is well, or
+    on a local install that keeps them plain."""
+    from openexecutive.delegation import credential_file
+    from openexecutive.delegation.gmail import credentials_dir
+    from openexecutive.utils.deployment import is_public_deployment
+
+    state = credential_file.folder_state(credentials_dir())
+    keyed = credential_file.key_set()
+    if state.unreadable:
+        return _result(
+            "your_gmail",
+            "error",
+            f"{state.unreadable} saved mailbox sign-in(s) can't be opened with DELEGATION_CREDENTIALS_KEY.",
+            "Set the key they were encrypted with, or have each person connect their mailbox again.",
+            link="/settings",
+        )
+    if state.plain and (keyed or is_public_deployment()):
+        fix = (
+            "Run openexecutive delegation-credentials --encrypt."
+            if keyed
+            else "Set DELEGATION_CREDENTIALS_KEY (see .env.example → Act as me), then run "
+            "openexecutive delegation-credentials --encrypt."
+        )
+        return _result(
+            "your_gmail",
+            "error" if not keyed else "warn",
+            f"{state.plain} saved mailbox sign-in(s) are stored unencrypted.",
+            fix,
+            link="/settings",
+        )
+    return None
+
+
 async def check_your_gmail(snap: Snapshot) -> SetupCheck:
     """The owner's own mailbox (Gmail or Outlook), for Act as me (optional).
     Only a saved credential reaches the mail service: a missing one is
@@ -962,6 +998,9 @@ async def check_your_gmail(snap: Snapshot) -> SetupCheck:
             "off",
             "Not set up (optional): Act as me needs an owner with an email on the team list.",
         )
+    problem = await asyncio.to_thread(_credential_folder_problem)
+    if problem is not None:
+        return problem
     on = await asyncio.to_thread(is_enabled, owner.id)
     try:
         status = await asyncio.wait_for(gmail_status(owner.email), PROBE_TIMEOUT_S)

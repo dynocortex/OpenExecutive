@@ -20,6 +20,7 @@ import {
 import { getBadges, listMemoryChanges } from "@/lib/api";
 import { peopleBadgeFrom, reviewBadgeFrom } from "@/lib/badges";
 import { NEW_CHAT_PATH } from "@/lib/chatRoutes";
+import { useIsDemo } from "@/lib/useIsDemo";
 import { MEMORY_VISITED_EVENT, readLastVisit, writeLastVisit } from "@/lib/memoryChanges";
 
 /**
@@ -63,6 +64,7 @@ export default function AppSidebar({
   home,
 }: AppSidebarProps) {
   const { mode, role, hasDepartments, promisesOn } = useWorkspace();
+  const isDemo = useIsDemo() === true;
   const product = useProductName();
   const brandIconUrl = useBrandIconUrl();
   const [reviewBadge, setReviewBadge] = useState(0);
@@ -91,6 +93,7 @@ export default function AppSidebar({
     roleKind: role.role_kind,
     hasDepartments,
     promisesOn,
+    isDemo,
   });
   const newChatActive = home ? home.mode === "chat" && home.activeSessionId === undefined : false;
 
