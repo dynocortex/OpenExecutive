@@ -5,6 +5,7 @@ import os
 import secrets
 import stat
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,10 @@ class OrgStructure(BaseModel):
 class StrategicPriorities(BaseModel):
     current_year: list[str] = Field(default_factory=list)
     north_star_metric: str = ""
+    # The year the list was set for, in the company's time zone. save_to_yaml
+    # stamps it whenever the list changes, so last year's list never reads as
+    # this year's. None on a profile saved before the year was kept.
+    year: int | None = None
 
 
 class Culture(BaseModel):
@@ -92,7 +97,10 @@ class CompanyProfile(BaseModel):
         company_data = data.get("company", data)
         return cls.model_validate(company_data)
 
-    def save_to_yaml(self, path: Path | str) -> None:
+    def save_to_yaml(self, path: Path | str, *, year: int | None = None) -> None:
+        """Write the profile. ``year`` is the company's current year for the
+        priorities' stamp (``_stamp_priorities_year``); left out, it is read
+        from the workspace's time zone."""
         # Resolve first so a symlinked profile path (a common deployment
         # pattern for COMPANY_PROFILE_PATH) is written at its target and the
         # link survives, instead of being replaced by a regular file. A
@@ -104,6 +112,7 @@ class CompanyProfile(BaseModel):
         except (OSError, RuntimeError):
             path = path.absolute()
         path.parent.mkdir(parents=True, exist_ok=True)
+        self._stamp_priorities_year(path, year)
         data = {"company": self.model_dump()}
         # Write-then-rename so a failure mid-dump (disk full, unrepresentable
         # value) can never leave a truncated profile behind: every other
@@ -156,6 +165,35 @@ class CompanyProfile(BaseModel):
                 os.unlink(tmp_path)
             raise
 
+    def _stamp_priorities_year(self, path: Path, year: int | None) -> None:
+        """Keep ``strategic_priorities.year`` true to the list being written.
+
+        Every writer saves through here (setup, the wizard, the settings
+        PATCH, the chat tool, fixtures), and not all of them know the field,
+        so the stamp is decided against the copy on disk:
+
+        - an empty list carries no year;
+        - an unchanged list keeps the stored year (a writer that dropped the
+          field doesn't erase it, and a legacy list without one stays
+          without one, since its year can't be known now);
+        - a changed or new list gets this year, unless the writer gave it a
+          year of its own (a fixture, a restore).
+        """
+        priorities = self.strategic_priorities
+        if not priorities.current_year:
+            if priorities.year is not None:
+                self.strategic_priorities = priorities.model_copy(update={"year": None})
+            return
+        stored = _stored_priorities(path)
+        if stored is not None and stored.current_year == priorities.current_year:
+            if priorities.year != stored.year:
+                self.strategic_priorities = priorities.model_copy(update={"year": stored.year})
+            return
+        if priorities.year is not None and (stored is None or priorities.year != stored.year):
+            return
+        stamp = year if year is not None else _company_year()
+        self.strategic_priorities = priorities.model_copy(update={"year": stamp})
+
     def to_prompt_block(self) -> str:
         if not self.name:
             return ""
@@ -205,7 +243,12 @@ class CompanyProfile(BaseModel):
                 lines.append("  Tracked tickers: " + ", ".join(self.tickers))
 
         if self.strategic_priorities.current_year:
-            lines.extend(["", "**Strategic Priorities (Current Year)**:"])
+            # The year as stored, never compared with today's: this block is
+            # cached, so it holds nothing that changes with the clock. The
+            # turn's <current_time> tells the model whether it has passed.
+            set_for = self.strategic_priorities.year
+            when = f"set for {set_for}" if set_for else "year not recorded"
+            lines.extend(["", f"**Strategic Priorities ({when})**:"])
             for p in self.strategic_priorities.current_year:
                 lines.append(f"  - {p}")
             if self.strategic_priorities.north_star_metric:
@@ -233,3 +276,24 @@ class CompanyProfile(BaseModel):
 
     def is_empty(self) -> bool:
         return not bool(self.name)
+
+
+def _stored_priorities(path: Path) -> StrategicPriorities | None:
+    """The priorities in the profile on disk, or None when there is no file
+    or it can't be read (then the list being written counts as new)."""
+    if not path.exists():
+        return None
+    try:
+        return CompanyProfile.load_from_yaml(path).strategic_priorities
+    except Exception:
+        return None
+
+
+def _company_year() -> int:
+    """This year in the workspace's time zone (UTC if it can't be read)."""
+    try:
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        return datetime.now(get_user_timezone()).year
+    except Exception:
+        return datetime.now(UTC).year
