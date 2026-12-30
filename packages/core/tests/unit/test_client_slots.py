@@ -701,3 +701,22 @@ async def test_a_switch_keeps_each_clients_priorities_year(
     assert live_year() == 2026
     await activate_client_slot(env.settings, "beta_inc")  # after Beta's save-back
     assert live_year() == beta_year
+
+
+async def test_a_generated_client_s_priorities_are_this_years(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import company_profile
+    from openexecutive.memory.company_profile import CompanyProfile
+
+    monkeypatch.setattr(company_profile, "_company_year", lambda: 2027)
+    bundle = _intake_bundle()
+    bundle["profile"]["strategic_priorities"] = {"current_year": ["Grow installs"]}
+    await create_client_slot(
+        env.settings, display_name="Meridian Solar", source="generated", bundle=bundle, intake_description="notes",
+    )
+    slot_profile = CompanyProfile.load_from_yaml(env.company / "_client_slots" / "meridian_solar" / "profile.yaml")
+    assert slot_profile.strategic_priorities.current_year == ["Grow installs"]
+    assert slot_profile.strategic_priorities.year == 2027
+    await activate_client_slot(env.settings, "meridian_solar")
+    assert CompanyProfile.load_from_yaml(env.settings.company_profile_path).strategic_priorities.year == 2027

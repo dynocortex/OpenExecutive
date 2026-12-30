@@ -919,9 +919,14 @@ def _write_generated_slot(
         bundle_to_serialized,
         materialize_to_dir,
     )
+    from openexecutive.memory.company_profile import CompanyProfile
 
     serialized = bundle_to_serialized(bundle, intake_description)
     materialize_to_dir(serialized, slot)
+    # The intake states the client's goals now: its priorities are this
+    # year's, kept as such when the slot is switched in ("keep").
+    profile_path = slot / "profile.yaml"
+    CompanyProfile.load_from_yaml(profile_path).save_to_yaml(profile_path, priorities="now")
     _write_meta(
         slot,
         origin="generated",
