@@ -45,6 +45,17 @@ ACK_TEXT = (
 )
 ACK_SUBJECT = "Your message was received"
 
+
+def chat_ack_text() -> str:
+    """``ACK_TEXT`` as a chat app sends it: with the AI line that names
+    nobody (``disclosure.BARE_MAIL_LINE``), as the email version gets from the
+    gateway, unless AI disclosure is off."""
+    from openexecutive.orchestrator import disclosure
+
+    if not disclosure.enabled():
+        return ACK_TEXT
+    return f"{ACK_TEXT}\n\n_{disclosure.BARE_MAIL_LINE}_"
+
 # How a chat adapter replays one held message. Returns True when the message
 # was handed to the Executive.
 Replayer = Callable[[rr.HeldMessage, rr.RosterRequest], Awaitable[bool]]
@@ -209,7 +220,8 @@ async def _acknowledge(
         rr.claim_ack, channel, request.channel_ref, request_id=request.id
     ):
         try:
-            await send_ack(ACK_TEXT)
+            # The email path sends its own copy, which the gateway marks.
+            await send_ack(chat_ack_text())
             _audit(
                 "roster_ack_sent",
                 f"Told a new {rr.channel_label(channel)} sender their message is waiting",
@@ -732,6 +744,7 @@ async def _reply_to_principal(gateway: Any, to: str, request: rr.RosterRequest, 
 __all__ = [
     "ACK_SUBJECT",
     "ACK_TEXT",
+    "chat_ack_text",
     "after_roster_write",
     "answer",
     "default_kind",
