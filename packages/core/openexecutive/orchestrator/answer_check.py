@@ -899,7 +899,6 @@ def _audit_changes(before: str, after: str, counts: _Counts) -> None:
     clear_old_changes(datetime.now(UTC), force=True)
 
 
-# The day the old records' text was last cleared, in this process.
 def _company_today() -> date:
     """Today in the company's own zone (``get_user_timezone``): the day a
     reply's "today" and "as of" mean. The server's clock is usually UTC, which
@@ -914,6 +913,7 @@ def _company_today() -> date:
         return date.today()
 
 
+# The day the old records' text was last cleared, in this process.
 _cleared_on: date | None = None
 
 

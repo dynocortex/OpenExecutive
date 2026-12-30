@@ -235,3 +235,49 @@ def test_the_check_takes_today_in_the_company_zone_not_the_servers(monkeypatch: 
 
     monkeypatch.setattr(workspace_settings, "get_user_timezone", broken)
     assert answer_check._company_today() == date.today()
+
+
+def test_every_check_of_today_gets_the_company_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The weekday check (in check_reply and hold_to_results), the quick-way
+    totals, and the cash outlook's company and low point all take
+    _company_today()'s day, not the server's."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import erpnext_caller, figure_confirm, weekday_check
+
+    day = date(2027, 1, 1)
+    seen: dict[str, list[date]] = {}
+
+    def spy(name: str, result: Any) -> Any:
+        def record(*args: Any) -> Any:
+            seen.setdefault(name, []).append(args[-1])
+            return result(*args) if callable(result) else result
+        return record
+
+    monkeypatch.setattr(answer_check, "_company_today", lambda: day)
+    monkeypatch.setattr(weekday_check, "fix", spy("weekday", lambda text, _d: (text, 0)))
+    monkeypatch.setattr(figure_confirm, "quick_totals", spy("totals", {}))
+    monkeypatch.setattr(figure_confirm, "outlook_company", spy("outlook", "Aurora"))
+    monkeypatch.setattr(figure_confirm, "low_point_arguments", spy("low_point", {"company": "Aurora"}))
+    monkeypatch.setattr(figure_confirm, "low_point", lambda _p: None)
+
+    async def no_report(_arguments: Any) -> None:
+        return None
+
+    monkeypatch.setattr(answer_check, "_ask_confirm", no_report)
+    monkeypatch.setattr(figure_confirm, "ran_outlook", lambda _r: False)
+    monkeypatch.setattr(erpnext_caller, "signing_setting", lambda: True)
+    monkeypatch.setattr(answer_check, "_projection", lambda _q: True)
+
+    _check("Five customers are waiting.")
+    assert seen.pop("weekday") == [day]
+    asyncio.run(answer_check.hold_to_results("Five customers are waiting.", _turn()))
+    assert seen.pop("weekday") == [day]
+    seen.clear()
+    assert asyncio.run(answer_check._confirm(_turn(), [])) == []
+    assert seen.pop("totals") == [day]
+    flagged = SimpleNamespace(flagged=True, arithmetic=None)
+    assert asyncio.run(answer_check._low_point(_turn(), "next weeks?", [flagged], 5.0)) is None  # type: ignore[list-item]
+    assert seen.pop("outlook") == [day]
+    assert seen.pop("low_point") == [day]
