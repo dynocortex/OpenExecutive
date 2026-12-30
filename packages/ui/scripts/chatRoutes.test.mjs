@@ -104,4 +104,6 @@ test("the chat home moves the address so usePathname follows it", () => {
   const calls = [...home.matchAll(/window\.history\.(pushState|replaceState)\(([^,]*),/g)];
   assert.ok(calls.length >= 2, "the address effect pushes and replaces");
   for (const [call, , state] of calls) assert.equal(state.trim(), "null", call);
+  // Until usePathname catches up with the address bar, it is no step Back.
+  assert.match(home, /if \(pathname !== window\.location\.pathname\) return;/);
 });

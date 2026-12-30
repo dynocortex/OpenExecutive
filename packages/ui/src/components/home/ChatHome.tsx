@@ -261,6 +261,9 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
   // …and the view follows the address when Back or Forward changed it.
   useEffect(() => {
     if (!addressReady || shownPathRef.current === null || pathname === shownPathRef.current) return;
+    // usePathname follows a pushState in a transition. Until it has caught
+    // up with the address bar, a change here is that lag, not Back or Forward.
+    if (pathname !== window.location.pathname) return;
     shownPathRef.current = pathname;
     const view = chatHomeView(pathname);
     if (view?.kind === "briefing") handleBackToBriefing();
