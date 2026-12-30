@@ -246,10 +246,15 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
     const embed = url.searchParams.get("embed");
     url.pathname = viewPath;
     url.search = embed ? `?embed=${encodeURIComponent(embed)}` : "";
+    // No state of our own: Next.js copies its own into the entry and moves
+    // usePathname to the new address. Handing it the current state (which
+    // carries Next's marker) makes Next take the call for one of its own and
+    // leave usePathname on the old address, so the effect below reads the
+    // next refresh of the chat list as a step Back and leaves the chat.
     if (window.location.pathname === NEW_CHAT_PATH && viewPath !== NEW_CHAT_PATH && viewPath !== "/") {
-      window.history.replaceState(window.history.state, "", url);
+      window.history.replaceState(null, "", url);
     } else {
-      window.history.pushState(window.history.state, "", url);
+      window.history.pushState(null, "", url);
     }
   }, [addressReady, viewPath]);
 
