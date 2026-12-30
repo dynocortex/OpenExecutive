@@ -45,6 +45,7 @@ def test_without_users_only_an_address_is_read() -> None:
     [{"id": "a", "email": "a@co.example", "full_name": "x", "role": "y"}],
     [{"id": 7, "email": "a@co.example", "full_name": "x"}],
     [{"id": "a", "email": 7, "full_name": "x"}],
+    # One ID in two spellings with different addresses.
     [{"id": "A", "email": "a@co.example", "full_name": "x"}, {"id": "a", "email": "b@co.example", "full_name": "x"}],
     [{"id": f"u{i}", "email": None, "full_name": "x"} for i in range(erpnext_users.MAX_DESCRIBED + 1)],
 ])
@@ -52,3 +53,13 @@ def test_users_not_in_their_shape_tell_no_one(users: Any) -> None:
     read = table({"users": users})
     assert read is None
     assert person("a", read) is None and person("a@co.example", read) is None
+
+
+def test_one_id_in_two_spellings_with_one_address_is_one_user() -> None:
+    users = table({"users": _users(("Ann@co.example", "ann@co.example"), ("ann@co.example", "ann@co.example"))})
+    assert person("ANN@co.example", users) == "ann@co.example"
+
+
+def test_an_address_without_an_at_is_no_address() -> None:
+    users = table({"users": _users(("8c41f0a2d9", "not-an-address"))})
+    assert person("8c41f0a2d9", users) is None

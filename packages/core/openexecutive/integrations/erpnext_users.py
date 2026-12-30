@@ -26,9 +26,11 @@ _ID_MAX = 254
 
 def addresses(value: Any) -> dict[str, str | None] | None:
     """``users`` as lower-cased ID → address (None where the user has
-    none), or None when it isn't a list of at most ``MAX_DESCRIBED`` rows of
-    exactly ``{id, email, full_name}``, each ID a string named once in any
-    case."""
+    none, or what it has is no address), or None when it isn't a list of at
+    most ``MAX_DESCRIBED`` rows of exactly ``{id, email, full_name}``, each
+    ID a string. The same ID in two spellings (oe_connector sends one row per
+    ID as a result wrote it) is one user when both rows give the same
+    address, and refuses the list when they don't."""
     if not isinstance(value, list) or len(value) > MAX_DESCRIBED:
         return None
     out: dict[str, str | None] = {}
@@ -36,11 +38,15 @@ def addresses(value: Any) -> dict[str, str | None] | None:
         if not isinstance(row, dict) or set(row) != {"id", "email", "full_name"}:
             return None
         user_id, email = row["id"], row["email"]
-        if not isinstance(user_id, str) or not 0 < len(user_id) <= _ID_MAX or user_id.lower() in out:
+        if not isinstance(user_id, str) or not 0 < len(user_id) <= _ID_MAX:
             return None
         if email is not None and not isinstance(email, str):
             return None
-        out[user_id.lower()] = email
+        address = email if email is not None and "@" in email else None
+        key = user_id.lower()
+        if key in out and out[key] != address:
+            return None
+        out[key] = address
     return out
 
 
