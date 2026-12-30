@@ -379,6 +379,27 @@ def test_a_new_email_drafts_to_any_address_and_names_the_ones_to_check(
     assert "Not an email address" in _run(_session(mailbox), {"intent": "Hi", "to": ["not-an-address"]})["error"]
 
 
+@pytest.mark.parametrize("approved_sends", ["true", "false"])
+def test_a_draft_in_their_mailbox_follows_their_approved_sends_switch(
+    roster: SimpleNamespace, composer: list[str], monkeypatch: pytest.MonkeyPatch, approved_sends: str,
+) -> None:
+    """A draft they send themselves gets the AI line as a reply card's does."""
+    from openexecutive.delegation.disclosure import LINE
+
+    monkeypatch.setenv("AI_DISCLOSURE", "true")
+    monkeypatch.setenv("AI_DISCLOSURE_APPROVED_SENDS", approved_sends)
+    mailbox = FakeMailbox()
+
+    result = _run(_session(mailbox), {"intent": "Send the Q3 numbers", "to": [TEAM]})
+    assert result["status"] == "drafted"
+
+    body = mailbox.drafts[0].body
+    assert body.startswith("Hi Dana,")
+    assert body.endswith(LINE) is (approved_sends == "true")
+    # The card's preview is the words the mailbox keeps, line included.
+    assert result["preview"] == body
+
+
 # --------------------------------------------------------------------------- #
 # Audit
 # --------------------------------------------------------------------------- #
