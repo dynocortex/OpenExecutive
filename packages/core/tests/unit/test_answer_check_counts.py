@@ -206,3 +206,32 @@ def test_a_short_id_with_a_leading_zero_is_never_a_count() -> None:
 
     assert find_figures("So 03469 bills goods we already have; hold 03469 or pay it.") == []
     assert _statuses("Seven customers are waiting.") == {"Seven": "unconfirmed"}
+
+
+def test_the_check_takes_today_in_the_company_zone_not_the_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At 12:00 UTC on Dec 31 it is already Jan 1 in Auckland: an "as of
+    today" total and a weekday beside a date go by the company's day."""
+    from datetime import UTC, date, datetime
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import workspace_settings
+    from openexecutive.orchestrator import answer_check
+
+    instant = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(answer_check, "datetime", _Clock)
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda *a, **k: ZoneInfo("Pacific/Auckland"))
+    assert answer_check._company_today() == date(2027, 1, 1)
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda *a, **k: ZoneInfo("America/Los_Angeles"))
+    assert answer_check._company_today() == date(2026, 12, 31)
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("no settings")
+
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", broken)
+    assert answer_check._company_today() == date.today()

@@ -551,10 +551,10 @@ async def _low_point(
     if figure_confirm.ran_outlook(turn.results):
         return None
     context = await _context(turn)
-    company = figure_confirm.outlook_company(turn.results, context.get("measures"), date.today())
+    company = figure_confirm.outlook_company(turn.results, context.get("measures"), _company_today())
     if company is None:
         return None
-    arguments = figure_confirm.low_point_arguments(company, date.today())
+    arguments = figure_confirm.low_point_arguments(company, _company_today())
     key = json.dumps(arguments, sort_keys=True)
     if key in turn._reports or len(turn._reports) >= figure_confirm.MAX_CONFIRMS:
         return turn._low
@@ -579,7 +579,7 @@ async def _confirm(turn: AnswerCheckTurn, figures: list[Figure]) -> list[tuple[F
         # Phase 1: no person's caller to run the report as; oe_connector refuses.
         return []
     context = await _context(turn)
-    totals = figure_confirm.quick_totals(turn.results, context.get("measures"), date.today())
+    totals = figure_confirm.quick_totals(turn.results, context.get("measures"), _company_today())
     differs: list[tuple[Figure, float]] = []
     deadline = asyncio.get_running_loop().time() + CONFIRM_BUDGET_S
     for fig in figures:
@@ -900,6 +900,20 @@ def _audit_changes(before: str, after: str, counts: _Counts) -> None:
 
 
 # The day the old records' text was last cleared, in this process.
+def _company_today() -> date:
+    """Today in the company's own zone (``get_user_timezone``): the day a
+    reply's "today" and "as of" mean. The server's clock is usually UTC, which
+    is a different day for hours around midnight, and around New Year a
+    different year. The server's own day only if the zone can't be read."""
+    try:
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        return datetime.now(get_user_timezone()).date()
+    except Exception:
+        logger.warning("answer_check: the company zone could not be read; using the server's day")
+        return date.today()
+
+
 _cleared_on: date | None = None
 
 
@@ -1054,7 +1068,7 @@ async def check_reply(
 
             # Off the event loop, and bounded: a reply is long text.
             fixed, counts.weekdays = await asyncio.wait_for(
-                asyncio.to_thread(weekday_check.fix, fixed, date.today()), 2.0
+                asyncio.to_thread(weekday_check.fix, fixed, _company_today()), 2.0
             )
         except Exception:
             logger.warning("answer_check: the weekday check failed", exc_info=True)
@@ -1125,7 +1139,7 @@ async def hold_to_results(text: str, turn: AnswerCheckTurn) -> str | None:
             from openexecutive.orchestrator import weekday_check
 
             fixed, counts.weekdays = await asyncio.wait_for(
-                asyncio.to_thread(weekday_check.fix, fixed, date.today()), 2.0
+                asyncio.to_thread(weekday_check.fix, fixed, _company_today()), 2.0
             )
     except Exception as exc:
         # The type only: a message could quote the text.
