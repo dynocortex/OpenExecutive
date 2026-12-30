@@ -510,7 +510,9 @@ async def _restore_slot_state(
         if profile_path.exists()
         else CompanyProfile()
     )
-    profile.save_to_yaml(settings.company_profile_path)
+    # Another company's whole profile put back: its priorities' year exactly
+    # as its slot saved it, never this year's.
+    profile.save_to_yaml(settings.company_profile_path, priorities="keep")
     _replace_dir_copy(slot / "docs", company_dir / "docs")
     (company_dir / "docs").mkdir(parents=True, exist_ok=True)
     _replace_dir_copy(slot / "skills", company_dir / "skills")

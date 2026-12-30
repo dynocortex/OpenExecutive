@@ -931,7 +931,9 @@ async def commit_interview(body: OnboardCommitRequest, request: Request) -> Comp
 
     # 3. The write. Atomic (write-then-rename, O_EXCL, fsync) inside.
     try:
-        profile.save_to_yaml(settings.company_profile_path)
+        # Setup is where the person states this year's goals: their list is
+        # this year's even when it is the same as last year's.
+        profile.save_to_yaml(settings.company_profile_path, priorities="now")
     except Exception as exc:
         logger.error("onboarding commit: save failed (%s)", type(exc).__name__)
         raise HTTPException(

@@ -324,10 +324,10 @@ def test_commit_validation_failure_is_retryable_and_non_echoing(
     real_save = CompanyProfile.save_to_yaml
     failing = {"on": True}
 
-    def _maybe_boom(self: Any, path: Any) -> None:
+    def _maybe_boom(self: Any, path: Any, **kw: Any) -> None:
         if failing["on"]:
             raise ValueError("could not convert 'SECRETRUNWAY' to float")
-        real_save(self, path)
+        real_save(self, path, **kw)
 
     monkeypatch.setattr(CompanyProfile, "save_to_yaml", _maybe_boom)
 

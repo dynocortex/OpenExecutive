@@ -7,7 +7,7 @@ import stat
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +32,16 @@ class CompetitiveLandscape(BaseModel):
 class OrgStructure(BaseModel):
     departments: list[str] = Field(default_factory=list)
     leadership_team: list[str] = Field(default_factory=list)
+
+
+# How save_to_yaml sets the priorities' year:
+# - "stamp": an edit (the settings PATCH, the chat tool): a changed list gets
+#   this year, an unchanged one keeps the year on disk;
+# - "now": the list is this year's as it stands (setup and the wizard, where
+#   the person states this year's goals; a bundled fixture or demo loaded);
+# - "keep": the year exactly as loaded, None included (a whole profile put
+#   back: a client's slot switched in, the user's own backup restored).
+PrioritiesYear = Literal["stamp", "now", "keep"]
 
 
 class StrategicPriorities(BaseModel):
@@ -97,10 +107,12 @@ class CompanyProfile(BaseModel):
         company_data = data.get("company", data)
         return cls.model_validate(company_data)
 
-    def save_to_yaml(self, path: Path | str, *, year: int | None = None) -> None:
-        """Write the profile. ``year`` is the company's current year for the
-        priorities' stamp (``_stamp_priorities_year``); left out, it is read
-        from the workspace's time zone."""
+    def save_to_yaml(
+        self, path: Path | str, *, year: int | None = None, priorities: PrioritiesYear = "stamp",
+    ) -> None:
+        """Write the profile. ``priorities`` says how the priorities' year is
+        set (``PrioritiesYear``); ``year`` is the company's current year for
+        it, read from the workspace's time zone when left out."""
         # Resolve first so a symlinked profile path (a common deployment
         # pattern for COMPANY_PROFILE_PATH) is written at its target and the
         # link survives, instead of being replaced by a regular file. A
@@ -112,7 +124,8 @@ class CompanyProfile(BaseModel):
         except (OSError, RuntimeError):
             path = path.absolute()
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._stamp_priorities_year(path, year)
+        if priorities != "keep":
+            self._stamp_priorities_year(path, year, now=priorities == "now")
         data = {"company": self.model_dump()}
         # Write-then-rename so a failure mid-dump (disk full, unrepresentable
         # value) can never leave a truncated profile behind: every other
@@ -165,24 +178,33 @@ class CompanyProfile(BaseModel):
                 os.unlink(tmp_path)
             raise
 
-    def _stamp_priorities_year(self, path: Path, year: int | None) -> None:
-        """Keep ``strategic_priorities.year`` true to the list being written.
+    def _stamp_priorities_year(self, path: Path, year: int | None, *, now: bool = False) -> None:
+        """Keep ``strategic_priorities.year`` true to the list being written
+        (``PrioritiesYear``'s "stamp" and "now").
 
-        Every writer saves through here (setup, the wizard, the settings
-        PATCH, the chat tool, fixtures), and not all of them know the field,
-        so the stamp is decided against the copy on disk:
+        An empty list carries no year. With ``now``, a list gets this year as
+        it is. Otherwise, as an edit (the settings PATCH, the chat tool), the
+        stamp is decided against the copy on disk, because not every writer
+        knows the field:
 
-        - an empty list carries no year;
         - an unchanged list keeps the stored year (a writer that dropped the
           field doesn't erase it, and a legacy list without one stays
           without one, since its year can't be known now);
         - a changed or new list gets this year, unless the writer gave it a
-          year of its own (a fixture, a restore).
+          year of its own.
+
+        So an edit can't confirm an unchanged list for a new year (setup can,
+        with "now"), and any change to a list, a typo's fix included, moves
+        the whole list to this year.
         """
         priorities = self.strategic_priorities
         if not priorities.current_year:
             if priorities.year is not None:
                 self.strategic_priorities = priorities.model_copy(update={"year": None})
+            return
+        if now:
+            stamp = year if year is not None else _company_year()
+            self.strategic_priorities = priorities.model_copy(update={"year": stamp})
             return
         stored = _stored_priorities(path)
         if stored is not None and stored.current_year == priorities.current_year:

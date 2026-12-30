@@ -3,6 +3,8 @@ import builtins
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from openexecutive.memory.company_profile import CompanyProfile
 
 
@@ -313,3 +315,25 @@ def test_the_stamp_reads_the_workspace_zone(tmp_path: Path, monkeypatch):
     path = tmp_path / "profile.yaml"
     _priorities_profile(["Grow"]).save_to_yaml(path)
     assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == datetime.now(zone).year
+
+
+def test_now_confirms_an_unchanged_list_for_this_year(tmp_path: Path):
+    # Setup in January with last year's goals: the person has just said
+    # they are this year's.
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Grow"]).save_to_yaml(path, year=2026)
+    loaded = CompanyProfile.load_from_yaml(path)
+    loaded.save_to_yaml(path, year=2027)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2026
+    loaded.save_to_yaml(path, year=2027, priorities="now")
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2027
+
+
+@pytest.mark.parametrize("incoming", [2026, None])
+def test_keep_writes_the_year_as_loaded_over_another_companys_file(tmp_path: Path, incoming):
+    # A whole profile put back over another company's: the stamp would see a
+    # changed list and say 2027; "keep" writes it as it was, none included.
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Expand"], year=2026).save_to_yaml(path, year=2026)
+    _priorities_profile(["Grow"], year=incoming).save_to_yaml(path, year=2027, priorities="keep")
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == incoming
