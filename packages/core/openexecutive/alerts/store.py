@@ -152,6 +152,24 @@ def initialize_db(db_path: Path | None = None) -> None:
         ensure_approvals_schema(conn)
 
 
+# Marks on ``channels_attempted`` (``alerts.dispatcher`` reads them).
+# HELD_WHILE_PAUSED: raised while the Executive was paused, it would have been
+# pushed and wasn't; Home's card says so (``dispatcher.held_note``).
+HELD_WHILE_PAUSED = "held_while_paused"
+# CAME_IN_WHILE_PAUSED: filed while the Executive was paused, pushed or not.
+# Nobody is messaged about it later either, until it is raised again and
+# pushed after Resume (``dispatcher.came_in_while_paused``).
+CAME_IN_WHILE_PAUSED = "came_in_while_paused"
+PAUSE_MARKS = (HELD_WHILE_PAUSED, CAME_IN_WHILE_PAUSED)
+
+
+def _paused_now() -> bool:
+    """``scheduler.pause.is_paused``: a pause that can't be read counts as one."""
+    from openexecutive.scheduler.pause import is_paused
+
+    return is_paused()
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -240,8 +258,10 @@ def insert_alert(
     choices: list[str] | None = None,
     db_path: Path | None = None,
 ) -> int | None:
-    """Insert a new alert. Returns alert id, or None if a duplicate was skipped."""
+    """Insert a new alert. Returns alert id, or None if a duplicate was skipped.
+    One filed while the Executive is paused carries ``CAME_IN_WHILE_PAUSED``."""
     tags = json.dumps(topic_tags or [])
+    attempted = json.dumps([CAME_IN_WHILE_PAUSED] if _paused_now() else [])
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
             """
@@ -249,8 +269,8 @@ def insert_alert(
                 (external_id, source, severity, headline, body, suggested_action,
                  topic_tags, dedup_key, status, created_at, routed_to_person_id,
                  artifact_format, artifact_url, artifact_link_label, supersedes_id,
-                 owner_person_id, needs, question, choices)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 owner_person_id, needs, question, choices, channels_attempted)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 external_id,
@@ -271,6 +291,7 @@ def insert_alert(
                 needs,
                 question,
                 json.dumps(choices or []),
+                attempted,
             ),
         )
         if cursor.rowcount == 0:
@@ -303,6 +324,29 @@ def mark_held(alert_id: int, why: str, db_path: Path | None = None) -> None:
                 "UPDATE alerts SET channels_attempted = ? WHERE id = ?",
                 (json.dumps([*attempted, why]), alert_id),
             )
+
+
+def paused_alert_ids(alert_ids: Iterable[int], db_path: Path | None = None) -> set[int]:
+    """Of ``alert_ids``, those that carry a pause mark (``PAUSE_MARKS``)."""
+    ids = sorted({int(i) for i in alert_ids})
+    if not ids or not _resolve_db_path(db_path).exists():
+        return set()
+    marked: set[int] = set()
+    with _get_conn(db_path) as conn:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            rows = conn.execute(
+                f"SELECT id, channels_attempted FROM alerts WHERE id IN ({','.join('?' * len(chunk))})",  # noqa: S608 — placeholders only
+                chunk,
+            ).fetchall()
+            for row in rows:
+                try:
+                    attempted = json.loads(row["channels_attempted"] or "[]")
+                except (TypeError, ValueError):
+                    continue
+                if any(m in attempted for m in PAUSE_MARKS):
+                    marked.add(int(row["id"]))
+    return marked
 
 
 # A named reader's own state on an alert they share with its owner (a watch
