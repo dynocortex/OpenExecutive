@@ -1339,14 +1339,18 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
 
 def _forget_mailbox_credentials(person_id: int, addresses: list[str]) -> None:
     """Delete the Act as me credential file of each of ``addresses`` and
-    audit how many went. Never a reason to fail the archive."""
+    audit how many went. Each goes under ``credential_file.LOCK``, so a
+    rewrite in progress (a rotated token, encrypt-in-place) finishes first and
+    a later one finds no file. Never a reason to fail the archive."""
     try:
+        from openexecutive.delegation import credential_file
         from openexecutive.delegation.gmail import credential_path
 
         deleted = 0
         for path in {credential_path(a) for a in addresses}:
             try:
-                path.unlink()
+                with credential_file.LOCK:
+                    path.unlink()
             except FileNotFoundError:
                 continue
             deleted += 1
