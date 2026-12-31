@@ -35,6 +35,12 @@ still those people (``approval_refusal``). oe_connector checks the ERPNext
 role, raise-only, its cap, the held draft order and the fingerprint again,
 as the approver.
 
+**Companies only**: oe_connector suggests a raise only for a customer that
+is a company, and refuses one for an individual or a partnership when the
+card is prepared, read again or approved (``NOT_A_COMPANY``). Here that
+refusal leaves no card and says why (``prepare``), marks a waiting card
+changed (``recheck``), and closes it at approval, saying why.
+
 **Read again on open** (``recheck``): the card list (``GET /erpnext/drafts``,
 never ``cards()``, which Home's count calls) reads up to ``RECHECK_PER_REQUEST``
 of the viewer's own credit cards again as them, least recently read first,
@@ -68,6 +74,13 @@ SOD_REFUSED = "Separation of duties"
 NEEDS_AUTHORITY = (
     "raising a credit limit needs customer credit authority",
     "a credit-limit raise is prepared by the held order's owner or someone with customer credit authority",
+)
+# How oe_connector refuses a raise for a customer that isn't a company
+# (draft_changes.NOT_A_COMPANY, oe_connector#809).
+NOT_A_COMPANY = "A credit-limit raise is only for a customer that is a company"
+NOT_A_COMPANY_TEXT = (
+    "A credit-limit raise is only for customers that are companies, and this customer isn't one in ERPNext, "
+    "so nothing was changed."
 )
 # Cards a person may have waiting for someone else's approval.
 PER_ASKER_MAX = 3
@@ -523,6 +536,8 @@ async def prepare(alert: Any, *, caller: Any, tapper: Any) -> Prepared:
                 "Only someone with customer credit authority can prepare this raise, so no card was left. "
                 f"Ask {who_can_prepare(tapper.id)} to prepare it."
             ))
+        if NOT_A_COMPANY in said:
+            raise refused(409, "not_a_company", NOT_A_COMPANY_TEXT)
         raise refused(502, "not_accepted", f"ERPNext did not accept this raise: {said}")
     why_not_card = summary_refusal(name, fields, checked)
     if why_not_card is not None:
@@ -667,6 +682,24 @@ SOD_TEXT = (
     "Separation of duties is on in ERPNext, so whoever prepared this raise can't approve it. Nothing was "
     "changed and the card is closed."
 )
+NOT_A_COMPANY_CLOSED_TEXT = (
+    "A credit-limit raise is only for customers that are companies, and this customer isn't one in ERPNext "
+    "any more, so nothing was changed and the card is closed."
+)
+
+
+def final_refusal(reason: str) -> tuple[str, str] | None:
+    """An approval refusal that closes a raise's card (approving again would
+    refuse again): its code and what the approver sees; else None."""
+    from openexecutive.integrations.erpnext_drafts import CHANGED_SINCE_PROPOSED
+
+    if CHANGED_SINCE_PROPOSED in reason:
+        return "changed_since_proposed", CHANGED_TEXT
+    if SOD_REFUSED in reason:
+        return "separation_of_duties", SOD_TEXT
+    if NOT_A_COMPANY in reason:
+        return "not_a_company", NOT_A_COMPANY_CLOSED_TEXT
+    return None
 
 
 def made_extra(payload: dict[str, Any]) -> dict[str, Any]:
@@ -698,7 +731,7 @@ class _Read:
 # oe_connector's refusals (draft_changes._credit_summary) that mean the raise
 # no longer applies: the order was submitted or cancelled, or ERPNext no
 # longer checks this customer's credit.
-NO_LONGER_APPLIES = ("is submitted or cancelled", "there is nothing to raise")
+NO_LONGER_APPLIES = ("is submitted or cancelled", "there is nothing to raise", NOT_A_COMPANY)
 
 # By decision id; served only to that card's approver.
 _RECHECKED: dict[int, _Read] = {}
