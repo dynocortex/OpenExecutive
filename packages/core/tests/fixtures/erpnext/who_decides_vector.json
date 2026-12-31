@@ -8,7 +8,7 @@
 		"on": 1,
 		"openexecutive": "ERPNEXT_ROLE_READS"
 	},
-	"_switch_note": "oe_connector reads roles only while oe_connector_role_reads is exactly 1; anything else is off and every call gets the `off` refusal before anything is read. OpenExecutive calls only while its own switch is on.",
+	"_switch_note": "oe_connector reads roles only while oe_connector_role_reads is exactly 1, true or \"1\" (its one switch rule); anything else is off and every call gets the `off` refusal before anything is read. OpenExecutive calls only while its own switch is on.",
 	"arguments": {
 		"person": {
 			"type": "string",

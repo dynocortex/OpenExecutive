@@ -256,6 +256,44 @@ def test_sends_from_the_creators_mailbox(on, composed) -> None:
     assert ddrafts.sent_message_ids(on) == {"sent1"}
 
 
+@pytest.mark.parametrize(
+    ("send", "handle_it_on", "approved_on", "signed"),
+    [
+        (True, "true", "false", True),
+        (True, "false", "true", False),
+        (False, "false", "true", True),
+        (False, "true", "false", False),
+    ],
+)
+def test_the_creators_ai_line_switch_decides_the_line(
+    on, composed, monkeypatch: pytest.MonkeyPatch, send: bool, handle_it_on: str, approved_on: str, signed: bool,
+) -> None:
+    """A send nobody reads first follows Handle it's switch; a draft they send
+    themselves follows Approved sends', as their inbox replies do."""
+    from openexecutive.delegation.disclosure import LINE
+
+    monkeypatch.setenv("AI_DISCLOSURE", "true")
+    monkeypatch.setenv("AI_DISCLOSURE_HANDLE_IT", handle_it_on)
+    monkeypatch.setenv("AI_DISCLOSURE_APPROVED_SENDS", approved_on)
+    mailbox = FakeMailbox()
+
+    _run(INPUT, mailbox, creator=on, send=send)
+
+    body = mailbox.drafts[-1].body
+    assert body.startswith("Hi Ben, revenue is up 12%.")
+    assert body.endswith(LINE) is signed
+
+
+def test_no_ai_line_when_the_install_turns_disclosure_off(on, composed, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AI_DISCLOSURE", "false")
+    monkeypatch.setenv("AI_DISCLOSURE_HANDLE_IT", "true")
+    mailbox = FakeMailbox()
+
+    _run(INPUT, mailbox, creator=on, send=True)
+
+    assert mailbox.drafts[-1].body == "Hi Ben, revenue is up 12%."
+
+
 def test_send_limit(on, composed, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DELEGATION_WORKFLOW_MAX_SENDS_PER_DAY", "1")
     mailbox = FakeMailbox()

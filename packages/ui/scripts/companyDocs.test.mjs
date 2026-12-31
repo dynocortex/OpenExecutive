@@ -109,6 +109,21 @@ test("an upload linked to an ERP record carries its record and whether the viewe
   assert.equal(recordLabel(null), null);
 });
 
+test("a standing rule the viewer may not delete has no Delete; an older API's list keeps it", () => {
+  const [rule, plain, synced_] = mergeDocs(
+    [
+      { ...upload("who-owns-what.md", 3000), standing: true, may_delete: false },
+      upload("plan.pdf", 2000),
+    ],
+    [synced("d1", "Budget", "1970-01-01T00:00:01Z")],
+    [],
+  );
+  assert.equal(rule.standing, true);
+  assert.equal(rule.mayDelete, false);
+  assert.equal(plain.mayDelete, true);
+  assert.equal(synced_.mayDelete, false);
+});
+
 test("the record search drops the ERP's wildcards and blank text", () => {
   assert.equal(recordSearchText("  Metro  "), "Metro");
   assert.equal(recordSearchText("Met%ro_"), "Metro");

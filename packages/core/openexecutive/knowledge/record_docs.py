@@ -46,7 +46,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -515,11 +515,17 @@ def drop_document(store: Any, filename: str) -> None:
     _drop(store, RECORD_COLLECTION, filename)
 
 
-async def set_tag(store: Any, tag: RecordTag) -> RecordTag:
+async def set_tag(
+    store: Any, tag: RecordTag, *, recheck: Callable[[], Awaitable[None]] | None = None,
+) -> RecordTag:
     """Tag a document: the row first, then its chunks into the records'
     collection (re-read from disk when the company's held none). The caller
-    has checked who may tag it and that they read the record."""
+    has checked who may tag it and that they read the record; ``recheck``,
+    when given, runs again under the document's lock, so an upload that
+    landed meanwhile is seen (it raises to refuse)."""
     async with document_lock(tag.filename):
+        if recheck is not None:
+            await recheck()
         return await _set_tag(store, tag)
 
 
@@ -544,11 +550,16 @@ async def _set_tag(store: Any, tag: RecordTag) -> RecordTag:
     return tag
 
 
-async def remove_tag(store: Any, filename: str) -> None:
+async def remove_tag(
+    store: Any, filename: str, *, recheck: Callable[[], Awaitable[None]] | None = None,
+) -> None:
     """Untag a document: the row first, then its chunks back into the
     company's collection (re-read from disk when the records' held none).
-    The record check's cached answers for its record are dropped."""
+    The record check's cached answers for its record are dropped.
+    ``recheck`` runs under the lock first, as for ``set_tag``."""
     async with document_lock(filename):
+        if recheck is not None:
+            await recheck()
         await _remove_tag(store, filename)
 
 

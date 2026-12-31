@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -646,6 +647,79 @@ async def _send_cards(
             logger.exception("Google Chat: couldn't send card %d", decision_id)
 
 
+# What a sender who isn't on People hears in their own DM with the app.
+NOT_ON_PEOPLE_REPLY = (
+    "I only answer people on this company's People list. "
+    "Ask the account owner to add you, then write again."
+)
+# That reply goes to each sender at most once a day, and to at most this many
+# senders a day in all: a loop of messages buys one Chat write, not one each.
+_TURN_AWAY_REPLY_EVERY_S = 24 * 60 * 60
+_TURN_AWAY_REPLY_DAILY_CAP = 200
+_turn_away_replied: dict[str, float] = {}
+
+
+def _claim_turn_away_reply(sender: str, now: float | None = None) -> bool:
+    """Whether ``sender`` may be told why now, and if so, record it. Kept in
+    this process only: a restart lets each sender hear it once more."""
+    moment = time.monotonic() if now is None else now
+    for key, at in list(_turn_away_replied.items()):
+        if moment - at >= _TURN_AWAY_REPLY_EVERY_S:
+            del _turn_away_replied[key]
+    if sender in _turn_away_replied or len(_turn_away_replied) >= _TURN_AWAY_REPLY_DAILY_CAP:
+        return False
+    _turn_away_replied[sender] = moment
+    return True
+
+
+async def _turn_away_unknown_sender(
+    *,
+    sender_email: str,
+    sender_user: str,
+    space_name: str,
+    thread_name: str,
+    message_name: str,
+    one_on_one: bool,
+    checked: bool,
+    service_account_file: str | None,
+    service_account_email: str | None,
+) -> None:
+    """A message from someone who isn't a team member on People runs no turn,
+    as on Slack, Discord and Telegram: nothing of the company's (its
+    documents, memory, initiatives, profile) is read for them. Audited as
+    ``rejected_unknown_sender``. In a DM between the app and them alone they
+    are told why, at most once a day (``_claim_turn_away_reply``), the same
+    words whoever they are, so the reply says nothing about whether they are
+    one of the principal's contacts; in a space, or a DM two people share,
+    nothing is said, so no one there learns who is on the roster. Nor is
+    anything said when People couldn't be read (``checked`` False) or the
+    event names no email: a team member mustn't be told they aren't on it."""
+    from openexecutive.audit import log_event as audit_log
+
+    logger.warning("Google Chat: a message from someone not on People was turned away (space=%s)", space_name)
+    await asyncio.to_thread(
+        audit_log,
+        "integration_inbound",
+        f"Rejected: google_chat sender not in People roster (space={space_name})",
+        actor="google_chat",
+        details={
+            "channel": "google_chat",
+            "space_name": space_name,
+            "message_name": message_name,
+            "google_user": sender_user,
+            "outcome": "rejected_unknown_sender",
+        },
+    )
+    if not (one_on_one and checked and sender_email) or not _claim_turn_away_reply(sender_user or sender_email):
+        return
+    try:
+        await asyncio.to_thread(
+            send_reply, space_name, thread_name, NOT_ON_PEOPLE_REPLY, service_account_file, service_account_email,
+        )
+    except Exception:
+        logger.exception("Google Chat: couldn't tell a sender off People why")
+
+
 @cost_caps.as_turn  # one inbound message, one turn for the cost cap
 async def _process_and_reply(
     message_text: str,
@@ -661,13 +735,15 @@ async def _process_and_reply(
     typed_question: str | None = None,
     direct: bool = False,
     one_on_one: bool = False,
+    sender_user: str = "",
 ) -> None:
     """One Chat message's turn. ``reply_context`` is the message it quotes
     (``integrations.reply_context``), put in front of the words.
     ``typed_question`` is what the sender typed (``_typed_text``). ``direct``:
     a DM with the app, which is one conversation, whatever thread each
     message lands in. ``one_on_one``: a DM between the app and the sender
-    alone (``singleUserBotDm``), the only conversation private to them."""
+    alone (``singleUserBotDm``), the only conversation private to them.
+    ``sender_user``: the sender's ``users/{id}``, for the audit."""
     if not space_name:
         logger.error("Google Chat: missing space_name for message %s, cannot reply", message_name)
         return
@@ -679,17 +755,25 @@ async def _process_and_reply(
     # in a space, each thread is one.
     session_id = f"google_chat:{space_name}" if direct else f"google_chat:{space_name}:{thread_name}"
     # The sender's People row, by the Google account email on the event (the
-    # JWT proves the event is Google's, so the email is Google's word). None
-    # for someone who isn't on People: their turn is unverified, and the
-    # department gate holds their sends and edits for approval.
+    # JWT proves the event is Google's, so the email is Google's word).
+    # Someone who isn't on People, or whose row can't be read, gets no turn.
     sender_person = None
+    checked = True
     if sender_email:
         try:
             from openexecutive.people.store import find_person_by_email
 
             sender_person = find_person_by_email(sender_email)
         except Exception:
+            checked = False
             logger.exception("Google Chat: failed to look up the sender on People")
+    if sender_person is None or sender_person.id is None:
+        await _turn_away_unknown_sender(
+            sender_email=sender_email, sender_user=sender_user, space_name=space_name, thread_name=thread_name,
+            message_name=message_name, one_on_one=one_on_one, checked=checked,
+            service_account_file=service_account_file, service_account_email=service_account_email,
+        )
+        return
 
     # The rows written before the turn binds its session (the inbound row,
     # alert triage, retrieval) follow the sender's turn, as on the other chat
@@ -802,9 +886,8 @@ async def _answer(
             # says. So the turn is theirs, in a space or a DM: the caller the
             # department gate reads. What is private to them (ERPNext as
             # them, contacts) only in the DM with the app alone
-            # (people_tools._is_verified_speaker_surface). Anyone else stays
-            # unverified, with no caller, and the department gate holds what
-            # they ask to send or change.
+            # (people_tools._is_verified_speaker_surface). Anyone else never
+            # gets this far (_turn_away_unknown_sender).
             session.caller_person_id = sender_person.id
             session.speaker_verified = True
             # A DM between the app and the sender alone is read by them
@@ -813,10 +896,10 @@ async def _answer(
             # a space, or a DM between two people the app was added to.
             session.private_chat = one_on_one
         # Anywhere but that DM, others write into the conversation this turn
-        # reads, and unlike Slack's channels not only people on People
-        # (Google Chat turns no one away). So it is a shared chat, as a web
-        # chat shared with teammates is: the principal-only tools and what
-        # else a shared chat withholds stay off, whoever speaks.
+        # reads, and anyone in the space reads its reply, people off People
+        # too (only their own messages are turned away). So it is a shared
+        # chat, as a web chat shared with teammates is: the principal-only
+        # tools and what else a shared chat withholds stay off, whoever speaks.
         session.shared_chat = not one_on_one
         # And anyone may have written last, so the turn is held as one that
         # read outside words: under the Approvals level, its actions wait on
@@ -980,6 +1063,7 @@ async def google_chat_webhook(request: Request, background_tasks: BackgroundTask
         service_account_email=settings.google_chat_service_account_email,
         attachments=attachments,
         sender_email=str(body.get("user", {}).get("email") or ""),
+        sender_user=str(body.get("user", {}).get("name") or ""),
         typed_question=_typed_text(message),
     )
     return {}
