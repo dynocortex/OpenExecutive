@@ -1365,6 +1365,19 @@ def _person_priority(
     return score
 
 
+def _shares_work_style_now(person: Any) -> bool:
+    """Whether ``person`` has "Share my work style with the team" on right
+    now, as a signal in their brief note's cache hash. Off when it can't be
+    read (fails closed)."""
+    try:
+        from openexecutive.memory import history
+
+        return history.can_share_work_style(person) and history.shares_work_style(person.id)
+    except Exception:
+        logger.warning("today: couldn't read work style sharing — treated as off", exc_info=True)
+        return False
+
+
 def _build_today(
     stale_out: list[StaleInsight] | None = None,
     *,
@@ -1538,6 +1551,7 @@ def _build_today(
         # Skip unsaved people (no stable id to key the cache on).
         insight: str | None = None
         if pid:
+            signals["shares_work_style"] = _shares_work_style_now(person)
             input_hash = insights.build_insight_input_hash(signals)
             cached = insights_cache.get(pid)
             if cached is not None and cached.input_hash == input_hash:
@@ -2286,6 +2300,10 @@ async def _regen_stale_insights(stale: list[StaleInsight]) -> None:
             logger.exception("today: insight regen failed for person_id=%s", person.id)
             return
         if text and person.id:
+            if _shares_work_style_now(person) != bool(signals.get("shares_work_style")):
+                # The switch changed while the note was written: it may not
+                # match the hash, so leave it for the next load to rebuild.
+                return
             insights_cache.put(insights_cache.PersonInsight(
                 person_id=person.id,
                 input_hash=input_hash,
