@@ -384,6 +384,7 @@ async def _write(ask: _Ask, *, sending: bool) -> str:
     """Compose, save the draft, and send it when ``sending``. Never raises."""
     from openexecutive.config import get_settings
     from openexecutive.delegation import caps, drafts
+    from openexecutive.delegation import disclosure as ai_disclosure
     from openexecutive.delegation.ghostwriter import ComposeError, compose
     from openexecutive.delegation.gmail import (
         STATUS_MESSAGES,
@@ -431,8 +432,12 @@ async def _write(ask: _Ask, *, sending: bool) -> str:
         )
         if not composed.subject:
             return _error("The email came back without a subject. Try again with a clearer intent.")
+        # The creator's own AI line switch, as on their inbox replies: Handle
+        # it's for a send nobody reads first, Approved sends' for a draft
+        # they send themselves.
+        body = ai_disclosure.sign(person.id, composed.body, on_its_own=sending)
         draft = await ask.client.create_draft(DraftSpec(
-            to=ask.to, cc=ask.cc, subject=composed.subject, body=composed.body, thread_id=None,
+            to=ask.to, cc=ask.cc, subject=composed.subject, body=body, thread_id=None,
             in_reply_to=None, references=None, from_name=" ".join(names),
         ))
         saved = True
