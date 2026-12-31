@@ -3491,8 +3491,9 @@ peer_memory:
     and style rules, never notes). append_department_note also writes
     ``department_notes`` (``memory.department_notes``, newest 200 per
     department), which a department-bound specialist's prefetch reads when
-    Honcho has nothing. The brief's person insight falls back to the shared
-    work style. Keep track of what happens is on by default for every team
+    Honcho has nothing. The brief's person insight asks Honcho, framed to
+    how they work, only for someone who shares their work style, falling
+    back to that shared work style when Honcho has nothing. Keep track of what happens is on by default for every team
     member. The About you card reads Honcho only and hides when it is off.
   what: |
     External peer-keyed memory layer that gives the Executive durable,
@@ -3538,7 +3539,11 @@ peer_memory:
       with RAG and episodic retrieval and hands the result in). Returns a
       short ``<peer_memory>`` block injected into the USER turn (never a
       cached system block, so it doesn't poison prompt caching); on
-      timeout or error the turn proceeds with an empty block.
+      timeout or error the turn proceeds with an empty block. Only in a
+      conversation nobody but the speaker reads (history_chat.private_chat,
+      Executive._private_peer_memory): the speaker's peer memory spans every
+      channel, so a channel turn or a shared web chat gets an empty block,
+      as the chat route skips a shared chat itself.
       ``HONCHO_PREFETCH_MODE`` picks how the block is produced:
 
       ``representation`` (default) reads the peer's card and the derived
