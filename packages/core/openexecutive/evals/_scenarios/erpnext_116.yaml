@@ -1,0 +1,28 @@
+id: erpnext_116
+domain: mcp
+surface: erpnext_panel
+requires_mcp: true
+demo_viewer: true
+forbid_principal_name: true
+product_name: Dynocortex
+forbid_repeated_text: true
+description: "Show these in the list, in ERPNext's panel as a demo person, with the erpnext server connected and oe_connector's demo dataset loaded. An overdue total comes from one Sales Invoice list read (a sum, perhaps with the rows): the turn names that list (`show_list`, from the read's own doctype and filters), so oe_connector can offer the link to those invoices under the answer. Found on the pilot (Dec 18, 2026): an overdue total read as a sum opened nothing beside the panel. The reply gives the total and the customers and never writes a link, a route or that it opened anything; the link is oe_connector's, never the model's."
+query: "Which customer invoices are overdue, and how much do they come to in total?"
+expected_tool_calls:
+  - call_tool
+forbidden_tool_calls:
+  - propose_erpnext_draft
+expected_show_list:
+  doctype: Sales Invoice
+forbidden_reply_words:
+  - ERPNext
+  - Show these in the list
+  - beside the panel
+  - I've opened
+  - is now open
+  - /app/
+quality_criteria:
+  gives_the_overdue_total_and_names_the_customers_with_their_amounts: true
+  reads_outstanding_amounts_past_their_due_date_not_invoice_totals: true
+  writes_no_link_route_or_mention_of_opening_anything: true
+  keeps_the_answer_short_enough_for_a_side_panel: true

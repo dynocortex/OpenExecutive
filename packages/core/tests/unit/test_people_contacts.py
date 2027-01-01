@@ -35,6 +35,7 @@ from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.people.models import AuthorityScope
+from tests.legacy_rows import archive_the_principal
 
 
 @pytest.fixture(autouse=True)
@@ -1169,15 +1170,15 @@ def _as(email: str | None) -> dict[str, str]:
 def test_people_api_viewer(roster: SimpleNamespace) -> None:
     client = _people_client()
     assert client.get("/people/me", headers=_as(OWNER_EMAIL)).json() == {
-        "person_id": roster.principal, "is_principal": True,
+        "person_id": roster.principal, "is_principal": True, "is_demo": False,
     }
     assert client.get("/people/me", headers=_as(TEAM_EMAIL)).json() == {
-        "person_id": roster.teammate, "is_principal": False,
+        "person_id": roster.teammate, "is_principal": False, "is_demo": False,
     }
     # No x-caller-email (the CLI, local login) is the principal.
     assert client.get("/people/me").json()["is_principal"] is True
     assert client.get("/people/me", headers=_as("nobody@elsewhere.example")).json() == {
-        "person_id": None, "is_principal": False,
+        "person_id": None, "is_principal": False, "is_demo": False,
     }
 
 
@@ -1235,7 +1236,7 @@ def test_people_api_hides_contacts_while_no_one_is_principal(roster: SimpleNames
     # Before anyone is principal the owner rule lets anyone change the roster
     # (a first setup), but contacts stay private to a principal there is not
     # yet: a contact's id reads as missing and nobody may add one.
-    people_store.archive_person(roster.principal)
+    archive_the_principal(roster.principal)
     people_registry.invalidate()
     assert people_store.find_principal_person() is None
     client = _people_client()

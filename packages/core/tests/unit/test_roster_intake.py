@@ -171,6 +171,33 @@ def test_intake_holds_cards_notifies_and_acknowledges_once(roster: SimpleNamespa
     assert card is not None and card.routed_to_person_id == roster.owner
 
 
+@pytest.mark.parametrize("on", ["true", "false"])
+def test_a_chat_apps_reply_to_a_stranger_says_its_an_ai(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, on: str,
+) -> None:
+    """Slack, Telegram and Discord send the fixed reply with the line that
+    names nobody, as the email version gets from the gateway."""
+    from openexecutive.orchestrator import disclosure
+
+    monkeypatch.setenv("AI_DISCLOSURE", on)
+    acks: list[str] = []
+
+    async def _ack(text: str) -> None:
+        acks.append(text)
+
+    async def _notify(request: rr.RosterRequest, *, acknowledged: bool) -> str:
+        return "email"
+
+    with patch.object(roster_intake, "notify_principal", new=_notify):
+        asyncio.run(roster_intake.intake(
+            "telegram", "555", external_id="u1", payload={"text": "hi"}, preview="hi", send_ack=_ack,
+        ))
+    expected = (
+        f"{roster_intake.ACK_TEXT}\n\n_{disclosure.BARE_MAIL_LINE}_" if on == "true" else roster_intake.ACK_TEXT
+    )
+    assert acks == [expected]
+
+
 def test_an_unacknowledged_sender_is_not_said_to_have_been_told(roster: SimpleNamespace) -> None:
     """With no acknowledgement (an email Gmail did not authenticate) the card
     and the principal's prompt say so, instead of claiming the sender was told."""
@@ -192,6 +219,35 @@ def test_an_unacknowledged_sender_is_not_said_to_have_been_told(roster: SimpleNa
     _subject, body = roster_intake._email_prompt(request, "RR-X", acknowledged=False)
     assert "I told them" not in body and "haven't told them anything" in body
     assert "I told them" in roster_intake._chat_prompt(request)
+
+
+@pytest.mark.parametrize(
+    ("channel", "ref", "field"),
+    [
+        ("slack", "U_SARA", {"slack_user_id": "U_SARA"}),
+        ("telegram", "555", {"telegram_chat_id": "555"}),
+        ("discord", "D_SARA", {"discord_user_id": "D_SARA"}),
+        ("email", "sara@acme.com", {}),
+    ],
+)
+def test_a_suspended_sender_is_dropped_quietly(
+    roster: SimpleNamespace, channel: str, ref: str, field: dict[str, str]
+) -> None:
+    """No request, no card, no reply and no prompt to the principal: a
+    suspended person is out of every access decision."""
+    sara = people_store.upsert_person(full_name="Sara Kim", email="sara@acme.com", **field)
+    people_store.suspend_person(sara, by="principal")
+    ack = AsyncMock()
+    notify = AsyncMock()
+    with patch.object(roster_intake, "notify_principal", new=notify):
+        held = asyncio.run(roster_intake.intake(
+            channel, ref, external_id="m1", payload={"message_id": "m1"},
+            display_name="Sara Kim", send_ack=ack,
+        ))
+    assert held is None
+    ack.assert_not_called()
+    notify.assert_not_called()
+    assert rr.list_requests(None) == []
 
 
 def test_intake_without_a_principal_holds_nothing() -> None:

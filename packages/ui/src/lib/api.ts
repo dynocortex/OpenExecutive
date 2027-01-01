@@ -754,6 +754,8 @@ export interface CompanyDoc {
   record?: DocRecord | null;
   /** Whether the viewer may link it to a record or remove its link. */
   may_tag?: boolean;
+  /** Whether the viewer may delete it: its uploader or the owner, and a standing rule the owner only. */
+  may_delete?: boolean;
 }
 
 /** The ERP record a document is linked to. */
@@ -4281,6 +4283,9 @@ export interface ArtifactSummary {
   // app's address while it is shared.
   can_share?: boolean;
   share_path?: string | null;
+  // Whether you may archive, restore or delete it: the principal, or its
+  // owner, never a demo person (api/routes/artifacts.py `_may_change`).
+  can_change?: boolean;
 }
 
 export type ArtifactFormat = "docx" | "html" | "link" | "markdown" | "xlsx";
@@ -4388,6 +4393,22 @@ export async function stopSharingArtifact(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("The link couldn't be stopped. Try again.");
+}
+
+// Every live share link, for the principal to stop any of them: the
+// document's id, who shared it and when, never a title (GET /artifact-shares
+// is the principal's alone; anyone else gets 403).
+export interface ShareLinkEntry {
+  id: string;
+  shared_by: number | null;
+  created_at: string | null;
+}
+
+export async function listShareLinks(): Promise<ShareLinkEntry[]> {
+  const res = await fetch(`${API_BASE}/artifact-shares`);
+  if (!res.ok) throw new Error(res.status === 403 ? "Only the account owner sees every share link." : "The share links couldn't be loaded. Try again.");
+  const data = (await res.json()) as { links: ShareLinkEntry[] };
+  return data.links;
 }
 
 // The full link to give someone, on this app's own address.
@@ -4706,23 +4727,23 @@ export async function* runWorkflow(
   );
 
   if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    // A refusal is a sentence for the person, so it shows as is rather than as
+    // a request failure: a 403 ("Only the account owner can run this
+    // workflow."), or a 409 for a pause ({code, message}, scheduler/pause.py)
+    // or a suspended or archived creator (a string, workflows/paused_owner.py).
+    if (response.status === 403 || response.status === 409) {
+      const refusal = plainRefusal(text, "");
+      if (refusal) throw new Error(refusal);
+    }
     let detail = response.statusText;
-    let refusal: string | null = null;
     try {
-      const body = await response.json();
+      const body = JSON.parse(text);
       detail = JSON.stringify(body.detail ?? body);
-      // A 403 ("Only the account owner can run this workflow.") is a sentence
-      // for the person, so show it as is rather than as a request failure.
-      if (response.status === 403 && typeof body.detail === "string") {
-        refusal = body.detail;
-      } else if (response.status === 409 && typeof body.detail?.message === "string") {
-        // Paused: a run that acts on its own isn't started (scheduler/pause.py).
-        refusal = body.detail.message;
-      }
     } catch {
       // body wasn't JSON
     }
-    throw new Error(refusal ?? `Workflow request failed: ${detail}`);
+    throw new Error(`Workflow request failed: ${detail}`);
   }
 
   const reader = response.body?.getReader();
@@ -5791,6 +5812,8 @@ export async function listPeople(
 export interface PeopleViewer {
   person_id: number | null;
   is_principal: boolean;
+  /** A demo person, who is offered no Share (lib/shareAction.ts). */
+  is_demo: boolean;
 }
 
 export async function getPeopleViewer(): Promise<PeopleViewer> {
@@ -7747,6 +7770,11 @@ export interface DecisionInstance {
   external_event_id: string | null;
   reversal_reason: string | null;
   severity: string;
+  // Passed to the account owner because the person it waited on left
+  // (people/leaver_cards.py): never approved, only read and dismissed.
+  passed_at?: string | null;
+  passed_from?: string | null;
+  passed_text?: string | null;
 }
 
 // Approve a proposal card that has no decision behind it: the server records

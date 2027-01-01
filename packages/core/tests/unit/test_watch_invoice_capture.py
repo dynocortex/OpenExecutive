@@ -952,3 +952,46 @@ def test_an_approver_who_made_the_order_is_refused_for_that_reason(
     closed = get_decision_instance(card.id)
     assert closed is not None and closed.status != STATUS_PROPOSED
     assert not any(t == "erpnext__draft_fill_purchase_invoice" for t, _s in erp.calls)
+
+
+# --------------------------------------------------------------------------- #
+# Random User IDs: creators and assignees read by address through users
+# --------------------------------------------------------------------------- #
+
+def _random_ids(raw: str, ids: dict[str, str]) -> str:
+    """A fill check from a site with random User IDs: each address in
+    ``ids`` becomes its ID in creators and assigned_to, and ``users`` says
+    who each ID is."""
+    checked = json.loads(raw)
+    summary = checked["summary"]
+    for key in ("creators", "assigned_to"):
+        summary[key] = [ids.get(v, v) for v in summary[key]]
+    checked["users"] = [{"id": i, "email": a, "full_name": "x***"} for a, i in ids.items()]
+    return json.dumps(checked)
+
+
+FILL_IDS = {MAKER: "2a7c9e4f10", REVIEWER: "6b3d1f8e42"}
+
+
+@pytest.mark.parametrize(("reply", "code"), [
+    (lambda: _random_ids(_pi1(), FILL_IDS), "ok"),
+    (lambda: _random_ids(_pi1(creators=[REVIEWER]), FILL_IDS), "check_fill_sod"),
+    (lambda: _random_ids(_pi1(assigned_to=["someone@co.example"]), {**FILL_IDS, "someone@co.example": "9f"}),
+     "check_fill_assignee"),
+    # An assignee without a row: who it is can't be told, so no card.
+    (lambda: _random_ids(_pi1(assigned_to=["6b3d1f8e42"]), {MAKER: "2a7c9e4f10"}), "check_mismatch"),
+    # Before oe_connector sends users, a random ID can't be read at all.
+    (lambda: _pi1(creators=["2a7c9e4f10"]), "check_mismatch"),
+])
+def test_with_random_ids_the_fill_reads_its_people_by_address(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any], reply: Any, code: str,
+) -> None:
+    _reads(erp)
+    erp.replies.extend([reply(), _pi2()])
+    outcome = _run(job_on)
+    assert outcome.draft_cards == (2 if code == "ok" else 1)
+    assert {r.details["result"] for r in _audit_rows("watch_job_check")} == {code, "ok"}
+    if code == "ok":
+        cards = {drafts._payload(c)["name"]: c for c in _job_cards()}
+        stored = drafts._payload(cards["PI-1"])["slice"]
+        assert (stored["creators"], stored["assigned_to"]) == ([MAKER], [REVIEWER])
