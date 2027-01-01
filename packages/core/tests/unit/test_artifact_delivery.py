@@ -145,6 +145,21 @@ def test_message_person_refuses_a_link_the_recipient_cannot_open() -> None:
     send.assert_not_awaited()
 
 
+def test_a_link_refused_for_an_erp_document_doesnt_suggest_email() -> None:
+    """Attaching a document made from ERP data to an email is refused too,
+    so the refusal points at what works instead."""
+    cid = _artifact()
+    teammate = people_store.upsert_person(
+        full_name="Sam", discord_user_id="100000000000000002", preferred_channel="discord",
+    )
+    with patch("openexecutive.orchestrator.artifact_shares.built_on_erp", return_value=True):
+        result, send = _dm({"person_id": teammate, "text": "hi", "artifact_id": cid})
+    assert "stays in the app" in result["error"] and "Documents page" in result["error"]
+    assert "attach it to an email" not in result["error"]
+    assert "don't paste it into the message" in result["error"]
+    send.assert_not_awaited()
+
+
 def test_message_person_cannot_share_someone_elses_document() -> None:
     sam = people_store.upsert_person(
         full_name="Sam", discord_user_id="100000000000000002", preferred_channel="discord",
