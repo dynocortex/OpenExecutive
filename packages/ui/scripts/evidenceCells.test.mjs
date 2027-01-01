@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { evidenceCellText } from "../src/lib/evidenceCells.ts";
+import { evidenceCellText, evidenceRecord } from "../src/lib/evidenceCells.ts";
 
 test("money is in the table's currency, or a bare number without one", () => {
   assert.equal(evidenceCellText("money", 4200, "USD", "en-US"), "$4,200.00");
@@ -30,4 +30,15 @@ test("text stays text, and an empty or mistyped cell is a dash", () => {
   assert.equal(evidenceCellText("money", null, "USD", "en-US"), "–");
   assert.equal(evidenceCellText("money", "4,200", "USD", "en-US"), "–");
   assert.equal(evidenceCellText("doc", "ACC-1", null, "en-US"), "–");
+});
+
+test("only a doc cell names a record to link", () => {
+  const record = { doctype: "Asset", name: "ACC-ASS-2027-00011" };
+  assert.deepEqual(evidenceRecord("doc", record), record);
+  assert.equal(evidenceRecord("doc", null), null);
+  assert.equal(evidenceRecord("doc", "ACC-ASS-2027-00011"), null);
+  for (const type of ["text", "money", "number", "percent", "date"]) {
+    assert.equal(evidenceRecord(type, record), null, type);
+    assert.equal(evidenceRecord(type, "https://erp.example.com/desk/asset/A"), null, type);
+  }
 });

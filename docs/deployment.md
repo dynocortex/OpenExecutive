@@ -267,6 +267,13 @@ Host it like this:
   still stand: the UI's proxy refuses every same-site write except the host list from the
   exact host origin.
 
+The origin also gives an ERP alert's documents their address: *Open* on the alert's card
+and the document names under *What moved* link to `<origin>/desk/<doctype>/<name>`, and
+ERPNext decides who may open them. With several origins listed, a page outside a frame
+uses `OE_DESK_BASE`'s; without that it shows the names as text, since nothing says which
+host is ERPNext. So if the only origin listed isn't an ERPNext site, its links lead
+nowhere useful.
+
 Never list the UI's own origin: its pages' writes would then be judged as a host's and
 refused.
 

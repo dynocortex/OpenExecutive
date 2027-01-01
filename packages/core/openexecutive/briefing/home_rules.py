@@ -534,9 +534,10 @@ def card_actions(
         CardAction(key="open_person", label=f"Open {first_name or assignee.full_name}'s page", href=f"/people/{assignee.id}")
         if assignee is not None else None
     )
-    # The ERPNext document an ERP alert is about (proposal.record). The host
-    # (ERPNext's desk) opens it as the person, so ERPNext decides whether
-    # they may: no href, and the web app on its own doesn't show it.
+    # The ERPNext document an ERP alert is about (proposal.record). Opened in
+    # ERPNext as the person, so ERPNext decides whether they may. No href: the
+    # page makes the address from its own configuration (lib/erpnextLinks.ts),
+    # and shows no Open where it has none.
     open_record = (
         CardAction(key="open_record", label="Open") if getattr(proposal, "record", None) is not None else None
     )

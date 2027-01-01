@@ -12212,7 +12212,16 @@ integrations:
     ProposalItem carries evidence (EvidenceTable: heading, currency,
     columns, rows) from today._erp_evidence beside record; the UI's
     WhatMoved renders every cell as text (lib/evidenceCells.ts: money in the
-    table's currency, percent already in points). home_rules relabels
+    table's currency, percent already in points), and a doc cell's text,
+    like the card's Open (open_record), links to that record when the UI can
+    make its address (lib/erpnextLinks.ts erpnextRecordHref). Only the
+    DocType and name come from the event; the origin is the host framing the
+    page, else OE_DESK_BASE's, else the only entry in OE_HOST_ORIGINS (several
+    and no desk base, or none, gives no link). A DocType outside plain
+    letters, digits, spaces, hyphens and underscores, or a name with a dot
+    segment, stays text, and the name is always one encoded path part. In a
+    host's frame the host opens it (components/useErpnextRecord.ts),
+    elsewhere a new tab; ERPNext's own permissions decide. home_rules relabels
     Discuss 'Ask why' on a card with evidence: _ask_why_prompt seeds 'Why
     did this happen? <headline>' with the [Discuss mode — alert_id=N]
     primer, asks for the cause from the ERP's own records starting with what
