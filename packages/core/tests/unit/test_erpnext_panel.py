@@ -613,7 +613,7 @@ def test_a_refused_other_read_leaves_the_list() -> None:
     shown = _noted()
     token = erpnext_panel._turn_views.set(shown)
     try:
-        erpnext_panel.note_erpnext_call("erpnext__party_activity", {"party": "Metro"}, failed=False, refused=True)
+        erpnext_panel.note_erpnext_call("erpnext__party_activity", {"party": "Metro"}, failed=True)
         erpnext_panel.note_erpnext_call(
             "erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, failed=False
         )
@@ -628,7 +628,7 @@ def test_a_refused_try_then_its_retry_names_the_retry() -> None:
     try:
         erpnext_panel.note_erpnext_call(
             "erpnext__list_records", {"doctype": "Sales Invoice", "filters": {"status": "Late"}},
-            failed=False, refused=True,
+            failed=True,
         )
         erpnext_panel.note_erpnext_call(
             "erpnext__list_records", {"doctype": "Sales Invoice", "filters": OVERDUE}, failed=False
@@ -887,10 +887,9 @@ def test_every_erpnext_tool_the_model_calls_has_a_discovery_query() -> None:
         ERPNEXT_CODE_ONLY_TOOLS,
         ERPNEXT_DISCOVERY_QUERIES,
         ERPNEXT_SHOW_TOOL,
+        ERPNEXT_WITHHELD_AWAITING_PIN,
         PINNED_ERPNEXT_TOOLS,
     )
-
-    from openexecutive.prompts.connected_systems import ERPNEXT_WITHHELD_AWAITING_PIN
 
     # And the answer check's own tool, which its code discovers on first use,
     # a record's attachment and a party's story, which a person's own turn
@@ -977,6 +976,8 @@ def test_a_refused_read_names_no_list(
         erpnext_panel._turn_views.reset(views_token)
     assert len(server.ran) == 1
     assert shown.show_list() == ({"doctype": "Sales Invoice", "filters": OVERDUE} if listed else None)
+    # Nor is a refused read the chip's call.
+    assert (shown.call is not None) is listed
 
 
 def test_the_panel_without_drafts_says_never_to_offer_one() -> None:
