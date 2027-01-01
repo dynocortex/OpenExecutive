@@ -709,6 +709,86 @@ def test_mail_never_attaches_a_marked_document(files: FakeErpnext, roster: Simpl
     assert not isinstance(expanded, str) and expanded[1] == [plain]
 
 
+def _drafted_on_erp(
+    session: Session, monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, Any]:
+    """A draft as one made in a conversation that read ERPNext is."""
+    from openexecutive.orchestrator import artifact_tools
+
+    with monkeypatch.context() as m:
+        m.setattr(artifact_tools, "_read_erpnext", lambda _prior: True)
+        return _draft(session, {})
+
+
+def test_mail_never_attaches_a_document_drafted_on_erpnext(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It wasn't shared by link, but went out as an attachment: the email
+    path checked only documents made from ERP files."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    session = _owner_turn(roster)
+    drafted = _drafted_on_erp(session, monkeypatch)
+    plain = _draft(session, {})["artifact_id"]
+    # The draft itself says where it stays.
+    assert "stays in the app" in drafted["note"] and "Documents page" in drafted["note"]
+    assert "note" not in _draft(session, {})
+
+    async def go(artifact_id: str) -> Any:
+        with set_session(session):
+            return await mcp_gateway._expand_artifact_attachments(
+                "google_workspace__send_gmail_message",
+                {"to": TEAM, "attachments": [{"artifact_id": artifact_id}]},
+            )
+
+    refused = asyncio.run(go(drafted["artifact_id"]))
+    assert isinstance(refused, str) and "stays in the app" in refused
+    assert "never emailed as a file" in refused and "don't paste it into the email instead" in refused
+    expanded = asyncio.run(go(plain))
+    assert not isinstance(expanded, str) and expanded[1] == [plain]
+
+
+def test_mail_refuses_an_attachment_when_its_erp_state_cant_be_read(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import artifact_shares, mcp_gateway
+
+    session = _owner_turn(roster)
+    plain = _draft(session, {})["artifact_id"]
+    monkeypatch.setattr(artifact_shares, "_erp_state", lambda _id: None)
+
+    async def go() -> Any:
+        with set_session(session):
+            return await mcp_gateway._expand_artifact_attachments(
+                "google_workspace__send_gmail_message",
+                {"to": TEAM, "attachments": [{"artifact_id": plain}]},
+            )
+
+    refused = asyncio.run(go())
+    assert isinstance(refused, str) and "stays in the app" in refused
+
+
+def test_a_reply_never_carries_a_document_made_from_erp_data(
+    files: FakeErpnext, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reply card's attachments (Act as me) follow the same rule."""
+    from openexecutive.orchestrator import reply_card_tools
+
+    session = _owner_turn(roster)
+    since = datetime(2000, 1, 1, tzinfo=UTC)
+    drafted = _drafted_on_erp(session, monkeypatch)["artifact_id"]
+    plain = _draft(session, {})["artifact_id"]
+
+    async def go(artifact_id: str) -> Any:
+        with set_session(session):
+            return await reply_card_tools._artifact_files([artifact_id], since)
+
+    refused = asyncio.run(go(drafted))
+    assert isinstance(refused, str) and "stays in the app" in refused
+    attached = asyncio.run(go(plain))
+    assert isinstance(attached, list) and len(attached) == 1
+
+
 def test_an_evals_job_on_a_kept_file_reads_its_age_through_the_products_wrapping(
     erp: FakeErpnext, roster: SimpleNamespace, store: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

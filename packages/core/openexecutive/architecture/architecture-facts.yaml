@@ -1467,7 +1467,13 @@ routing:
       unexpanded. Normalises a stringified or
       single-object `attachments` first (an unexpanded artifact entry would be
       silently skipped by workspace-mcp, rejected by Graph). Refuses unknown /
-      non-artifact ids, links, extra keys, more than 5 distinct artifacts
+      non-artifact ids, links, extra keys, a document standing on ERP files
+      (erp_files.artifact_marked) or made from ERP data as a share link
+      counts it (artifact_shares.built_on_erp, fail closed: drafted in a
+      conversation that read ERPNext, an ERP job's, a run's that did; it
+      "stays in the app", Documents page, never pasted into the email; the
+      reply card's attachments too, reply_card_tools._artifact_files),
+      more than 5 distinct artifacts
       (repeats dropped) and over 15 MB rendered in total; renders via
       `asyncio.to_thread`. Audits `artifact_attachment_refused` on refusal and
       `artifact_attached` only after a non-error send, both with recipients

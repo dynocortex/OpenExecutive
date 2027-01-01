@@ -417,6 +417,11 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
             "It stands on the person's ERP files, so it is never emailed as a file: they can download it from "
             "their Documents page and send it themselves."
         )
+    elif read_erp:
+        result["note"] = (
+            "It was made from ERP data, so it stays in the app: it is never emailed as a file or shared by link. "
+            "They can download it from their Documents page and send it themselves."
+        )
     return json.dumps(result)
 
 
