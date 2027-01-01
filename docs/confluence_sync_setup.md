@@ -135,9 +135,9 @@ on the next runs.
 - `openexecutive purge-confluence --page-id <id>` removes one page now.
 - `purge-confluence --stale` runs a purge-only pass.
 - `purge-confluence --all` removes everything synced.
-- Turning the sync off (`CONFLUENCE_SYNC_ENABLED=false`) stops syncing but
-  leaves what was synced searchable; run `purge-confluence --all` to remove
-  it as well.
+- Turning the sync off (`CONFLUENCE_SYNC_ENABLED=false`) deletes nothing, but answers
+  stop using what was synced. Turn it back on and they use it again. To delete
+  it, run `purge-confluence --all`, which also works while the sync is off.
 
 If a space cannot be listed (a wrong key, an expired token, the server
 down), pages are not purged from that space that run, so a passing outage

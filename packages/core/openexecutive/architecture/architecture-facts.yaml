@@ -2247,6 +2247,14 @@ knowledge:
         (unreviewed, multi-writer …)" section ranked BELOW curated company
         documents and above recent research. Manual: `openexecutive
         sync-notion` / `openexecutive purge-notion`.
+        OFF MEANS UNUSED, for this collection and the three below: retrieve()
+        queries a synced collection only while its `*_SYNC_ENABLED` is true,
+        and read_document opens a file under `<company>/docs/<source>/` only
+        then too ("file not found" otherwise).
+        Turning a sync off deletes nothing, so turning it on again brings the
+        documents back; `purge-* --all` is the way to delete, and works with
+        the sync off. An eval's fixed store (retriever.store_override) is
+        exempt, since it holds the scenario's own documents.
     - name: DRIVE
       what: |
         Files synced from shared Google Drive folders (ChromaDB collection

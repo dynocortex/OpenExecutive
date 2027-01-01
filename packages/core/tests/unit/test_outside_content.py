@@ -672,7 +672,10 @@ def test_a_vendor_app_read_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert oc.source_of("list_people", {}) is None
 
 
-def test_a_synced_excerpt_marks_the_turn() -> None:
+def test_a_synced_excerpt_marks_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DRIVE_SYNC_ENABLED", "true")
+    monkeypatch.setenv("DRIVE_SYNC_SERVICE_ACCOUNT_FILE", "/nonexistent/key.json")
+    monkeypatch.setenv("DRIVE_SYNC_FOLDER_IDS", "folder1")
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
