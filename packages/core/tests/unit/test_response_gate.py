@@ -34,6 +34,20 @@ def _gate_response(text: str):
 # _parse_gate_output — pure parser
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.parametrize("raw", ["NO | side\x1b[2Jchat\rnow", "NO: side\u2028chat\x00 now", "NO - side\tchat\x85now"])
+def test_a_no_reason_is_one_line_without_control_characters(raw: str) -> None:
+    """The reason goes to the log and an audit row; the model's words can
+    echo what anyone in the thread wrote."""
+    d = _parse_gate_output(raw)
+    assert d.allow is False
+    assert d.reason.startswith("side")
+    assert not any(ord(c) < 32 or 0x7F <= ord(c) <= 0x9F or c in "\u2028\u2029" for c in d.reason)
+
+
+def test_a_no_reason_of_only_control_characters_falls_back() -> None:
+    assert _parse_gate_output("NO | \x1b\x07").reason == "no reason given"
+
+
 def test_parse_yes_uppercase_allows():
     d = _parse_gate_output("YES")
     assert d.allow is True

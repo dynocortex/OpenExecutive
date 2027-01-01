@@ -9,6 +9,7 @@ import DebugPanel from "@/components/DebugPanel";
 import Icon from "@/components/Icon";
 import { PROFILE_COPY } from "@/components/company-profile/profileCopy";
 import { useSessions } from "@/components/sessions/SessionsContext";
+import { useMayShareChats } from "@/components/sessions/useMayShareChats";
 import { MobileBottomNav } from "@/components/shell/AppShell";
 import AppSidebar from "@/components/shell/AppSidebar";
 import { profileWording } from "@/components/shell/navConfig";
@@ -246,16 +247,24 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
     const embed = url.searchParams.get("embed");
     url.pathname = viewPath;
     url.search = embed ? `?embed=${encodeURIComponent(embed)}` : "";
+    // No state of our own: Next.js copies its own into the entry and moves
+    // usePathname to the new address. Handing it the current state (which
+    // carries Next's marker) makes Next take the call for one of its own and
+    // leave usePathname on the old address, so the effect below reads the
+    // next refresh of the chat list as a step Back and leaves the chat.
     if (window.location.pathname === NEW_CHAT_PATH && viewPath !== NEW_CHAT_PATH && viewPath !== "/") {
-      window.history.replaceState(window.history.state, "", url);
+      window.history.replaceState(null, "", url);
     } else {
-      window.history.pushState(window.history.state, "", url);
+      window.history.pushState(null, "", url);
     }
   }, [addressReady, viewPath]);
 
   // …and the view follows the address when Back or Forward changed it.
   useEffect(() => {
     if (!addressReady || shownPathRef.current === null || pathname === shownPathRef.current) return;
+    // usePathname follows a pushState in a transition. Until it has caught
+    // up with the address bar, a change here is that lag, not Back or Forward.
+    if (pathname !== window.location.pathname) return;
     shownPathRef.current = pathname;
     const view = chatHomeView(pathname);
     if (view?.kind === "briefing") handleBackToBriefing();
@@ -325,6 +334,8 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
       : undefined;
   // Bumped by the ⋯ menu's Share; Chat opens its Share panel on each bump.
   const [shareRequest, setShareRequest] = useState(0);
+  // No Share for a demo person (lib/shareAction.ts).
+  const mayShare = useMayShareChats();
   const chatItems = openChat
     ? [
         {
@@ -345,11 +356,15 @@ export default function ChatHome({ start }: { start: ChatHomeStart }) {
               .catch(() => window.alert("Couldn't rename this chat."));
           },
         },
-        {
-          label: "Share",
-          // Chat opens its Share panel, above the conversation.
-          onSelect: () => setShareRequest((n) => n + 1),
-        },
+        ...(mayShare
+          ? [
+              {
+                label: "Share",
+                // Chat opens its Share panel, above the conversation.
+                onSelect: () => setShareRequest((n) => n + 1),
+              },
+            ]
+          : []),
         {
           label: "Download",
           onSelect: () => {

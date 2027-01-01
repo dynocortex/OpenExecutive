@@ -19,6 +19,7 @@ import { usePageCrumb } from "@/components/shell/PageCrumb";
 import Button, { buttonClass } from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
 import { Spinner } from "@/components/ui/Spinner";
+import { useIsDemo } from "@/lib/useIsDemo";
 
 // Seed for "Revise in chat": opens a fresh chat with the id pre-filled so the
 // Executive can get_artifact → draft_artifact(supersedes=…).
@@ -34,6 +35,11 @@ function formatTimestamp(iso: string): string {
 export default function ArtifactDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  // A demo person has no Documents pages: Home instead.
+  const isDemo = useIsDemo();
+  useEffect(() => {
+    if (isDemo === true) router.replace("/");
+  }, [isDemo, router]);
   const id = params?.id ? decodeURIComponent(params.id) : undefined;
   const [art, setArt] = useState<ArtifactDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +111,10 @@ export default function ArtifactDetailPage() {
     }
   }, [art, router]);
 
+  if (isDemo === true) {
+    return <div className="h-full bg-surface" />;
+  }
+
   if (error) {
     return (
       <div className="flex flex-col h-full bg-surface text-fg items-center justify-center">
@@ -169,22 +179,25 @@ export default function ArtifactDetailPage() {
                   }))}
                 />
               )}
-              <OverflowMenu
-                label="More actions"
-                items={[
-                  {
-                    label: art.archived_at ? "Restore" : "Archive",
-                    disabled: busy,
-                    onSelect: () => void handleToggleArchive(),
-                  },
-                  {
-                    label: "Delete permanently",
-                    danger: true,
-                    disabled: busy,
-                    onSelect: () => void handleDelete(),
-                  },
-                ]}
-              />
+              {/* Only where the server would take them (`can_change`). */}
+              {art.can_change && (
+                <OverflowMenu
+                  label="More actions"
+                  items={[
+                    {
+                      label: art.archived_at ? "Restore" : "Archive",
+                      disabled: busy,
+                      onSelect: () => void handleToggleArchive(),
+                    },
+                    {
+                      label: "Delete permanently",
+                      danger: true,
+                      disabled: busy,
+                      onSelect: () => void handleDelete(),
+                    },
+                  ]}
+                />
+              )}
             </div>
           </div>
 

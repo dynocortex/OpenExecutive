@@ -256,14 +256,13 @@ export default function SavedToolsSettingsPage() {
       )}
       {state.kind === "ready" && (
         <>
-          {!state.enabled && (
+          {!state.enabled ? (
             <SettingsCard>
               <p className="text-sm text-fg-muted">
-                Kept tools are turned off here: I keep nothing new and none of these run.
+                Kept tools are turned off here: I keep nothing new and none of them run.
               </p>
             </SettingsCard>
-          )}
-          {state.tools.length === 0 ? (
+          ) : state.tools.length === 0 ? (
             <SettingsCard>
               <p className="text-sm text-fg-muted">
                 No tools yet. They show here when I build a tool for a job I am likely to do again.

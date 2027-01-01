@@ -14,9 +14,11 @@ says ``always: true`` is a standing rule:
     ---
     # Who owns what
 
-Only the account owner adds one: an upload with the flag from anyone else is
-refused (``api.routes.documents``), and a generated client bundle's documents
-lose it (``fixtures.generator``). ``GET /documents`` says which documents are
+Only the account owner adds, deletes or replaces one: an upload with the flag,
+a delete of a standing rule and an upload over one are refused from anyone
+else, and the owner's delete or replacement is audited
+(``api.routes.documents``). A generated client bundle's documents lose the
+flag (``fixtures.generator``). ``GET /documents`` says which documents are
 standing rules.
 
 Every chat and panel turn gets the standing rules in its user turn (never a
@@ -137,6 +139,22 @@ def _all_standing(docs_dir: Path | None = None) -> list[tuple[str, str]]:
 def standing_names(docs_dir: Path | None = None) -> frozenset[str]:
     """The filenames of the standing rules (``GET /documents`` marks them)."""
     return frozenset(name for name, _ in standing_rules(docs_dir))
+
+
+def standing_file(path: Path) -> bool:
+    """Whether the document at ``path`` says it is a standing rule (its head's
+    front matter), whether or not a turn counts it (one past ``MAX_CHARS``
+    or tagged to an ERP record still says so). Deleting or replacing such a
+    file is the owner's alone (``api.routes.documents``). An unreadable file
+    is not one."""
+    if path.suffix.lower() not in _SUFFIXES:
+        return False
+    try:
+        with open(path, "rb") as f:
+            head = f.read(HEAD_BYTES)
+    except OSError:
+        return False
+    return is_standing(split_front_matter(head.decode("utf-8", errors="replace"))[0])
 
 
 def _standing_body(path: Path) -> str | None:
