@@ -171,6 +171,33 @@ def test_intake_holds_cards_notifies_and_acknowledges_once(roster: SimpleNamespa
     assert card is not None and card.routed_to_person_id == roster.owner
 
 
+@pytest.mark.parametrize("on", ["true", "false"])
+def test_a_chat_apps_reply_to_a_stranger_says_its_an_ai(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, on: str,
+) -> None:
+    """Slack, Telegram and Discord send the fixed reply with the line that
+    names nobody, as the email version gets from the gateway."""
+    from openexecutive.orchestrator import disclosure
+
+    monkeypatch.setenv("AI_DISCLOSURE", on)
+    acks: list[str] = []
+
+    async def _ack(text: str) -> None:
+        acks.append(text)
+
+    async def _notify(request: rr.RosterRequest, *, acknowledged: bool) -> str:
+        return "email"
+
+    with patch.object(roster_intake, "notify_principal", new=_notify):
+        asyncio.run(roster_intake.intake(
+            "telegram", "555", external_id="u1", payload={"text": "hi"}, preview="hi", send_ack=_ack,
+        ))
+    expected = (
+        f"{roster_intake.ACK_TEXT}\n\n_{disclosure.BARE_MAIL_LINE}_" if on == "true" else roster_intake.ACK_TEXT
+    )
+    assert acks == [expected]
+
+
 def test_an_unacknowledged_sender_is_not_said_to_have_been_told(roster: SimpleNamespace) -> None:
     """With no acknowledgement (an email Gmail did not authenticate) the card
     and the principal's prompt say so, instead of claiming the sender was told."""

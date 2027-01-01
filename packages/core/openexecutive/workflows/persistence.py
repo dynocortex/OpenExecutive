@@ -176,14 +176,27 @@ def _visible_clause(person_id: int | None) -> tuple[str, list[Any]]:
 # workspace (`run_visible_to`); the
 # principal got the full text where it was delivered to them.
 PRIVATE_RUN_ARTIFACT = (
+    "(Delivered to the account owner. It drew on what is private to them, so its "
+    "text is not kept in the shared run history.)"
+)
+
+# The stand-in's earlier wording, which older rows still hold.
+OLD_PRIVATE_RUN_ARTIFACT = (
     "(Delivered to the principal. It drew on what is private to them, so its "
     "text is not kept in the shared run history.)"
 )
 
 
-def stored_artifact(artifact: str, *, private_to_principal: bool) -> str:
-    """What a run's history keeps for ``artifact``."""
-    return PRIVATE_RUN_ARTIFACT if private_to_principal and artifact else artifact
+def stored_artifact(
+    artifact: str, *, private_to_principal: bool, principals_own_run: bool = False
+) -> str:
+    """What a run's history keeps for ``artifact``: a stand-in for one that
+    drew on what is private to the principal, unless the run is the
+    principal's own (``principals_own_run``), which nobody else can open
+    (``run_visible_to``) and whose page is where they read it."""
+    if private_to_principal and artifact and not principals_own_run:
+        return PRIVATE_RUN_ARTIFACT
+    return artifact
 
 
 def complete_run(

@@ -183,6 +183,18 @@ def test_a_teammate_stops_only_their_own_run(client: TestClient, monkeypatch: py
     assert client.post("/workflows/runs/t2/stop").status_code == 200
 
 
+def test_stopping_a_private_report_is_audited_privately(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows: list[dict] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: rows.append(k))
+    monkeypatch.setattr(run_control, "stop", lambda run_id: True)
+    for run_id, name in (("p1", "engagement_value_report"), ("p2", "weekly_wf"), ("p3", "board_prep")):
+        wf_persistence.create_run(run_id, name, "Report", {}, owner_person_id=1)
+        assert client.post(f"/workflows/runs/{run_id}/stop").status_code == 200
+    assert [r["private"] for r in rows if r.get("details", {}).get("run_id")] == [True, False, False]
+
+
 def test_a_finished_run_cannot_be_stopped(client: TestClient) -> None:
     wf_persistence.create_run("f1", "weekly_wf", "Weekly", {}, owner_person_id=1)
     wf_persistence.complete_run("f1", "done")

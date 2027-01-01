@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from openexecutive.integrations import erpnext_changes, erpnext_match
+from openexecutive.integrations import erpnext_changes, erpnext_match, erpnext_users
 from openexecutive.integrations import erpnext_drafts as drafts
 from openexecutive.memory.decision_ledger import (
     STATUS_APPROVED_UNCHANGED,
@@ -1389,3 +1389,108 @@ def test_a_hold_after_every_check_was_refused_for_permissions_still_goes_to_the_
     assert any("their ERP access doesn't allow it" in a.body for a in _alerts() if a.routed_to_person_id == team.principal)
     assert not [a for a in _alerts() if a.routed_to_person_id == team.cara and "BT-1" in a.body]
 
+
+
+# --------------------------------------------------------------------------- #
+# Random User IDs: who made it is read by address through the check's users
+# --------------------------------------------------------------------------- #
+
+def _random_ids(raw: str, ids: dict[str, str], *, extra: list[dict[str, Any]] | None = None) -> str:
+    """A match check from a site with random User IDs: each address in
+    ``ids`` becomes its ID where the summary names people, and ``users``
+    says who each ID is."""
+    checked = json.loads(raw)
+    summary = checked["summary"]
+
+    def as_id(value: Any) -> Any:
+        return ids.get(value.lower(), value) if isinstance(value, str) else value
+
+    summary["importer"] = as_id(summary["importer"])
+    summary["creators"] = sorted(as_id(c) for c in summary["creators"])
+    for voucher in summary["vouchers"]:
+        voucher["creator"] = as_id(voucher["creator"])
+    checked["users"] = [{"id": i, "email": a, "full_name": "x***"} for a, i in ids.items()] + (extra or [])
+    return json.dumps(checked)
+
+
+IDS = {IMPORTER: "8c41f0a2d9", CREATOR: "3e9b7a1c55"}
+
+
+def test_with_random_ids_the_reviewer_who_made_it_is_still_caught() -> None:
+    fields = {"vouchers": [{"doctype": PE, "name": "PE-1"}]}
+    expect = {"company": "Acme", "bank_account": ACCOUNT}
+
+    def why(raw: str, email: str = REVIEWER) -> str | None:
+        return erpnext_match.echo_refusal("BT-1", fields, json.loads(raw), expect, email)
+
+    raw = _random_ids(_bt1(), IDS)
+    assert why(raw) is None
+    assert why(raw, email=CREATOR) == "check_reviewer_sod"
+    assert why(raw, email=IMPORTER.upper()) == "check_reviewer_sod"
+    kept = erpnext_match.slice_of(json.loads(raw)["summary"], erpnext_users.table(json.loads(raw)))
+    assert kept is not None and kept["importer"] == IMPORTER and kept["creators"] == [CREATOR]
+    assert kept["vouchers"][0]["creator"] == CREATOR
+    # What the card keeps reads back the same at approval, without the users.
+    assert erpnext_match.slice_of_stored(kept) == kept
+
+
+def test_with_random_ids_someone_it_cant_tell_leaves_no_card() -> None:
+    fields = {"vouchers": [{"doctype": PE, "name": "PE-1"}]}
+    expect = {"company": "Acme", "bank_account": ACCOUNT}
+
+    def why(raw: str) -> str | None:
+        return erpnext_match.echo_refusal("BT-1", fields, json.loads(raw), expect, REVIEWER)
+
+    # An ID without a row, a users list not in its shape, and an ID that
+    # looks like an address but has none (a user no longer on the site).
+    assert why(_random_ids(_bt1(), {IMPORTER: "8c41f0a2d9"})) == "check_mismatch"
+    broken = json.loads(_random_ids(_bt1(), IDS))
+    broken["users"][0] = {**broken["users"][0], "role": "x"}
+    assert why(json.dumps(broken)) == "check_mismatch"
+    gone = json.loads(_random_ids(_bt1(), {CREATOR: "3e9b7a1c55"}))
+    gone["users"].append({"id": IMPORTER, "email": None, "full_name": None})
+    assert why(json.dumps(gone)) == "check_mismatch"
+    # A random ID whose user has no address: unknown, never "someone else".
+    unaddressed = json.loads(_random_ids(_bt1(), IDS))
+    unaddressed["users"][0]["email"] = None
+    assert why(json.dumps(unaddressed)) == "check_mismatch"
+    # Before oe_connector sends users: a random ID can't be read at all.
+    bare = json.loads(_random_ids(_bt1(), IDS))
+    del bare["users"]
+    assert why(json.dumps(bare)) == "check_mismatch"
+
+
+def test_with_random_ids_administrator_is_kept_by_id_and_never_anyones_address() -> None:
+    fields = {"vouchers": [{"doctype": PE, "name": "PE-1"}]}
+    expect = {"company": "Acme", "bank_account": ACCOUNT}
+    raw = _random_ids(_bt1(importer="Administrator"), {CREATOR: "3e9b7a1c55"},
+                      extra=[{"id": "Administrator", "email": None, "full_name": "A***"}])
+    checked = json.loads(raw)
+    assert erpnext_match.echo_refusal("BT-1", fields, checked, expect, REVIEWER) is None
+    assert erpnext_match.echo_refusal("BT-1", fields, checked, expect, CREATOR) == "check_reviewer_sod"
+    kept = erpnext_match.slice_of(checked["summary"], erpnext_users.table(checked))
+    assert kept is not None and kept["importer"] == "administrator"
+
+
+def test_with_random_ids_the_card_shows_who_by_address() -> None:
+    checked = json.loads(_random_ids(_bt1(), IDS))
+    view = json.dumps(erpnext_match.card_view(checked["summary"], erpnext_users.table(checked)))
+    assert IMPORTER in view and CREATOR in view
+    assert "8c41f0a2d9" not in view and "3e9b7a1c55" not in view and "x***" not in view
+
+
+def test_with_random_ids_a_run_gives_the_maker_no_card(
+    job_on: WatchJob, erp: FakeErpnext, team: SimpleNamespace, triage: list[Any],
+) -> None:
+    _reads(erp)
+    voucher = _voucher(PE, "PE-1", 1200.0, parties=[HARBOR], creator=REVIEWER)
+    erp.replies.extend([
+        _random_ids(_checked(_summary(LINES[0], [voucher])), {IMPORTER: "8c41f0a2d9", REVIEWER: "5d0e2f7b13"}),
+        _random_ids(_bt2(), IDS),
+    ])
+    outcome = _run(job_on)
+    assert outcome.draft_cards == 1
+    assert {r.details["result"] for r in _audit_rows("watch_job_check")} == {"check_reviewer_sod", "ok"}
+    (card,) = _job_cards()
+    stored = drafts._payload(card)["slice"]
+    assert (stored["importer"], stored["creators"]) == (IMPORTER, [CREATOR])

@@ -370,6 +370,43 @@ async def test_list_artifacts_filters_and_limits(
     assert one["count"] == 1
 
 
+def _value_report(db: Path, run_id: str, owner: int | None, workflow: str = "engagement_value_report") -> str:
+    wf_persistence.create_run(run_id, workflow, f"Report {run_id}", {}, db_path=db, owner_person_id=owner)
+    wf_persistence.complete_run(run_id, "# What was done", db_path=db)
+    return f"run:{run_id}"
+
+
+async def test_private_report_needs_a_turn_that_proved_it_is_the_principal(
+    runs_db: Path, audit_calls: list[dict],
+) -> None:
+    from openexecutive.orchestrator.artifact_records import ArtifactNotFound, load_for_turn
+
+    me = _principal_id(runs_db)
+    report = _value_report(runs_db, "vr", me)
+    other = _value_report(runs_db, "bp", me, workflow="board_prep")
+
+    async def listed() -> set[str]:
+        return {a["id"] for a in json.loads(await handle_list_artifacts({}))["artifacts"]}
+
+    for proven in (
+        {"from_web_chat": True},
+        {"origin_channel": "email", "email_authenticated": True},
+    ):
+        with _speaking(caller_person_id=me, **proven):
+            assert json.loads(await handle_get_artifact({"id": report}))["content"] == "# What was done"
+            assert await listed() == {report, other}
+    with _speaking(caller_person_id=me, origin_channel="email", email_authenticated=False):
+        got = json.loads(await handle_get_artifact({"id": report}))
+        assert "not found" in got["error"]
+        assert await listed() == {other}
+        # Nor as a prior version, a link or an email attachment.
+        assert "not found" in (await _draft(supersedes=report))["error"]
+        with pytest.raises(ArtifactNotFound):
+            load_for_turn(report)
+        # Their other documents are read as before.
+        assert json.loads(await handle_get_artifact({"id": other}))["content"] == "# What was done"
+
+
 @pytest.fixture()
 def clean_cli(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The command line's own turn, in a conversation that read no ERPNext:
