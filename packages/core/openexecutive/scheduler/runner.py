@@ -584,6 +584,23 @@ def _record_held_action(card_id: int | None, action_id: int) -> None:
         )
 
 
+def _retire_switched_off(action: ScheduledAction, switch: str) -> None:
+    """A heartbeat whose switch is off now: mark the row done without running
+    it and without chaining the next one, so turning the switch off stops
+    the chain at its next tick, not only at the next start-up. Turning it
+    back on seeds a new heartbeat at start-up, as before."""
+    assert action.id is not None
+    try:
+        mark_action_done(action.id)
+    except Exception:
+        logger.exception(
+            "scheduler: %s (action %d) — mark_done failed", action.kind, action.id
+        )
+    logger.info(
+        "scheduler: %s action %d retired — %s is off", action.kind, action.id, switch
+    )
+
+
 async def _execute_action(
     action: ScheduledAction, gateway: MCPGateway | None
 ) -> None:
@@ -894,6 +911,11 @@ async def _execute_action(
     # (which would re-run it inside the cooldown window, wasted work).
     # ------------------------------------------------------------------
     if action.kind == "nudge_scan":
+        from openexecutive.config import get_settings as _switches
+
+        if not _switches().nudge_scan_enabled:
+            _retire_switched_off(action, "NUDGE_SCAN_ENABLED")
+            return
         from openexecutive.scheduler.nudge_engine import (
             enqueue_next_scan,
             run_nudge_scan,
@@ -1019,6 +1041,11 @@ async def _execute_action(
     # successful scan as failed).
     # ------------------------------------------------------------------
     if action.kind == "external_monitor_scan":
+        from openexecutive.config import get_settings as _switches
+
+        if not _switches().external_monitor_enabled:
+            _retire_switched_off(action, "EXTERNAL_MONITOR_ENABLED")
+            return
         from openexecutive.monitoring.pipeline import (
             enqueue_next_external_monitor_scan,
             run_external_monitor_scan,
@@ -1056,6 +1083,11 @@ async def _execute_action(
     # interval can be aggressive (2h default) without burning tokens.
     # ------------------------------------------------------------------
     if action.kind == "watchlist_research_scan":
+        from openexecutive.config import get_settings as _switches
+
+        if not _switches().watchlist_research_enabled:
+            _retire_switched_off(action, "WATCHLIST_RESEARCH_ENABLED")
+            return
         from openexecutive.monitoring.research.scheduler import (
             enqueue_next_watchlist_research_scan,
             run_watchlist_research_scan,
@@ -2739,6 +2771,15 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
         )
         mark_action_done(action.id)
         return
+    # A suspended creator's workflows pause: checked as each one fires, so a
+    # suspension from the People page or the directory sync, before or
+    # during the schedule, always holds. The cadence keeps its place, and
+    # the next occurrence after they're restored runs (``_owner_paused``).
+    if _owner_paused(name, action):
+        mark_action_done(action.id)
+        if not is_rerun(getattr(action, "scope_key", None)):
+            schedule_dynamic_workflow_cadence(defn, after=datetime.now(UTC))
+        return
 
     from openexecutive.delegation.workflow_reads import owns_runs, private_run
     from openexecutive.orchestrator.artifact_records import pinned_viewer, viewer_for_person
@@ -2847,6 +2888,24 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
     # A Run again is a one-off: the cadence already has its next occurrence.
     if not is_rerun(getattr(action, "scope_key", None)):
         schedule_dynamic_workflow_cadence(defn, after=datetime.now(UTC))
+
+
+def _owner_paused(name: str, action: ScheduledAction) -> bool:
+    """Whether this fire of the workflow ``name`` is skipped because its
+    creator is suspended or archived (``workflows.paused_owner``): logged,
+    with one audit row for the principal. A roster that can't be read
+    skips, failing closed."""
+    from openexecutive.workflows.paused_owner import audit_skip, paused_for
+
+    paused = paused_for(name)
+    if paused is None:
+        return False
+    logger.info("scheduler: dynamic_workflow %r skipped: %s (person %s)", name, paused[1], paused[0])
+    audit_skip(
+        "workflow_run_skipped", "Skipped a scheduled workflow run: its creator is suspended or archived",
+        name, paused, action_id=action.id,
+    )
+    return True
 
 
 async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:

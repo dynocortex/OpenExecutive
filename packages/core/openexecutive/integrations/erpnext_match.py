@@ -62,6 +62,8 @@ import re
 from datetime import date, datetime
 from typing import Any
 
+from openexecutive.integrations import erpnext_users
+
 TOOL = "erpnext__draft_match_bank_line"
 PIN_NAME = "draft_match_bank_line"
 OPERATION = "match"
@@ -244,11 +246,14 @@ def _party(value: Any) -> tuple[str, str] | None:
     return None
 
 
-def slice_of(summary: Any) -> dict[str, Any] | None:
+def slice_of(summary: Any, users: Any = erpnext_users.NO_USERS) -> dict[str, Any] | None:
     """The part of a match check's summary the card keeps for approval,
     cleaned and capped, or None when the summary can't be read whole: a key
     the rules rely on missing ("can't tell", never "unset"), a value of the
-    wrong kind, more than five vouchers or twenty creators."""
+    wrong kind, more than five vouchers or twenty creators, or a person it
+    can't tell by address. ``users``: the check's own (``erpnext_users.table``),
+    through which the importer and creators, User IDs, are read by address;
+    a stored slice, already by address, is read without."""
     if not isinstance(summary, dict):
         return None
     line, vouchers, after = summary.get("line"), summary.get("vouchers"), summary.get("after")
@@ -289,7 +294,7 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
         doctype, voucher_name = voucher.get("doctype"), _doc_name(voucher.get("name"))
         allocated, posted = _amount(voucher.get("allocated")), _day(voucher.get("posting_date"))
         parties = voucher.get("parties")
-        creator = _email(voucher.get("creator"))
+        creator = _email(erpnext_users.person(voucher.get("creator"), users))
         clears = voucher.get("clears_on")
         if (
             doctype not in VOUCHER_TYPES or voucher_name is None or allocated is None or posted is None
@@ -307,8 +312,8 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
         })
     status, left = after.get("status"), _amount(after.get("unallocated_amount"))
     total, total_company = _amount(summary.get("total")), _amount(summary.get("total_company_currency"))
-    importer = _email(summary.get("importer"))
-    kept_creators = [_email(c) for c in creators]
+    importer = _email(erpnext_users.person(summary.get("importer"), users))
+    kept_creators = [_email(erpnext_users.person(c, users)) for c in creators]
     if (
         not isinstance(status, str) or left is None or total is None or total_company is None or importer is None
         or any(c is None for c in kept_creators)
@@ -394,7 +399,7 @@ def echo_refusal(
         or summary.get("doctype") != DOCTYPE or summary.get("name") != name
     ):
         return "check_mismatch"
-    kept = slice_of(summary)
+    kept = slice_of(summary, erpnext_users.table(checked))
     if kept is None or kept["line"]["name"] != name or any(kept.get(k) != v for k, v in expect.items()):
         return "check_mismatch"
     why = slice_refusal(kept, fields)
@@ -408,7 +413,7 @@ def echo_refusal(
 def card_amount(checked: dict[str, Any]) -> float | None:
     """What a checked match card counts against the day's cap, in the
     company's currency."""
-    kept = slice_of(checked.get("summary"))
+    kept = slice_of(checked.get("summary"), erpnext_users.table(checked))
     return kept["total_company_currency"] if kept is not None else None
 
 
@@ -417,11 +422,15 @@ def card_amount(checked: dict[str, Any]) -> float | None:
 # --------------------------------------------------------------------------- #
 
 
-def card_view(summary: Any) -> dict[str, Any]:
+def card_view(summary: Any, users: Any = erpnext_users.NO_USERS) -> dict[str, Any]:
     """What the card shows, from ERPNext's check: the bank line, each
     voucher with what ERPNext would allocate and the date it clears, and the
-    line after."""
+    line after. Who made a voucher or imported the statement is shown by
+    address where the check's ``users`` has one, else as ERPNext names them."""
     from openexecutive.integrations.erpnext_drafts import _one_line, _shown
+
+    def who(value: Any) -> str:
+        return _shown(erpnext_users.person(value, users) or value)
 
     got: dict[str, Any] = summary if isinstance(summary, dict) else {}
     line_found = got.get("line")
@@ -463,13 +472,13 @@ def card_view(summary: Any) -> dict[str, Any]:
             "allocated": money(voucher.get("allocated")),
             "clears_on": _shown(voucher.get("clears_on")),
             "matched_elsewhere": str(len(earlier)) if isinstance(earlier, list) else "",
-            "created_by": _shown(voucher.get("creator")),
+            "created_by": who(voucher.get("creator")),
         })
     after = got.get("after") if isinstance(got.get("after"), dict) else {}
     shown.extend([
         {"label": "Matched in all", "value": money(got.get("total"))},
         {"label": "The line after", "value": _shown(after.get("status")) if isinstance(after, dict) else ""},
-        {"label": "Statement imported by", "value": _shown(got.get("importer"))},
+        {"label": "Statement imported by", "value": who(got.get("importer"))},
     ])
     notes = [
         "Approving matches this bank line in the ERP with the vouchers listed, through the ERP's own bank "
