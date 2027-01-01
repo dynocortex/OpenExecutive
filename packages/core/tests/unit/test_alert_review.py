@@ -412,6 +412,216 @@ def test_escalate_raises_severity_sets_due_and_dms_only_the_principal(db: Path, 
     assert row2 is not None and row2.severity == "urgent" and row2.due_at == "2026-09-12T09:00:00+00:00"
 
 
+@pytest.mark.parametrize("move", ["route", "nudge", "escalate", "draft"])
+def test_an_alert_held_during_a_pause_is_never_messaged_about_later(
+    db: Path, audit_events, dms, monkeypatch, move: str
+) -> None:
+    """Settings promises that nobody is messaged about an alert that comes in
+    during a pause, then or later. After Resume the review still keeps the
+    card (closes, merges, notes), but it makes no move that reaches someone."""
+    from openexecutive.alerts import dispatcher
+    from openexecutive.departments import authority
+    from openexecutive.departments.authority import GateDecision
+
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    dana = _person(full_name="Dana", role="CFO", department_slugs=["finance"])
+    monkeypatch.setattr(authority, "gate_action", lambda slug, kind, **kw: GateDecision(allowed=True, action="execute"))
+    drafted: list[int] = []
+
+    async def fake_draft(*a: Any, **kw: Any) -> None:
+        drafted.append(1)
+
+    if move == "draft":
+        monkeypatch.setattr(review, "_apply_draft", fake_draft)
+    aid = _insert(db, "Came in while paused", topic_tags=["department:finance"],
+                  routed_to_person_id=dana if move == "nudge" else None)
+    alert_store.mark_held(aid, dispatcher.HELD_WHILE_PAUSED, db_path=db)
+    summary = review.ReviewSummary()
+    _apply(db, aid, _verdict(aid, recommended_move=move, target_person_id=dana,
+                             message="Dana, can you take this?"), summary=summary)
+    assert dms == []
+    assert drafted == []
+    assert summary.moves_used == 0
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and row.last_reviewed_at  # still reviewed, only not sent
+    assert row.severity == "medium"  # an escalation's bump is a move too
+
+
+def _paused(monkeypatch: pytest.MonkeyPatch, paused: bool) -> None:
+    from openexecutive.departments import authority
+    from openexecutive.departments.authority import GateDecision
+    from openexecutive.scheduler import pause
+
+    monkeypatch.setattr(pause, "is_paused", lambda: paused)
+    monkeypatch.setattr(authority, "gate_action", lambda slug, kind, **kw: GateDecision(allowed=True, action="execute"))
+
+
+@pytest.mark.parametrize(("severity", "channels"), [
+    ("medium", ["web", "persisted", "slack_dm"]),  # a chat DM is for a grave one only
+    ("high", ["web", "persisted"]),  # the card only: threshold, quiet hours, Home only
+])
+@pytest.mark.parametrize("move", ["route", "nudge", "escalate"])
+async def test_an_alert_that_came_in_while_paused_is_never_messaged_about_later(
+    db: Path, audit_events, dms, monkeypatch, move: str, severity: str, channels: list[str]
+) -> None:
+    """Every alert that comes in during a pause, the ones a pause held from a
+    push and the ones that would only have been a card: after Resume the
+    review messages nobody about it."""
+    from openexecutive.alerts import dispatcher
+    from openexecutive.alerts.models import AlertChannel
+
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    dana = _person(full_name="Dana", role="CFO", department_slugs=["finance"])
+    _paused(monkeypatch, True)
+    aid = _insert(db, "Came in while paused", severity=severity, topic_tags=["department:finance"],
+                  routed_to_person_id=dana if move == "nudge" else None)
+    alert = alert_store.get_alert(aid, db_path=db)
+    assert alert is not None
+    await dispatcher.dispatch_all(alert, [AlertChannel(c) for c in channels], db_path=db)
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and dispatcher.came_in_while_paused(row)
+    _paused(monkeypatch, False)
+    summary = review.ReviewSummary()
+    await review.apply_verdict(
+        row, _verdict(aid, recommended_move=move, target_person_id=dana, message="Dana, can you take this?"),
+        review.gather_evidence(row, NOW, db_path=db), now=NOW, settings=_settings(), summary=summary, db_path=db,
+    )
+    assert dms == []
+    assert summary.moves_used == 0
+
+
+def test_a_card_filed_straight_while_paused_is_never_messaged_about_later(
+    db: Path, audit_events, dms, monkeypatch
+) -> None:
+    """A card filed with no dispatch at all (a failed job's card, a sign-off
+    card) carries the mark from the moment it is stored."""
+    from openexecutive.alerts import dispatcher
+
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    dana = _person(full_name="Dana", role="CFO", department_slugs=["finance"])
+    _paused(monkeypatch, True)
+    aid = _insert(db, "Filed while paused", topic_tags=["department:finance"])
+    _paused(monkeypatch, False)
+    later = _insert(db, "Filed after Resume", topic_tags=["department:finance"])
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and dispatcher.came_in_while_paused(row)
+    assert dispatcher.held_note(row) == ""  # it was never held from a push
+    _apply(db, aid, _verdict(aid, recommended_move="route", target_person_id=dana, message="take this"))
+    assert dms == []
+    _apply(db, later, _verdict(later, recommended_move="route", target_person_id=dana, message="take this"))
+    assert len(dms) == 1
+
+
+@pytest.mark.parametrize("move", ["route", "nudge", "escalate"])
+async def test_an_older_alert_raised_again_while_paused_is_never_messaged_about_later(
+    db: Path, audit_events, dms, monkeypatch, move: str
+) -> None:
+    """Filed before the pause, dispatched during it: the dispatch marks it."""
+    from openexecutive.alerts import dispatcher
+    from openexecutive.alerts.models import AlertChannel
+
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    dana = _person(full_name="Dana", role="CFO", department_slugs=["finance"])
+    _paused(monkeypatch, False)
+    aid = _insert(db, "Filed before the pause", topic_tags=["department:finance"],
+                  routed_to_person_id=dana if move == "nudge" else None)
+    _paused(monkeypatch, True)
+    alert = alert_store.get_alert(aid, db_path=db)
+    assert alert is not None and not dispatcher.came_in_while_paused(alert)
+    await dispatcher.dispatch_all(alert, [AlertChannel.WEB, AlertChannel.PERSISTED], db_path=db)
+    _paused(monkeypatch, False)
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and dispatcher.came_in_while_paused(row)
+    summary = review.ReviewSummary()
+    await review.apply_verdict(
+        row, _verdict(aid, recommended_move=move, target_person_id=dana, message="take this"),
+        review.gather_evidence(row, NOW, db_path=db), now=NOW, settings=_settings(), summary=summary, db_path=db,
+    )
+    assert dms == []
+
+
+def test_the_review_never_shows_a_paused_alert_as_evidence_for_one_it_may_message_about(
+    db: Path, monkeypatch
+) -> None:
+    """The model writes the route, nudge and escalation messages from the
+    evidence, so an alert that came in while paused is not in it, neither as
+    a related alert nor in the activity, unless the reviewed one came in
+    while paused too (then the review messages nobody anyway)."""
+    _paused(monkeypatch, False)
+    before = _insert(db, "Pallet count at the north dock", hours_ago=10, topic_tags=["watch:dock"])
+    _paused(monkeypatch, True)
+    during = _insert(db, "Pallet count wrong again at the north dock", hours_ago=3, topic_tags=["watch:dock"])
+    _paused(monkeypatch, False)
+    _insert(db, "Pallet count fixed at the north dock", hours_ago=1, topic_tags=["watch:dock"])
+
+    alert = alert_store.get_alert(before, db_path=db)
+    assert alert is not None
+    ev = review.gather_evidence(alert, NOW, db_path=db)
+    related = [r["headline"] for r in ev["related_alerts"]]
+    activity = [a["summary"] for a in ev["activity_since"]]
+    assert "Pallet count fixed at the north dock" in related
+    assert "Pallet count fixed at the north dock" in activity  # the feed was built
+    assert "Pallet count wrong again at the north dock" not in related + activity
+
+    paused_one = alert_store.get_alert(during, db_path=db)
+    assert paused_one is not None
+    ev = review.gather_evidence(paused_one, NOW, db_path=db)
+    assert "Pallet count fixed at the north dock" in [r["headline"] for r in ev["related_alerts"]]
+
+
+async def test_a_push_after_resume_clears_the_pause_mark(db: Path, audit_events, monkeypatch) -> None:
+    from openexecutive.alerts import dispatcher
+    from openexecutive.alerts.models import AlertChannel
+
+    _paused(monkeypatch, True)
+    aid = _insert(db, "Raised again after Resume", severity="urgent")
+    alert = alert_store.get_alert(aid, db_path=db)
+    assert alert is not None
+    await dispatcher.dispatch_all(alert, [AlertChannel.WEB], db_path=db)
+    kept = alert_store.get_alert(aid, db_path=db)
+    assert kept is not None and dispatcher.came_in_while_paused(kept)
+    _paused(monkeypatch, False)
+
+    async def pushed(_alert: Any) -> bool:
+        return True
+
+    monkeypatch.setitem(dispatcher._SIMPLE_DISPATCHERS, "slack_dm", pushed)
+    await dispatcher.dispatch_all(kept, [AlertChannel.WEB, AlertChannel.SLACK_DM], db_path=db)
+    row = alert_store.get_alert(aid, db_path=db)
+    assert row is not None and not dispatcher.came_in_while_paused(row)
+
+
+def test_a_card_that_may_reach_someone_is_never_merged_into_a_paused_one(
+    db: Path, audit_events, monkeypatch
+) -> None:
+    _person(full_name="Pat", role="CEO", is_principal=True)
+    _paused(monkeypatch, True)
+    paused_id = _insert(db, "Came in while paused")
+    _paused(monkeypatch, False)
+    live_id = _insert(db, "Came in after Resume")
+    evidence = {"related_alerts": [{"alert_id": paused_id}, {"alert_id": live_id}]}
+    label = _apply(db, live_id, _verdict(live_id, recommended_move="merge", confidence="high",
+                                         superseded_by_alert_id=paused_id), evidence=evidence)
+    assert label != "merged"
+    row = alert_store.get_alert(live_id, db_path=db)
+    assert row is not None and row.status == "unread" and row.superseded_by_alert_id is None
+    # The other way is fine: the paused card folds into one that may reach someone.
+    label = _apply(db, paused_id, _verdict(paused_id, recommended_move="merge", confidence="high",
+                                           superseded_by_alert_id=live_id), evidence=evidence)
+    assert label == "merged"
+
+
+def test_without_paused_drops_the_alerts_that_came_in_while_paused(db: Path, monkeypatch) -> None:
+    from openexecutive.alerts import dispatcher
+
+    _paused(monkeypatch, True)
+    paused_id = _insert(db, "Came in while paused")
+    _paused(monkeypatch, False)
+    live_id = _insert(db, "Came in after Resume")
+    items = [{"alert_id": paused_id}, {"alert_id": live_id}, {"alert_id": None, "kind": "approval"}]
+    assert dispatcher.without_paused(items, db_path=db) == items[1:]
+
+
 def test_draft_calls_draft_artifact_and_marks_source(db: Path, audit_events, monkeypatch) -> None:
     drafted: list[dict] = []
 

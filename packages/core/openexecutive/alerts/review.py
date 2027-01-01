@@ -373,11 +373,17 @@ def gather_evidence(
 
     pool = all_live if all_live is not None else lifecycle.list_live_alerts(limit=200, db_path=db_path, now=now)
     tags = set(alert.topic_tags or [])
+    # The review may message someone about an alert that didn't come in while
+    # paused, in words the model writes from this evidence: one that did is
+    # never named there (nobody is messaged about it, then or later).
+    reaches_out = not _held_during_pause(alert)
     for other in pool:
         if other.id == alert.id:
             continue
         # A private alert is never evidence for one the team may act on.
         if is_private_alert(other):
+            continue
+        if reaches_out and _held_during_pause(other):
             continue
         other_created = parse_aware(other.created_at)
         if other_created is None or other_created <= created:
@@ -394,7 +400,7 @@ def gather_evidence(
     try:
         from openexecutive.api.routes import today as today_route
 
-        items = today_route._build_activity(30, since=created).items
+        items = today_route._build_activity(30, since=created, without_paused=reaches_out).items
         # Activity is company-wide; only items that plainly mention this
         # alert's subject are citable evidence for closing it.
         subject_terms = _subject_terms(f"{alert.headline} {alert.suggested_action}")
@@ -777,6 +783,9 @@ def _apply_merge(ctx: _MoveContext) -> bool:
     if (
         survivor is None or not lifecycle.is_live(survivor, ctx.now)
         or survivor.source in TTL_EXEMPT_SOURCES
+        # A card that came in while paused reaches nobody: folding one that
+        # may still reach someone into it would silence that one too.
+        or (_held_during_pause(survivor) and not _held_during_pause(alert))
         or not alert_store.mark_superseded(ctx.alert_id, survivor.id or -1, db_path=ctx.db_path)
     ):
         return False
@@ -976,6 +985,15 @@ def _apply_suggest_workflow(ctx: _MoveContext) -> None:
            {**ctx.base_details, "workflow_name": v.workflow_name})
 
 
+def _held_during_pause(alert: Alert) -> bool:
+    """Whether the alert came in, or a pause held it, while the Executive was
+    paused (``dispatcher.came_in_while_paused``). The mark stays until it is
+    raised again and pushed after Resume."""
+    from openexecutive.alerts.dispatcher import came_in_while_paused
+
+    return came_in_while_paused(alert)
+
+
 async def apply_verdict(
     alert: Alert,
     verdict: AlertVerdict,
@@ -1033,16 +1051,19 @@ async def apply_verdict(
     # `close` is only ever a consequence of a resolved / stale verdict
     # (handled above); as a standalone move it means nothing.
     move = "none" if verdict.recommended_move == "close" else verdict.recommended_move
+    # An alert that came in during a pause reaches nobody, then or later
+    # (Settings says so): no move that messages someone, only bookkeeping.
+    reaches_out = ctx.can_move and not _held_during_pause(alert)
     if move == "merge":
         if _apply_merge(ctx):
             return "merged"
-    elif move == "route" and ctx.can_move:
+    elif move == "route" and reaches_out:
         await _apply_route(ctx)
-    elif move == "nudge" and ctx.can_move:
+    elif move == "nudge" and reaches_out:
         await _apply_nudge(ctx)
-    elif move == "escalate" and ctx.can_move:
+    elif move == "escalate" and reaches_out:
         await _apply_escalate(ctx)
-    elif move == "draft" and ctx.can_move:
+    elif move == "draft" and reaches_out:
         await _apply_draft(ctx)
     elif move == "suggest_workflow":
         _apply_suggest_workflow(ctx)
