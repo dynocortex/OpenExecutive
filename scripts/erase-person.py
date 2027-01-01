@@ -76,8 +76,11 @@ would otherwise copy it. Both files are rewritten afterwards (VACUUM), so the
 deleted text leaves their free pages too; ``--no-vacuum`` skips that.
 
 A run that stops part-way says so; the same command with a new
-``--backup-dir`` picks up what is left. The search index and files go before
-any row, because the rows are how they are found.
+``--backup-dir`` picks up what is left. Once the People row is blank, their
+name, address and handles are gone from it, so a later run can't search for
+them and says so: the output to keep is that of the run that blanked it. The
+search index and files go before any row, because the rows are how they are
+found.
 
 An address someone else on the People list holds now (a re-registered
 account) is replaced only on audit rows written before that person's row was
@@ -385,6 +388,14 @@ class Person:
     # was made, so their own sign-ins keep their address. By address, the
     # cut-off in the audit log's time format.
     shared_since: dict[str, str] = field(default_factory=dict)
+    # Their People row is blank already, from an earlier run: what it said
+    # is no longer there to search for.
+    blanked: bool = False
+
+
+def blank_name(person_id: int) -> str:
+    """The name an erased person's People row has."""
+    return f"Deleted person {person_id}"
 
 
 def _tables(conn: sqlite3.Connection) -> dict[str, set[str]]:
@@ -571,8 +582,16 @@ _BOOK_THEM_AND_OTHERS = (
     "take_the_lead|book|people:{id},*", "take_the_lead|book|people:*,{id}", "take_the_lead|book|people:*,{id},*",
 )
 
-# Rows under KEPT whose text was written about them: what each text becomes.
+# Rows that stay and whose text was written about them: what each text
+# becomes. The account owner's Home notices from an archive name them; the
+# workflows and cards they list are in the audit row written with each.
 REWORDED: dict[Column, dict[str, str]] = {
+    Column("alerts", "external_id", "person:{id}", only=("source", ("workflows_passed",))): {
+        "headline": "Workflows of Deleted person {id} are now yours", "body": "",
+    },
+    Column("alerts", "external_id", "person:{id}", only=("source", ("cards_passed",))): {
+        "headline": "Cards waiting on Deleted person {id} passed to you", "body": "",
+    },
     Column("take_the_lead_allowed", "key", _MESSAGE_THEM): {"label": "Message Deleted person {id}", "example": ""},
     Column("take_the_lead_allowed", "key", _ASSIGN_THEM): {
         "label": "Assign things to Deleted person {id}", "example": "",
@@ -801,6 +820,10 @@ def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
         if made:
             shared_since[email] = min(_audit_time(m) for m in made)
     name = str(row[0] or "").strip()
+    # The name this script gave is not theirs, and is on the row that stays.
+    blanked = name == blank_name(person_id)
+    if blanked:
+        name = ""
     # A shared address is someone else's too: never searched for.
     needles = sorted({e for e in emails if e not in shared_since} | ({name} if len(name) >= 5 else set()))
     handles: dict[str, str] = {}
@@ -815,7 +838,9 @@ def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
         ).fetchone():
             handles[channel] = handle
     needles += sorted({h for h in handles.values() if len(h) >= 6} - set(needles))
-    return Person(id=person_id, needles=needles, emails=emails, handles=handles, shared_since=shared_since)
+    return Person(
+        id=person_id, needles=needles, emails=emails, handles=handles, shared_since=shared_since, blanked=blanked,
+    )
 
 
 def _audit_time(stamp: str) -> str:
@@ -859,6 +884,29 @@ class Holdings:
     @property
     def artifact_ids(self) -> list[str]:
         return [f"alert:{a}" for a in self.alerts] + [f"run:{r}" for r in self.runs]
+
+
+def passed_workflows(conn: sqlite3.Connection, person: Person) -> dict[str, Any]:
+    """The workflows an archive gave to the account owner, which are found by
+    their number no longer, and other people's whose results went to them: how
+    many, and the audit rows that name them. A workflow's name can hold
+    someone's name, so none is printed."""
+    found: dict[str, Any] = {"owned": 0, "recipient_only": 0, "audit_rows": []}
+    if not {"id", "event_type", "details_json"} <= _tables(conn).get("audit_log", set()):
+        return found
+    for row_id, text in conn.execute(
+        "SELECT id, details_json FROM audit_log WHERE event_type = 'workflows_passed_to_principal' ORDER BY id"
+    ):
+        try:
+            details = json.loads(text)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(details, dict) and details.get("person_id") == person.id:
+            for key in ("owned", "recipient_only"):
+                names = details.get(key)
+                found[key] += len(names) if isinstance(names, list) else 0
+            found["audit_rows"].append(row_id)
+    return found
 
 
 def holdings(conn: sqlite3.Connection, person: Person) -> Holdings:
@@ -1209,6 +1257,7 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
             "kept": kept_counts(conn, person, held),
             "mentions": mention_counts(conn, person),
             "unlinked_sends": unlinked_sends(conn),
+            "passed_workflows": passed_workflows(conn, person),
             "audit": audit_counts(conn, person, held),
             "unmatched_credential_files": unmatched_credential_files(conn),
         }
@@ -1373,7 +1422,7 @@ def archive_and_blank(paths: Paths, person: Person, cleared: int) -> dict[str, A
             "suspended_by", "last_channel", "on_leave_until",
         ) if c in cols]
         sets = ", ".join(["full_name = ?", "role = ''", *(f'"{c}" = NULL' for c in blank)])
-        conn.execute(f"UPDATE people SET {sets} WHERE id = ?", (f"Deleted person {person.id}", person.id))  # noqa: S608
+        conn.execute(f"UPDATE people SET {sets} WHERE id = ?", (blank_name(person.id), person.id))  # noqa: S608
         if "person_emails" in tables:
             conn.execute("DELETE FROM person_emails WHERE person_id = ?", (person.id,))
         conn.commit()
@@ -1461,6 +1510,19 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     """The run, under the reset lock. Refused before any change."""
     person, held, before = survey(paths, args.person_id, at_rest=not args.apply)
     print(json.dumps({"person_id": person.id, "before": before}, indent=2, sort_keys=True))
+    passed = before["passed_workflows"]
+    if passed["audit_rows"]:
+        print(f"{passed['owned']} workflow(s) of theirs went to the account owner when they were archived, and stay, "
+              f"as do {passed['recipient_only']} of other people's that sent them results. Audit row(s) "
+              f"{', '.join(map(str, passed['audit_rows']))} name them: look at each workflow by hand, since its text "
+              "can still name this person.")
+    else:
+        print("No audit row says that workflows of theirs went to the account owner. One can be missing, so this "
+              "doesn't prove that none did.")
+    if person.blanked:
+        print("Their People row was blank already, so their old name, address and handles can't be searched for: "
+              "an empty text_hits proves nothing. Keep the output of the run that blanked it. If that run stopped "
+              "part-way, search by hand for what it couldn't check.")
     if not args.apply:
         print("Report only: nothing was changed. Add --apply to erase.")
         return 0
@@ -1548,6 +1610,9 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         "Something is left: see 'after'. A text hit can be someone else's row that mentions them "
         "(a chat, a document): look at those tables by hand."
         if left
+        else "Nothing found by their number is left, except any row listed as kept. Their name, address and handles were not "
+        "searched for."
+        if person.blanked
         else "Nothing of theirs is left in the database or the index, except the rows listed as kept."
         if kept
         else "Nothing of theirs is left in the database or the index."

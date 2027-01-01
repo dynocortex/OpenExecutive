@@ -1766,7 +1766,7 @@ Then check:
 ### A customer's or supplier's story (optional)
 
 A person can ask what is going on with one customer or supplier ("What's
-going on with Metro before my call?"). Two reads answer it, each as the
+going on with Corlington before my call?"). Two reads answer it, each as the
 person asking: the ERP's `party_activity` (that party's open orders,
 deliveries, unpaid invoices, payments, reminders, quotations, projects,
 issues, feedback and contracts in one company), and `my_dealings_with`, their
@@ -2400,7 +2400,19 @@ team uses that address now, this can end their own connection too, and they then
 have to connect it again.
 
 What stays: their messages in chats other people own, and company facts
-recorded from their words, which are the company's. Backups taken before
+recorded from their words, which are the company's. So do these, which the
+command counts when it lists and when it erases, for the answer to the client:
+
+- the approval cards they were the approver of, with their full text (a reply
+  drafted for their mailbox, for example), whether decided or passed to the
+  account owner when they were archived;
+- the account owner's Home notices about those cards and about their
+  workflows, which name them;
+- the workflows that passed to the account owner, whose steps can hold their
+  words. They are counted from the archive's audit row, so 0 can also mean
+  that the row is missing.
+
+Backups taken before
 still hold the data until they age out (14 days for a hosted install's
 nightly backups); the command says so, for the answer to the client.
 
