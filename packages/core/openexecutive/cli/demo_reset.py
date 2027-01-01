@@ -689,6 +689,20 @@ def clear_people_state(person_ids: list[int], db_path: Path) -> dict[str, int]:
             )
         for table, column in SESSION_STATE:
             counts[table] = counts.get(table, 0) + _delete_in(conn, tables, table, column, sessions)
+        # The open loops their chats opened, whoever owns them: a loop holds
+        # the words of the turn that opened it, and once the sessions below
+        # are gone, archiving them could no longer find these
+        # (people.store._after_archive).
+        if "originating_session_id" in tables.get("scheduled_actions", set()):
+            from openexecutive.attunement.open_loops import OPEN_LOOP_KIND
+
+            for start in range(0, len(sessions), 500):
+                chunk = sessions[start:start + 500]
+                marks = ",".join("?" * len(chunk))
+                counts["open_loops"] = counts.get("open_loops", 0) + conn.execute(
+                    f"DELETE FROM scheduled_actions WHERE kind = ? AND originating_session_id IN ({marks})",  # noqa: S608
+                    (OPEN_LOOP_KIND, *chunk),
+                ).rowcount
         for table, column in PERSON_STATE:
             counts[table] = counts.get(table, 0) + _delete_in(conn, tables, table, column, person_ids)
         counts["sessions"] = _delete_in(conn, tables, "sessions", "session_id", sessions)

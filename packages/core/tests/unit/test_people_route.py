@@ -90,7 +90,9 @@ def test_list_excludes_archived_by_default(client: TestClient) -> None:
 
 
 def test_list_include_archived(client: TestClient) -> None:
-    client.post("/people", json={"full_name": "Active"})
+    # Archived people are the principal's to list: with no principal on the
+    # roster nobody is the principal, so this install has one.
+    client.post("/people", json={"full_name": "Active", "is_principal": True, "email": "alex@example.com"})
     create = client.post("/people", json={"full_name": "Archived"})
     pid = create.json()["id"]
     client.post(f"/people/{pid}/archive")
