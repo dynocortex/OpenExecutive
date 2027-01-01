@@ -741,3 +741,35 @@ async def test_the_narratives_erp_figures_are_held_to_the_reports(
         morning_brief.PRINCIPAL_DELIVERY.reset(token)
     brief = next(e for e in events if e.type == "artifact").content
     assert "10.00 USD" in brief and "1234.56" not in brief
+
+
+@pytest.mark.asyncio
+async def test_the_brief_and_the_digest_ask_for_activity_without_paused_alerts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both message the principal, so neither may mention an alert that came
+    in while paused (``_build_activity(without_paused=True)``)."""
+    from openexecutive import providers
+    from openexecutive.workflows.end_of_day_digest import (
+        EndOfDayDigestInput,
+        EndOfDayDigestWorkflow,
+    )
+
+    _capture(monkeypatch)
+    _stub_aggregators(monkeypatch)
+    asked: list[dict[str, object]] = []
+
+    def _spy(limit: int, since: object = None, **kw: object) -> ActivityResponse:
+        asked.append(kw)
+        return ActivityResponse(items=[])
+
+    monkeypatch.setattr(today_route, "_build_activity", _spy)
+    [e async for e in MorningBriefWorkflow().run(MorningBriefInput(), MagicMock())]
+    assert asked and asked[-1].get("without_paused") is True
+
+    _ground_in_isolation(monkeypatch)
+    monkeypatch.setattr(providers, "get_provider", lambda _m: _SeqProvider(["**Still pending**\n- Renew Acme"] * 3))
+    monkeypatch.setattr("openexecutive.agents.utility_fast.get_fast_model", lambda: "claude-test")
+    asked.clear()
+    [e async for e in EndOfDayDigestWorkflow().run(EndOfDayDigestInput(), MagicMock())]
+    assert asked and asked[-1].get("without_paused") is True
