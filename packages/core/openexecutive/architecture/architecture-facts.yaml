@@ -5624,7 +5624,9 @@ scheduler:
     ask don't start. alerts.dispatcher
     (dispatch_all, push_to_named) keeps the card only and adds
     HELD_WHILE_PAUSED to channels_attempted; /today shows it as held_note,
-    and it isn't pushed on resume. Why: a person's own tap that sends one
+    and it isn't pushed on resume. A repeat after resume is pushed when it is
+    graver (high or urgent) while the card is unread, or as a new alert when
+    the card was already dealt with (coalesce_alert folds into unread only). Why: a person's own tap that sends one
     thing they see may work while paused, anything that decides by itself
     what to send may not. tests/unit/test_pause_covers_senders.py traces every
     sender back to its entry points and holds the reason for each
