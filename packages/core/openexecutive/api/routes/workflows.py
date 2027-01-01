@@ -613,7 +613,7 @@ async def save_designer_edit(name: str, request: Request) -> dict[str, Any]:
     # Saving a designer edit changes the workflow: its creator's or the
     # principal's, as PUT is (``_delete_rule``).
     _refuse_unless_may_change(name, request)
-    session = designer_routes._get_session(session_id)
+    session = designer_routes._get_session(session_id, request)
     with designer_routes._one_turn(session):
         original = session.original
         if session.editing != name or original is None:
