@@ -21,7 +21,7 @@ TEAMMATE = SimpleNamespace(id=2, email="sam@co.example")
 def _card(payload: dict[str, Any], approver: int = 1) -> SimpleNamespace:
     return SimpleNamespace(
         id=7, decision_class="take_the_lead_action", approver_person_id=approver, status=decisions.STATUS_PROPOSED,
-        proposed_payload_json=json.dumps(payload), channel="telegram",
+        proposed_payload_json=json.dumps(payload), channel="telegram", passed_at=None,
     )
 
 

@@ -133,6 +133,21 @@ def _served_json(raw: str | None) -> str | None:
 
 
 def _served(instance: DecisionInstance, request: Request | None = None) -> DecisionInstance:
+    """``_served_body``, and for a card passed to the principal because its
+    approver left (``people.leaver_cards``), who it was waiting on and what
+    it says."""
+    served = _served_body(instance, request)
+    if not instance.passed_at:
+        return served
+    from openexecutive.people.leaver_cards import card_words
+    from openexecutive.people.store import get_person
+
+    leaver = get_person(instance.approver_person_id) if instance.approver_person_id is not None else None
+    name = (getattr(leaver, "full_name", "") or "").strip() or "someone who left"
+    return served.model_copy(update={"passed_from": name, "passed_text": card_words(instance)})
+
+
+def _served_body(instance: DecisionInstance, request: Request | None = None) -> DecisionInstance:
     """A held step as a page reads it: plain details, and no file's bytes
     (``orchestrator.card_details.served``), in what was proposed and in what
     was carried out (``final_payload_json`` copies the input). Approve reads
@@ -360,6 +375,26 @@ def _unsigned_teammates_erp_card(instance: DecisionInstance, request: Request) -
         return True
 
 
+# A card passed to the principal because its approver left is never carried
+# out, by anyone (people.leaver_cards).
+PASSED_REFUSAL = (
+    "This was waiting on someone who has left, so it can't be carried out as them. "
+    "Do it yourself if it still matters, then dismiss it."
+)
+
+
+def _passed_to_caller(instance: DecisionInstance, request: Request) -> bool:
+    """Whether ``instance`` was passed to the principal because its approver
+    was archived, and the caller is the principal. Fails closed."""
+    if not instance.passed_at:
+        return False
+    try:
+        return _approver_is_principal(request)
+    except Exception:
+        logger.exception("decisions: checking the principal failed — the passed card stays hidden")
+        return False
+
+
 def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     """The instance, or 404 — also for a private one when the caller is not
     the principal, and for one only its approver may see when the caller is
@@ -369,6 +404,8 @@ def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     if instance is None:
         raise HTTPException(status_code=404, detail="Decision instance not found")
     if _approver_only(instance):
+        if _passed_to_caller(instance, request):
+            return instance
         if not _caller_is_approver(instance, request) or _unsigned_teammates_erp_card(instance, request):
             raise HTTPException(status_code=404, detail="Decision instance not found")
         return instance
@@ -544,6 +581,10 @@ def _resolver(instance: DecisionInstance, request: Request) -> int | None:
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     caller = _resolve_caller_person_id(request)
+    if _approver_only(instance) and caller is not None and _passed_to_caller(instance, request):
+        # Passed to the principal: theirs to dismiss (never to approve,
+        # ``approve_decision``).
+        return caller
     if _approver_only(instance):
         # A card only its own person answers (an ERPNext draft they asked
         # for): a demo person may answer theirs too.
@@ -653,7 +694,8 @@ def get_decisions(
         instances = list_instances(decision_class, status=status, limit=500)
         return [
             _served(i, request) for i in instances
-            if i.approver_person_id == caller and not _unsigned_teammates_erp_card(i, request)
+            if (i.approver_person_id == caller and not _unsigned_teammates_erp_card(i, request))
+            or (spec.approver_only and _passed_to_caller(i, request))
         ][:limit]
     if _approver_is_principal(request):
         return [_served(i, request) for i in list_instances(decision_class, status=status, limit=limit)]
@@ -1474,6 +1516,8 @@ async def approve_decision(
     instance = _visible_instance(instance_id, request)
     spec = _spec_for(instance)
     resolver = _resolver(instance, request)
+    if instance.passed_at:
+        raise HTTPException(status_code=409, detail=PASSED_REFUSAL)
     if instance.status != STATUS_PROPOSED:
         raise HTTPException(
             status_code=409,
@@ -1487,7 +1531,10 @@ async def reject_decision(instance_id: int, body: RejectBody, request: Request) 
     instance = _visible_instance(instance_id, request)
     spec = _spec_for(instance)
     resolver = _resolver(instance, request)
-    if spec.pre_reject is not None and not spec.pre_reject(instance, request):
+    # A passed card's own check would look for its approver, who has left:
+    # the principal check above stands in for it.
+    passed = _passed_to_caller(instance, request)
+    if not passed and spec.pre_reject is not None and not spec.pre_reject(instance, request):
         raise HTTPException(status_code=404, detail="Decision instance not found")
     return _served(await _reject(instance, spec, resolver), request)
 
@@ -1583,6 +1630,8 @@ async def resolve_in_chat(
         raise HTTPException(status_code=404, detail="This card is no longer there.")
     if not approve:
         return await _reject(instance, spec, person.id)
+    if instance.passed_at:
+        raise HTTPException(status_code=409, detail=PASSED_REFUSAL)
     if instance.status != STATUS_PROPOSED:
         raise HTTPException(status_code=409, detail="This card was already handled.")
     if instance.decision_class == _CALENDAR_CLASS:
