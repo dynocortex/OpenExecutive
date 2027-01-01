@@ -33,6 +33,14 @@ class _Provider:
         return self.response
 
 
+@pytest.fixture(autouse=True)
+def _trusted_local_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call with no caller here is the owner's own on a fresh install, as
+    in the interview route's tests; who else may is tested below."""
+    monkeypatch.setattr("openexecutive.utils.deployment.is_local_login", lambda: True)
+    monkeypatch.setenv("ALLOWED_EMAILS", "bob@example.com,dana@example.com")
+
+
 @pytest.fixture()
 def provider(monkeypatch: pytest.MonkeyPatch) -> _Provider:
     prov = _Provider()
@@ -214,3 +222,34 @@ def test_a_website_team_page_counts_toward_team() -> None:
     # interview; reading the page as Personal first would drop the rest.
     assert "even before the user says which of them they are" in un.SYSTEM
     assert "serve the company as a client or advisor" in un.SYSTEM
+
+
+def test_once_there_is_an_owner_only_they_may_have_it_read(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+) -> None:
+    """The owner's step, as starting the interview is: a teammate is refused
+    before any file, site or model is read."""
+    from openexecutive.people import store as people_store
+
+    db = tmp_path / "people.db"
+    monkeypatch.setattr(people_store, "DB_PATH", db)
+    people_store.initialize_db(db)
+    people_store.upsert_person(full_name="Dana Reyes", email="dana@example.com", is_principal=True)
+    people_store.upsert_person(full_name="Bob Lin", email="bob@example.com")
+    read: list[str] = []
+
+    async def _fake(text: str) -> un.Understanding:
+        read.append(text)
+        return un.Understanding(mode="team")
+
+    async def _site(website: str) -> Any:
+        read.append(website)
+        return website, []
+
+    monkeypatch.setattr(un, "understand", _fake)
+    monkeypatch.setattr(route, "_read_site", _site)
+    data = {"description": "We sell tools.", "website": "https://example.com"}
+    refused = client.post("/onboard/interview/understand", data=data, headers={"x-caller-email": "bob@example.com"})
+    assert refused.status_code == 403 and read == []
+    allowed = client.post("/onboard/interview/understand", data=data, headers={"x-caller-email": "dana@example.com"})
+    assert allowed.status_code == 200 and read == ["https://example.com", "We sell tools."]
