@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
+    from openexecutive.memory.company_profile import PrioritiesYear
     from openexecutive.memory.workspace_settings import WorkspaceSettings
 
 # Matches a relative run_at sentinel like "+30s", "+5m", or "+1h" used by
@@ -336,7 +337,7 @@ async def _load_from_dir(
             except Exception:
                 logger.exception("fixture load: refreshing the backed-up workspace settings failed")
 
-        summary = await _apply_state_from_source(fixture_dir, settings)
+        summary = await _apply_state_from_source(fixture_dir, settings, profile_year="now")
 
         # Record which fixture is active so the UI can show it and so a
         # subsequent load() knows not to take a fresh snapshot.
@@ -436,7 +437,8 @@ def list_all_fixtures() -> list[dict[str, Any]]:
 
 
 async def _apply_state_from_source(
-    source_dir: Path, settings: Any, *, demo_reset: bool = False, keep_research: bool = False
+    source_dir: Path, settings: Any, *, demo_reset: bool = False, keep_research: bool = False,
+    profile_year: PrioritiesYear = "keep",
 ) -> dict[str, Any]:
     """Apply profile.yaml + docs/ + memory.json + people.yaml + departments.yaml
     from ``source_dir`` to the live company state.
@@ -454,6 +456,11 @@ async def _apply_state_from_source(
     caller before step 1 replaces the profile) keeps the last research run's
     alerts, watch rows and run row instead (``monitoring/research/carry.py``),
     so the scan runs weekly rather than after every reset.
+
+    ``profile_year`` is how the profile's priorities get their year
+    (``memory.company_profile.PrioritiesYear``): "keep" for the user's own
+    backup, exactly as it was saved; "now" for a bundled fixture or demo,
+    whose priorities stand for this year.
     """
     from openexecutive.knowledge.store import ChromaDBStore
     from openexecutive.memory.company_profile import CompanyProfile
@@ -484,7 +491,7 @@ async def _apply_state_from_source(
     )
 
     # ── 1. Write profile.yaml (empty profile is fine — produces empty company)
-    profile.save_to_yaml(settings.company_profile_path)
+    profile.save_to_yaml(settings.company_profile_path, priorities=profile_year)
 
     # ── 2. Replace company/docs/ ───────────────────────────────────────────
     company_docs_dir: Path = settings.company_profile_path.parent / "docs"

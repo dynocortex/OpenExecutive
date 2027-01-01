@@ -106,7 +106,8 @@ _BLANK_WIPE_TABLES = (
     # status, awaiting_count, awaiting_reply_count, overdue, on_leave_until,
     # reachable_now, authority_scope, department_slugs, the hour-bucketed
     # soonest_sla_at / oldest_awaiting_reply_at / next_window_at /
-    # last_contact_at, and the UTC day — every one of them a per-person signal,
+    # last_contact_at, shares_work_style, and the UTC day — every one of them a
+    # per-person signal,
     # and NOT the person's name, the person's id, or the company. The cache key
     # is person_id, a reused autoincrement PK. So an outgoing principal and a
     # freshly seeded incoming principal hash identically whenever those signals
@@ -510,7 +511,9 @@ async def _restore_slot_state(
         if profile_path.exists()
         else CompanyProfile()
     )
-    profile.save_to_yaml(settings.company_profile_path)
+    # Another company's whole profile put back: its priorities' year exactly
+    # as its slot saved it, never this year's.
+    profile.save_to_yaml(settings.company_profile_path, priorities="keep")
     _replace_dir_copy(slot / "docs", company_dir / "docs")
     (company_dir / "docs").mkdir(parents=True, exist_ok=True)
     _replace_dir_copy(slot / "skills", company_dir / "skills")
@@ -917,9 +920,14 @@ def _write_generated_slot(
         bundle_to_serialized,
         materialize_to_dir,
     )
+    from openexecutive.memory.company_profile import CompanyProfile
 
     serialized = bundle_to_serialized(bundle, intake_description)
     materialize_to_dir(serialized, slot)
+    # The intake states the client's goals now: its priorities are this
+    # year's, kept as such when the slot is switched in ("keep").
+    profile_path = slot / "profile.yaml"
+    CompanyProfile.load_from_yaml(profile_path).save_to_yaml(profile_path, priorities="now")
     _write_meta(
         slot,
         origin="generated",

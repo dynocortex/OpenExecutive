@@ -668,3 +668,55 @@ async def test_executive_pause_survives_switch_to_a_pre_pause_slot(
     state = pause_store.get_pause_state()
     assert state.paused is True
     assert state.reason == "holiday"
+
+
+@pytest.mark.parametrize("beta_year", [2026, None])
+async def test_a_switch_keeps_each_clients_priorities_year(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, beta_year: int | None
+) -> None:
+    # In January, a client's whole profile put back keeps its priorities' year
+    # as its slot saved it: never this year's, even beside another company's
+    # same list, and a list saved without one stays without one.
+    from openexecutive.memory import company_profile
+    from openexecutive.memory.company_profile import CompanyProfile
+
+    monkeypatch.setattr(company_profile, "_company_year", lambda: 2027)
+
+    def profile(name: str, year: int | None) -> str:
+        extra = f"    year: {year}\n" if year is not None else ""
+        return f"company:\n  name: {name}\n  strategic_priorities:\n    current_year:\n    - Grow\n{extra}"
+
+    def live_year() -> int | None:
+        return CompanyProfile.load_from_yaml(env.settings.company_profile_path).strategic_priorities.year
+
+    _seed_live_company(env, "Acme Corp")
+    env.settings.company_profile_path.write_text(profile("Acme Corp", 2026))
+    await create_client_slot(env.settings, display_name="Acme Corp", source="current")
+    await create_client_slot(env.settings, display_name="Beta Inc", source="blank")
+    (env.company / "_client_slots" / "beta_inc" / "profile.yaml").write_text(profile("Beta Inc", beta_year))
+
+    await activate_client_slot(env.settings, "beta_inc")
+    assert live_year() == beta_year
+    await activate_client_slot(env.settings, "acme_corp")
+    assert live_year() == 2026
+    await activate_client_slot(env.settings, "beta_inc")  # after Beta's save-back
+    assert live_year() == beta_year
+
+
+async def test_a_generated_client_s_priorities_are_this_years(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import company_profile
+    from openexecutive.memory.company_profile import CompanyProfile
+
+    monkeypatch.setattr(company_profile, "_company_year", lambda: 2027)
+    bundle = _intake_bundle()
+    bundle["profile"]["strategic_priorities"] = {"current_year": ["Grow installs"]}
+    await create_client_slot(
+        env.settings, display_name="Meridian Solar", source="generated", bundle=bundle, intake_description="notes",
+    )
+    slot_profile = CompanyProfile.load_from_yaml(env.company / "_client_slots" / "meridian_solar" / "profile.yaml")
+    assert slot_profile.strategic_priorities.current_year == ["Grow installs"]
+    assert slot_profile.strategic_priorities.year == 2027
+    await activate_client_slot(env.settings, "meridian_solar")
+    assert CompanyProfile.load_from_yaml(env.settings.company_profile_path).strategic_priorities.year == 2027

@@ -1081,7 +1081,7 @@ async def demo_reset(bundle_dir: Path, settings: Any) -> dict[str, Any]:
                 gone_ids = sorted({*demo_ids, *fictional_ids})
                 gone_sessions = honcho_sessions(gone_ids, DB_PATH)
                 summary = await fixture_loader._apply_state_from_source(
-                    staged, settings, demo_reset=True, keep_research=keep_research
+                    staged, settings, demo_reset=True, keep_research=keep_research, profile_year="now",
                 )
                 cleared = clear_people_state(gone_ids, DB_PATH)
                 correspondents, correspondents_skipped = seed_correspondents(bundle.correspondents)
