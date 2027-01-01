@@ -556,3 +556,55 @@ async def test_the_standup_knows_its_principal_and_drops_stale_flags(
     system = str(calls[0]["system"])
     assert "never copy a flag from it unless today's input shows the same problem" in system
     assert "'the principal', never by name" in system
+
+
+@pytest.mark.asyncio
+async def test_the_standup_never_sees_an_alert_that_came_in_while_paused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The standup may message people. An alert that came in during a pause
+    reaches nobody, then or later, so it is in neither the open alerts nor
+    the proposals the standup is given."""
+    db = tmp_path / "refl_paused.db"
+    _setup_isolated_db(db, monkeypatch)
+    from openexecutive import providers
+    from openexecutive.alerts import store as alert_store
+    from openexecutive.departments import store as dept_store
+    from openexecutive.people import store as people_store
+    from openexecutive.scheduler import pause
+    from openexecutive.workflows import persistence as wf_persistence
+
+    # Every store the activity feed reads, so the feed is really built.
+    for module in (alert_store, dept_store, people_store, wf_persistence):
+        monkeypatch.setattr(module, "DB_PATH", db)
+    alert_store.initialize_db(db)
+    dept_store.initialize_db(db)
+    people_store.initialize_db(db)
+    wf_persistence.initialize_runs_db(db)
+    for headline, paused in (("Pallet count wrong", True), ("Invoice disputed", False)):
+        monkeypatch.setattr(pause, "is_paused", lambda paused=paused: paused)
+        alert_store.insert_alert(
+            source="triage", external_id=f"ext-{headline}", severity="high",
+            headline=headline, body=f"body of {headline}",
+        )
+    monkeypatch.setattr(pause, "is_paused", lambda: False)
+
+    calls: list[dict[str, Any]] = []
+
+    class _Capture:
+        async def messages_create(self, **kwargs: Any) -> _FakeResponse:
+            calls.append(kwargs)
+            return _FakeResponse("**Quiet:** Nothing else.")
+
+    monkeypatch.setattr(providers, "get_provider", lambda _model: _Capture())
+
+    async for _event in ExecutiveReflectionWorkflow().run(
+        inputs=ExecutiveReflectionInput(), store=None,  # type: ignore[arg-type]
+    ):
+        pass
+
+    assert "aggregation failed" not in caplog.text
+    content = calls[0]["messages"][0]["content"]
+    assert "alert_raised: Invoice disputed" in content  # the activity feed was built
+    assert "Invoice disputed" in content
+    assert "Pallet count wrong" not in content
