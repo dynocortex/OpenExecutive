@@ -754,7 +754,7 @@ export interface CompanyDoc {
   record?: DocRecord | null;
   /** Whether the viewer may link it to a record or remove its link. */
   may_tag?: boolean;
-  /** Whether the viewer may delete it (a standing rule: the owner only). */
+  /** Whether the viewer may delete it: its uploader or the owner, and a standing rule the owner only. */
   may_delete?: boolean;
 }
 

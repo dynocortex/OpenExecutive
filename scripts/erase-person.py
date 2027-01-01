@@ -134,7 +134,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     department_action_held department_created department_deleted department_updated
     directory_admit directory_person_created directory_person_linked directory_person_restored
     directory_person_suspended directory_person_unlinked directory_person_updated directory_sync
-    document_share_stopped document_shared dynamic_workflow erp_file_deleted erp_file_downloaded
+    document_deleted document_replaced document_share_stopped document_shared dynamic_workflow erp_file_deleted erp_file_downloaded
     erp_file_made erp_file_refused erp_file_used erpnext_a2a_exchange erpnext_a2a_refused
     erpnext_alert_kept_up erpnext_authority_read erpnext_carried erpnext_credit_approver_checked
     erpnext_draft_already_open erpnext_draft_changed erpnext_draft_configurer_refused
