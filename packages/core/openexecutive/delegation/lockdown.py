@@ -37,10 +37,10 @@ read is checked for attempts to steer the Executive
 Careful holds all of it after any mail read; Balanced holds all of it only
 once a mail read was flagged or too big to check, or while a read waits for
 its check (``mail_lock_holds``); Hands-off holds none of it on the
-principal's own turn. Below Hands-off, a mail read keeps the posts to
-everyone and the roster and authority changes (``MAIL_PRIVATE_WITHHELD_TOOLS``)
-waiting even once the check cleared it: they would spread the owner's private
-mail. On Hands-off they run like anything else.
+principal's own turn. At every level, Hands-off included, a mail read keeps
+the posts to everyone and the roster and authority changes
+(``MAIL_PRIVATE_WITHHELD_TOOLS``) waiting even once the check cleared it:
+they would spread the owner's private mail.
 
 The dispatch guard in ``orchestrator.executive`` refuses a withheld call
 without changing the offered tool list (the cached prefix stays the same all
@@ -423,8 +423,8 @@ def mail_turn_withholds(
     """Whether a call to ``tool_name`` is refused on the turn in progress for
     the owner's mail it read (or reads this round, ``reading_now``): what
     ``mail_touched_withholds`` refuses while the lockdown holds
-    (``mail_lock_holds``), and below Hands-off the posts to everyone and the
-    roster changes (``MAIL_PRIVATE_WITHHELD_TOOLS``). ``pinned`` is the
+    (``mail_lock_holds``), and at every level, Hands-off included, the posts
+    to everyone and the roster changes (``MAIL_PRIVATE_WITHHELD_TOOLS``). ``pinned`` is the
     turn's ``TurnDelegation`` when the caller has it (the chat loop), else the
     bound session's. Never raises; fails closed."""
     from openexecutive.delegation.settings import turn_delegation

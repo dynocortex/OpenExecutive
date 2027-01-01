@@ -123,6 +123,9 @@ class ErpnextViewsEvent(_Event):
     # True when the reply asks the person to open the report: the panel opens
     # ``call``'s view beside it.
     open_call: bool = False
+    # The one list the answer came from (``TurnViews.show_list``), for
+    # oe_connector's "Show these in the list" link; absent otherwise.
+    show_list: dict[str, Any] | None = None
     session_id: str | None = None
 
 
