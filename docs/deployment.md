@@ -2381,7 +2381,8 @@ out in them.
 
 The command doesn't touch their Act as me credential file. Archiving deletes
 it now, but not for someone archived on an older version, so check for it, for
-each address they had, and delete it if it's there:
+each address they had, and delete it if it's there, unless someone on the team
+uses that address now (archiving frees it, and the file is then theirs):
 
 ```bash
 docker compose exec api python -c "from openexecutive.delegation.gmail import credential_path as p; print(p('<their address>'))"
