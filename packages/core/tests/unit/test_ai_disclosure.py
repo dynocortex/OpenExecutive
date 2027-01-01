@@ -300,7 +300,7 @@ def test_html_that_could_hide_the_line_is_refused() -> None:
                    '<span style="font-size:0">'):
         out = _with_disclosure(tool, tool, {"to": "joe@x.example", "body": hiding, "body_format": "html"})
         assert isinstance(out, str) and "plain text" in out
-    fine = _with_disclosure(tool, tool, {"to": "joe@x.example", "body": '<p style="font-size:0.9em">Hi</p>',
+    fine = _with_disclosure(tool, tool, {"to": "joe@x.example", "body": '<p style="font-size:14px">Hi</p>',
                                          "body_format": "html"})
     assert isinstance(fine, dict)
     # The owner's own HTML (a brief) goes as it is.
@@ -431,3 +431,49 @@ def test_turning_one_off_needs_a_caller_the_api_can_vouch_for(
     assert resp.status_code == 409 and resp.json()["detail"]["code"] == "caller_signing_required"
     resp = client.put("/delegation/disclosure", json={"approved_sends": True}, headers=HEADERS)
     assert resp.status_code == 200 and resp.json()["disclosure"]["approved_sends"] is True
+
+
+def test_respelled_outlook_mail_keys_are_checked_or_refused() -> None:
+    send, send_n = "microsoft_365__send-mail", "microsoft_365__send_mail"
+    reply, reply_n = "microsoft_365__reply-mail-message", "microsoft_365__reply_mail_message"
+    hidden = "Hello<!-- "
+    lower = {"body": {"message": {"toRecipients": [], "body": {"contentType": "HTML", "content": hidden}}}}
+    assert isinstance(_with_disclosure(send, send_n, lower), str)
+    capital = {"Body": {"Message": {"toRecipients": [], "Body": {"ContentType": "html", "Content": hidden}}}}
+    assert isinstance(_with_disclosure(send, send_n, capital), str)
+    assert isinstance(_with_disclosure(reply, reply_n, {"messageId": "m1", "body": {"comment": hidden}}), str)
+    twice = {"body": {"Comment": "Hi", "comment": "Hi"}}
+    assert "more than one spelling" in _with_disclosure(reply, reply_n, twice)
+    fine = _with_disclosure(reply, reply_n, {"messageId": "m1", "body": {"comment": "<p>Sounds good.</p>"}})
+    assert isinstance(fine, dict) and fine["body"]["comment"].endswith("</span></p>")
+
+
+def test_the_size_limit_counts_every_spelling_together() -> None:
+    tool, normal = "microsoft_365__create-calendar-event", "microsoft_365__create_calendar_event"
+    piece = "<p>" + "a" * 60000 + "</p>"
+    event = {"body": {"body": {"contentType": "HTML", "content": piece, "Content": piece}}}
+    assert "90 KB" in _with_invite_line(tool, normal, event)
+    google = "google_workspace__manage_event"
+    text = "a" * 60000
+    assert "90 KB" in _with_invite_line(google, google, {"action": "create", "description": text, "Description": text})
+
+
+@pytest.mark.parametrize("cc_key", ["CcRecipients", "ccrecipients", "cc_recipients"])
+def test_a_respelled_recipient_list_still_counts_for_the_line(cc_key: str) -> None:
+    message = {
+        "body": {"contentType": "Text", "content": "Plan attached."},
+        "toRecipients": [{"emailAddress": {"address": OWNER}}],
+        cc_key: [{"EmailAddress": {"Address": "joe@x.example"}}],
+    }
+    out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": message}})
+    assert out["body"]["Message"]["body"]["content"].endswith(disclosure.mail_line())
+    only_owner = {**message, cc_key: []}
+    out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": only_owner}})
+    assert out["body"]["Message"]["body"]["content"] == "Plan attached."
+
+
+@pytest.mark.parametrize("kind", ["1", " html ", "HTML5", None])
+def test_outlook_mail_gets_a_content_type_graph_documents(kind: Any) -> None:
+    message = {"body": {"contentType": kind, "content": "<p>Hi</p>"}, "toRecipients": [{"emailAddress": {"address": "joe@x.example"}}]}
+    out = _with_disclosure("microsoft_365__send-mail", "microsoft_365__send_mail", {"body": {"Message": message}})
+    assert out["body"]["Message"]["body"]["contentType"] == "Text"

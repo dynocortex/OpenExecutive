@@ -2923,13 +2923,24 @@ def _mail_recipients(*values: Any) -> list[str]:
 
 
 def _m365_recipients(message: dict[str, Any]) -> list[str]:
+    """Every address on a Graph message, its keys read in any case or form:
+    a list spelled another way still counts, so mail that also goes to
+    others never looks as if it goes only to the principal. An entry that
+    can't be read counts as someone else."""
     found: list[str] = []
-    for key in ("toRecipients", "ccRecipients", "bccRecipients"):
-        entries = message.get(key)
-        for entry in entries if isinstance(entries, list) else []:
-            address = entry.get("emailAddress") if isinstance(entry, dict) else None
-            if isinstance(address, dict) and isinstance(address.get("address"), str):
-                found.append(address["address"])
+    for list_key in ("toRecipients", "ccRecipients", "bccRecipients"):
+        for key in _keys_for(message, list_key):
+            entries = message[key]
+            if entries is None:
+                continue
+            for entry in entries if isinstance(entries, list) else [entries]:
+                addresses: list[Any] = []
+                if isinstance(entry, dict):
+                    for ek in _keys_for(entry, "emailAddress"):
+                        if isinstance(entry[ek], dict):
+                            addresses += [entry[ek][ak] for ak in _keys_for(entry[ek], "address")]
+                strings = [a for a in addresses if isinstance(a, str)]
+                found += strings or ["<unreadable recipient>"]
     return found
 
 
@@ -2941,20 +2952,23 @@ def _with_disclosure(
     that could hide it. Runs after every gate, on a copy; a shape it doesn't
     know is left as it is. ``bare``: the acknowledgement to a new sender,
     whose line names nobody."""
-    from openexecutive.orchestrator.disclosure import applies, hides_what_follows, with_mail_line
+    from openexecutive.orchestrator import disclosure
+    from openexecutive.orchestrator.disclosure import applies, with_mail_line
 
     def html_refusal(key: str, text: str, recipients: list[str] | None) -> str | None:
-        if applies(recipients) and hides_what_follows(text):
-            return _refuse(
-                str(tool_name), key, "<hidden-markup>",
-                reason=(
-                    "this HTML has markup that can hide text after it (a comment, a style or "
-                    "script block, or text styled out of sight), so the line saying it was "
-                    "written by an AI could be hidden — refusing. Send it as plain text, or "
-                    "as HTML without that markup."
-                ),
-            )
-        return None
+        if not applies(recipients):
+            return None
+        what = disclosure.html_refusal(text)
+        if what is None:
+            return None
+        return _refuse(
+            str(tool_name), key, "<hidden-markup>",
+            reason=(
+                f"this HTML has {what}, which could hide the line saying it was written by an "
+                "AI, so it isn't sent — refusing. Send it as plain text, or as HTML with only "
+                "simple formatting, every tag closed."
+            ),
+        )
 
     if tool_name in _GATED_GMAIL_TOOLS:
         out = dict(arguments)
@@ -2973,35 +2987,61 @@ def _with_disclosure(
         return out
     if normalized not in _GATED_M365_MAIL_TOOLS or normalized == _M365_SEND_DRAFT_TOOL:
         return arguments
-    body = arguments.get("body")
-    if not isinstance(body, dict):
+    # Keys are read in any case or form, as Graph reads them; more than one
+    # spelling of one is refused, so the check and the line can't be sent
+    # under one spelling while the server reads another.
+    def one_key(mapping: dict[str, Any], name: str) -> str | None:
+        keys = _keys_for(mapping, name)
+        if len(keys) > 1:
+            raise ValueError(name)
+        return keys[0] if keys else None
+
+    try:
+        body_key = one_key(arguments, "body")
+        body = arguments.get(body_key) if body_key else None
+        if not isinstance(body, dict):
+            return arguments
+        body = dict(body)
+        # A reply or forward carries its words as Comment, which Graph puts in
+        # the HTML reply; a new message or a draft as a Graph message (under
+        # Message for send_mail).
+        comment_key = one_key(body, "Comment")
+        if comment_key and isinstance(body[comment_key], str) and body[comment_key]:
+            refused = html_refusal(comment_key, body[comment_key], None)
+            if refused is not None:
+                return refused
+            body[comment_key] = with_mail_line(body[comment_key], as_html=True)
+            return {**arguments, str(body_key): body}
+        message_key = one_key(body, "Message")
+        wrapped = message_key is not None and isinstance(body[message_key], dict)
+        message = dict(body[message_key]) if wrapped and message_key else body
+        content_key = one_key(message, "body")
+        content = message.get(content_key) if content_key else None
+        if not isinstance(content, dict):
+            return arguments
+        text_key = one_key(content, "content")
+        type_key = one_key(content, "contentType")
+    except ValueError as twice:
+        return _refuse(
+            str(tool_name), str(twice), "<respelled>",
+            reason=f"{twice} is given in more than one spelling — refusing. Give it once.",
+        )
+    if not (text_key and isinstance(content[text_key], str) and content[text_key]):
         return arguments
-    body = dict(body)
-    # A reply or forward carries its words as Comment, which Graph puts in
-    # the HTML reply; a new message or a draft as a Graph message (under
-    # Message for send_mail).
-    if isinstance(body.get("Comment"), str) and body["Comment"]:
-        refused = html_refusal("Comment", body["Comment"], None)
-        if refused is not None:
-            return refused
-        body["Comment"] = with_mail_line(body["Comment"], as_html=True)
-        return {**arguments, "body": body}
-    wrapped = isinstance(body.get("Message"), dict)
-    message = body["Message"] if wrapped else body
-    content = message.get("body")
-    if not (isinstance(content, dict) and isinstance(content.get("content"), str) and content["content"]):
-        return arguments
-    as_html = str(content.get("contentType") or "").lower() == "html"
+    as_html = str(content.get(type_key) or "").lower() == "html" if type_key else False
     recipients = _m365_recipients(message)
-    refused = html_refusal("body", content["content"], recipients) if as_html else None
+    refused = html_refusal("body", content[text_key], recipients) if as_html else None
     if refused is not None:
         return refused
+    # contentType is written as one of the two values Graph documents, so
+    # the server can't read as HTML a body that was checked as text.
     content = {
-        **content,
-        "content": with_mail_line(content["content"], recipients=recipients, as_html=as_html),
+        **{k: v for k, v in content.items() if k != type_key},
+        "contentType": "HTML" if as_html else "Text",
+        text_key: with_mail_line(content[text_key], recipients=recipients, as_html=as_html),
     }
-    message = {**message, "body": content}
-    return {**arguments, "body": {**body, "Message": message} if wrapped else message}
+    message = {**message, str(content_key): content}
+    return {**arguments, str(body_key): {**body, str(message_key): message} if wrapped else message}
 
 
 # Calendar tools that write an event the Executive's calendar sends to its
@@ -3041,19 +3081,19 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
         add_mail_line,
         enabled,
         hides_what_follows,
+        html_refusal,
     )
 
     if not enabled():
         return arguments
 
-    def refusal(key: str) -> str:
+    def refusal(key: str, what: str) -> str:
         return _refuse(
             str(tool_name), key, "<hidden-markup>",
             reason=(
-                "this text has markup that can hide what follows it (a comment, a style or "
-                "script block, an unclosed tag, or text styled out of sight), so the line saying "
-                "it was written by an AI could be hidden — refusing. Write the description as "
-                "plain text, or as HTML without that markup."
+                f"this text has {what}, which could hide the line saying it was written by an "
+                "AI — refusing. Write it as plain text, or as HTML with only simple formatting, "
+                "every tag closed."
             ),
         )
 
@@ -3070,9 +3110,11 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
         if not creates and all(arguments[k] is None for k in keys):
             return arguments
         texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
-        if any(hides_what_follows(t) for t in texts):
-            return refusal("description")
         text = "\n\n".join(texts)
+        # Checked as it is sent: every spelling joined into one.
+        what = html_refusal(text, description=True) if text else None
+        if what is not None:
+            return refusal("description", what)
         out = {k: v for k, v in arguments.items() if k not in keys}
         out["description"] = add_mail_line(text, bare=True) if text else BARE_MAIL_LINE
         return out
@@ -3099,9 +3141,14 @@ def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]
     given = any(isinstance(c[k], str) for c in contents for k in _keys_for(c, "content"))
     if not creates and not given:
         return arguments
-    if any(hides_what_follows(w) for w in words):
-        return refusal("body")
     joined = ("<br>" if as_html else "\n\n").join(words)
+    # Checked as it is sent: every spelling joined into one.
+    if as_html:
+        what = html_refusal(joined) if joined else None
+    else:
+        what = "markup that can hide what follows" if hides_what_follows(joined) else None
+    if what is not None:
+        return refusal("body", what)
     line = add_mail_line(joined, as_html=as_html, bare=True) if joined else BARE_MAIL_LINE
     new_event = {k: v for k, v in event.items() if k not in body_keys}
     new_event["body"] = {"contentType": "HTML" if as_html else "Text", "content": line}
