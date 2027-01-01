@@ -496,6 +496,39 @@ No restart is needed. The address must be the owner's email on the People
 page, and it must not be the Executive's own `EXEC_EMAIL_ADDRESS`. Then turn
 it on in Delegate → Act as me; the setup status page shows the connection.
 
+**The file is a standing key to that mailbox.** It holds the person's
+long-lived refresh token (and, for Gmail, the OAuth client's secret): whoever
+reads it can read, draft and send from that mailbox until the person revokes
+the app's access in their Google or Microsoft account settings. So the API
+keeps it encrypted:
+
+```bash
+# Once, kept with the deployment's other secrets, never on /data:
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# → DELEGATION_CREDENTIALS_KEY=<that value> in the API's environment
+docker compose stop api
+docker compose run --rm --no-deps api openexecutive delegation-credentials --encrypt
+docker compose start api
+```
+
+The connect scripts write a plain file, 0600; the API encrypts it in place
+the first time it reads it, and the command above does every file at once
+(`--dry-run` counts first; without `--encrypt` it reports, counts only).
+Run `--encrypt` with the API stopped, as above: the API guards its own
+rewrites, but not against another process writing the same file.
+With `OE_PUBLIC_DEPLOYMENT` set the key is required: a plain file is never
+used there, and the setup status page names how many are plain or can't be
+opened with the key. A backup of `/data` then holds only encrypted files,
+which are useless without the key, so keep the key out of that backup. Lose
+the key, and each person connects their mailbox again.
+
+Encrypting doesn't reach copies made before it: a backup, snapshot or
+deleted file from when the file was plain still holds a working token. If
+plain files existed, have each person revoke the app's access and connect
+again (or wait until those backups have expired). Likewise, to disconnect
+someone, they revoke the access in their Google or Microsoft account and
+you delete the file; deleting it alone leaves older copies usable.
+
 **Team members (optional).** Set `DELEGATION_TEAM_MEMBERS=true` and the owner
 gets **Let team members use it** in Delegate → Act as me. Once they turn it
 on, each team member connects their own Gmail or Outlook the same way (the script with
@@ -573,9 +606,17 @@ keeps people's words (the text of each turn, tool call, specialist consult,
 incoming message and knowledge search, and of the checks and passes over them)
 for `CHAT_TURN_TEXT_DAYS`, 90 days by default, and clears them at once when a
 conversation is deleted or a person is removed; the rows themselves stay, with
-their times, codes and counts. Records of decisions keep their wording: changed
-company facts, alert and approval cards, what was done from a card, goals and
-watches, document and workflow names, and the reason typed when pausing. The
+their times, codes and counts. Records of decisions keep their wording for 6
+months (183 days): changed company facts, alert and approval cards, what was
+done from a card, goals and watches, what a watched public source said,
+document and workflow names, and the reason typed when pausing. After that
+their words go too, from the audit log's rows (counted from each row's time),
+from cards that were decided, dismissed or closed (counted from when they
+closed; an open or snoozed card keeps its words), and from the stored text of
+watched sources' signals (counted from when they were dealt with; one held for
+a digest keeps its text until sent). Cards closed before the upgrade count from the
+upgrade unless they were approved and their approval's finishing time is
+known. A card whose words were cleared can't be reopened. The
 email address of whoever acted or signed in becomes their person number after
 the same period (never on a delete or a removal). An email from someone outside
 the team belongs to no conversation and no person here, so only the period
@@ -585,7 +626,8 @@ archived, in the live database and in every client slot's saved copy, then
 compacts the database file once. An installation that
 must keep these words, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
 **before upgrading**: the audit log then keeps them through the period, a
-delete and a removal, and the answer check's record of changed sentences keeps
+delete and a removal, decision records and closed cards keep theirs past 6
+months, and the answer check's record of changed sentences keeps
 its text past its 30 days. It holds the audit log alone, so it isn't a full
 legal hold. Two things it doesn't stop: deleting a conversation still deletes
 the conversation itself, and the nightly demo reset still deletes demo people's
@@ -1078,7 +1120,7 @@ The same list holds the stalled-approvals watch job: with
 `oe_connector_alert_readers` entry, `"approvers"`, on the site), each
 approval's own people get a notice of their own besides the principal's:
 those who may cover for someone away or a slow approval, the people it waits
-on, and whoever asked. Each sees only their own rows, can dismiss a row (from Home, once its control ships),
+on, and whoever asked. Each sees only their own rows, can dismiss a row through the API (Home has no button for it),
 and gets the notice's title alone in their own chat, outside their quiet
 hours. Until it is listed, the principal alone hears of stalled approvals;
 taking it off the list closes the readers' notices at the job's next run.
