@@ -6559,11 +6559,11 @@ export interface ProposalItem {
   card_kind?: HomeCardKind;
   actions?: HomeCardAction[];
   // An ERP alert's document (integrations.erpnext_events.record_for), which
-  // a host opens for the `open_record` action; null on every other card.
+  // the `open_record` action opens; null on every other card.
   record?: { doctype: string; name: string } | null;
   // What moved: the records behind an ERP alert, as ERPNext sent them
-  // (integrations/erpnext_evidence.py). Every cell is shown as text; null on
-  // every other card.
+  // (integrations/erpnext_evidence.py). Every cell is shown as text, a `doc`
+  // cell's as a link when one can be made; null on every other card.
   evidence?: EvidenceTable[] | null;
   // Why an Approve card waited for you, when its own text doesn't say it
   // (a gated booking). '' or absent otherwise.

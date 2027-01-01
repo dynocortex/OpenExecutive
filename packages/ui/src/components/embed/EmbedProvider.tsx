@@ -59,6 +59,14 @@ export function useHostOrigins(): readonly string[] {
   return useContext(HostOriginsContext);
 }
 
+// The configured desk's address (lib/erpnextLinks.ts, erpnextDeskRoot), which
+// links to an ERPNext record are made under outside a frame; null without one.
+const DeskRootContext = createContext<string | null>(null);
+
+export function useDeskRoot(): string | null {
+  return useContext(DeskRootContext);
+}
+
 // What this app calls itself on its own pages (OE_PRODUCT_NAME, lib/productName.ts).
 const ProductNameContext = createContext<string>(DEFAULT_PRODUCT_NAME);
 
@@ -122,12 +130,14 @@ export function usePassOnce(): PassOnce {
 
 export default function EmbedProvider({
   hostOrigins,
+  deskRoot = null,
   productName,
   brandIconUrl = null,
   version,
   children,
 }: {
   hostOrigins: string[];
+  deskRoot?: string | null;
   productName: string;
   brandIconUrl?: string | null;
   version: string;
@@ -220,6 +230,7 @@ export default function EmbedProvider({
 
   return (
     <HostOriginsContext.Provider value={hostOrigins}>
+      <DeskRootContext.Provider value={deskRoot}>
       <ProductNameContext.Provider value={productName}>
       <BrandIconContext.Provider value={brandIconUrl}>
       <PassOnceContext.Provider value={passOnce}>
@@ -238,6 +249,7 @@ export default function EmbedProvider({
       </PassOnceContext.Provider>
       </BrandIconContext.Provider>
       </ProductNameContext.Provider>
+      </DeskRootContext.Provider>
     </HostOriginsContext.Provider>
   );
 }
