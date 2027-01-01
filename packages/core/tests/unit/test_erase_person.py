@@ -7,6 +7,9 @@
   their conversations, rows, alerts, uploads, index entries and audit words
   go, their address leaves the audit log, and their People row is blanked
   with its id kept. Other people's rows and the kept audit kinds stay.
+- Every column of the schema that can hold a person's number is in one of its
+  lists, and each list does what it says to this person's rows and to nobody
+  else's: rows deleted, the number emptied, or the row kept and counted.
 - It prints no name and no address.
 - A report leaves every file byte for byte (no -wal, -shm or journal made),
   never opens the index's client, and refuses changes left waiting beside the
@@ -14,11 +17,16 @@
 """
 from __future__ import annotations
 
+import ast
+import importlib
 import importlib.util
 import json
 import os
+import re
+import shutil
 import sqlite3
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -547,8 +555,6 @@ def test_a_report_leaves_every_file_byte_for_byte(
 def test_a_report_refuses_changes_waiting_beside_the_database(
     world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import shutil
-
     # As a process killed mid-run leaves it: -wal and -shm holding changes.
     writer = sqlite3.connect(str(world.db))
     writer.execute("PRAGMA journal_mode=WAL")
@@ -637,3 +643,423 @@ def test_a_report_refuses_index_writes_not_yet_applied(
     assert erase.main(["--person-id", str(world.dana)]) == 2
     assert "Refused: the search index has writes not yet applied" in capsys.readouterr().out
     assert _files(world.tmp) == before
+
+
+# --------------------------------------------------------------------------- #
+# Every column that can hold a person's number
+# --------------------------------------------------------------------------- #
+
+CORE = Path(__file__).resolve().parents[2] / "openexecutive"
+_DDL = re.compile(r"CREATE\s+TABLE|ADD\s+COLUMN", re.IGNORECASE)
+# What a column holding a person is called here. A new name for one goes in.
+_PERSON_COLUMN = re.compile(
+    r"^(person|owner|approver|assignee|reviewer|recipient|sender|speaker|requester|creator|author)$"
+    r"|^(person|owner|approver|assignee|reviewer|recipient|sender|speaker|requester|creator|author)_id$"
+    r"|_person(_id)?$|_by$|_by_id$"
+)
+# Modules whose tables take their shape from code a scan can't read (a loop of
+# ALTERs, a template): each one's tables are made by running it instead.
+_RUN_TO_MAKE: dict[str, str] = {
+    "memory.episodic": "initialize_db",
+    "people.store": "initialize_db",
+    "departments.store": "initialize_db",
+    "alerts.store": "initialize_db",
+    "monitoring.store": "initialize_db",
+    "agents.overrides": "initialize_overrides_db",
+    "integrations.erpnext_promises": "initialize_db",
+    "memory.chat_review": "_connect",
+    "memory.facts": "ensure_ready",
+    "memory.workspace_settings": "init_workspace_settings_db",
+    "people.contact_changes": "_conn",
+    "orchestrator.take_the_lead": "_connect",
+    "watch.settings": "connect",
+    "workflows.persistence": "initialize_runs_db",
+}
+
+# Columns named like a person that hold none: why.
+NOT_A_PERSON: dict[tuple[str, str], str] = {
+    ("delegation_drafts", "replaced_by"): "the id of another draft",
+    ("delegation_mail_read", "sender"): "the address a mail came from, on a row found by person_id",
+    ("delegation_mail_watches", "sender"): "the address to watch for, on a row found by person_id",
+    ("erpnext_promises", "closed_by"): "a word for what closed it",
+    ("erpnext_promises", "replaced_by"): "the id of another promise",
+    ("executive_control", "paused_by"): "an address, which text_hits looks for",
+    ("facts", "superseded_by"): "the id of another fact",
+    ("people", "suspended_by"): "a word, emptied with the People row",
+    ("session_drive_files", "found_by"): "a word for how the file was found",
+    ("take_the_lead_log", "prompted_by"): "a sentence, emptied with to_person_id",
+}
+
+
+def _ddl() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Every CREATE TABLE and ADD COLUMN in the package, its f-string names
+    filled in from the module: (module, statement), and those that can't be."""
+    found: list[tuple[str, str]] = []
+    unread: list[tuple[str, str]] = []
+    for path in sorted(CORE.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        if not _DDL.search(source):
+            continue
+        name = ".".join(path.relative_to(CORE).with_suffix("").parts)
+        space = vars(importlib.import_module(f"openexecutive.{name}"))
+        tree = ast.parse(source)
+        parts = {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in ast.walk(n) if v is not n}
+        docs = {
+            id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+            and n.body and isinstance(n.body[0], ast.Expr)
+        }
+        for node in ast.walk(tree):
+            if id(node) in parts or id(node) in docs:
+                continue
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                text = node.value
+            elif isinstance(node, ast.JoinedStr):
+                text = ""
+                for part in node.values:
+                    if isinstance(part, ast.Constant):
+                        text += str(part.value)
+                        continue
+                    assert isinstance(part, ast.FormattedValue)
+                    try:
+                        text += str(eval(compile(ast.Expression(part.value), name, "eval"), dict(space)))
+                    except Exception:
+                        text += "{" + ast.unparse(part.value) + "}"
+            else:
+                continue
+            for statement in re.sub(r"--[^\n]*", "", text).split(";"):
+                statement = statement.strip()
+                if _DDL.search(statement):
+                    (unread if re.search(r"\{[A-Za-z_]", statement) else found).append((name, statement))
+    return found, unread
+
+
+def _make_schema(db: Path) -> set[str]:
+    """Every table the package can make, in ``db``. Returns the modules with
+    a statement the scan couldn't read or run."""
+    for name, function in _RUN_TO_MAKE.items():
+        made = getattr(importlib.import_module(f"openexecutive.{name}"), function)(db)
+        if isinstance(made, sqlite3.Connection):
+            made.commit()
+            made.close()
+        elif hasattr(made, "__enter__"):
+            with made:
+                pass
+    found, unread = _ddl()
+    odd = {name for name, _ in unread}
+    conn = sqlite3.connect(str(db))
+    try:
+        def columns(table: str) -> dict[str, str]:
+            return {r[1]: r[2] for r in conn.execute(f'PRAGMA table_info("{table}")')}
+
+        for name, statement in sorted(found, key=lambda f: "CREATE" not in f[1].upper()):
+            try:
+                alone = sqlite3.connect(":memory:")
+                if statement.upper().startswith("CREATE"):
+                    alone.execute(statement)
+                    (table,) = alone.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchone()
+                    if table.endswith("_new") and columns(table.removesuffix("_new")):
+                        continue  # a migration's copy, renamed at once
+                    if not columns(table):
+                        conn.execute(statement)
+                        continue
+                    wanted = {r[1]: r[2] for r in alone.execute(f'PRAGMA table_info("{table}")')}
+                else:
+                    match = re.match(r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+"?(\w+)"?\s*(\w*)', statement, re.I)
+                    assert match is not None
+                    table, wanted = match[1], {match[2]: match[3]}
+                for column, kind in wanted.items():
+                    if column not in columns(table):
+                        conn.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {kind}')
+            except (sqlite3.Error, AssertionError):
+                odd.add(name)
+        conn.commit()
+    finally:
+        conn.close()
+    return odd
+
+
+@pytest.fixture(scope="module")
+def schema(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    """A database with every table the package can make, empty."""
+    db = tmp_path_factory.mktemp("schema") / "episodic_memory.db"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(people_store, "DB_PATH", db)
+        patch.setattr(episodic, "DB_PATH", db)
+        patch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+        audit_logger.AuditLogger(db).initialize_db()
+        odd = _make_schema(db)
+    conn = sqlite3.connect(str(db))
+    try:
+        tables = {
+            t: {r[1]: r for r in conn.execute(f'PRAGMA table_info("{t}")')}
+            for (t,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        }
+    finally:
+        conn.close()
+    return SimpleNamespace(db=db, tables=tables, odd=odd)
+
+
+def _listed() -> set[tuple[str, str]]:
+    return {(c.table, c.name) for c in (*erase.own_columns(), *erase.HELD, *erase.BLANKED, *erase.KEPT)}
+
+
+def test_every_column_that_can_hold_a_person_is_listed(schema: SimpleNamespace) -> None:
+    unknown = schema.odd - set(_RUN_TO_MAKE)
+    assert not unknown, f"{sorted(unknown)} make tables this test can't read: add each to _RUN_TO_MAKE"
+    named = {(t, c) for t, columns in schema.tables.items() for c in columns if _PERSON_COLUMN.search(c)}
+    missing = sorted(named - _listed() - set(NOT_A_PERSON))
+    assert not missing, (
+        f"{missing} can hold a person's number. Add each to scripts/erase-person.py (THEIRS: their rows, deleted; "
+        "BLANKED: someone else's row, number emptied; KEPT: kept, with the reason), or to NOT_A_PERSON here."
+    )
+
+
+def test_no_list_names_a_column_twice_or_one_that_is_gone(schema: SimpleNamespace) -> None:
+    for column in (*erase.THEIRS, *erase.HELD, *erase.BLANKED, *erase.KEPT):
+        have = schema.tables.get(column.table, {})
+        assert column.name in have, column
+        assert column.only is None or column.only[0] in have, column
+    for table, name, which in erase.HANGING:
+        assert name in schema.tables.get(table, {}), (table, name)
+        assert which in {*erase.Holdings.__dataclass_fields__, "artifact_ids"}
+    for column, texts in erase.BLANKED.items():
+        assert set(texts) <= set(schema.tables[column.table]), column
+    for key in NOT_A_PERSON:
+        assert key[1] in schema.tables.get(key[0], {}), key
+    whole = [{(c.table, c.name) for c in group if c.only is None and not c.value} for group in (
+        erase.own_columns(), erase.HELD, erase.BLANKED, erase.KEPT, [erase.Column(*k) for k in NOT_A_PERSON],
+    )]
+    assert sum(len(w) for w in whole) == len(set().union(*whole))
+
+
+def _seed(conn: sqlite3.Connection, schema: SimpleNamespace, table: str, values: dict[str, Any], n: int) -> int:
+    """One row of ``table``: ``values``, and something in every column that needs it."""
+    row = dict(values)
+    for name, (_, _, kind, needed, default, key) in schema.tables[table].items():
+        if name in row or not (needed or key) or (default is not None and not key):
+            continue
+        if key and kind.upper() == "INTEGER" and sum(1 for c in schema.tables[table].values() if c[5]) == 1:
+            continue  # numbers itself
+        row[name] = 9000 + n if kind.upper() in {"INTEGER", "REAL"} else f"seed-{n}"
+    names = ", ".join(f'"{c}"' for c in row)
+    cursor = conn.execute(f'INSERT INTO "{table}" ({names}) VALUES ({",".join("?" * len(row))})', list(row.values()))
+    return int(cursor.lastrowid or 0)
+
+
+def test_each_list_does_what_it_says_and_to_no_one_else(schema: SimpleNamespace, tmp_path: Path) -> None:
+    """One row of theirs and one of someone else's for every listed column."""
+    db = tmp_path / "episodic_memory.db"
+    shutil.copy(schema.db, db)
+    dana, priya = 7, 8
+    every = [*erase.own_columns(), *erase.HELD, *erase.BLANKED, *erase.KEPT]
+    rows: dict[Any, dict[int, int]] = {}
+    conn = sqlite3.connect(str(db))
+    # A table of one row (``CHECK (id = 1)``) holds theirs alone.
+    alone = {t for (t, sql) in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
+             if re.search(r"CHECK\s*\(\s*id\s*=\s*1\s*\)", sql)}
+    n = 0
+    for column in every:
+        for who in (dana, priya):
+            n += 1
+            if column.table in alone and who == priya:
+                continue
+            values: dict[str, Any] = {column.name: column.value.format(id=who).replace("*", "x") if column.value else who}
+            if column.only is not None:
+                values[column.only[0]] = column.only[1][0]
+            values |= {t: "words" for t in erase.BLANKED.get(column, ())}
+            rows.setdefault(column, {})[who] = _seed(conn, schema, column.table, values, n)
+    conn.commit()
+    conn.close()
+
+    paths = erase.Paths(db=db, company=tmp_path, chroma=tmp_path / "none")
+    person = erase.Person(id=dana)
+    conn = sqlite3.connect(str(db))
+    held = erase.holdings(conn, person)
+    before = erase.table_counts(conn, person, held)
+    conn.close()
+    for column in every:
+        if column not in erase.KEPT:
+            name = f"{column.table}.{column.name}" if column in erase.BLANKED else column.table
+            assert before.get(name), column
+    done = erase.clear_and_delete_rows(paths, person, held)
+
+    conn = sqlite3.connect(str(db))
+    try:
+        # The address goes with the People row, in the archive step.
+        assert erase.table_counts(conn, person, held) == {"person_emails": 1}
+        assert erase.kept_counts(conn, person) == Counter(f"{c.table}.{c.name}" for c in erase.KEPT)
+        for column, seeded in rows.items():
+            if column.table in alone:
+                continue
+            def row(who: int, column: Any = column, seeded: Any = seeded) -> Any:
+                names = ", ".join(f'"{c}"' for c in (column.name, *erase.BLANKED.get(column, ())))
+                return conn.execute(
+                    f'SELECT {names} FROM "{column.table}" WHERE rowid = ?', (seeded[who],)
+                ).fetchone()
+
+            theirs, others = row(dana), row(priya)
+            assert others is not None and others[0] is not None, f"someone else's row changed: {column}"
+            if column in erase.BLANKED:
+                assert theirs is not None and theirs[0] is None and not any(theirs[1:]), column
+                assert all(others[1:])
+            elif column in erase.KEPT:
+                assert theirs is not None and theirs[0] == (column.value.format(id=dana) or dana), column
+            elif column.table != "person_emails":  # goes with the People row, in the archive step
+                assert theirs is None, column
+    finally:
+        conn.close()
+    assert set(done["emptied"]) == {f"{c.table}.{c.name}" for c in erase.BLANKED}
+
+
+def test_rows_that_hang_off_theirs_go_and_a_row_left_behind_is_counted(
+    schema: SimpleNamespace, tmp_path: Path
+) -> None:
+    db = tmp_path / "episodic_memory.db"
+    shutil.copy(schema.db, db)
+    conn = sqlite3.connect(str(db))
+    mine: dict[str, Any] = {}
+    others: dict[str, Any] = {}
+    for n, (who, ids) in enumerate(((7, mine), (8, others))):
+        ids["alerts"] = _seed(conn, schema, "alerts", {"owner_person_id": who}, 10 + n)
+        ids["decisions"] = _seed(conn, schema, "decision_instances", {"approver_person_id": who}, 20 + n)
+        ids["roster_requests"] = _seed(conn, schema, "roster_requests", {"resolved_person_id": who}, 30 + n)
+        ids["sessions"], ids["artifact_ids"] = f"chat-{who}", f"alert:{ids['alerts']}"
+        _seed(conn, schema, "sessions", {"session_id": ids["sessions"], "caller_person_id": who}, 40 + n)
+        _seed(conn, schema, "dynamic_workflows", {"name": f"wf-{who}", "owner_person_id": who}, 50 + n)
+        _seed(conn, schema, "scheduled_actions", {
+            "kind": "dynamic_workflow", "channel_ref": f"wf-{who}", "assigned_to_person_id": 9,
+        }, 60 + n)
+        for i, (table, name, which) in enumerate(erase.HANGING):
+            _seed(conn, schema, table, {name: ids[which]}, 100 + 2 * i + n)
+    conn.commit()
+    person = erase.Person(id=7)
+    held = erase.holdings(conn, person)
+    conn.close()
+    erase.clear_and_delete_rows(erase.Paths(db=db, company=tmp_path, chroma=tmp_path / "none"), person, held)
+    conn = sqlite3.connect(str(db))
+    try:
+        for table, name, which in erase.HANGING:
+            left = [r[0] for r in conn.execute(f'SELECT "{name}" FROM "{table}"')]
+            assert left.count(mine[which]) == 0 and left.count(others[which]) == 1, table
+        assert [r[0] for r in conn.execute("SELECT channel_ref FROM scheduled_actions")] == ["wf-8"]
+        # One that stayed behind is found, though the card it hung off is gone.
+        _seed(conn, schema, "delegation_card_files", {"decision_id": mine["decisions"]}, 999)
+        assert erase.table_counts(conn, person, held) == {"delegation_card_files": 1}
+    finally:
+        conn.close()
+
+
+def test_their_erp_files_go_and_a_link_in_the_store_is_not_followed(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = world.company / "erp_files"
+    kept = world.tmp / "elsewhere"
+    conn = sqlite3.connect(str(world.db))
+    conn.execute("CREATE TABLE erp_files (id TEXT PRIMARY KEY, owner_person_id INTEGER NOT NULL)")
+    for name, who in (("a" * 32, world.dana), ("b" * 32, world.dana), ("c" * 32, world.other)):
+        conn.execute("INSERT INTO erp_files VALUES (?, ?)", (name, who))
+    # A name that isn't a file id is never made into a path.
+    conn.execute("INSERT INTO erp_files VALUES ('../docs', ?)", (world.dana,))
+    conn.commit()
+    conn.close()
+    for folder in (store / ("a" * 32), store / ("c" * 32), kept):
+        folder.mkdir(parents=True)
+        (folder / "data").write_text("figures")
+    try:
+        (store / ("b" * 32)).symlink_to(kept, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    assert _apply(world) == 0, capsys.readouterr().out
+    assert '"erp_file_folders_deleted": 2' in capsys.readouterr().out
+    assert [p.name for p in store.iterdir()] == ["c" * 32]
+    assert (kept / "data").exists() and (world.company / "docs" / "company-plan.md").exists()
+    assert _rows(world.db, "SELECT id FROM erp_files") == [("c" * 32,)]
+
+
+def test_a_kept_row_is_named_and_their_tag_alone_goes(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _kept_rows_and_a_tag(world, capsys, archived_first=False)
+
+
+# Two tests, not one with a parameter: pytest would give both the same folder
+# name, and the index client keeps a path it has opened for the whole run.
+def test_someone_archived_before_leaves_no_more_behind(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _kept_rows_and_a_tag(world, capsys, archived_first=True)
+
+
+def _kept_rows_and_a_tag(world: SimpleNamespace, capsys: pytest.CaptureFixture[str], *, archived_first: bool) -> None:
+    conn = sqlite3.connect(str(world.db))
+    conn.execute("ALTER TABLE document_records ADD COLUMN erp_name TEXT")
+    conn.execute("ALTER TABLE document_records ADD COLUMN tagged_by INTEGER")
+    conn.execute("UPDATE document_records SET erp_name = 'SO-1', tagged_by = ? WHERE filename = 'company-plan.md'",
+                 (world.dana,))
+    conn.execute("CREATE TABLE contact_notes (person_id INTEGER PRIMARY KEY, note TEXT)")
+    conn.execute("INSERT INTO contact_notes VALUES (?, 'words')", (world.dana,))
+    conn.execute(
+        "INSERT INTO chat_messages (session_id, role, content, created_at, sender_person_id)"
+        " VALUES ('priya-1', 'user', 'a word in a shared chat', ?, ?)", (NOW, world.dana),
+    )
+    conn.execute(
+        "INSERT INTO audit_log (ts, event_type, actor, summary, details_json, private_to_person)"
+        " VALUES (?, 'chat_turn', 'system', 'User: words', '{}', ?)", (NOW, world.dana),
+    )
+    conn.commit()
+    conn.close()
+    if archived_first:
+        assert people_store.archive_person(world.dana, db_path=world.db)
+    assert _apply(world) == 0, capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Nothing of theirs is left in the database or the index, except the rows listed as kept." in out
+    assert "Kept: 1 row(s) with their number in chat_messages.sender_person_id" in out
+    assert "Kept: 1 row(s) with their number in audit_log.private_to_person" in out
+    assert _rows(world.db, "SELECT filename, erp_name, tagged_by FROM document_records") == [
+        ("company-plan.md", "SO-1", None)
+    ]
+    assert _rows(world.db, "SELECT COUNT(*) FROM contact_notes") == [(0,)]
+    (private,) = _rows(world.db, "SELECT summary FROM audit_log WHERE private_to_person = ?", world.dana)
+    assert "words" not in private[0]
+
+
+def test_a_key_with_their_number_is_matched_to_its_end(schema: SimpleNamespace, tmp_path: Path) -> None:
+    db = tmp_path / "episodic_memory.db"
+    shutil.copy(schema.db, db)
+    conn = sqlite3.connect(str(db))
+    keys = [k for who in (7, 77) for k in (
+        f"act_as_me|person:{who}|style|a@example.com", f"take_the_lead|message|person:{who}",
+        f"take_the_lead|assign|person:{who}",
+    )]
+    for n, key in enumerate(keys):
+        for table in ("take_the_lead_allowed", "take_the_lead_dismissed"):
+            words = {"label": "Message Dana", "example": "Dana, hi"} if table == "take_the_lead_allowed" else {}
+            _seed(conn, schema, table, {"key": key, **words}, n)
+    for n, who in enumerate((7, 77)):
+        _seed(conn, schema, "briefing_narrative", {"scope": f"person:{who}"}, n)
+        _seed(conn, schema, "audit_log", {"actor": f"person:{who}", "summary": f"Sent by person:{who}, done"}, n)
+    conn.commit()
+    person = erase.Person(id=7)
+    held = erase.holdings(conn, person)
+    assert erase.mention_counts(conn, person)["take_the_lead_allowed.key"] == 3
+    conn.close()
+    erase.clear_and_delete_rows(erase.Paths(db=db, company=tmp_path, chroma=tmp_path / "none"), person, held)
+    conn = sqlite3.connect(str(db))
+    try:
+        for table in ("take_the_lead_allowed", "take_the_lead_dismissed"):
+            # What goes out as them is theirs; what the account owner lets
+            # be sent to them is the owner's, and stays without their name.
+            assert [r[0] for r in conn.execute(f"SELECT key FROM {table} ORDER BY rowid")] == keys[1:]
+        assert conn.execute("SELECT label, example FROM take_the_lead_allowed ORDER BY id").fetchall() == [
+            ("Message Deleted person 7", ""), ("Assign things to Deleted person 7", ""),
+            *[("Message Dana", "Dana, hi")] * 3,
+        ]
+        assert erase.kept_counts(conn, person) == {"take_the_lead_allowed.key": 2, "take_the_lead_dismissed.key": 2}
+        assert conn.execute("SELECT scope FROM briefing_narrative").fetchall() == [("person:77",)]
+        assert erase.mention_counts(conn, person) == {
+            "audit_log.actor": 1, "audit_log.summary": 1,
+            "take_the_lead_allowed.key": 2, "take_the_lead_dismissed.key": 2,
+        }
+    finally:
+        conn.close()

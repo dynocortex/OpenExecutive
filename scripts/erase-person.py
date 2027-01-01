@@ -14,12 +14,17 @@ never anyone else), it:
    The answer check's own record of changed sentences is not touched: it
    drops its text after 30 days by itself.
 2. Deletes their conversations and their own rows, through the nightly demo
-   reset's lists (``cli.demo_reset.PERSON_STATE`` / ``SESSION_STATE``), plus
-   the open loops their conversations opened, their generated insight, their
-   alerts and drafted documents (with any share link), their uploads (file,
-   search chunks and row together, as ``DELETE /documents/{name}`` does), the
-   files attached in their conversations, and what peer memory (Honcho)
-   holds of them.
+   reset's lists (``cli.demo_reset.PERSON_STATE`` / ``SESSION_STATE``) and
+   ``THEIRS`` below, plus what hangs off those rows (``HANGING``), the open
+   loops their conversations opened, their alerts and drafted documents (with
+   any share link), their uploads (file, search chunks and row together, as
+   ``DELETE /documents/{name}`` does), the files attached in their
+   conversations, their kept ERP files, and what peer memory (Honcho) holds
+   of them. On a row that is someone else's or the company's, only their
+   number is emptied (``BLANKED``), or the row stays as it is and is counted
+   for a person to decide (``KEPT``, each with its reason). Every column that
+   can hold a person's number is in one of these lists: a test compares them
+   with the schema, and the deletes and the read-back use the same ones.
 3. Removes their entries from the search index: every ``recent_research``
    chunk with their person id, or of one of their documents.
 4. Deletes the Act as me credential file of each of their addresses, before
@@ -31,8 +36,9 @@ never anyone else), it:
 5. Archives them (``people.store.archive_person``), then blanks the People row: the name becomes "Deleted
    person <id>", and the email, chat handles and directory link are emptied.
    The id stays, so the rows that point at it still hold together.
-6. Reads back, counts only: what is left of each, and how many rows in the
-   database and the search index still contain their address or name.
+6. Reads back, counts only: what is left of each, what was kept on purpose,
+   and how many rows in the database and the search index still contain their
+   address or name.
 
 It prints counts and table names only, never a name, address or text. With
 no ``--apply`` it changes nothing and prints what it would do: it reads the
@@ -410,6 +416,261 @@ def _delete_in(conn: sqlite3.Connection, tables: dict[str, set[str]], table: str
     )
 
 
+# --------------------------------------------------------------------------- #
+# Where a person's number is kept
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class Column:
+    """A column that can hold a person: their number, or ``value`` with it
+    filled in (a key such as ``person:7``, or the start of one: ``…|*``). ``only`` narrows it to rows whose
+    other column holds one of the values given."""
+
+    table: str
+    name: str
+    value: str = ""
+    only: tuple[str, tuple[str, ...]] | None = None
+
+    def where(self, tables: dict[str, set[str]], person_id: int) -> tuple[str, list[Any]] | None:
+        """The condition for this person's rows; None where the installed
+        schema has no such table or column."""
+        have = tables.get(self.table, set())
+        if self.name not in have or (self.only is not None and self.only[0] not in have):
+            return None
+        test = "GLOB" if self.value.endswith("*") else "="
+        sql, params = f'"{self.name}" {test} ?', [self.value.format(id=person_id) if self.value else person_id]
+        if self.only is not None:
+            sql += f' AND "{self.only[0]}" IN ({",".join("?" * len(self.only[1]))})'
+            params += self.only[1]
+        return sql, params
+
+
+# Rows that are theirs alone, deleted, besides demo_reset.PERSON_STATE's.
+THEIRS: tuple[Column, ...] = (
+    Column("alert_reader_state", "person_id"),
+    Column("artifact_shares", "shared_by"),
+    Column("chat_asks", "person_id"),
+    Column("chat_card_pushes", "person_id"),
+    Column("contact_changes", "person_id"),
+    Column("contact_notes", "person_id"),
+    Column("delegation_mail_watches", "person_id"),
+    Column("erp_files", "owner_person_id"),
+    Column("erpnext_card_submit_lines", "approver_id"),
+    Column("erpnext_promise_attempts", "owner"),
+    Column("erpnext_promise_proposals", "owner"),
+    Column("erpnext_promises", "owner"),
+    Column("knowledge_gap_asks", "person_id"),
+    Column("knowledge_gaps", "person_id"),
+    Column("meeting_brief_days", "person_id"),
+    Column("meeting_briefs", "person_id"),
+    Column("named_message_claims", "person_id"),
+    Column("party_domain_lists", "person_id"),
+    Column("party_links", "person_id"),
+    Column("party_links", "key", "contact:{id}"),
+    Column("party_list_reads", "person_id"),
+    Column("person_authority_scope", "person_id"),
+    Column("person_availability", "person_id"),
+    Column("person_details", "person_id"),
+    Column("person_insights", "person_id"),
+    Column("person_profiles", "person_id"),
+    Column("repeat_ask_offers", "person_id"),
+    Column("repeat_asks", "person_id"),
+    Column("reply_habit_kept", "person_id"),
+    Column("roster_requests", "resolved_person_id"),
+    # What they asked to have done later, and the loops and nudges that are
+    # theirs. Any other row assigned to them is under KEPT.
+    Column("scheduled_actions", "created_by_person_id"),
+    Column("scheduled_actions", "assigned_to_person_id", only=("kind", ("open_loop", "proactive_nudge"))),
+    Column("take_the_lead_dismissed", "person_id"),
+    Column("take_the_lead_allowed", "key", "act_as_me|person:{id}|*"),
+    Column("take_the_lead_dismissed", "key", "act_as_me|person:{id}|*"),
+    Column("usage_counters", "key", "{id}", only=("scope", ("person",))),
+    Column("watch_notice_runs", "person_id"),
+    Column("watch_reader_pushes", "person_id"),
+    Column("watch_row_dismissals", "person_id"),
+    Column("worked_out", "person_id"),
+    Column("worked_out_passes", "person_id"),
+    *(
+        Column(table, "scope", "person:{id}")
+        for table in (
+            "briefing_narrative", "briefing_point_dismissed", "briefing_point_seen", "briefing_point_source",
+            "briefing_reader_seen",
+        )
+    ),
+)
+
+# Rows that are theirs and that others are found through, so ``holdings``
+# reads them first. ``person_emails`` goes with the address on the People row.
+HELD: tuple[Column, ...] = (
+    Column("sessions", "caller_person_id"),
+    Column("alerts", "owner_person_id"),
+    Column("document_records", "uploaded_by"),
+    Column("person_emails", "person_id"),
+)
+
+# Rows that hang off theirs: (table, its column, which of Holdings' ids).
+HANGING: tuple[tuple[str, str, str], ...] = (
+    ("alert_approvals", "alert_id", "alerts"),
+    ("alert_held_actions", "alert_id", "alerts"),
+    ("alert_reader_state", "alert_id", "alerts"),
+    ("named_message_claims", "alert_id", "alerts"),
+    ("artifact_shares", "artifact_id", "artifact_ids"),
+    ("erp_file_artifacts", "artifact_id", "artifact_ids"),
+    ("chat_card_pushes", "decision_id", "decisions"),
+    ("delegation_card_files", "decision_id", "decisions"),
+    ("erpnext_card_flags", "decision_id", "decisions"),
+    ("erpnext_card_submit_lines", "decision_id", "decisions"),
+    ("erp_file_job_conversations", "session_id", "sessions"),
+    ("roster_request_messages", "request_id", "roster_requests"),
+)
+
+# Someone else's or the company's rows: the row stays, their number is
+# emptied, and so is the text in the columns named.
+BLANKED: dict[Column, tuple[str, ...]] = {
+    # The document's record tag stays: without it a document about one
+    # record would be searched like any company document.
+    Column("document_records", "tagged_by"): (),
+    Column("department_notes", "person_id"): (),
+    Column("roster_requests", "suggested_person_id"): (),
+    Column("session_shares", "shared_by_person_id"): (),
+    Column("take_the_lead_log", "to_person_id"): (
+        "mail_to", "mail_subject", "summary", "why", "outcome", "prompted_by",
+    ),
+}
+
+_MESSAGE_THEM = "take_the_lead|message|person:{id}"
+_ASSIGN_THEM = "take_the_lead|assign|person:{id}"
+
+# Rows under KEPT whose text was written about them: what each text becomes.
+REWORDED: dict[Column, dict[str, str]] = {
+    Column("take_the_lead_allowed", "key", _MESSAGE_THEM): {"label": "Message Deleted person {id}", "example": ""},
+    Column("take_the_lead_allowed", "key", _ASSIGN_THEM): {
+        "label": "Assign things to Deleted person {id}", "example": "",
+    },
+}
+
+# Rows kept with their number, and why. Counted and printed, so a person can
+# decide on each; the number leads to a People row that is blank by then.
+KEPT: dict[Column, str] = {
+    Column("audit_log", "private_to_person"): "emptied, others could read the row; its words are cleared",
+    Column("alerts", "routed_to_person_id"): "someone else's alert; emptied, it would be shown to other people",
+    Column("alert_approvals", "approved_by_person_id"): "who approved someone else's alert",
+    Column("decision_instances", "resolver_person_id"): "who decided someone else's card",
+    Column("chat_messages", "sender_person_id"):
+        "their message in someone else's chat; emptied, it would read as the chat owner's",
+    Column("chat_messages", "feedback_by_person_id"): "their rating in someone else's chat",
+    Column("erp_file_artifacts", "owner_person_id"): "the mark that stops a document made from ERP files being mailed",
+    Column("departments", "head_person_id"): "the department needs another lead",
+    Column("department_goals", "owner_person_id"): "the goal needs another owner",
+    Column("people", "reports_to_person_id"): "someone else reports to them",
+    Column("scheduled_actions", "assigned_to_person_id"): "a schedule someone else made that goes to them",
+    Column("watchlist", "route_to_person_id"): "a watch item whose news goes to them",
+    Column("watch_approved", "person_id"): "amounts they approved, which count toward the day's limit",
+    Column("watch_jobs", "configured_by_person_id"): "who set the job up, which its reviewer may not be",
+    Column("watch_jobs", "reviewer_person_id"): "the job needs another reviewer",
+    Column("workflow_runs", "awaiting_person_id"): "someone else's run that waits for them",
+    **{
+        Column(table, "key", key): "the account owner's own permission about them"
+        for table in ("take_the_lead_allowed", "take_the_lead_dismissed") for key in (_MESSAGE_THEM, _ASSIGN_THEM)
+    },
+    # On their own rows these go with the row; what is left is a setting of
+    # the company's, or of someone else's.
+    **{
+        Column(table, "updated_by", "person:{id}"): "who last changed a setting that isn't theirs alone"
+        for table in (
+            "attunement_profile_history", "attunement_profiles", "delegation_calendar", "delegation_disclosure",
+            "delegation_handle_it", "delegation_inbox_watch", "delegation_settings", "delegation_team",
+            "delegation_training", "delegation_voice", "delegation_voice_history", "history_person_settings",
+            "history_settings", "history_work_style_sharing", "outside_content_mode", "take_the_lead",
+        )
+    },
+    **{
+        Column(table, "created_by", "person:{id}"): "who allowed it or asked for it, for the whole company"
+        for table in ("take_the_lead_allowed", "take_the_lead_jobs", "take_the_lead_rules")
+    },
+}
+
+
+def own_columns() -> list[Column]:
+    """Every column whose rows are theirs alone: the installed demo reset's
+    and THEIRS. The deletes and the read-back both go through this."""
+    from openexecutive.cli import demo_reset
+
+    return list(dict.fromkeys([*(Column(t, c) for t, c in demo_reset.PERSON_STATE), *THEIRS]))
+
+
+def _count_column(conn: sqlite3.Connection, tables: dict[str, set[str]], column: Column, person_id: int) -> int:
+    where = column.where(tables, person_id)
+    if where is None:
+        return 0
+    return int(conn.execute(f'SELECT COUNT(*) FROM "{column.table}" WHERE {where[0]}', where[1]).fetchone()[0])  # noqa: S608
+
+
+def _delete_column(conn: sqlite3.Connection, tables: dict[str, set[str]], column: Column, person_id: int) -> int:
+    where = column.where(tables, person_id)
+    if where is None:
+        return 0
+    return conn.execute(f'DELETE FROM "{column.table}" WHERE {where[0]}', where[1]).rowcount  # noqa: S608
+
+
+def _blank_column(
+    conn: sqlite3.Connection, tables: dict[str, set[str]], column: Column, texts: tuple[str, ...], person_id: int
+) -> int:
+    where = column.where(tables, person_id)
+    if where is None:
+        return 0
+    sets = ", ".join([f'"{column.name}" = NULL', *(f"\"{t}\" = ''" for t in texts if t in tables[column.table])])
+    return conn.execute(f'UPDATE "{column.table}" SET {sets} WHERE {where[0]}', where[1]).rowcount  # noqa: S608
+
+
+def _reword(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int) -> int:
+    """Take their name out of the texts in REWORDED; the rows changed."""
+    total = 0
+    for column, texts in REWORDED.items():
+        where = column.where(tables, person_id)
+        new = {t: v.format(id=person_id) for t, v in texts.items() if t in tables.get(column.table, set())}
+        if where is not None and new:
+            sets = ", ".join(f'"{t}" = ?' for t in new)
+            total += conn.execute(
+                f'UPDATE "{column.table}" SET {sets} WHERE {where[0]}', [*new.values(), *where[1]]  # noqa: S608
+            ).rowcount
+    return total
+
+
+def kept_counts(conn: sqlite3.Connection, person: Person) -> dict[str, int]:
+    """Rows that keep their number, by ``table.column``. Those assigned to
+    them that THEIRS deletes are gone by the read-back."""
+    tables = _tables(conn)
+    counts: dict[str, int] = {}
+    for column in KEPT:
+        name = f"{column.table}.{column.name}"
+        counts[name] = counts.get(name, 0) + _count_column(conn, tables, column, person.id)
+    return {k: v for k, v in counts.items() if v}
+
+
+def mention_counts(conn: sqlite3.Connection, person: Person) -> dict[str, int]:
+    """Rows with ``person:<id>`` anywhere in their text, by ``table.column``,
+    but for the columns in KEPT. What is left of these names who did
+    something (the audit log's actor) or is another row that mentions them."""
+    counted = {(c.table, c.name) for c in KEPT if c.value and c.name != "key"}
+    counts: dict[str, int] = {}
+    for table, cols in _tables(conn).items():
+        for name in sorted(cols):
+            if table.startswith("sqlite_") or (table, name) in counted:
+                continue
+            try:
+                count = conn.execute(
+                    f'SELECT COUNT(*) FROM "{table}" WHERE "{name}" GLOB ? OR "{name}" GLOB ?',  # noqa: S608
+                    (f"*person:{person.id}", f"*person:{person.id}[^0-9]*"),
+                ).fetchone()[0]
+            except sqlite3.Error:
+                continue
+            if count:
+                counts[f"{table}.{name}"] = count
+    return counts
+
+
 def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
     """The person, if they may be erased by this script: on the directory's
     demo list, not the principal. Raises Refused otherwise."""
@@ -483,6 +744,10 @@ class Holdings:
     alerts: list[int]
     runs: list[str]
     uploads: list[str]
+    decisions: list[int] = field(default_factory=list)
+    roster_requests: list[int] = field(default_factory=list)
+    workflows: list[str] = field(default_factory=list)
+    erp_files: list[str] = field(default_factory=list)
 
     @property
     def artifact_ids(self) -> list[str]:
@@ -504,6 +769,10 @@ def holdings(conn: sqlite3.Connection, person: Person) -> Holdings:
         alerts=ids("alerts", "owner_person_id"),
         runs=ids("workflow_runs", "owner_person_id", "run_id"),
         uploads=[Path(f).name for f in ids("document_records", "uploaded_by", "filename") if f],
+        decisions=ids("decision_instances", "approver_person_id"),
+        roster_requests=ids("roster_requests", "resolved_person_id"),
+        workflows=ids("dynamic_workflows", "owner_person_id", "name"),
+        erp_files=[str(i) for i in ids("erp_files", "owner_person_id")],
     )
 
 
@@ -546,19 +815,31 @@ def audit_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> di
 
 
 def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dict[str, int]:
+    """Their rows, by table, and by ``table.column`` where only their number
+    goes. ``held`` names the rows others hang off; for the read-back it is
+    what they had before, so a row left behind by one already gone counts."""
     from openexecutive.cli import demo_reset
 
     tables = _tables(conn)
     counts: dict[str, int] = {}
+
+    def add(name: str, count: int) -> None:
+        counts[name] = counts.get(name, 0) + count
+
     for table, column in demo_reset.SESSION_STATE:
-        counts[table] = counts.get(table, 0) + _count_in(conn, tables, table, column, held.sessions)
-    for table, column in (*demo_reset.PERSON_STATE, ("person_insights", "person_id")):
-        counts[table] = counts.get(table, 0) + _count_in(conn, tables, table, column, [person.id])
-    counts["open_loops"] = _open_loops(conn, tables, held.sessions, delete=False)
-    counts["alerts"] = len(held.alerts)
-    counts["artifact_shares"] = _count_in(conn, tables, "artifact_shares", "artifact_id", held.artifact_ids)
-    counts["document_records"] = len(held.uploads)
-    counts["sessions"] = len(held.sessions)
+        add(table, _count_in(conn, tables, table, column, held.sessions))
+    for table, column, which in HANGING:
+        add(table, _count_in(conn, tables, table, column, getattr(held, which)))
+    for own in own_columns():
+        add(own.table, _count_column(conn, tables, own, person.id))
+    for blanked in BLANKED:
+        add(f"{blanked.table}.{blanked.name}", _count_column(conn, tables, blanked, person.id))
+    add("open_loops", _open_loops(conn, tables, held.sessions, delete=False))
+    add("workflow_schedules", _workflow_schedules(conn, tables, held.workflows, delete=False))
+    add("alerts", _count_column(conn, tables, Column("alerts", "owner_person_id"), person.id))
+    add("document_records", _count_column(conn, tables, Column("document_records", "uploaded_by"), person.id))
+    add("sessions", _count_column(conn, tables, Column("sessions", "caller_person_id"), person.id))
+    add("person_emails", _count_column(conn, tables, Column("person_emails", "person_id"), person.id))
     return {k: v for k, v in counts.items() if v}
 
 
@@ -575,6 +856,33 @@ def _open_loops(conn: sqlite3.Connection, tables: dict[str, set[str]], sessions:
         )
         total += cur.rowcount if delete else cur.fetchone()[0]
     return total
+
+
+def _workflow_schedules(conn: sqlite3.Connection, tables: dict[str, set[str]], names: list[str], *, delete: bool) -> int:
+    """The scheduled runs of the workflows they made, which go too."""
+    if not {"kind", "channel_ref"} <= tables.get("scheduled_actions", set()):
+        return 0
+    verb = "DELETE" if delete else "SELECT COUNT(*)"
+    total = 0
+    for chunk in _chunks(names):
+        cur = conn.execute(
+            f"{verb} FROM scheduled_actions WHERE kind = 'dynamic_workflow' AND channel_ref IN"  # noqa: S608
+            f" ({','.join('?' * len(chunk))})",
+            chunk,
+        )
+        total += cur.rowcount if delete else cur.fetchone()[0]
+    return total
+
+
+def _erp_file_folders(paths: Paths, file_ids: list[str]) -> list[Path]:
+    """The folders of the ERP files kept for them. A store that is a link is
+    refused, as the API refuses it: what it leads to isn't ours to delete."""
+    root = paths.company / "erp_files"
+    found = [root / i for i in file_ids if re.fullmatch(r"[0-9a-f]{32}", i)]
+    found = [p for p in found if p.is_symlink() or p.exists()]
+    if found and root.is_symlink():
+        raise Refused("the ERP files folder is a link: it must be a real folder")
+    return found
 
 
 def _conversation_folders(paths: Paths, sessions: list[str]) -> list[Path]:
@@ -737,6 +1045,8 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
         held = holdings(conn, person)
         report: dict[str, Any] = {
             "tables": table_counts(conn, person, held),
+            "kept": kept_counts(conn, person),
+            "mentions": mention_counts(conn, person),
             "audit": audit_counts(conn, person, held),
             "unmatched_credential_files": unmatched_credential_files(conn),
         }
@@ -747,6 +1057,7 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
     report["credential_files"] = len(credential_files(person))
     report["shared_address_credential_files"] = len(credential_files(person, shared=True))
     report["conversation_folders"] = len(_conversation_folders(paths, held.sessions))
+    report["erp_file_folders"] = len(_erp_file_folders(paths, held.erp_files))
     report["text_hits_db"] = text_hits(paths.db, person.needles, at_rest=at_rest)
     report["text_hits_index"] = text_hits(paths.chroma / "chroma.sqlite3", person.needles, at_rest=at_rest)
     return person, held, report
@@ -782,7 +1093,8 @@ def forget_peer_memory(paths: Paths, person: Person) -> dict[str, Any]:
 
 
 def remove_index_and_files(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
-    """Their search-index entries, uploaded files and chats' attached files.
+    """Their search-index entries, uploaded files, chats' attached files and
+    kept ERP files.
     Done before any row goes, because the rows are how these are found: a
     run stopped here finds them all again (the index and files it already
     removed are simply not there)."""
@@ -806,6 +1118,13 @@ def remove_index_and_files(paths: Paths, person: Person, held: Holdings) -> dict
     for folder in folders:
         shutil.rmtree(folder)
     done["conversation_folders_deleted"] = len(folders)
+    kept_files = _erp_file_folders(paths, held.erp_files)
+    for folder in kept_files:
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder)
+        else:  # A link or a file in its place: removed, never followed.
+            folder.unlink()
+    done["erp_file_folders_deleted"] = len(kept_files)
     return done
 
 
@@ -845,17 +1164,29 @@ def clear_and_delete_rows(paths: Paths, person: Person, held: Holdings) -> dict[
                 *_select_in(conn, "SELECT id FROM chat_review_turns WHERE session_id IN ({marks})", held.sessions),
             })
             deleted["chat_review_replays"] = _delete_in(conn, tables, "chat_review_replays", "turn_row_id", turns)
+
+        def add(name: str, count: int) -> None:
+            deleted[name] = deleted.get(name, 0) + count
+
         for table, column in demo_reset.SESSION_STATE:
-            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, held.sessions)
-        deleted["open_loops"] = _open_loops(conn, tables, held.sessions, delete=True)
-        deleted["artifact_shares"] = _delete_in(conn, tables, "artifact_shares", "artifact_id", held.artifact_ids)
-        for table, column in (*demo_reset.PERSON_STATE, ("person_insights", "person_id")):
-            deleted[table] = deleted.get(table, 0) + _delete_in(conn, tables, table, column, [person.id])
-        deleted["alerts"] = _delete_in(conn, tables, "alerts", "id", held.alerts)
-        deleted["document_records"] = _delete_in(conn, tables, "document_records", "filename", held.uploads)
-        deleted["sessions"] = _delete_in(conn, tables, "sessions", "session_id", held.sessions)
+            add(table, _delete_in(conn, tables, table, column, held.sessions))
+        add("open_loops", _open_loops(conn, tables, held.sessions, delete=True))
+        add("workflow_schedules", _workflow_schedules(conn, tables, held.workflows, delete=True))
+        for table, column, which in HANGING:
+            add(table, _delete_in(conn, tables, table, column, getattr(held, which)))
+        for own in own_columns():
+            add(own.table, _delete_column(conn, tables, own, person.id))
+        add("alerts", _delete_in(conn, tables, "alerts", "id", held.alerts))
+        add("document_records", _delete_column(conn, tables, Column("document_records", "uploaded_by"), person.id))
+        add("sessions", _delete_in(conn, tables, "sessions", "session_id", held.sessions))
+        emptied = {
+            f"{c.table}.{c.name}": _blank_column(conn, tables, c, texts, person.id) for c, texts in BLANKED.items()
+        }
+        reworded = _reword(conn, tables, person.id)
         conn.commit()
+        done["reworded"] = reworded
         done["deleted"] = {k: v for k, v in deleted.items() if v}
+        done["emptied"] = {k: v for k, v in emptied.items() if v}
     finally:
         conn.close()
     return done
@@ -986,7 +1317,9 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         return 3
     conn = sqlite3.connect(str(paths.db))
     try:
-        after_tables = table_counts(conn, person, holdings(conn, person))
+        after_tables = table_counts(conn, person, held)
+        kept = kept_counts(conn, person)
+        mentions = mention_counts(conn, person)
         after_audit = audit_counts(conn, person, held)
         unmatched = unmatched_credential_files(conn)
     finally:
@@ -997,12 +1330,26 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         "audit": {k: v for k, v in after_audit.items() if v},
         "index": {k: len(v) for k, v in _index_ids(paths, person, held, at_rest=False).items()},
         "conversation_folders": len(_conversation_folders(paths, held.sessions)),
+        "erp_file_folders": len(_erp_file_folders(paths, held.erp_files)),
         "upload_files": sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file()),
         "credential_files": len(credential_files(person)),
         "text_hits_db": text_hits(paths.db, person.needles),
         "text_hits_index": text_hits(paths.chroma / "chroma.sqlite3", person.needles),
     }
-    print(json.dumps({"done": done, "after": after, "shared_address_rows_kept": kept_shared}, indent=2, sort_keys=True))
+    print(json.dumps(
+        {"done": done, "after": after, "kept": kept, "mentions": mentions, "shared_address_rows_kept": kept_shared},
+        indent=2, sort_keys=True,
+    ))
+    reasons: dict[str, Column] = {f"{c.table}.{c.name}": c for c in KEPT}
+    for name, column in reasons.items():
+        count, why = kept.get(name), KEPT[column]
+        if count:
+            print(f"Kept: {count} row(s) with their number in {column.table}.{column.name} ({why}).")
+    if kept:
+        print("Look at each kept column by hand, and write down what was decided.")
+    if mentions:
+        print("'mentions' counts the rows that still say person:<id>, which leads to the blank People row. "
+              "In the audit log that is who did it, and stays. Look at any other by hand.")
     if kept_shared:
         print(f"{kept_shared} audit row(s) carry an address someone else on the People list holds now, written "
               "since their row was made: theirs, so kept as they are. Decide by hand if any is this person's.")
@@ -1018,7 +1365,10 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     print(
         "Something is left: see 'after'. A text hit can be someone else's row that mentions them "
         "(a chat, a document): look at those tables by hand."
-        if left else "Nothing of theirs is left in the database or the index."
+        if left
+        else "Nothing of theirs is left in the database or the index, except the rows listed as kept."
+        if kept
+        else "Nothing of theirs is left in the database or the index."
     )
     return 1 if left else 0
 
