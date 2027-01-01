@@ -159,8 +159,8 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     watchlist_research_periodic_ran watchlist_research_periodic_skipped
     watchlist_research_rejected watchlist_research_suggested watchlist_suggestion_approved
     watchlist_suggestion_declined watchlist_suggestion_expired worked_out_added
-    worked_out_edited worked_out_forgotten workflow_rerun workflow_resume workflow_run_deleted
-    workflow_run_stopped workspace_settings_changed
+    worked_out_edited worked_out_forgotten workflow_rerun workflow_resume workflow_resume_skipped
+    workflow_run_deleted workflow_run_skipped workflow_run_stopped workspace_settings_changed
 """.split())  # noqa: SIM905
 PERSON_TEXT_EVENT_TYPES: tuple[str, ...] = ('attunement', 'chat_review', 'delegation_inbox_mail', 'human_resolution', 'integration_inbound', 'peer_memory')
 
