@@ -736,7 +736,10 @@ def patch_person(person_id: int, body: PersonPatch, request: Request) -> Person:
 def archive_person(person_id: int, request: Request) -> Response:
     _require_roster_owner(request)
     _visible_person(person_id, request)
-    people_store.archive_person(person_id)
+    try:
+        people_store.archive_person(person_id)
+    except people_store.PrincipalArchiveError as exc:
+        raise HTTPException(status_code=422, detail=f"{ACCOUNT_OWNER.capitalize()} can't be archived.") from exc
     people_registry.invalidate()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
