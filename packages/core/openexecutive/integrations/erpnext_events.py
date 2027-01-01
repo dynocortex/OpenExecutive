@@ -37,7 +37,8 @@ the alert's card, and drops the rest; the event is kept either way.
 
 **Readers** (oe_connector's alert readers): a kind both apps list
 (``ERPNEXT_NAMED_KINDS`` here, ``oe_connector_alert_readers`` there) may name
-the ERPNext users it is for (``for_users``). oe_connector sends the
+the ERPNext users it is for (``for_users``, User IDs, read by address
+through the event's ``users`` where it has one: ``_for_users``). oe_connector sends the
 principal's event with everything, and one more event per group of readers
 who may read the same rows, marked ``readers_only``, with the principal's key,
 that group's rows as evidence and, where a reader's reach is narrowed, its
@@ -353,7 +354,7 @@ def parse_events(data: Any) -> list[dict[str, Any]]:
             logger.warning("erpnext events: an unusual_journal event not in its shape was dropped")
             continue
         readers_only = raw.get("readers_only") is True
-        for_users = _for_users(raw.get("for_users")) if kind in naming else []
+        for_users = _for_users(raw.get("for_users"), raw.get("users", _NO_USERS)) if kind in naming else []
         if readers_only and not for_users:
             # A reader group's event this install may not name anyone for:
             # dropped whole, its evidence with it, never the principal's.
@@ -532,22 +533,62 @@ def _credit_near_save_prefix(event: dict[str, Any]) -> str:
     return f"credit_near_limit:save:{event['key'][: keyed.start('order') - 1]}"
 
 
-def _for_users(value: Any) -> list[str]:
-    """The ERPNext users an event names, lower-cased: at most ``MAX_NAMED``
-    well-formed addresses, the rest dropped."""
+# An event without ``users``, told apart from one whose ``users`` is null.
+_NO_USERS: Any = object()
+_MAX_DESCRIBED = 50
+
+
+def _for_users(value: Any, described: Any = _NO_USERS) -> list[str]:
+    """The ERPNext users an event names, by address, lower-cased: at most
+    ``MAX_NAMED`` well-formed addresses, the rest dropped.
+
+    ``for_users`` holds User IDs. An event that carries ``users`` (a row
+    ``{id, email, full_name}`` per user it names) is read through it, since
+    with random IDs an ID is no address: an ID without a row, or whose row
+    has no address, names no one, and a ``users`` not in that shape names no
+    one at all. Without ``users`` (oe_connector before it sent them) an ID is
+    the address. ``full_name`` is never read."""
     if not isinstance(value, list):
         return []
+    addresses: dict[str, Any] | None = None
+    if described is not _NO_USERS:
+        addresses = _user_addresses(described)
+        if addresses is None:
+            logger.warning("erpnext events: an event's users list was not in its shape; it names no one")
+            return []
     users: list[str] = []
     for item in value:
-        well_formed = (
-            isinstance(item, str) and 3 <= len(item) <= _MAX_USER and "@" in item
-            and not any(c.isspace() for c in item)
-        )
-        if well_formed and item.lower() not in users:
-            users.append(item.lower())
+        if not isinstance(item, str):
+            continue
+        address = item if addresses is None else addresses.get(item)
+        if not isinstance(address, str):
+            continue
+        well_formed = 3 <= len(address) <= _MAX_USER and "@" in address and not any(c.isspace() for c in address)
+        if well_formed and address.lower() not in users:
+            users.append(address.lower())
         if len(users) == MAX_NAMED:
             break
     return users
+
+
+
+def _user_addresses(value: Any) -> dict[str, Any] | None:
+    """``users`` as ID → address (None where the user has none), or None
+    when it isn't a list of at most ``_MAX_DESCRIBED`` rows of exactly
+    ``{id, email, full_name}``, each ID a string named once."""
+    if not isinstance(value, list) or len(value) > _MAX_DESCRIBED:
+        return None
+    out: dict[str, Any] = {}
+    for row in value:
+        if not isinstance(row, dict) or set(row) != {"id", "email", "full_name"}:
+            return None
+        user_id, email = row["id"], row["email"]
+        if not isinstance(user_id, str) or not user_id or user_id in out:
+            return None
+        if email is not None and not isinstance(email, str):
+            return None
+        out[user_id] = email
+    return out
 
 
 def named_person_ids(users: list[str]) -> list[int]:
