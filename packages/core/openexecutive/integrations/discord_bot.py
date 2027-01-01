@@ -1510,7 +1510,7 @@ def create_discord_bot():
                     "outcome": "rejected_unknown_sender",
                 },
             )
-            from openexecutive.integrations.roster_intake import ACK_TEXT
+            from openexecutive.integrations.roster_intake import chat_ack_text
 
             # One of the principal's contacts: nothing is held for them, so
             # promise nothing (contacts have no chat access).
@@ -1522,7 +1522,7 @@ def create_discord_bot():
                 return
             # Answer the interaction first (Discord allows 3 seconds), only
             # to the sender; then hold the prompt for the principal.
-            await interaction.response.send_message(ACK_TEXT, ephemeral=True)
+            await interaction.response.send_message(chat_ack_text(), ephemeral=True)
             if prompt.strip():
                 # Replayed where it was asked, in the conversation a live
                 # /ask there joins: a channel's never reads the DM's.
