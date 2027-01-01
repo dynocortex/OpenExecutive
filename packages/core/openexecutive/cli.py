@@ -590,10 +590,11 @@ def delegation_credentials_command(encrypt: bool, dry_run: bool) -> None:
 
 @cli.command("draft-seals")
 def draft_seals_command() -> None:
-    """Print the seals this app recorded for the ERPNext drafts it made,
-    as JSON for oe_connector's `oe-connector-verify-drafts --expect`. Reads
-    this install's decision ledger only. Exits 1 when it holds none, so an
-    empty or wrong ledger is never a pass."""
+    """Print the seals this app recorded for the ERPNext drafts it made and
+    the rules its watch jobs proposed, as JSON for oe_connector's
+    `oe-connector-verify-drafts --expect`. Reads this install's decision
+    ledger and its private watch_proposal audit rows. Exits 1 when it holds
+    none, so an empty or wrong ledger is never a pass."""
     import json
     import sys
 
