@@ -6,7 +6,7 @@ import type { DirectoryListing, DirectoryOption } from "@/lib/chatDirectory";
 import type { HistoryNote, HistoryState } from "@/lib/history";
 import type { NotificationSettings, NotificationSettingsUpdate } from "@/lib/notifications";
 import type { SetupStatus } from "@/lib/setupStatus";
-import type { WatchJob, WatchJobs } from "@/lib/watchJobs";
+import type { WatchJob, WatchJobs, WatchJobUpdate } from "@/lib/watchJobs";
 
 const API_BASE = "/api/backend";
 
@@ -8612,7 +8612,7 @@ export async function runWatchJobNow(id: string): Promise<string | null> {
  * code and the API's message ("" when the answer carried none). */
 export async function saveWatchJob(
   id: string,
-  update: { enabled: boolean; settings: Record<string, unknown>; reviewer_person_id: number | null },
+  update: WatchJobUpdate,
 ): Promise<{ job: WatchJob } | { code: string; message: string }> {
   const res = await fetch(`${API_BASE}/watch/jobs/${encodeURIComponent(id)}`, {
     method: "PUT",
