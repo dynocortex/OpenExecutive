@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -76,7 +77,8 @@ def test_a_suspended_teammate_is_out_of_every_access_read(team: SimpleNamespace)
     assert [p.id for p in people_store.list_people()] == [team.principal]
     assert [p.id for p in people_registry.list_people(force_refresh=True)] == [team.principal]
     # Sign-in: off the allow-list the UI checks on every gated request.
-    assert [e.email for e in auth_route.allowed_emails()] == ["pat@co.example"]
+    web_server: Any = SimpleNamespace(headers={})  # the web app's server: no caller
+    assert [e.email for e in auth_route.allowed_emails(web_server)] == ["pat@co.example"]
 
 
 def test_a_suspended_teammate_cant_be_emailed(team: SimpleNamespace) -> None:

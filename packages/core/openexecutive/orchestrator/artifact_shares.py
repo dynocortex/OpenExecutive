@@ -160,6 +160,17 @@ def share_keys(artifact_ids: Iterable[str]) -> dict[str, str]:
 
 ERP_SHARE_REFUSAL = "A document made from ERP data stays in the app: it isn't shared by link."
 
+
+def erp_attach_refusal(artifact_id: str) -> str:
+    """What an email told it can't attach ``artifact_id`` (``built_on_erp``)
+    hears: it stays in the app as it does for a link, and it points at what
+    works, never at pasting it into the email."""
+    return (
+        f"{artifact_id} was made from ERP data, and a document made from ERP data stays in the app: it is never "
+        "emailed as a file. Tell the person they can download it from their Documents page and send it "
+        "themselves; don't paste it into the email instead"
+    )
+
 _ERP_READS_TABLE = "artifact_erp_read_marks"
 
 
@@ -224,8 +235,9 @@ def _erp_state(artifact_id: str) -> bool | None:
 def built_on_erp(artifact_id: str) -> bool:
     """Whether ``artifact_id`` was made from ERP data: ERP files or an ERP
     job (``orchestrator.erp_files``), drafted in a conversation that read
-    ERPNext, or a workflow run's (``drafted_on_erp``). Such a document is
-    never shared by link, since the link opens it with no sign-in. Never
+    ERPNext, or a workflow run's (``drafted_on_erp``). Such a document stays
+    in the app: never shared by link, and never attached to an email
+    (``mcp_gateway._expand_artifact_entries``, ``reply_card_tools``). Never
     raises: an error is yes."""
     return _erp_state(artifact_id) is not False
 
@@ -460,6 +472,7 @@ __all__ = [
     "KEY_PATTERN",
     "ShareRefused",
     "built_on_erp",
+    "erp_attach_refusal",
     "drafted_on_erp",
     "forget",
     "mark_drafted_on_erp",
