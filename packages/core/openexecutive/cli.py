@@ -606,6 +606,7 @@ def erase_former_teammate_command(person_id: int, request_ref: str | None, code:
             listed = erasure.plan(person_id)
             for line in listed.lines():
                 console.print(line, markup=False, soft_wrap=True)
+            console.print(listed.stays_line(), markup=False, soft_wrap=True)
             console.print(
                 f"Dry run: nothing deleted. To erase exactly this, run again with --code {listed.code}"
                 " --request-ref <the client's request reference>.",
@@ -645,6 +646,7 @@ def erase_former_teammate_command(person_id: int, request_ref: str | None, code:
         f"Erased: {done.lines()[0]} Peer memory: {peer}. Audit row person_data_erased written.",
         markup=False, soft_wrap=True,
     )
+    console.print(done.stays_line(), markup=False, soft_wrap=True)
     console.print(erasure.BACKUPS_NOTE, markup=False, soft_wrap=True)
 
 

@@ -25,6 +25,11 @@ What goes:
 
 What stays: their messages in chats other people own, and company facts
 recorded from their words (``facts.source_quote``), which are the company's.
+The approval cards they were the approver of stay too, with their text, and
+so do the account owner's Home notices about their leaving, which name them,
+the workflows that passed to the account owner, the workflow runs they
+started, with their output, and the documents they uploaded. The dry run and
+the erase count those (``Plan.stays``), for the answer to the client.
 Archiving already cleared their words from the audit log.
 
 Deleted rows leave their bytes in the file's free pages and its write-ahead
@@ -102,6 +107,9 @@ class Plan:
     note_ids: tuple[int, ...] = field(repr=False)
     # Counts of OWN_ROWS, by table.
     own: tuple[tuple[str, int], ...] = ()
+    # What stays and can hold their words or name: (what it is, how many).
+    # Never part of the code, which is made from what would go.
+    stays: tuple[tuple[str, int], ...] = ()
 
     @property
     def code(self) -> str:
@@ -119,6 +127,14 @@ class Plan:
             "chats": len(self.chats), "messages": sum(c.messages for c in self.chats),
             "notes": self.notes, "pinned_notes": self.pinned_notes, **dict(self.own),
         }
+
+    def stays_line(self) -> str:
+        """What the erase leaves that can hold their words or name."""
+        counted = ", ".join(f"{n} {label}" for label, n in self.stays)
+        return (
+            f"Stays, and can hold their words or name: {counted}. Also their messages in chats other people own, "
+            "and company facts recorded from their words. Other rows that name them are not counted."
+        )
 
     def lines(self) -> list[str]:
         labels = {table: label for table, _col, label in OWN_ROWS}
@@ -158,6 +174,46 @@ def _former_teammate(person_id: int, db_path: Path | None) -> None:
         raise ErasureRefused(f"Person {person_id} is the principal.")
 
 
+def _stays(conn: sqlite3.Connection, tables: set[str], person_id: int) -> tuple[tuple[str, int], ...]:
+    """Counts of what the erase leaves: their cards, the Home notices of
+    their leaving, the workflows the archive's audit row says it passed, the
+    runs they started and the documents recorded as their uploads."""
+    from openexecutive.people.leaver_cards import SOURCE as CARDS_SOURCE
+    from openexecutive.workflows.leaver import SOURCE as WORKFLOWS_SOURCE
+
+    def theirs(table: str, column: str) -> int:
+        if table not in tables or column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            return 0
+        return int(conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (person_id,),  # noqa: S608 — names from this file
+        ).fetchone()[0])
+
+    notices = workflows = 0
+    if "alerts" in tables:
+        notices = int(conn.execute(
+            "SELECT COUNT(*) FROM alerts WHERE external_id = ? AND source IN (?, ?)",
+            (f"person:{person_id}", CARDS_SOURCE, WORKFLOWS_SOURCE),
+        ).fetchone()[0])
+    if "audit_log" in tables:
+        for (text,) in conn.execute(
+            "SELECT details_json FROM audit_log WHERE event_type = 'workflows_passed_to_principal'",
+        ):
+            try:
+                details = json.loads(text)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(details, dict) and details.get("person_id") == person_id:
+                owned = details.get("owned")
+                workflows += len(owned) if isinstance(owned, list) else 0
+    return (
+        ("approval card(s) they were the approver of", theirs("decision_instances", "approver_person_id")),
+        ("Home notice(s) about their leaving", notices),
+        ("workflow(s) passed to the account owner", workflows),
+        ("workflow run(s) they started, with their output", theirs("workflow_runs", "owner_person_id")),
+        ("document(s) they uploaded", theirs("document_records", "uploaded_by")),
+    )
+
+
 def plan(person_id: int, *, db_path: Path | None = None) -> Plan:
     """What erasing ``person_id``'s chats and notes would delete. Changes
     nothing. Raises ErasureRefused for anyone not archived."""
@@ -192,9 +248,11 @@ def plan(person_id: int, *, db_path: Path | None = None) -> Plan:
             ).fetchone()[0]) if table in tables else 0)
             for table, column, _label in OWN_ROWS
         )
+        stays = _stays(conn, tables, person_id)
     return Plan(
         person_id=person_id, chats=tuple(chats), notes=len(notes),
         pinned_notes=sum(1 for _i, p in notes if p), note_ids=tuple(i for i, _p in notes), own=own,
+        stays=stays,
     )
 
 

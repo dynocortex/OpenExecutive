@@ -399,3 +399,60 @@ def test_a_held_file_never_holds_the_writers_lock_for_long(db: Path, team: dict[
         assert time.monotonic() - started < 15
     finally:
         reader.close()
+
+
+def test_both_runs_say_how_many_cards_notices_and_workflows_stay(db: Path, team: dict[str, int]) -> None:
+    from openexecutive.alerts import store as alerts_store
+    from openexecutive.cli import cli
+    from openexecutive.people import leaver_cards
+    from openexecutive.workflows import leaver, persistence
+
+    gone, stays = team["gone"], team["stays"]
+    code = erasure.plan(gone, db_path=db).code
+    alerts_store.initialize_db(db)
+    persistence.initialize_runs_db(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS document_records (filename TEXT PRIMARY KEY, uploaded_by INTEGER)")
+        for n, person in enumerate((gone, gone, stays)):
+            conn.execute("INSERT INTO document_records (filename, uploaded_by) VALUES (?, ?)", (f"{SECRET}-{n}", person))
+        for n, person in enumerate((gone, stays, None)):
+            conn.execute(
+                "INSERT INTO workflow_runs (run_id, workflow_name, title, status, inputs, created_at, updated_at,"
+                " owner_person_id) VALUES (?, 'brief', ?, 'done', '{}', '2026-11-02', '2026-11-02', ?)",
+                (f"r{n}", SECRET, person),
+            )
+        for person, cards in ((gone, ("proposed", "rejected")), (stays, ("proposed",))):
+            for n, status in enumerate(cards):
+                conn.execute(
+                    "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json,"
+                    " idempotency_key, gate_mode, approver_person_id, status)"
+                    " VALUES ('delegation_reply', '2026-11-02T09:00:00Z', ?, ?, 'approve', ?, ?)",
+                    (json.dumps({"draft_body": SECRET}), f"{person}-{n}", person, status),
+                )
+            for source in (leaver_cards.SOURCE, leaver.SOURCE, "other"):
+                conn.execute(
+                    "INSERT INTO alerts (external_id, source, severity, headline, body, created_at)"
+                    " VALUES (?, ?, 'medium', ?, '', '2026-11-02T09:00:00Z')",
+                    (f"person:{person}", source, SECRET),
+                )
+            conn.execute(
+                "INSERT INTO audit_log (ts, event_type, actor, summary, details_json)"
+                " VALUES ('2026-11-02T09:00:00Z', 'workflows_passed_to_principal', 'system', 'moved', ?)",
+                (json.dumps({"person_id": person, "owned": [SECRET, "b", "c"], "recipient_only": ["d"]}),),
+            )
+    line = (
+        "Stays, and can hold their words or name: 2 approval card(s) they were the approver of, "
+        "2 Home notice(s) about their leaving, 3 workflow(s) passed to the account owner, "
+        "1 workflow run(s) they started, with their output, 2 document(s) they uploaded."
+    )
+    runner = CliRunner()
+    dry = runner.invoke(cli, ["erase-former-teammate", "--person-id", str(gone)])
+    assert dry.exit_code == 0 and line in dry.output and SECRET not in dry.output
+    # What stays is no part of the code.
+    assert erasure.plan(gone, db_path=db).code == code
+    done = runner.invoke(cli, [
+        "erase-former-teammate", "--person-id", str(gone), "--code", code, "--request-ref", "TICKET-4412",
+    ])
+    assert done.exit_code == 0 and line in done.output and SECRET not in done.output
+    assert _count(db, "SELECT COUNT(*) FROM decision_instances WHERE approver_person_id = ?", gone) == 2
+    assert _count(db, "SELECT COUNT(*) FROM alerts") == 6

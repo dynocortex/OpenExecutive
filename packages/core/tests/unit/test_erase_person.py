@@ -1215,4 +1215,115 @@ def test_saved_client_copies_are_searched_and_not_changed(
     out = capsys.readouterr().out
     assert '"with_their_text": 1' in out and '"unread": 1' in out
     assert "3 saved client database(s) are in _client_slots" in out and "Something is left" in out
+    assert "They were searched for the address" in out and "NOT searched" not in out
     assert _files(slots) == before
+
+    # A second run has nothing to search for, and says so; the one that can't be read still counts.
+    assert _apply(world, "b2") == 1
+    out = capsys.readouterr().out
+    assert '"unread": 1' in out and '"with_their_text": 1' not in out
+    assert "They were NOT searched" in out and "They were searched" not in out
+    (slots / "cedar" / "state.db").unlink()
+    assert _apply(world, "b3") == 0
+    assert "2 saved client database(s)" in (out := capsys.readouterr().out) and "They were NOT searched" in out
+
+
+def _report(out: str) -> dict[str, Any]:
+    """The first report a run prints: what was there before."""
+    return json.JSONDecoder().raw_decode(out)[0]["before"]
+
+
+def test_a_second_run_does_not_search_for_the_name_the_first_one_gave(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = sqlite3.connect(str(world.db))
+    # Another erased person, whose number starts with this one's.
+    conn.execute(
+        "INSERT INTO people (id, full_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        (world.dana * 10 + 1, f"Deleted person {world.dana}1", NOW, NOW),
+    )
+    conn.commit()
+    conn.close()
+    assert _apply(world, "b1") == 0, capsys.readouterr().out
+    first = capsys.readouterr().out
+    assert "was blank already" not in first and "Nothing of theirs is left" in first
+
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    out = capsys.readouterr().out
+    assert _report(out)["text_hits_db"] == {} and "was blank already" in out
+    assert _apply(world, "b2") == 0
+    out = capsys.readouterr().out
+    # It doesn't claim what it can't know.
+    assert "was blank already" in out and "were not searched for" in out
+    assert "Nothing of theirs is left" not in out and "Something is left" not in out
+
+    conn = sqlite3.connect(str(world.db))
+    try:
+        assert erase.load_person(conn, world.dana).needles == []
+        # An address given to the blank row since is still looked for.
+        conn.execute("UPDATE people SET email = ? WHERE id = ?", (DANA_EMAIL, world.dana))
+        assert erase.load_person(conn, world.dana).needles == [DANA_EMAIL]
+        # Only this person's own blank name is left out.
+        conn.execute("UPDATE people SET full_name = ? WHERE id = ?", (f"Deleted person {world.dana}1", world.dana))
+        assert not erase.load_person(conn, world.dana).blanked
+    finally:
+        conn.close()
+
+
+def test_what_an_archive_gave_the_account_owner_is_named_by_its_audit_row(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = sqlite3.connect(str(world.db))
+    rows = []
+    for who, owned in ((world.dana, ["dana_weekly", "stock"]), (world.dana * 10 + 1, ["other"])):
+        rows.append(conn.execute(
+            "INSERT INTO audit_log (ts, event_type, actor, summary, details_json)"
+            " VALUES (?, 'workflows_passed_to_principal', 'system', 'moved', ?)",
+            (NOW, json.dumps({"person_id": who, "owned": owned, "recipient_only": ["sales"]})),
+        ).lastrowid)
+    conn.commit()
+    conn.close()
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    out = capsys.readouterr().out
+    assert _report(out)["passed_workflows"] == {"owned": 2, "recipient_only": 1, "audit_rows": [rows[0]]}
+    assert f"Audit row(s) {rows[0]} name them" in out and "dana_weekly" not in out
+    # The last line of a run doesn't say that nothing is left, first time or second.
+    for folder, start, blank in (
+        ("b1", "Nothing of theirs is left", False), ("b2", "Nothing found by their number is left", True),
+    ):
+        assert _apply(world, folder) == 0
+        out = capsys.readouterr().out
+        assert json.JSONDecoder().raw_decode(out)[0]["already_blank"] is blank
+        last = out.strip().splitlines()[-1]
+        assert last.startswith(start) and ", except the workflows counted above that went to the account owner" in last
+
+
+def test_without_that_audit_row_it_says_it_cannot_tell(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    assert "doesn't prove that none did" in capsys.readouterr().out
+
+
+def test_the_home_notices_of_an_archive_lose_their_name(schema: SimpleNamespace, tmp_path: Path) -> None:
+    from openexecutive.people import leaver_cards
+    from openexecutive.workflows import leaver
+
+    db = tmp_path / "episodic_memory.db"
+    shutil.copy(schema.db, db)
+    conn = sqlite3.connect(str(db))
+    sources = (leaver.SOURCE, leaver_cards.SOURCE, "other")
+    for n, (who, source) in enumerate((w, s) for w in (7, 77) for s in sources):
+        _seed(conn, schema, "alerts", {
+            "source": source, "external_id": f"person:{who}", "headline": "Dana has left", "body": "Dana's",
+        }, n)
+    conn.commit()
+    person = erase.Person(id=7)
+    held = erase.holdings(conn, person)
+    conn.close()
+    erase.clear_and_delete_rows(erase.Paths(db=db, company=tmp_path, chroma=tmp_path / "none"), person, held)
+    assert _rows(db, "SELECT headline, body FROM alerts ORDER BY rowid") == [
+        ("Workflows of Deleted person 7 are now yours", ""),
+        ("Cards waiting on Deleted person 7 passed to you", ""),
+        *[("Dana has left", "Dana's")] * 4,
+    ]
