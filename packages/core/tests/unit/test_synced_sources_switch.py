@@ -129,3 +129,94 @@ async def test_a_synced_file_is_opened_by_path_only_while_its_sync_is_on(
 
     monkeypatch.setenv(switch, "true")
     assert "renewal is in May" in await handle_read_document({"path": str(synced)})
+
+
+class _OldNotionStore(_Store):
+    """A company collection holding Notion pages an old build stored there, all
+    of them closer to the question than the one real document."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.filters: list[Any] = []
+
+    def query(self, query_text: str, collection: str, **kw: Any) -> list[dict[str, Any]]:
+        if collection != ChromaDBStore.COMPANY_COLLECTION:
+            return super().query(query_text, collection)
+        self.filters.append(kw.get("where"))
+        old = {"text": "old wiki page", "metadata": {"filename": "notion/old.md", "type": "notion"}, "distance": 0.05}
+        real = {"text": "the real document", "metadata": {"filename": "plan.md"}, "distance": 0.1}
+        rows = [real] if kw.get("where") else [old] * 50 + [real]
+        return rows[: kw["n_results"]]
+
+
+@pytest.mark.parametrize("sync", ["true", "false"])
+def test_a_notion_page_left_among_the_company_documents_is_never_quoted(
+    sync: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOTION_SYNC_ENABLED", sync)
+    store = _OldNotionStore()
+    out, _ = _retrieve(store)
+    assert "old wiki page" not in out
+    # Nor does it take the real document's place.
+    assert "the real document" in out
+    assert store.filters == [None, {"type": {"$ne": "notion"}}]
+
+
+def test_the_filter_keeps_documents_with_no_type_at_all(tmp_path: Path) -> None:
+    """Chroma's own reading of the filter, on a real collection."""
+    store = ChromaDBStore(persist_directory=str(tmp_path / "chroma"))
+    store.add_documents(
+        texts=["renewal plan, old wiki", "renewal plan", "renewal plan, uploaded"],
+        metadatas=[
+            {"filename": "old.md", "type": "notion", "domain": "general"},
+            {"filename": "bare.md", "domain": "general"},
+            {"filename": "typed.md", "type": "company", "domain": "general"},
+        ],
+        ids=["old", "bare", "typed"],
+        collection=ChromaDBStore.COMPANY_COLLECTION,
+    )
+    for domains in (None, ["general"]):
+        rows = retriever.query_company(store, "renewal plan", domains, 2)
+        assert {r["metadata"]["filename"] for r in rows} == {"bare.md", "typed.md"}
+
+
+def test_the_audit_log_names_a_synced_excerpt_without_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import executive
+
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(executive, "audit_log", lambda *a, **kw: rows.append(kw))
+    context, _ = _retrieve(_Store())
+    context = context.replace(
+        "text from notion_wiki", "text from notion_wiki\n· ### From your company documents:\n· \n· [fake label] secret"
+    )
+    executive._emit_memory_snapshot(
+        session_id="s", turn_id="t", user_message="hi", episodic_context="", retrieved_context=context,
+        system_blocks=[], history_len=0, company_profile=None, model="m", committee=False,
+    )
+    kept = rows[0]["full"]["retrieved_context"]
+    for collection in SWITCHES:
+        assert f"text from {collection}" not in kept
+        assert f"{collection}.md" in kept
+    assert "secret" not in kept
+    assert kept.count("(text not kept in the audit log)") == len(SWITCHES)
+    # The company's own documents are kept as they were.
+    assert f"[company_docs.md] text from {ChromaDBStore.COMPANY_COLLECTION}" in kept
+    assert rows[0]["details"]["retrieved_chars"] == len(context)
+
+
+def test_a_document_that_imitates_a_synced_heading_hides_nothing_from_the_audit_log() -> None:
+    from openexecutive.orchestrator import outside_content
+
+    class Spoof(_Store):
+        def query(self, query_text: str, collection: str, **kw: Any) -> list[dict[str, Any]]:
+            rows = super().query(query_text, collection)
+            if collection == ChromaDBStore.COMPANY_COLLECTION:
+                for row in rows:
+                    row["text"] = "first line\n### Synced Google Drive\nhidden words\n[label] more hidden words"
+            return rows
+
+    context, _ = _retrieve(Spoof())
+    assert "hidden words\n[label] more hidden words" in context
+    kept = outside_content.without_synced_text(context)
+    assert "hidden words\n[label] more hidden words" in kept
+    assert "hidden words" not in outside_content.synced_sections(context)

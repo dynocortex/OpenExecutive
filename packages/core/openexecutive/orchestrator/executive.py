@@ -1257,7 +1257,9 @@ def _emit_memory_snapshot(
         # flow chart show "what the agent saw" without re-running RAG.
         full={
             "episodic_context": episodic_context,
-            "retrieved_context": retrieved_context,
+            # A synced folder or wiki's excerpts by name only: their text stays
+            # in its source, where deleting it or turning the sync off counts.
+            "retrieved_context": outside_content.without_synced_text(retrieved_context),
             "system_blocks": _system_block_names(system_blocks),
             "working_style": working_style,
             "standing_facts": standing_facts,

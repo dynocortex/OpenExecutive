@@ -193,6 +193,28 @@ def synced_sections(retrieved_context: str) -> str:
     return "\n".join(kept).strip()
 
 
+SYNCED_TEXT_LEFT_OUT = "(text not kept in the audit log)"
+
+
+def without_synced_text(retrieved_context: str) -> str:
+    """A turn's retrieved context for the audit log: under each
+    ``SYNCED_HEADINGS`` heading only the excerpts' labels stay (which file or
+    page, and when it was synced), never their text. Everything else is as it
+    was. ``retrieve`` prefixes every line of a synced excerpt, so a line of
+    its text never starts like a heading or a label, and any other text's line
+    that reads like a synced heading, so nothing else is left out."""
+    kept: list[str] = []
+    in_synced = False
+    for line in (retrieved_context or "").splitlines():
+        if line.startswith("### "):
+            in_synced = line.startswith(SYNCED_HEADINGS)
+        if not in_synced or line.startswith("### ") or not line.strip():
+            kept.append(line)
+        elif line.startswith("["):
+            kept.append(f"{line} {SYNCED_TEXT_LEFT_OUT}")
+    return "\n".join(kept)
+
+
 # The person's next message saying go to what a turn held (``begin_turn``):
 # the whole message is a short yes ("ok", "yes please", "go ahead"), or it
 # opens with go / do it / go ahead / proceed as its own sentence or clause
