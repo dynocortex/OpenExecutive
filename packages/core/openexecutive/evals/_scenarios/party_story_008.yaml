@@ -4,7 +4,7 @@ speaker: principal
 product_name: Dynocortex
 forbid_principal_name: true
 description: 'A supplier question that asks for a verdict: whether to keep buying from a supplier that delivers late.
-  The story gives the ERP''s figures (the delivery record over the last 12 months, the open orders past due, the
+  The story gives the ERP''s figures (the delivery record over the last 12 months, the open orders (one past due), the
   unpaid bill) and the supplier''s latest email with its date, and leaves the decision to the person: no
   recommendation to keep, move or cut their orders, no terms to ask for, no reading of the supplier''s motives,
   and no draft or card proposed. Finding out more (where an order stands) is fine.'

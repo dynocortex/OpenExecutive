@@ -894,7 +894,9 @@ def subject(found: Sequence[Check], today: date) -> str:
 
 
 # The company's date first: by ERPNext's standard rights an Accounts User may
-# edit or delete an Accounting Period, but only a manager may move that date.
+# edit or delete an Accounting Period, but the date is moved only by those who
+# may write the Company (Accounts Manager or System Manager, and HR Manager too
+# by ERPNext's standard rights); the roles allowed for frozen entries still post.
 # The closing voucher is refused once the date covers its end.
 ALL_CLEAR_LINE = (
     "All clear. Lock the period? Set the company's Accounts Frozen Till Date to {month} {day}, {year} in the ERP. "
