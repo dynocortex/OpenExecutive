@@ -196,6 +196,15 @@ async def delete_workflow_run(run_id: str, request: Request) -> dict[str, str]:
     return {"status": "deleted", "run_id": run_id}
 
 
+def _has_private_result(workflow_name: Any) -> bool:
+    """Whether the workflow's runs are private to the principal
+    (``Workflow.private_result``). One that no longer exists isn't."""
+    try:
+        return bool(getattr(get_workflow(str(workflow_name or "")), "private_result", False))
+    except KeyError:
+        return False
+
+
 @router.post("/workflows/runs/{run_id}/stop")
 async def stop_workflow_run(run_id: str, request: Request) -> dict[str, str]:
     """Stop a run that hasn't finished (Stop run on its page, Stop in Runs).
@@ -221,6 +230,8 @@ async def stop_workflow_run(run_id: str, request: Request) -> dict[str, str]:
         f"Stopped: {run.get('title') or run.get('workflow_name')}",
         actor="user",
         details={"run_id": run_id},
+        # The title of a report private to the principal can name a client.
+        private=_has_private_result(run.get("workflow_name")),
     )
     return {"status": "stopped", "run_id": run_id}
 
@@ -826,7 +837,6 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
         raise HTTPException(status_code=422, detail=e.errors()) from e
 
     run_id = uuid.uuid4().hex
-    title = _derive_title(workflow.name, payload)
     # Started by hand: the run and its output are the caller's alone. Fails
     # closed: a caller who can't be placed on the roster starts nothing that
     # would otherwise land in the team's history.
@@ -853,8 +863,12 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
         pinned_viewer,
         viewer_for_person,
     )
+    from openexecutive.workflows.base import titled_run
 
     run_viewer = viewer_for_person(owner_person_id) if owner_person_id is not None else NOBODY
+    title = titled_run(
+        workflow, inputs, _derive_title(workflow.name, payload), owned=owner_person_id is not None
+    )
     create_run(
         run_id=run_id,
         workflow_name=workflow.name,

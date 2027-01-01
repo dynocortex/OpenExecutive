@@ -91,11 +91,37 @@ class EngagementValueReportWorkflow(Workflow):
     estimated_minutes = 2
     # The engagement's decisions, initiatives and deliverables, a parked
     # client's included: in either mode only the principal starts it, and
-    # its text stays out of the shared run history (the ``result`` event).
+    # its text is private to them (the ``result`` event): a run they start
+    # over HTTP keeps it for them alone, any other run keeps a stand-in.
     principal_only_modes: ClassVar[frozenset[str]] = frozenset({"solo", "team"})
+    private_result: ClassVar[bool] = True
 
     def input_model(self) -> type[BaseModel]:
         return EngagementValueReportInput
+
+    def run_subject(self, inputs: BaseModel) -> str:
+        """A parked client's name: its report is stored among the active
+        client's runs, so the title says whose it is."""
+        assert isinstance(inputs, EngagementValueReportInput)
+        slug = inputs.client_slug.strip()
+        if not slug:
+            return ""
+        from openexecutive.clients.slots import (
+            ClientSlotError,
+            _read_meta,
+            _require_slot,
+            get_active_client,
+        )
+        from openexecutive.config import get_settings
+
+        settings = get_settings()
+        if slug == get_active_client(settings):
+            return ""
+        try:
+            slot = _require_slot(settings, slug)
+        except ClientSlotError:
+            return ""  # the run itself says the client can't be read
+        return str(_read_meta(slot).get("display_name") or slug)
 
     def sample_inputs(self) -> dict[str, Any]:
         return {

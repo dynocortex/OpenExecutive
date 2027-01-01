@@ -8893,7 +8893,14 @@ workflows:
       HTTP (the Jobs page, the Clients link) the run is the principal's own,
       which nobody else can open, so its page keeps the full report
       (stored_artifact's principals_own_run); from chat the report is in the
-      reply and the run keeps PRIVATE_RUN_ARTIFACT.
+      reply and the run keeps PRIVATE_RUN_ARTIFACT. The workflow sets
+      private_result, so a turn gets the kept report (list_artifacts,
+      get_artifact, a draft's supersedes, a document link, an email
+      attachment) only when content_trust.principal_speaking says it is the
+      principal (artifact_records.load_for_turn / withheld_from_turn). A
+      report on a parked client names the client in the run's title
+      (Workflow.run_subject, base.titled_run), only on a run with an owner,
+      and its "Stopped" audit row is private.
     - "department_check_in — runs on department cadence; surfaces goals, blockers, asks. Phase A: the `goal_status` step now returns structured JSON `{verdicts:[{goal_id,status,rationale}], narrative}` and persists each verdict back to `department_goals.status` + the new `last_reviewed_at` column via `store.record_goal_review`. Emits a single `goal_status_review` audit row per run carrying the from→to transitions. See `departments.goal_review_persistence`."
     - inbound_resolver — matches human replies back to paused workflow runs.
     - crisis_comms — drafts incident response messaging.
