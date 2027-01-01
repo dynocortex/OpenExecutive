@@ -405,12 +405,22 @@ def test_both_runs_say_how_many_cards_notices_and_workflows_stay(db: Path, team:
     from openexecutive.alerts import store as alerts_store
     from openexecutive.cli import cli
     from openexecutive.people import leaver_cards
-    from openexecutive.workflows import leaver
+    from openexecutive.workflows import leaver, persistence
 
     gone, stays = team["gone"], team["stays"]
     code = erasure.plan(gone, db_path=db).code
     alerts_store.initialize_db(db)
+    persistence.initialize_runs_db(db)
     with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS document_records (filename TEXT PRIMARY KEY, uploaded_by INTEGER)")
+        for n, person in enumerate((gone, gone, stays)):
+            conn.execute("INSERT INTO document_records (filename, uploaded_by) VALUES (?, ?)", (f"{SECRET}-{n}", person))
+        for n, person in enumerate((gone, stays, None)):
+            conn.execute(
+                "INSERT INTO workflow_runs (run_id, workflow_name, title, status, inputs, created_at, updated_at,"
+                " owner_person_id) VALUES (?, 'brief', ?, 'done', '{}', '2026-11-02', '2026-11-02', ?)",
+                (f"r{n}", SECRET, person),
+            )
         for person, cards in ((gone, ("proposed", "rejected")), (stays, ("proposed",))):
             for n, status in enumerate(cards):
                 conn.execute(
@@ -432,7 +442,8 @@ def test_both_runs_say_how_many_cards_notices_and_workflows_stay(db: Path, team:
             )
     line = (
         "Stays, and can hold their words or name: 2 approval card(s) they were the approver of, "
-        "2 Home notice(s) about their leaving, 3 workflow(s) passed to the account owner."
+        "2 Home notice(s) about their leaving, 3 workflow(s) passed to the account owner, "
+        "1 workflow run(s) they started, with their output, 2 document(s) they uploaded."
     )
     runner = CliRunner()
     dry = runner.invoke(cli, ["erase-former-teammate", "--person-id", str(gone)])

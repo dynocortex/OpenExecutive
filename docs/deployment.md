@@ -2410,7 +2410,10 @@ command counts when it lists and when it erases, for the answer to the client:
   workflows, which name them;
 - the workflows that passed to the account owner, whose steps can hold their
   words. They are counted from the archive's audit row, so 0 can also mean
-  that the row is missing.
+  that the row is missing;
+- the workflow runs they started, with their output;
+- the documents they uploaded. An upload from before uploaders were recorded
+  isn't counted.
 
 Backups taken before
 still hold the data until they age out (14 days for a hosted install's
