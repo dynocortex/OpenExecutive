@@ -3486,8 +3486,8 @@ peer_memory:
   when_off: |
     Every Honcho-only use falls back to the company's own database, so
     switching peer memory off loses no feature. ask_about_person reads
-    ``memory.person_recall`` (the asker's own Keep track notes and style
-    rules; for a teammate who shares their work style, role, departments
+    ``memory.person_recall`` (the asker's own style rules, never their
+    Keep track notes, which only recall_history reads; for a teammate who shares their work style, role, departments
     and style rules, never notes). append_department_note also writes
     ``department_notes`` (``memory.department_notes``, newest 200 per
     department), which a department-bound specialist's prefetch reads when
@@ -5003,7 +5003,9 @@ people:
     the principal's conversation). PEER MEMORY: a private turn writes
     nothing to peer or department memory, and a person's peer memory
     answers only them (`ask_about_person` answers fully only when
-    `person_id` is the verified asker; `/memories/people` and
+    `person_id` is the verified asker, in a conversation nobody else reads
+    (history_chat.private_chat), else with their style rules alone;
+    `/memories/people` and
     `/conclusions` show each caller only their own entry, the principal
     included), unless they turned on "Share my work style with the team"
     (Settings → About you, `history_work_style_sharing`, a team member in a
