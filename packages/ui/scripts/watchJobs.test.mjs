@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   REREAD_DELAYS_MS,
@@ -187,6 +188,24 @@ test("a refused save: our words by code, the API's own for a bad setting or revi
     [null, "x"], ["toString", "x"], ["__proto__", "x"]]) {
     assert.equal(saveRefusal(code, message), SAVE_FALLBACK, String(code));
   }
+});
+
+test("saving while the server's switch is off says so", () => {
+  assert.equal(
+    saveRefusal("master_off", "Watch jobs are turned off on this server."),
+    "Watch jobs are off on this server, so this can't be saved.",
+  );
+});
+
+test("every code the save route can refuse with has a line of its own", () => {
+  const route = readFileSync(
+    new URL("../../core/openexecutive/api/routes/watch_jobs.py", import.meta.url),
+    "utf8",
+  );
+  const codes = new Set([...route.matchAll(/_refuse\(\s*\d{3},\s*"(\w+)"/g)].map((m) => m[1]));
+  codes.delete("run_now_unavailable"); // the run-now route's
+  assert.ok(codes.has("master_off") && codes.has("bad_reviewer"), "the route's refusals were found");
+  for (const code of codes) assert.notEqual(saveRefusal(code, "the API's words"), SAVE_FALLBACK, code);
 });
 
 test("a run woken by a change names ERPNext in the install's own words", () => {
