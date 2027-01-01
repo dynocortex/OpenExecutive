@@ -1,6 +1,7 @@
 """Workflow ABC plus the small data types streamed during execution."""
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from enum import StrEnum
@@ -128,6 +129,10 @@ class Workflow(ABC):
     # controls who starts a run, not who reads one: stored runs follow the
     # `/workflows/runs` rules. Empty = anyone. See `principal_only_in`.
     principal_only_modes: ClassVar[frozenset[str]] = frozenset()
+    # Every run's text is private to the principal (its ``result`` event says
+    # so each time): the chat artifact tools hand the principal's own run only
+    # to a turn that proved it is them (`artifact_records.withheld_from_turn`).
+    private_result: ClassVar[bool] = False
     # The run decides by itself what to send, to whom, or what to change (a
     # model with tools that act). Never started while the Executive is
     # paused, whoever asks (`acts_on_its_own`, scheduler/pause.py).
@@ -166,6 +171,11 @@ class Workflow(ABC):
         - one `done` event with the run_id
         On failure, yield an `error` event and stop.
         """
+
+    def run_subject(self, inputs: BaseModel) -> str:
+        """What sets this run apart from the workflow's others, for the title
+        of a run only its owner sees (`titled_run`). Empty = nothing."""
+        return ""
 
     def sample_inputs(self) -> dict[str, Any] | None:
         """Return a fully-populated, realistic sample for the input form.
@@ -221,3 +231,20 @@ def principal_only_in(workflow: object, mode: str | None) -> bool:
     """
     modes: frozenset[str] = getattr(workflow, "principal_only_modes", frozenset())
     return bool(modes) and (mode is None or mode in modes)
+
+
+RUN_TITLE_MAX = 80
+
+
+def titled_run(workflow: Workflow, inputs: BaseModel, title: str, *, owned: bool) -> str:
+    """``title`` with the run's subject (`Workflow.run_subject`) added. Only
+    for a run with an owner, whose title nobody else reads: a team run's
+    title is the team's. A subject that can't be read is left out."""
+    if not owned:
+        return title
+    try:
+        subject = " ".join(workflow.run_subject(inputs).split())
+    except Exception:
+        logging.getLogger(__name__).warning("%s: run subject unreadable", workflow.name, exc_info=True)
+        return title
+    return f"{title} — {subject}"[:RUN_TITLE_MAX] if subject else title

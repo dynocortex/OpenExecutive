@@ -338,15 +338,18 @@ def _keep_whole() -> bool:
     return get_settings().erpnext_answer_check == "correct_keep"
 
 
-def note_erpnext_result(normalized: str, arguments: Any, text: object, *, failed: bool) -> None:
+def note_erpnext_result(
+    normalized: str, arguments: Any, text: object, *, failed: bool, refused: bool = False
+) -> None:
     """Called by the gateway after every ``erpnext__*`` call: on a turn being
-    checked, keep a read's result."""
+    checked, keep a read's result. ``refused`` is a result whose text opens
+    as an error: its words still count, but it gives no figures."""
     turn = _bound.get()
     if turn is None or failed:
         return
     # Every ERPNext result's text: the planted cut's material and markers.
     turn.note_erpnext_text(text)
-    if normalized not in _FIGURE_TOOLS:
+    if refused or normalized not in _FIGURE_TOOLS:
         return
     turn.note_result(normalized, arguments, text)
 
@@ -551,10 +554,10 @@ async def _low_point(
     if figure_confirm.ran_outlook(turn.results):
         return None
     context = await _context(turn)
-    company = figure_confirm.outlook_company(turn.results, context.get("measures"), date.today())
+    company = figure_confirm.outlook_company(turn.results, context.get("measures"), _company_today())
     if company is None:
         return None
-    arguments = figure_confirm.low_point_arguments(company, date.today())
+    arguments = figure_confirm.low_point_arguments(company, _company_today())
     key = json.dumps(arguments, sort_keys=True)
     if key in turn._reports or len(turn._reports) >= figure_confirm.MAX_CONFIRMS:
         return turn._low
@@ -579,7 +582,7 @@ async def _confirm(turn: AnswerCheckTurn, figures: list[Figure]) -> list[tuple[F
         # Phase 1: no person's caller to run the report as; oe_connector refuses.
         return []
     context = await _context(turn)
-    totals = figure_confirm.quick_totals(turn.results, context.get("measures"), date.today())
+    totals = figure_confirm.quick_totals(turn.results, context.get("measures"), _company_today())
     differs: list[tuple[Figure, float]] = []
     deadline = asyncio.get_running_loop().time() + CONFIRM_BUDGET_S
     for fig in figures:
@@ -899,6 +902,20 @@ def _audit_changes(before: str, after: str, counts: _Counts) -> None:
     clear_old_changes(datetime.now(UTC), force=True)
 
 
+def _company_today() -> date:
+    """Today in the company's own zone (``get_user_timezone``): the day a
+    reply's "today" and "as of" mean. The server's clock is usually UTC, which
+    is a different day for hours around midnight, and around New Year a
+    different year. The server's own day only if the zone can't be read."""
+    try:
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        return datetime.now(get_user_timezone()).date()
+    except Exception:
+        logger.warning("answer_check: the company zone could not be read; using the server's day")
+        return date.today()
+
+
 # The day the old records' text was last cleared, in this process.
 _cleared_on: date | None = None
 
@@ -1054,7 +1071,7 @@ async def check_reply(
 
             # Off the event loop, and bounded: a reply is long text.
             fixed, counts.weekdays = await asyncio.wait_for(
-                asyncio.to_thread(weekday_check.fix, fixed, date.today()), 2.0
+                asyncio.to_thread(weekday_check.fix, fixed, _company_today()), 2.0
             )
         except Exception:
             logger.warning("answer_check: the weekday check failed", exc_info=True)
@@ -1125,7 +1142,7 @@ async def hold_to_results(text: str, turn: AnswerCheckTurn) -> str | None:
             from openexecutive.orchestrator import weekday_check
 
             fixed, counts.weekdays = await asyncio.wait_for(
-                asyncio.to_thread(weekday_check.fix, fixed, date.today()), 2.0
+                asyncio.to_thread(weekday_check.fix, fixed, _company_today()), 2.0
             )
     except Exception as exc:
         # The type only: a message could quote the text.
