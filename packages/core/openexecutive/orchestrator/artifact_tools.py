@@ -50,8 +50,9 @@ from openexecutive.orchestrator.artifact_records import (
     Viewer,
     current_viewer,
     list_artifacts,
-    load_artifact,
+    load_for_turn,
     set_archived,
+    withheld_from_turn,
 )
 
 logger = logging.getLogger(__name__)
@@ -304,7 +305,7 @@ async def handle_draft_artifact(tool_input: dict[str, Any]) -> str:
     supersedes = str(tool_input.get("supersedes") or "").strip()
     if supersedes:
         try:
-            prior = load_artifact(supersedes, viewer=viewer)
+            prior = load_for_turn(supersedes)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
             return _err(f"supersedes: {exc}")
         # An extension's document (orchestrator/extensions.py) changes only
@@ -429,7 +430,10 @@ async def handle_list_artifacts(tool_input: dict[str, Any]) -> str:
     query = str(tool_input.get("query") or "").strip().lower()
     limit = _clamp_int(tool_input.get("limit"), _LIST_DEFAULT, 1, _LIST_MAX)
     try:
-        records = list_artifacts(_LIST_SCAN, viewer=current_viewer())
+        records = [
+            rec for rec in list_artifacts(_LIST_SCAN, viewer=current_viewer())
+            if not withheld_from_turn(rec)
+        ]
     except Exception as exc:
         logger.exception("list_artifacts failed")
         return _err(f"list failed: {exc}")
@@ -473,7 +477,7 @@ async def handle_get_artifact(tool_input: dict[str, Any]) -> str:
     composite_id = str(tool_input.get("id") or "").strip()
     max_chars = _clamp_int(tool_input.get("max_chars"), _GET_DEFAULT_CHARS, 200, _GET_MAX_CHARS)
     try:
-        rec = load_artifact(composite_id, viewer=current_viewer())
+        rec = load_for_turn(composite_id)
     except (MalformedArtifactId, ArtifactNotFound) as exc:
         return _err(str(exc))
     try:

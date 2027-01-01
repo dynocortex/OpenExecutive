@@ -630,8 +630,12 @@ def _set_mode(mode: str) -> None:
 
 
 def _start(client: TestClient, workflow: str, email: str | None) -> Any:
+    return _start_with(client, workflow, email, {})
+
+
+def _start_with(client: TestClient, workflow: str, email: str | None, inputs: dict[str, Any]) -> Any:
     headers = {"x-caller-email": email} if email else {}
-    return client.post(f"/workflows/{workflow}/runs", json={}, headers=headers)
+    return client.post(f"/workflows/{workflow}/runs", json=inputs, headers=headers)
 
 
 def _refusals(audit: list[tuple[str, dict]]) -> list[dict]:
@@ -685,12 +689,39 @@ def test_principal_only_run_allows_the_principal(
     assert _refusals(principal_only.audit) == []
 
 
-def test_the_engagement_reports_text_stays_out_of_the_shared_run_history(principal_only: Any) -> None:
-    from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT, get_run
-
+@pytest.mark.parametrize("email", [PRINCIPAL_EMAIL, None])
+def test_the_engagement_report_is_readable_on_its_run_page_by_the_principal_alone(
+    principal_only: Any, email: str | None
+) -> None:
+    """The Jobs page sends whoever started the report to the run's page, so
+    the text has to be there, for them and nobody else."""
     _roster()
     _set_mode("team")
-    r = _start(principal_only.client, "engagement_value_report", PRINCIPAL_EMAIL)
+    client = principal_only.client
+    r = _start(client, "engagement_value_report", email)
+    assert r.status_code == 200, r.text
+    [run] = list_runs(db_path=principal_only.db)
+    page = f"/workflows/runs/{run['run_id']}"
+
+    own = client.get(page, headers={"x-caller-email": PRINCIPAL_EMAIL})
+    assert own.status_code == 200, own.text
+    assert own.json()["artifact"] == "# Engagement Value Report"
+    for other in (TEAMMATE_EMAIL, "stranger@example.com"):
+        headers = {"x-caller-email": other}
+        assert client.get(page, headers=headers).status_code == 404
+        listed = client.get("/workflows/runs", headers=headers)
+        assert listed.status_code == 200 and listed.json()["runs"] == []
+
+
+def test_a_private_run_a_teammate_started_keeps_the_stand_in(
+    principal_only: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.api.routes import workflows as wf_routes
+    from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT
+
+    _roster()
+    monkeypatch.setattr(wf_routes, "get_workflow", lambda name: _PrivateBriefWorkflow())
+    r = _start_with(principal_only.client, "private_brief", TEAMMATE_EMAIL, {"topic": "x"})
     assert r.status_code == 200, r.text
     [run] = list_runs(db_path=principal_only.db)
     stored = get_run(run["run_id"], db_path=principal_only.db)
@@ -911,8 +942,9 @@ class _PrivateBriefWorkflow(_GateRouteWorkflow):
 
 
 def test_http_run_keeps_a_private_artifact_out_of_run_history(temp_db: Path) -> None:
-    """The stream carries the text to the caller; the shared run history keeps
-    a stand-in, as the scheduler and the chat tool do."""
+    """With nobody to own the run it is the team's: the stream carries the
+    text to the caller and the shared run history keeps a stand-in, as the
+    scheduler does."""
     from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT
 
     with patch("openexecutive.workflows.persistence.DB_PATH", temp_db), \

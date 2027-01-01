@@ -254,6 +254,31 @@ async def test_workflow_reads_parked_slot_without_activation(
     assert "parked slot" in (ctx_done.summary or "")
 
 
+async def test_run_title_names_a_parked_client_on_an_owned_run(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.workflows.base import titled_run
+
+    await create_client_slot(env.settings, display_name="Meridian Solar", source="current")
+    await create_client_slot(env.settings, display_name="Beta", source="blank")
+    await activate_client_slot(env.settings, "beta")  # parks Meridian
+    wf = EngagementValueReportWorkflow()
+
+    def title(slug: str, *, owned: bool = True) -> str:
+        return titled_run(wf, EngagementValueReportInput(client_slug=slug), wf.title, owned=owned)
+
+    assert title("meridian_solar") == "Engagement Value Report — Meridian Solar"
+    # A team run's title is everyone's; the active client's needs no name.
+    assert title("meridian_solar", owned=False) == wf.title
+    assert title("beta") == title("") == title("no_such_client") == wf.title
+
+    def _unreadable(*_a: Any) -> Any:
+        raise OSError("disk")
+
+    monkeypatch.setattr(slots, "_read_meta", _unreadable)
+    assert title("meridian_solar") == wf.title
+
+
 async def test_workflow_errors_cleanly_on_unknown_or_never_activated(
     env: SimpleNamespace,
 ) -> None:

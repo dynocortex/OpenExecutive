@@ -232,6 +232,26 @@ def test_gmail_attaches_markdown_artifact_as_word() -> None:
     assert any(p.text == "Hire two engineers." for p in doc.paragraphs)
 
 
+def test_gmail_attaches_a_private_report_only_when_the_principal_is_proven(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import artifact_shares, content_trust
+
+    monkeypatch.setattr(artifact_shares, "built_on_erp", lambda _id: False)
+    me = people_store.find_principal_person()
+    assert me is not None
+    wf_persistence.create_run("vr", "engagement_value_report", "Report", {}, owner_person_id=me.id)
+    wf_persistence.complete_run("vr", "# What was done")
+    args = {"to": "alice@example.com", "subject": "Report", "body": "Attached.",
+            "attachments": [{"artifact_id": "run:vr"}]}
+    result, session_call = _send(args)
+    assert "not found" in result
+    session_call.assert_not_awaited()
+    monkeypatch.setattr(content_trust, "principal_speaking", lambda _session: True)
+    _, session_call = _send(args)
+    assert len(_forwarded_attachments(session_call)) == 1
+
+
 def test_gmail_attaches_spreadsheet_and_keeps_other_attachments() -> None:
     cid = _artifact("xlsx", json.dumps({"summary": "", "sheets": [
         {"name": "Tiers", "columns": ["tier"], "rows": [["pro"]]}]}), title="Pricing")

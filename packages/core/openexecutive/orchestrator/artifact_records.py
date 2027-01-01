@@ -358,6 +358,37 @@ def load_artifact(composite_id: str, *, viewer: Viewer) -> ArtifactRecord:
     return _record_from_run(_require_run(native_id, composite_id, viewer), with_body=True)
 
 
+def withheld_from_turn(record: ArtifactRecord) -> bool:
+    """Whether the turn in progress may not have ``record`` although its
+    viewer may: the principal's own run of a workflow whose text is private to
+    them (``Workflow.private_result``), in a turn that did not prove it is
+    the principal speaking (``content_trust.principal_speaking``). Their
+    pages read it as before."""
+    if record.kind != "workflow" or record.owner_person_id is None:
+        return False
+    from openexecutive.workflows import get_workflow
+
+    try:
+        private = get_workflow(record.source_label).private_result
+    except KeyError:
+        return False
+    if not private:
+        return False
+    from openexecutive.orchestrator.content_trust import principal_speaking
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return not principal_speaking(current_session.get())
+
+
+def load_for_turn(composite_id: str) -> ArtifactRecord:
+    """``load_artifact`` for the turn in progress (``current_viewer``), where
+    one ``withheld_from_turn`` is not found either."""
+    record = load_artifact(composite_id, viewer=current_viewer())
+    if withheld_from_turn(record):
+        raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
+    return record
+
+
 def list_artifacts(
     limit: int,
     *,
@@ -432,6 +463,7 @@ __all__ = [
     "draft_visible_to",
     "list_artifacts",
     "load_artifact",
+    "load_for_turn",
     "parse_artifact_id",
     "principal_viewer",
     "render_artifact_file",
@@ -440,4 +472,5 @@ __all__ = [
     "pinned_viewer",
     "runs_refused_for_nobody",
     "viewer_for_person",
+    "withheld_from_turn",
 ]

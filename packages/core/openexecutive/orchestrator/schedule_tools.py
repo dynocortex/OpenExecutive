@@ -1747,14 +1747,14 @@ def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -
     from openexecutive.orchestrator.artifact_records import (
         ArtifactNotFound,
         MalformedArtifactId,
-        current_viewer,
         load_artifact,
+        load_for_turn,
         viewer_for_person,
     )
 
     try:
         # Only one the speaker may see themselves.
-        rec = load_artifact(artifact_id, viewer=current_viewer())
+        rec = load_for_turn(artifact_id)
     except (MalformedArtifactId, ArtifactNotFound) as exc:
         raise LookupError(str(exc)) from exc
     try:
