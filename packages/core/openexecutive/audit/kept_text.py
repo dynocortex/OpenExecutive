@@ -105,6 +105,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     watch_job_run_notice watch_job_run_now watch_proposal watch_row_dismissed watch_row_reopened watch_run
     watchlist_research_periodic_failed watchlist_research_periodic_ran watchlist_research_periodic_skipped
     worked_out_added worked_out_edited worked_out_forgotten workflow_resume workflow_run_deleted
+    workflows_passed_to_principal
     workspace_settings_changed
 """.split())  # noqa: SIM905
 

@@ -269,6 +269,35 @@ def _reset_approvals_if_tools_changed(
         forget_all(new.name, db_path=db_path)
 
 
+def set_owner(
+    name: str, person_id: int, db_path: Path | None = None, *, definition: DynamicWorkflowDef | None = None,
+) -> bool:
+    """Make ``person_id`` the owner of ``name``, and with ``definition``
+    store that body in the same write: only for a leaver's workflows moving
+    to the principal (``workflows.leaver``). Returns whether a row was
+    changed. ``upsert_definition`` never changes an owner, so no edit or
+    save can reach this. The definition's tools must be the stored ones
+    (its approved targets are not reset here)."""
+    if not _resolve(db_path).exists():
+        return False
+    initialize_dynamic_workflows_db(db_path)
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(_resolve(db_path)) as conn:
+        if definition is None:
+            cur = conn.execute(
+                "UPDATE dynamic_workflows SET owner_person_id = ?, updated_at = ? WHERE name = ?",
+                (person_id, now, name),
+            )
+        else:
+            body = definition.model_copy(update={"updated_at": now})
+            cur = conn.execute(
+                "UPDATE dynamic_workflows SET owner_person_id = ?, definition = ?, is_active = ?, updated_at = ? "
+                "WHERE name = ?",
+                (person_id, body.model_dump_json(), 1 if body.is_active else 0, now, name),
+            )
+        return cur.rowcount > 0
+
+
 def get_owner(name: str, db_path: Path | None = None) -> int | None:
     """The person who created ``name``, or None (unknown, or saved before owners)."""
     if not _resolve(db_path).exists():

@@ -744,7 +744,7 @@ export default function PersonDetailPage() {
   }
 
   async function doArchive() {
-    if (!window.confirm("Archive this person? Archiving removes them from routing and the active roster: they won't receive new assignments, but their history is preserved.")) return;
+    if (!window.confirm("Archive this person? Archiving removes them from routing and the active roster: they won't receive new assignments, but their history is preserved. Their saved workflows become yours, and any with tool steps come over switched off until you look at them.")) return;
     setArchiving(true);
     setSaveErr(null);
     try {
