@@ -1779,7 +1779,16 @@ routing:
     (the draft got it when made). Only a last shown line counts as already
     there. HTML that could hide what follows (disclosure.hides_what_follows)
     is refused; the roster acknowledgement to a new sender gets
-    BARE_MAIL_LINE, which names nobody. Chat: the shorter line on the Executive's
+    BARE_MAIL_LINE, which names nobody. Every new calendar event
+    (manage_event create, create-calendar-event,
+    create-specific-calendar-event) ends its description with
+    BARE_MAIL_LINE whoever it invites, and an update that writes a
+    description (manage_event update, update-calendar-event,
+    update-specific-calendar-event) gets it at the end of that text
+    (mcp_gateway._with_invite_line), by the same switch and after the same
+    gates. No guest list is read; keys match in any spelling or case.
+    Hiding markup, including an unclosed tag (disclosure._OPEN_TAG, for
+    mail too), is refused; deletes and RSVPs go as they are. Chat: the shorter line on the Executive's
     Slack / Telegram / Discord / Google Chat replies and on send_slack_dm,
     send_discord_dm, send_telegram_message and broadcast_tools._dispatch,
     once per conversation per 24 hours (in memory; a restart shows it
