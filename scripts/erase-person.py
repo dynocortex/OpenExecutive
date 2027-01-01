@@ -22,9 +22,12 @@ never anyone else), it:
    conversations, their kept ERP files, and what peer memory (Honcho) holds
    of them. On a row that is someone else's or the company's, only their
    number is emptied (``BLANKED``), or the row stays as it is and is counted
-   for a person to decide (``KEPT``, each with its reason). Every column that
-   can hold a person's number is in one of these lists: a test compares them
-   with the schema, and the deletes and the read-back use the same ones.
+   for a person to decide (``KEPT``, each with its reason). Rows that name
+   only the conversation they came from are found by it (``HANGING``,
+   ``_from_their_chats``): what they sent or asked for goes, and a card
+   someone else decides is kept and counted. Every column that can hold a
+   person's number or a conversation is in one of these lists: a test compares
+   them with the schema, and the deletes and the read-back use the same ones.
 3. Removes their entries from the search index: every ``recent_research``
    chunk with their person id, or of one of their documents.
 4. Deletes the Act as me credential file of each of their addresses, before
@@ -38,7 +41,8 @@ never anyone else), it:
    The id stays, so the rows that point at it still hold together.
 6. Reads back, counts only: what is left of each, what was kept on purpose,
    and how many rows in the database and the search index still contain their
-   address or name.
+   address, name or chat handle. The saved copies of other clients' databases
+   (``_client_slots``) are searched the same way, never changed.
 
 It prints counts and table names only, never a name, address or text. With
 no ``--apply`` it changes nothing and prints what it would do: it reads the
@@ -374,6 +378,8 @@ class Person:
     # Kept in memory for the read-back only; never printed.
     needles: list[str] = field(default_factory=list)
     emails: list[str] = field(default_factory=list)
+    # Their chat handles, by channel.
+    handles: dict[str, str] = field(default_factory=dict)
     # An address someone else on the People list holds now (a re-registered
     # account): replaced only on audit rows written before that person's row
     # was made, so their own sign-ins keep their address. By address, the
@@ -424,8 +430,9 @@ def _delete_in(conn: sqlite3.Connection, tables: dict[str, set[str]], table: str
 @dataclass(frozen=True)
 class Column:
     """A column that can hold a person: their number, or ``value`` with it
-    filled in (a key such as ``person:7``, or the start of one: ``…|*``). ``only`` narrows it to rows whose
-    other column holds one of the values given."""
+    filled in (a key such as ``person:7``; a ``*`` in it stands for any text).
+    ``only`` narrows it to rows whose other column holds one of the values
+    given."""
 
     table: str
     name: str
@@ -438,7 +445,7 @@ class Column:
         have = tables.get(self.table, set())
         if self.name not in have or (self.only is not None and self.only[0] not in have):
             return None
-        test = "GLOB" if self.value.endswith("*") else "="
+        test = "GLOB" if "*" in self.value else "="
         sql, params = f'"{self.name}" {test} ?', [self.value.format(id=person_id) if self.value else person_id]
         if self.only is not None:
             sql += f' AND "{self.only[0]}" IN ({",".join("?" * len(self.only[1]))})'
@@ -521,9 +528,26 @@ HANGING: tuple[tuple[str, str, str], ...] = (
     ("delegation_card_files", "decision_id", "decisions"),
     ("erpnext_card_flags", "decision_id", "decisions"),
     ("erpnext_card_submit_lines", "decision_id", "decisions"),
+    ("advice_given", "session_id", "sessions"),
+    ("decisions", "session_id", "sessions"),
+    ("delegation_drafts", "session_id", "sessions"),
     ("erp_file_job_conversations", "session_id", "sessions"),
+    ("knowledge_gap_asks", "session_id", "sessions"),
+    ("meeting_briefs", "session_id", "sessions"),
+    # A message sent from their chat to someone else.
+    ("outbound_context", "originating_session_id", "sessions"),
+    ("repeat_ask_offers", "session_id", "sessions"),
+    ("repeat_asks", "session_id", "sessions"),
+    ("worked_out", "session_id", "sessions"),
+    # Where their workflows may send without asking: can hold addresses.
+    ("workflow_approved_targets", "workflow_name", "workflows"),
     ("roster_request_messages", "request_id", "roster_requests"),
 )
+
+# The People column with their handle, by the channel's name in other tables.
+HANDLES: dict[str, str] = {
+    "slack": "slack_user_id", "telegram": "telegram_chat_id", "discord": "discord_user_id",
+}
 
 # Someone else's or the company's rows: the row stays, their number is
 # emptied, and so is the text in the columns named.
@@ -541,12 +565,26 @@ BLANKED: dict[Column, tuple[str, ...]] = {
 
 _MESSAGE_THEM = "take_the_lead|message|person:{id}"
 _ASSIGN_THEM = "take_the_lead|assign|person:{id}"
+_BOOK_THEM = "take_the_lead|book|people:{id}"
+# Theirs first, last or between others in the list of who is met.
+_BOOK_THEM_AND_OTHERS = (
+    "take_the_lead|book|people:{id},*", "take_the_lead|book|people:*,{id}", "take_the_lead|book|people:*,{id},*",
+)
 
 # Rows under KEPT whose text was written about them: what each text becomes.
 REWORDED: dict[Column, dict[str, str]] = {
     Column("take_the_lead_allowed", "key", _MESSAGE_THEM): {"label": "Message Deleted person {id}", "example": ""},
     Column("take_the_lead_allowed", "key", _ASSIGN_THEM): {
         "label": "Assign things to Deleted person {id}", "example": "",
+    },
+    Column("take_the_lead_allowed", "key", _BOOK_THEM): {
+        "label": "Book meetings with Deleted person {id}", "example": "",
+    },
+    **{
+        Column("take_the_lead_allowed", "key", key): {
+            "label": "Book meetings with Deleted person {id} and others", "example": "",
+        }
+        for key in _BOOK_THEM_AND_OTHERS
     },
 }
 
@@ -572,7 +610,8 @@ KEPT: dict[Column, str] = {
     Column("workflow_runs", "awaiting_person_id"): "someone else's run that waits for them",
     **{
         Column(table, "key", key): "the account owner's own permission about them"
-        for table in ("take_the_lead_allowed", "take_the_lead_dismissed") for key in (_MESSAGE_THEM, _ASSIGN_THEM)
+        for table in ("take_the_lead_allowed", "take_the_lead_dismissed")
+        for key in (_MESSAGE_THEM, _ASSIGN_THEM, _BOOK_THEM, *_BOOK_THEM_AND_OTHERS)
     },
     # On their own rows these go with the row; what is left is a setting of
     # the company's, or of someone else's.
@@ -589,6 +628,16 @@ KEPT: dict[Column, str] = {
         Column(table, "created_by", "person:{id}"): "who allowed it or asked for it, for the whole company"
         for table in ("take_the_lead_allowed", "take_the_lead_jobs", "take_the_lead_rules")
     },
+}
+
+
+# Rows from their conversations that someone else decides or made: kept,
+# counted and printed like KEPT's, under a name of their own.
+KEPT_FROM_CHATS: dict[str, str] = {
+    "decision_instances.originating_session_id":
+        "a card asked for in their conversation that someone else decides, or no one: its words can be theirs",
+    "scheduled_actions.originating_session_id": "something someone else asked for in their conversation",
+    "alerts.topic_tags": "the alert of a card they decided, or of one asked for in their conversation",
 }
 
 
@@ -638,22 +687,67 @@ def _reword(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: in
     return total
 
 
-def kept_counts(conn: sqlite3.Connection, person: Person) -> dict[str, int]:
-    """Rows that keep their number, by ``table.column``. Those assigned to
-    them that THEIRS deletes are gone by the read-back."""
+def kept_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dict[str, int]:
+    """Rows kept with their number or from their conversations, by
+    ``table.column``. Those THEIRS deletes are gone by the read-back."""
     tables = _tables(conn)
     counts: dict[str, int] = {}
     for column in KEPT:
         name = f"{column.table}.{column.name}"
         counts[name] = counts.get(name, 0) + _count_column(conn, tables, column, person.id)
+    cards: set[int] = set()
+    if {"originating_session_id", "approver_person_id"} <= tables.get("decision_instances", set()):
+        cards = set(_select_in(
+            conn, "SELECT id FROM decision_instances WHERE originating_session_id IN ({marks})"
+            f" AND approver_person_id IS NOT {int(person.id)}", held.sessions,
+        ))
+    counts["decision_instances.originating_session_id"] = len(cards)
+    counts["scheduled_actions.originating_session_id"] = _from_their_chats(
+        conn, tables, person, held.sessions, others=True
+    )
+    counts["alerts.topic_tags"] = _card_alerts(conn, tables, cards | set(held.decisions))
     return {k: v for k, v in counts.items() if v}
 
 
+def _card_alerts(conn: sqlite3.Connection, tables: dict[str, set[str]], cards: set[int]) -> int:
+    """Alerts that show one of these cards, found by the card's tag."""
+    if not cards or "topic_tags" not in tables.get("alerts", set()):
+        return 0
+    rows = conn.execute("SELECT topic_tags FROM alerts WHERE topic_tags LIKE '%decision_instance:%'")
+    return sum(1 for (t,) in rows if cards & {int(n) for n in re.findall(r"decision_instance:([0-9]+)", str(t))})
+
+
+_PERSON_KEY = re.compile(r"(^|_)person_ids?$")
+
+
+def _json_names(text: Any, person_id: int) -> bool:
+    """Whether a JSON text has their number under a person's key."""
+    try:
+        todo = [json.loads(text)]
+    except (TypeError, ValueError, RecursionError):
+        return False
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if _PERSON_KEY.search(key):
+                    for one in inner if isinstance(inner, list) else [inner]:
+                        if not isinstance(one, bool) and str(one) == str(person_id):
+                            return True
+                todo.append(inner)
+        elif isinstance(value, list):
+            todo += value
+    return False
+
+
 def mention_counts(conn: sqlite3.Connection, person: Person) -> dict[str, int]:
-    """Rows with ``person:<id>`` anywhere in their text, by ``table.column``,
-    but for the columns in KEPT. What is left of these names who did
-    something (the audit log's actor) or is another row that mentions them."""
+    """Rows with ``person:<id>`` anywhere in their text, or their number under
+    a person's key in a JSON text (``attendee_person_ids``), by
+    ``table.column``, but for the columns in KEPT. What is left of these names
+    who did something (the audit log's actor) or is another row that mentions
+    them."""
     counted = {(c.table, c.name) for c in KEPT if c.value and c.name != "key"}
+    conn.create_function("json_names", 2, _json_names, deterministic=True)
     counts: dict[str, int] = {}
     for table, cols in _tables(conn).items():
         for name in sorted(cols):
@@ -661,8 +755,9 @@ def mention_counts(conn: sqlite3.Connection, person: Person) -> dict[str, int]:
                 continue
             try:
                 count = conn.execute(
-                    f'SELECT COUNT(*) FROM "{table}" WHERE "{name}" GLOB ? OR "{name}" GLOB ?',  # noqa: S608
-                    (f"*person:{person.id}", f"*person:{person.id}[^0-9]*"),
+                    f'SELECT COUNT(*) FROM "{table}" WHERE "{name}" GLOB ? OR "{name}" GLOB ?'  # noqa: S608
+                    f' OR ("{name}" LIKE \'%person_id%\' AND json_names("{name}", ?))',
+                    (f"*person:{person.id}", f"*person:{person.id}[^0-9]*", person.id),
                 ).fetchone()[0]
             except sqlite3.Error:
                 continue
@@ -708,7 +803,19 @@ def load_person(conn: sqlite3.Connection, person_id: int) -> Person:
     name = str(row[0] or "").strip()
     # A shared address is someone else's too: never searched for.
     needles = sorted({e for e in emails if e not in shared_since} | ({name} if len(name) >= 5 else set()))
-    return Person(id=person_id, needles=needles, emails=emails, shared_since=shared_since)
+    handles: dict[str, str] = {}
+    for channel, column in HANDLES.items():
+        if column not in cols:
+            continue
+        handle = conn.execute(f"SELECT {column} FROM people WHERE id = ?", (person_id,)).fetchone()[0]  # noqa: S608
+        handle = str(handle or "").strip()
+        # One someone else has too is theirs as well: left alone.
+        if handle and not conn.execute(
+            f"SELECT 1 FROM people WHERE id != ? AND trim({column}) = ?", (person_id, handle)  # noqa: S608
+        ).fetchone():
+            handles[channel] = handle
+    needles += sorted({h for h in handles.values() if len(h) >= 6} - set(needles))
+    return Person(id=person_id, needles=needles, emails=emails, handles=handles, shared_since=shared_since)
 
 
 def _audit_time(stamp: str) -> str:
@@ -834,7 +941,9 @@ def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> di
         add(own.table, _count_column(conn, tables, own, person.id))
     for blanked in BLANKED:
         add(f"{blanked.table}.{blanked.name}", _count_column(conn, tables, blanked, person.id))
-    add("open_loops", _open_loops(conn, tables, held.sessions, delete=False))
+    add("scheduled_actions", _from_their_chats(conn, tables, person, held.sessions))
+    for name, count in _by_handle(conn, tables, person, delete=False).items():
+        add(name, count)
     add("workflow_schedules", _workflow_schedules(conn, tables, held.workflows, delete=False))
     add("alerts", _count_column(conn, tables, Column("alerts", "owner_person_id"), person.id))
     add("document_records", _count_column(conn, tables, Column("document_records", "uploaded_by"), person.id))
@@ -843,19 +952,49 @@ def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> di
     return {k: v for k, v in counts.items() if v}
 
 
-def _open_loops(conn: sqlite3.Connection, tables: dict[str, set[str]], sessions: list[str], *, delete: bool) -> int:
-    if "originating_session_id" not in tables.get("scheduled_actions", set()) or not sessions:
+def _from_their_chats(
+    conn: sqlite3.Connection, tables: dict[str, set[str]], person: Person, sessions: list[str],
+    *, delete: bool = False, others: bool = False,
+) -> int:
+    """What was scheduled or sent from their conversations: every open loop,
+    and every other row that doesn't say someone else asked for it. With
+    ``others``, the rows left out: counted, never deleted."""
+    have = tables.get("scheduled_actions", set())
+    if not {"originating_session_id", "kind"} <= have:
         return 0
-    verb = "DELETE" if delete else "SELECT COUNT(*)"
+    theirs = "kind = 'open_loop'"
+    if "created_by_person_id" in have:
+        theirs += f" OR created_by_person_id IS NULL OR created_by_person_id = {int(person.id)}"
+    else:
+        theirs += " OR 1"
+    verb = "DELETE" if delete and not others else "SELECT COUNT(*)"
     total = 0
     for chunk in _chunks(sessions):
         cur = conn.execute(
-            f"{verb} FROM scheduled_actions WHERE kind = 'open_loop' AND originating_session_id IN"  # noqa: S608
-            f" ({','.join('?' * len(chunk))})",
+            f"{verb} FROM scheduled_actions WHERE {'NOT' if others else ''} ({theirs})"  # noqa: S608
+            f" AND originating_session_id IN ({','.join('?' * len(chunk))})",
             chunk,
         )
-        total += cur.rowcount if delete else cur.fetchone()[0]
+        total += cur.rowcount if verb == "DELETE" else cur.fetchone()[0]
     return total
+
+
+def _by_handle(conn: sqlite3.Connection, tables: dict[str, set[str]], person: Person, *, delete: bool) -> dict[str, int]:
+    """Rows that hold only their chat handle: the bot's list of Telegram
+    chats, and the log of who was told to wait for an answer."""
+    verb = "DELETE" if delete else "SELECT COUNT(*)"
+    counts: dict[str, int] = {}
+
+    def run(table: str, where: str, params: tuple[str, ...]) -> None:
+        cur = conn.execute(f"{verb} FROM {table} WHERE {where}", params)  # noqa: S608
+        counts[table] = counts.get(table, 0) + (cur.rowcount if delete else cur.fetchone()[0])
+
+    if "telegram" in person.handles and "chat_id" in tables.get("telegram_chats", set()):
+        run("telegram_chats", "chat_id = ?", (person.handles["telegram"],))
+    if {"channel", "channel_ref"} <= tables.get("roster_ack_log", set()):
+        for channel, handle in person.handles.items():
+            run("roster_ack_log", "channel = ? AND channel_ref = ?", (channel, handle))
+    return counts
 
 
 def _workflow_schedules(conn: sqlite3.Connection, tables: dict[str, set[str]], names: list[str], *, delete: bool) -> int:
@@ -1005,6 +1144,28 @@ def text_hits(path: Path, needles: list[str], *, at_rest: bool = False) -> dict[
     return hits
 
 
+def saved_copies(paths: Paths, needles: list[str]) -> dict[str, int]:
+    """The saved copies of whole databases (``_client_slots/*/state.db``),
+    which this script never changes: how many there are, how many have their
+    address, name or handle, and how many couldn't be read."""
+    counts = {"copies": 0, "with_their_text": 0, "unread": 0}
+    for path in sorted((paths.company / "_client_slots").glob("*/state.db")):
+        counts["copies"] += 1
+        try:
+            counts["with_their_text"] += bool(text_hits(path, needles, at_rest=True))
+        except (sqlite3.Error, Refused):
+            counts["unread"] += 1
+    return counts
+
+
+def unlinked_sends(conn: sqlite3.Connection) -> int:
+    """Messages sent to someone that don't say from which conversation, so
+    nothing tells whose they were."""
+    if "originating_session_id" not in _tables(conn).get("outbound_context", set()):
+        return 0
+    return int(conn.execute("SELECT COUNT(*) FROM outbound_context WHERE originating_session_id IS NULL").fetchone()[0])
+
+
 # --------------------------------------------------------------------------- #
 # The run
 # --------------------------------------------------------------------------- #
@@ -1045,8 +1206,9 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
         held = holdings(conn, person)
         report: dict[str, Any] = {
             "tables": table_counts(conn, person, held),
-            "kept": kept_counts(conn, person),
+            "kept": kept_counts(conn, person, held),
             "mentions": mention_counts(conn, person),
+            "unlinked_sends": unlinked_sends(conn),
             "audit": audit_counts(conn, person, held),
             "unmatched_credential_files": unmatched_credential_files(conn),
         }
@@ -1058,6 +1220,7 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
     report["shared_address_credential_files"] = len(credential_files(person, shared=True))
     report["conversation_folders"] = len(_conversation_folders(paths, held.sessions))
     report["erp_file_folders"] = len(_erp_file_folders(paths, held.erp_files))
+    report["saved_copies"] = saved_copies(paths, person.needles)
     report["text_hits_db"] = text_hits(paths.db, person.needles, at_rest=at_rest)
     report["text_hits_index"] = text_hits(paths.chroma / "chroma.sqlite3", person.needles, at_rest=at_rest)
     return person, held, report
@@ -1170,7 +1333,9 @@ def clear_and_delete_rows(paths: Paths, person: Person, held: Holdings) -> dict[
 
         for table, column in demo_reset.SESSION_STATE:
             add(table, _delete_in(conn, tables, table, column, held.sessions))
-        add("open_loops", _open_loops(conn, tables, held.sessions, delete=True))
+        add("scheduled_actions", _from_their_chats(conn, tables, person, held.sessions, delete=True))
+        for name, count in _by_handle(conn, tables, person, delete=True).items():
+            add(name, count)
         add("workflow_schedules", _workflow_schedules(conn, tables, held.workflows, delete=True))
         for table, column, which in HANGING:
             add(table, _delete_in(conn, tables, table, column, getattr(held, which)))
@@ -1318,15 +1483,18 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     conn = sqlite3.connect(str(paths.db))
     try:
         after_tables = table_counts(conn, person, held)
-        kept = kept_counts(conn, person)
+        kept = kept_counts(conn, person, held)
         mentions = mention_counts(conn, person)
+        unlinked = unlinked_sends(conn)
         after_audit = audit_counts(conn, person, held)
         unmatched = unmatched_credential_files(conn)
     finally:
         conn.close()
     kept_shared = after_audit.pop("shared_address_rows_kept", 0)
+    copies = saved_copies(paths, person.needles)
     after = {
         "tables": after_tables,
+        "saved_copies": {k: v for k, v in copies.items() if v and k != "copies"},
         "audit": {k: v for k, v in after_audit.items() if v},
         "index": {k: len(v) for k, v in _index_ids(paths, person, held, at_rest=False).items()},
         "conversation_folders": len(_conversation_folders(paths, held.sessions)),
@@ -1337,7 +1505,10 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         "text_hits_index": text_hits(paths.chroma / "chroma.sqlite3", person.needles),
     }
     print(json.dumps(
-        {"done": done, "after": after, "kept": kept, "mentions": mentions, "shared_address_rows_kept": kept_shared},
+        {
+            "done": done, "after": after, "kept": kept, "mentions": mentions, "saved_copies": copies["copies"],
+            "unlinked_sends": unlinked, "shared_address_rows_kept": kept_shared,
+        },
         indent=2, sort_keys=True,
     ))
     reasons: dict[str, Column] = {f"{c.table}.{c.name}": c for c in KEPT}
@@ -1345,11 +1516,22 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         count, why = kept.get(name), KEPT[column]
         if count:
             print(f"Kept: {count} row(s) with their number in {column.table}.{column.name} ({why}).")
+    for name, why in KEPT_FROM_CHATS.items():
+        if kept.get(name):
+            print(f"Kept: {kept[name]} row(s) by {name} ({why}).")
     if kept:
         print("Look at each kept column by hand, and write down what was decided.")
     if mentions:
-        print("'mentions' counts the rows that still say person:<id>, which leads to the blank People row. "
+        print("'mentions' counts the rows that still say person:<id>, or have their number in a stored list, "
+              "which leads to the blank People row. "
               "In the audit log that is who did it, and stays. Look at any other by hand.")
+    if unlinked:
+        print(f"{unlinked} message(s) sent to someone don't say from which conversation: nothing tells whether "
+              "any was this person's. Look at outbound_context by hand.")
+    if copies["copies"]:
+        print(f"{copies['copies']} saved client database(s) are in _client_slots. They were searched for the "
+              "address, name and handles, and not changed: one that is counted in 'after' has them, or couldn't "
+              "be read.")
     if kept_shared:
         print(f"{kept_shared} audit row(s) carry an address someone else on the People list holds now, written "
               "since their row was made: theirs, so kept as they are. Decide by hand if any is this person's.")
