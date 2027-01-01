@@ -4774,6 +4774,27 @@ people:
     verify_panel_assertion(with_subject=True); sub must equal the
     principal's email (403 otherwise). Exempt from BACKEND_SHARED_SECRET as
     the other ERPNext webhooks are.
+    By sign-in id (Dec 2026): /archive also takes exactly {"subject": id}
+    (^[A-Za-z0-9-]{1,64}$) and then always answers 200 {"result": archived |
+    already | unknown | refused}; the email form stays until the demo app has
+    moved. POST /webhook/erpnext/demo-people/archive-ended is the demo app's
+    hourly run: signed by the site naming nobody (sub "", audience
+    openexecutive-erpnext-demo-people-archive-ended, with_subject=False),
+    body exactly {"subject": id}, 200 {"result": ...} with too_early and
+    on_hold besides. It archives only in the UPDATE itself
+    (store.archive_ended_demo_person): demo, directory-managed, not the
+    principal, not archived, suspended, julianday(suspended_at) at least
+    ENDED_AFTER_DAYS (7) ago; a missing or unreadable suspended_at is too
+    early. Under CHAT_TURN_TEXT_DAYS=keep, or a hold that can't be read, it
+    answers on_hold for everyone before any lookup and changes nothing; the
+    console's route still archives (the words stay, as any archive's do
+    under a hold). Lookup: store.find_person_by_directory_subject_any,
+    archived rows too, a live row first. A refused person gets one answer
+    whoever they are ("refused" checked before "already"). Audit:
+    demo_person_archived / demo_person_archive_refused with details
+    {person_id, by: console | hourly_run}, never the id, name or email. The
+    contract is tests/fixtures/erpnext/demo_people_archive_vector.json,
+    shared with the demo app byte for byte (its sha256 pinned in the test).
   unclaimed_scopes: |
     Approval scopes are the principal's to grant (Oct 28, 2026; follow-up
     from the single-principal guard's review). While no principal exists,
