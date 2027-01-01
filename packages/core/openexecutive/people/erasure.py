@@ -27,8 +27,9 @@ What stays: their messages in chats other people own, and company facts
 recorded from their words (``facts.source_quote``), which are the company's.
 The approval cards they were the approver of stay too, with their text, and
 so do the account owner's Home notices about their leaving, which name them,
-and the workflows that passed to the account owner. The dry run and the
-erase count those three (``Plan.stays``), for the answer to the client.
+the workflows that passed to the account owner, the workflow runs they
+started, with their output, and the documents they uploaded. The dry run and
+the erase count those (``Plan.stays``), for the answer to the client.
 Archiving already cleared their words from the audit log.
 
 Deleted rows leave their bytes in the file's free pages and its write-ahead
@@ -132,7 +133,7 @@ class Plan:
         counted = ", ".join(f"{n} {label}" for label, n in self.stays)
         return (
             f"Stays, and can hold their words or name: {counted}. Also their messages in chats other people own, "
-            "and company facts recorded from their words."
+            "and company facts recorded from their words. Other rows that name them are not counted."
         )
 
     def lines(self) -> list[str]:
@@ -175,15 +176,19 @@ def _former_teammate(person_id: int, db_path: Path | None) -> None:
 
 def _stays(conn: sqlite3.Connection, tables: set[str], person_id: int) -> tuple[tuple[str, int], ...]:
     """Counts of what the erase leaves: their cards, the Home notices of
-    their leaving, and the workflows the archive's audit row says it passed."""
+    their leaving, the workflows the archive's audit row says it passed, the
+    runs they started and the documents recorded as their uploads."""
     from openexecutive.people.leaver_cards import SOURCE as CARDS_SOURCE
     from openexecutive.workflows.leaver import SOURCE as WORKFLOWS_SOURCE
 
-    cards = notices = workflows = 0
-    if "decision_instances" in tables:
-        cards = int(conn.execute(
-            "SELECT COUNT(*) FROM decision_instances WHERE approver_person_id = ?", (person_id,),
+    def theirs(table: str, column: str) -> int:
+        if table not in tables or column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            return 0
+        return int(conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (person_id,),  # noqa: S608 — names from this file
         ).fetchone()[0])
+
+    notices = workflows = 0
     if "alerts" in tables:
         notices = int(conn.execute(
             "SELECT COUNT(*) FROM alerts WHERE external_id = ? AND source IN (?, ?)",
@@ -201,9 +206,11 @@ def _stays(conn: sqlite3.Connection, tables: set[str], person_id: int) -> tuple[
                 owned = details.get("owned")
                 workflows += len(owned) if isinstance(owned, list) else 0
     return (
-        ("approval card(s) they were the approver of", cards),
+        ("approval card(s) they were the approver of", theirs("decision_instances", "approver_person_id")),
         ("Home notice(s) about their leaving", notices),
         ("workflow(s) passed to the account owner", workflows),
+        ("workflow run(s) they started, with their output", theirs("workflow_runs", "owner_person_id")),
+        ("document(s) they uploaded", theirs("document_records", "uploaded_by")),
     )
 
 

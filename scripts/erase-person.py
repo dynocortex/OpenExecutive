@@ -1195,12 +1195,21 @@ def text_hits(path: Path, needles: list[str], *, at_rest: bool = False) -> dict[
 def saved_copies(paths: Paths, needles: list[str]) -> dict[str, int]:
     """The saved copies of whole databases (``_client_slots/*/state.db``),
     which this script never changes: how many there are, how many have their
-    address, name or handle, and how many couldn't be read."""
+    address, name or handle, and how many couldn't be read. With no
+    ``needles`` they are opened all the same, so one that can't be read still
+    counts, but nothing is searched for (the run says so)."""
     counts = {"copies": 0, "with_their_text": 0, "unread": 0}
     for path in sorted((paths.company / "_client_slots").glob("*/state.db")):
         counts["copies"] += 1
         try:
-            counts["with_their_text"] += bool(text_hits(path, needles, at_rest=True))
+            if needles:
+                counts["with_their_text"] += bool(text_hits(path, needles, at_rest=True))
+            else:
+                conn = read_only(path, at_rest=True)
+                try:
+                    _tables(conn)
+                finally:
+                    conn.close()
         except (sqlite3.Error, Refused):
             counts["unread"] += 1
     return counts
@@ -1509,7 +1518,11 @@ def main(argv: list[str] | None = None) -> int:
 def run(args: argparse.Namespace, paths: Paths) -> int:
     """The run, under the reset lock. Refused before any change."""
     person, held, before = survey(paths, args.person_id, at_rest=not args.apply)
-    print(json.dumps({"person_id": person.id, "before": before}, indent=2, sort_keys=True))
+    # "already_blank" is for a program that reads this: after such a run,
+    # exit 0 doesn't say that their name or address is gone.
+    print(json.dumps(
+        {"person_id": person.id, "already_blank": person.blanked, "before": before}, indent=2, sort_keys=True,
+    ))
     passed = before["passed_workflows"]
     if passed["audit_rows"]:
         print(f"{passed['owned']} workflow(s) of theirs went to the account owner when they were archived, and stay, "
@@ -1591,9 +1604,17 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         print(f"{unlinked} message(s) sent to someone don't say from which conversation: nothing tells whether "
               "any was this person's. Look at outbound_context by hand.")
     if copies["copies"]:
-        print(f"{copies['copies']} saved client database(s) are in _client_slots. They were searched for the "
-              "address, name and handles, and not changed: one that is counted in 'after' has them, or couldn't "
-              "be read.")
+        print(f"{copies['copies']} saved client database(s) are in _client_slots, and were not changed. " + (
+            "They were NOT searched: there is no address, name or handle to search for. Check them by hand, with "
+            "the counts of the run that blanked the People row if there was one. One counted in 'after' couldn't "
+            "be read."
+            if not person.needles
+            else "They were searched only for the address or handle the People row has now, not the old ones: one "
+            "that is counted in 'after' has it, or couldn't be read. Check the others by hand."
+            if person.blanked
+            else "They were searched for the address, name and handles: one that is counted in 'after' has them, or "
+            "couldn't be read."
+        ))
     if kept_shared:
         print(f"{kept_shared} audit row(s) carry an address someone else on the People list holds now, written "
               "since their row was made: theirs, so kept as they are. Decide by hand if any is this person's.")
@@ -1606,16 +1627,19 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
               "whether one is under another address of this person's.")
     print("Delete the backup folder once this run is checked, and before the next backup of the data volume.")
     left = any(after[k] for k in after)
+    stay = [
+        *(["the workflows counted above that went to the account owner or sent them results"]
+          if passed["owned"] or passed["recipient_only"] else []),
+        *(["the rows listed as kept"] if kept else []),
+    ]
+    but = f", except {' and '.join(stay)}" if stay else ""
     print(
         "Something is left: see 'after'. A text hit can be someone else's row that mentions them "
         "(a chat, a document): look at those tables by hand."
         if left
-        else "Nothing found by their number is left, except any row listed as kept. Their name, address and handles were not "
-        "searched for."
+        else f"Nothing found by their number is left{but}. Their old name, address and handles were not searched for."
         if person.blanked
-        else "Nothing of theirs is left in the database or the index, except the rows listed as kept."
-        if kept
-        else "Nothing of theirs is left in the database or the index."
+        else f"Nothing of theirs is left in the database or the index{but}."
     )
     return 1 if left else 0
 

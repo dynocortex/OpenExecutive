@@ -6996,9 +6996,10 @@ audit:
     with pinned ones, delegation_voice and its history, chat_review_lessons
     and worked_out, a closing person_data_erased row, then VACUUM between
     two wal_checkpoint(TRUNCATE) so no deleted bytes stay in free pages or
-    the WAL. Their approval cards, the Home notices of their leaving and
-    the workflows passed to the principal stay, and both runs print how
-    many, Plan.stays); the chat route's
+    the WAL. Their approval cards, the Home notices of their leaving, the
+    workflows passed to the principal, the runs they started and the
+    documents they uploaded stay, and both runs print how many,
+    Plan.stays); the chat route's
     clean-up of an unowned id and a brief's rollback never clear), before it
     deletes anything, every speaker's rows written since the conversation's
     created_at (less a minute), never older ones under a reused id, and none
