@@ -22,11 +22,16 @@ never anyone else), it:
    holds of them.
 3. Removes their entries from the search index: every ``recent_research``
    chunk with their person id, or of one of their documents.
-4. Archives them (``people.store.archive_person``, which runs everything an
-   archive does), then blanks the People row: the name becomes "Deleted
+4. Deletes the Act as me credential file of each of their addresses, before
+   any row goes (someone archived earlier may still have one). The grant
+   itself is revoked at Google or Microsoft (docs/deployment.md, Act as me).
+   An address dropped before this run (an archive drops all but the first)
+   can't be looked up, so files under no listed person's address are counted
+   for a person to check, not deleted.
+5. Archives them (``people.store.archive_person``), then blanks the People row: the name becomes "Deleted
    person <id>", and the email, chat handles and directory link are emptied.
    The id stays, so the rows that point at it still hold together.
-5. Reads back, counts only: what is left of each, and how many rows in the
+6. Reads back, counts only: what is left of each, and how many rows in the
    database and the search index still contain their address or name.
 
 It prints counts and table names only, never a name, address or text. With
@@ -67,6 +72,7 @@ any row, because the rows are how they are found.
 An address someone else on the People list holds now (a re-registered
 account) is replaced only on audit rows written before that person's row was
 made; the rest are theirs, and the count is printed for a person to judge.
+A credential file under such an address is kept and counted the same way.
 """
 from __future__ import annotations
 
@@ -110,8 +116,8 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed
     delegation_actions_handled delegation_actions_held delegation_actions_proposed
     delegation_calendar_changed delegation_chat_draft_deleted delegation_chat_draft_edited
-    delegation_chat_draft_sent delegation_disclosure_changed delegation_draft_replaced
-    delegation_drafted delegation_example_kept delegation_follow_up_drafted
+    delegation_chat_draft_sent delegation_credential_deleted delegation_disclosure_changed
+    delegation_draft_replaced delegation_drafted delegation_example_kept delegation_follow_up_drafted
     delegation_gmail_verified delegation_handle_it_changed delegation_handle_it_kept_on
     delegation_inbox_changed delegation_inbox_scanned delegation_invite_answered
     delegation_invite_carded delegation_invite_dismissed delegation_invite_handled
@@ -694,6 +700,30 @@ def text_hits(path: Path, needles: list[str], *, at_rest: bool = False) -> dict[
 # --------------------------------------------------------------------------- #
 
 
+def credential_files(person: Person, *, shared: bool = False) -> list[Path]:
+    """The Act as me credential files under their addresses; with ``shared``,
+    those under an address someone else holds now instead."""
+    try:
+        from openexecutive.delegation.gmail import credential_path
+    except ImportError:  # An image from before Act as me has none.
+        return []
+    paths = {credential_path(e) for e in person.emails if (e in person.shared_since) == shared}
+    return sorted(p for p in paths if p.is_file())
+
+
+def unmatched_credential_files(conn: sqlite3.Connection) -> int:
+    """How many Act as me credential files are under no address on the People
+    list: one may be under an address this person's row no longer has."""
+    try:
+        from openexecutive.delegation.gmail import credential_path, credentials_dir
+    except ImportError:
+        return 0
+    known = {credential_path(str(r[0])).name for r in conn.execute("SELECT email FROM people WHERE email IS NOT NULL")}
+    if "person_emails" in _tables(conn):
+        known |= {credential_path(str(r[0])).name for r in conn.execute("SELECT email FROM person_emails")}
+    return sum(1 for p in credentials_dir().glob("*.json") if p.is_file() and p.name not in known)
+
+
 def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Holdings, dict[str, Any]]:
     """What they have, counts only. ``at_rest`` (a report): every file read
     as ``read_only`` opens it at rest, so none is touched."""
@@ -706,11 +736,14 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
         report: dict[str, Any] = {
             "tables": table_counts(conn, person, held),
             "audit": audit_counts(conn, person, held),
+            "unmatched_credential_files": unmatched_credential_files(conn),
         }
     finally:
         conn.close()
     report["index"] = {k: len(v) for k, v in _index_ids(paths, person, held, at_rest=at_rest).items()}
     report["upload_files"] = sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file())
+    report["credential_files"] = len(credential_files(person))
+    report["shared_address_credential_files"] = len(credential_files(person, shared=True))
     report["conversation_folders"] = len(_conversation_folders(paths, held.sessions))
     report["text_hits_db"] = text_hits(paths.db, person.needles, at_rest=at_rest)
     report["text_hits_index"] = text_hits(paths.chroma / "chroma.sqlite3", person.needles, at_rest=at_rest)
@@ -864,10 +897,22 @@ def archive_and_blank(paths: Paths, person: Person, cleared: int) -> dict[str, A
     return done
 
 
+def remove_credential_files(person: Person) -> dict[str, Any]:
+    """Delete their Act as me credential files. Here and not left to the
+    archive, which does nothing for someone archived already, and leaves the
+    credential folder alone when it is given a database. Raises when a file
+    can't be deleted, so the run stops with their addresses still there."""
+    files = credential_files(person)
+    for path in files:
+        path.unlink(missing_ok=True)
+    return {"credential_files_deleted": len(files)}
+
+
 def erase(paths: Paths, person: Person, held: Holdings) -> dict[str, Any]:
     """Every step, in an order a re-run can pick up from wherever one stopped:
     nothing that finds the rest is deleted before the rest is gone."""
-    done: dict[str, Any] = {"peer_memory": forget_peer_memory(paths, person)}
+    done: dict[str, Any] = remove_credential_files(person)
+    done["peer_memory"] = forget_peer_memory(paths, person)
     done.update(remove_index_and_files(paths, person, held))
     done.update(clear_and_delete_rows(paths, person, held))
     done.update(archive_and_blank(paths, person, int(done.get("audit_rows_cleared", 0))))
@@ -941,6 +986,7 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     try:
         after_tables = table_counts(conn, person, holdings(conn, person))
         after_audit = audit_counts(conn, person, held)
+        unmatched = unmatched_credential_files(conn)
     finally:
         conn.close()
     kept_shared = after_audit.pop("shared_address_rows_kept", 0)
@@ -950,6 +996,7 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
         "index": {k: len(v) for k, v in _index_ids(paths, person, held, at_rest=False).items()},
         "conversation_folders": len(_conversation_folders(paths, held.sessions)),
         "upload_files": sum(1 for n in held.uploads if (paths.company / "docs" / n).is_file()),
+        "credential_files": len(credential_files(person)),
         "text_hits_db": text_hits(paths.db, person.needles),
         "text_hits_index": text_hits(paths.chroma / "chroma.sqlite3", person.needles),
     }
@@ -957,6 +1004,13 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     if kept_shared:
         print(f"{kept_shared} audit row(s) carry an address someone else on the People list holds now, written "
               "since their row was made: theirs, so kept as they are. Decide by hand if any is this person's.")
+    kept_files = len(credential_files(person, shared=True))
+    if kept_files:
+        print(f"{kept_files} Act as me credential file(s) are under an address someone else on the People list holds "
+              "now, so kept. Decide by hand whose mailbox sign-in each is.")
+    if unmatched:
+        print(f"{unmatched} Act as me credential file(s) are under no address on the People list. Check by hand "
+              "whether one is under another address of this person's.")
     print("Delete the backup folder once this run is checked, and before the next backup of the data volume.")
     left = any(after[k] for k in after)
     print(

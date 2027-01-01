@@ -26,6 +26,7 @@ from openexecutive.evals import persistence
 from openexecutive.memory import episodic
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 VECTORS = json.loads(
     (Path(__file__).parents[1] / "unit" / "caller_assertion_vectors.json").read_text()
@@ -312,7 +313,7 @@ def test_the_operator_counts_as_the_principal(
 def test_no_principal_on_the_roster_lets_no_signed_in_caller_in(
     install: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    people_store.archive_person(install.ids["principal"])
+    archive_the_principal(install.ids["principal"])
     people_registry.invalidate()
     client = _app(monkeypatch, signed=False)
     for email in (OWNER, TEAMMATE):
