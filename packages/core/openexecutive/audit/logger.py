@@ -130,6 +130,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "person_data_erased",  # an operator erased a former teammate's chats and notes on the client's request (people.erasure; details: request_ref and counts, never content)
     "person_restored",   # a suspended person was brought back with everything they had
     "delegation_credential_deleted",  # archiving someone deleted their Act as me credential file(s) (details.files)
+    "workflows_passed_to_principal",  # archiving someone moved their saved workflows to the principal, ones with tool steps switched off (workflows/leaver.py)
     "demo_person_archived",  # the demo admin console archived a demo person (integrations/erpnext_demo_people.py)
     "demo_person_archive_refused",  # it asked to archive someone it may not, or a non-principal signed it
     "demo_admin_refused",  # a demo admin console list request signed for someone other than the principal
