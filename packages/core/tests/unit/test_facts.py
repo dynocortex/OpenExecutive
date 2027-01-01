@@ -589,9 +589,9 @@ def test_update_company_profile_saves_under_the_edit_lock(
     held: list[bool] = []
     real_save = CompanyProfile.save_to_yaml
 
-    def spy(self: CompanyProfile, path: Path | str) -> None:
+    def spy(self: CompanyProfile, path: Path | str, **kw: Any) -> None:
         held.append(PROFILE_EDIT_LOCK.locked())
-        real_save(self, path)
+        real_save(self, path, **kw)
 
     monkeypatch.setattr(CompanyProfile, "save_to_yaml", spy)
     _call(fact_tools.handle_update_company_profile, field="headcount", operation="set",

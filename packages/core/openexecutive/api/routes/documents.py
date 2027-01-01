@@ -164,6 +164,27 @@ def _audit_tag(event: str, summary: str, viewer: Any, filename: str, doctype: st
     )
 
 
+async def _refuse_standing_link(viewer: Any, path: Path, detail: str) -> None:
+    """403 to anyone but the principal when ``path`` is a standing rule."""
+    if not viewer.principal and await asyncio.to_thread(_is_standing_file, path):
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def _is_standing_file(path: Path) -> bool:
+    from openexecutive.knowledge.standing_rules import standing_file
+
+    return standing_file(path)
+
+
+def _audit_standing(event: str, summary: str, filename: str, request: Request | None) -> None:
+    """One row per delete or replacement of a standing rule (the owner's
+    alone): it reached every person's turn, so its going is on the record."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.audit import log_event
+
+    log_event(event, summary, actor=api_caller.actor(request), details={"filename": filename[:200]})
+
+
 def _tag_out(tag: Any) -> dict[str, Any]:
     return {
         "doctype": tag.doctype,
@@ -275,6 +296,14 @@ async def _upload_checked(
             status_code=403,
             detail="A document with this name can't be replaced. Rename the file and upload it again.",
         )
+    # A standing rule reaches every person's turn, and only the owner adds
+    # one, so only the owner replaces one: anyone else's upload over it would
+    # take the flag off, or put their own words in its place.
+    from openexecutive.api.routes.people import caller_is_principal
+
+    replacing_rule = existed and await asyncio.to_thread(_is_standing_file, docs_path)
+    if replacing_rule and not caller_is_principal(request):
+        raise HTTPException(status_code=403, detail="Only the account owner can replace a standing rule.")
     if asked and existed and not _may_tag(viewer, row):
         raise HTTPException(
             status_code=403, detail="Only the person who uploaded this document, or the owner, can link it.",
@@ -292,7 +321,6 @@ async def _upload_checked(
     # A standing rule (knowledge.standing_rules) reaches every person's turn,
     # so only the owner may add one; anyone else's flag is refused.
     if ext in (".md", ".markdown", ".txt"):
-        from openexecutive.api.routes.people import caller_is_principal
         from openexecutive.knowledge.standing_rules import (
             HEAD_BYTES,
             is_standing,
@@ -367,6 +395,8 @@ async def _upload_checked(
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
         await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
+        if replacing_rule:
+            _audit_standing("standing_rule_replaced", "Replaced a standing rule", safe_filename, request)
         if wanted is not None and tag is not None and viewer is not None:
             _audit_tag("record_tag_set", "Linked a document to an ERP record", viewer, safe_filename, tag.doctype, request)
 
@@ -476,6 +506,15 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
     from openexecutive.knowledge.standing_rules import standing_names
 
     standing = await asyncio.to_thread(standing_names, docs_dir) if docs else frozenset()
+    # Only the owner deletes a standing rule, counted in turns or not.
+    from openexecutive.api.routes.people import caller_is_principal
+
+    owner = bool(docs) and await asyncio.to_thread(caller_is_principal, request)
+    rules = (
+        frozenset() if owner or not docs else frozenset(await asyncio.to_thread(
+            lambda: {doc["filename"] for doc in docs if _is_standing_file(docs_dir / doc["filename"])}
+        ))
+    )
     may_tag_any = switch and viewer is not None
 
     def tag_rights(name: str) -> bool:
@@ -492,6 +531,7 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
                 "standing": doc["filename"] in standing,
                 "record": _tag_out(tagged[doc["filename"]]) if doc["filename"] in tagged else None,
                 "may_tag": tag_rights(doc["filename"]),
+                "may_delete": doc["filename"] not in rules,
             }
             for doc in docs
         ],
@@ -642,15 +682,22 @@ async def tag_document(filename: str, body: RecordTagIn, request: Request) -> di
         )
     # A standing rule reaches every turn, and only the owner adds one: only
     # the owner may take it out of them by linking it.
-    from openexecutive.knowledge.standing_rules import standing_names
-
-    if not viewer.principal and filename in await asyncio.to_thread(standing_names, _docs_dir()):
-        raise HTTPException(status_code=403, detail="Only the owner can link a standing rule.")
+    # By what the file says (``_is_standing_file``), as deleting and
+    # replacing it check: one a turn doesn't count (too long, or already
+    # linked) is still a standing rule.
+    await _refuse_standing_link(viewer, path, "Only the owner can link a standing rule.")
     wanted = await _requested_tag(body.doctype, body.name, viewer)
     if wanted is None:  # pragma: no cover — the body requires both
         raise HTTPException(status_code=400, detail="Choose a record from the list.")
     tag = record_docs.new_tag(filename, wanted[0], wanted[1], company=wanted[2], by=viewer.person_id)
-    await record_docs.set_tag(_store(request), tag)
+
+    async def recheck() -> None:
+        # Again under the document's lock: an upload may have replaced it.
+        if not path.exists() or not _may_tag(viewer, _row_of(filename)):
+            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        await _refuse_standing_link(viewer, path, "Only the owner can link a standing rule.")
+
+    await record_docs.set_tag(_store(request), tag, recheck=recheck)
     _audit_tag("record_tag_set", "Linked a document to an ERP record", viewer, filename, tag.doctype, request)
     return {"filename": filename, "record": _tag_out(tag)}
 
@@ -677,7 +724,16 @@ async def untag_document(filename: str, request: Request) -> dict:
         raise HTTPException(
             status_code=403, detail="Only the person who uploaded this document, or the owner, can change its link.",
         )
-    await record_docs.remove_tag(_store(request), filename)
+    path = _docs_dir() / filename
+
+    async def recheck() -> None:
+        # Unlinking a standing rule puts it back into every turn: the
+        # owner's alone, as linking it is. Under the lock, after any upload.
+        if not path.exists() or not _may_tag(viewer, _row_of(filename)):
+            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        await _refuse_standing_link(viewer, path, "Only the owner can change a standing rule's link.")
+
+    await record_docs.remove_tag(_store(request), filename, recheck=recheck)
     _audit_tag("record_tag_removed", "Removed a document's link to an ERP record", viewer, filename, row.tag.doctype, request)
     return {"filename": filename, "record": None}
 
@@ -764,6 +820,10 @@ def _list_source(source: str) -> dict[str, Any]:
     listing: dict[str, Any] = (
         module.list_synced_pages() if source == "notion" else module.list_synced_files()
     )
+    if not _source_enabled(source):
+        # Switched off: name no synced file (what was synced stays on disk
+        # for when it's turned back on); the last run and error still show.
+        listing = {**listing, "files": []}
     return listing
 
 
@@ -853,6 +913,8 @@ async def list_drive_documents() -> dict:
 async def get_drive_document(file_id: str) -> SyncedDocContent:
     from openexecutive.knowledge.drive_sync import read_synced_file
 
+    if not _source_enabled("drive"):
+        raise HTTPException(status_code=404, detail="Document not found")
     doc = await asyncio.to_thread(read_synced_file, file_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -869,6 +931,8 @@ async def list_onedrive_documents() -> dict:
 async def get_onedrive_document(file_key: str) -> SyncedDocContent:
     from openexecutive.knowledge.onedrive_sync import read_synced_file
 
+    if not _source_enabled("onedrive"):
+        raise HTTPException(status_code=404, detail="Document not found")
     doc = await asyncio.to_thread(read_synced_file, file_key)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -885,6 +949,8 @@ async def list_notion_documents() -> dict:
 async def get_notion_document(page_id: str) -> SyncedDocContent:
     from openexecutive.knowledge.notion_sync import read_synced_page
 
+    if not _source_enabled("notion"):
+        raise HTTPException(status_code=404, detail="Document not found")
     doc = await asyncio.to_thread(read_synced_page, page_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -940,19 +1006,43 @@ async def delete_document(
         raise HTTPException(status_code=400, detail="Invalid filename")
 
     from openexecutive.config import get_settings
-    from openexecutive.knowledge.store import ChromaDBStore
+    from openexecutive.knowledge import record_docs
 
     settings = get_settings()
     docs_dir = settings.company_profile_path.parent / "docs"
     path = docs_dir / safe
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Document not found")
-    # A tagged document is deleted only by someone who may read its record.
-    row = _row_of(safe)
-    if row is not None and row.tag is not None:
-        viewer = await asyncio.to_thread(_viewer, request)
-        if not await _may_read_tagged(viewer, row.tag):
-            raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    # One upload or delete of this name at a time, so an upload can't make it
+    # a standing rule between the check below and the delete.
+    async with record_docs.document_lock(safe):
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Document not found")
+        # A tagged document is deleted only by someone who may read its record.
+        row = _row_of(safe)
+        if row is not None and row.tag is not None:
+            viewer = await asyncio.to_thread(_viewer, request)
+            if not await _may_read_tagged(viewer, row.tag):
+                raise HTTPException(status_code=404, detail=_NOT_FOUND)
+        # A standing rule reaches every person's turn: only the owner, who
+        # alone adds one, deletes one.
+        standing = await asyncio.to_thread(_is_standing_file, path)
+        if standing:
+            from openexecutive.api.routes.people import caller_is_principal
+
+            if not caller_is_principal(request):
+                raise HTTPException(status_code=403, detail="Only the account owner can delete a standing rule.")
+        _delete_document(request, settings, safe, path)
+        if standing:
+            _audit_standing("standing_rule_deleted", "Deleted a standing rule", safe, request)
+        try:
+            await asyncio.to_thread(record_docs.forget, safe)
+        except Exception:
+            logger.warning("documents: a deleted document's row couldn't be dropped", exc_info=True)
+    return {"deleted": safe}
+
+
+def _delete_document(request: Request | None, settings: Any, safe: str, path: Path) -> None:
+    """Drop ``safe``'s chunks from both collections, then its file."""
+    from openexecutive.knowledge.store import ChromaDBStore
 
     store = (
         request.app.state.store
@@ -968,10 +1058,3 @@ async def delete_document(
         where={"filename": safe},
     )
     path.unlink()
-    from openexecutive.knowledge import record_docs
-
-    try:
-        await asyncio.to_thread(record_docs.forget, safe)
-    except Exception:
-        logger.warning("documents: a deleted document's row couldn't be dropped", exc_info=True)
-    return {"deleted": safe}
