@@ -278,6 +278,10 @@ def test_builtin_threshold_setting_tightens_builtin_only(
             knowledge_distance_threshold=0.65,
             knowledge_builtin_distance_threshold=0.60,
             vector_store_path="/unused",
+            notion_sync_enabled=False,
+            drive_sync_enabled=False,
+            onedrive_sync_enabled=False,
+            confluence_sync_enabled=False,
         ),
     )
     store = _make_store(
@@ -304,6 +308,10 @@ def test_builtin_threshold_unset_falls_back_to_shared(
             knowledge_distance_threshold=0.65,
             knowledge_builtin_distance_threshold=None,
             vector_store_path="/unused",
+            notion_sync_enabled=False,
+            drive_sync_enabled=False,
+            onedrive_sync_enabled=False,
+            confluence_sync_enabled=False,
         ),
     )
     store = _make_store(
@@ -334,6 +342,10 @@ def test_builtin_setting_survives_a_caller_pinned_shared_threshold(
             knowledge_distance_threshold=0.55,
             knowledge_builtin_distance_threshold=0.60,
             vector_store_path="/unused",
+            notion_sync_enabled=False,
+            drive_sync_enabled=False,
+            onedrive_sync_enabled=False,
+            confluence_sync_enabled=False,
         ),
     )
     store = _make_store(
@@ -372,6 +384,10 @@ def test_builtin_gate_can_only_tighten_never_loosen(
             knowledge_distance_threshold=0.55,
             knowledge_builtin_distance_threshold=0.65,
             vector_store_path="/unused",
+            notion_sync_enabled=False,
+            drive_sync_enabled=False,
+            onedrive_sync_enabled=False,
+            confluence_sync_enabled=False,
         ),
     )
     store = _make_store(
@@ -398,6 +414,10 @@ def test_builtin_gate_is_inclusive_at_the_boundary(
             knowledge_distance_threshold=0.65,
             knowledge_builtin_distance_threshold=0.60,
             vector_store_path="/unused",
+            notion_sync_enabled=False,
+            drive_sync_enabled=False,
+            onedrive_sync_enabled=False,
+            confluence_sync_enabled=False,
         ),
     )
     store = _make_store(
@@ -423,6 +443,10 @@ def test_explicit_builtin_arg_wins_over_everything(
             knowledge_distance_threshold=0.65,
             knowledge_builtin_distance_threshold=0.99,
             vector_store_path="/unused",
+            notion_sync_enabled=False,
+            drive_sync_enabled=False,
+            onedrive_sync_enabled=False,
+            confluence_sync_enabled=False,
         ),
     )
     store = _make_store(

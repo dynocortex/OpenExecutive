@@ -103,6 +103,37 @@ def test_post_audit_log_creates_entry(client: TestClient) -> None:
     assert after["items"][0]["summary"] == "Login: test@example.com"
 
 
+@pytest.mark.parametrize("event_type", ["auth_login", "tool_invocation", "cache_event"])
+def test_a_post_made_as_someone_is_refused(client: TestClient, event_type: str) -> None:
+    """Only the web app's server writes rows here; someone in the browser
+    can't add one of any type, or name another person as its actor."""
+    before = client.get("/audit/logs").json()["total"]
+    r = client.post(
+        "/audit/log",
+        json={"event_type": event_type, "summary": "x", "actor": "boss@example.com"},
+        headers={"x-caller-email": "alex@example.com"},
+    )
+    assert r.status_code == 404
+    assert client.get("/audit/logs").json()["total"] == before
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        "cache_event", "erpnext_draft_proposed", "decision_class_mode_changed", "integration_inbound",
+        "tool_invocation", "cost_cap_reached", "audit_text_cleared", "chat_turn", "scheduled_action",
+    ],
+)
+def test_only_sign_in_rows_can_be_posted(client: TestClient, event_type: str) -> None:
+    """Every other row is read back as a fact (reports, the Goals page, the
+    value summary), so not even the web app's server posts one."""
+    before = client.get("/audit/logs").json()["total"]
+    r = client.post("/audit/log", json={"event_type": event_type, "summary": "x", "actor": "executive"})
+    assert r.status_code == 422
+    assert client.get("/audit/logs").json()["total"] == before
+    assert client.post("/audit/log", json={"event_type": "auth_logout", "summary": "Logout"}).status_code == 201
+
+
 def test_post_audit_log_rejects_unknown_event_type(client: TestClient) -> None:
     r = client.post("/audit/log", json={"event_type": "bogus_type", "summary": "x"})
     assert r.status_code == 422
