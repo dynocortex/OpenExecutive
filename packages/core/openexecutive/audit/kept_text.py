@@ -70,7 +70,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     delegation_actions_handled delegation_actions_held delegation_actions_proposed
     delegation_calendar_changed delegation_chat_draft_deleted delegation_chat_draft_edited
     delegation_chat_draft_sent delegation_disclosure_changed delegation_draft_replaced delegation_drafted
-    delegation_example_kept delegation_follow_up_drafted delegation_gmail_verified
+    delegation_credential_deleted delegation_example_kept delegation_follow_up_drafted delegation_gmail_verified
     delegation_handle_it_changed delegation_handle_it_kept_on delegation_inbox_changed
     delegation_inbox_scanned delegation_invite_answered delegation_invite_carded
     delegation_invite_dismissed delegation_invite_handled delegation_learned_removed
