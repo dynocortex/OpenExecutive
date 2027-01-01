@@ -304,8 +304,11 @@ async def recheck_erpnext_draft(decision_id: int, request: Request) -> RecheckOu
     from openexecutive.api import caller as api_caller
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.integrations.erpnext_card_keep_up import recheck as recheck_card
+    from openexecutive.integrations.erpnext_drafts import drafts_on
     from openexecutive.people.store import get_person
 
+    if not drafts_on():
+        return RecheckOut(outcome="off")
     person_id = _resolve_caller_person_id(request)
     person = get_person(person_id) if person_id is not None else None
     if person is None or person.id is None or not person.active:
@@ -397,8 +400,12 @@ async def get_erpnext_rule_cards(request: Request) -> RuleCardsOut:
     from openexecutive.api.caller import signing_on
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.integrations.erpnext_rules import cards, viewer_verified
+    from openexecutive.orchestrator.erpnext_caller import rules_on
     from openexecutive.people.store import get_person
 
+    # Approval limits off (ERPNEXT_APPROVAL_RULES): no cards, as none is made.
+    if not rules_on():
+        return RuleCardsOut(cards=[])
     person_id = _resolve_caller_person_id(request)
     person = get_person(person_id) if person_id is not None else None
     if person is None or person.id is None or not person.active:
@@ -436,8 +443,15 @@ class ProposedRulesOut(BaseModel):
 async def get_erpnext_proposed_rules(request: Request) -> ProposedRulesOut:
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.integrations.erpnext_rule_proposals import waiting
+    from openexecutive.orchestrator.erpnext_caller import rules_on
     from openexecutive.people.store import get_person
+    from openexecutive.watch.settings import master_on
 
+    # The rules proposed by approval limits (ERPNEXT_APPROVAL_RULES) or by
+    # the bank-rules watch job (ERPNEXT_WATCH_JOBS_ENABLED): none read while
+    # both are off.
+    if not rules_on() and not master_on():
+        return ProposedRulesOut(rules=[])
     person_id = _resolve_caller_person_id(request)
     person = get_person(person_id) if person_id is not None else None
     if person is None or not person.is_principal:

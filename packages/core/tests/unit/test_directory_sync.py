@@ -9,6 +9,7 @@ import copy
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -404,16 +405,20 @@ def test_plain_http_admin_urls_only_on_internal_addresses(monkeypatch: pytest.Mo
         assert directory_sync.config_problem(settings) is None, url
 
 
+# The web app's server's own call: no caller.
+_WEB_SERVER: Any = SimpleNamespace(headers={})
+
+
 def test_the_sign_in_list_names_the_subject_only_while_the_sync_is_on(
     kc: Keycloak, principal: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from openexecutive.api.routes.auth import allowed_emails
 
     run(kc)
-    rows = {r.email: r.directory_subject for r in allowed_emails()}
+    rows = {r.email: r.directory_subject for r in allowed_emails(_WEB_SERVER)}
     assert rows["dir-accountant@example.com"] == by_email("dir-accountant@example.com").directory_subject
     monkeypatch.setenv("DIRECTORY_SYNC_ENABLED", "false")
-    assert all(r.directory_subject is None for r in allowed_emails())
+    assert all(r.directory_subject is None for r in allowed_emails(_WEB_SERVER))
 
 
 # --------------------------------------------------------------------------- #
@@ -427,7 +432,7 @@ def test_the_principals_identity_is_never_on_the_sign_in_list(kc: Keycloak, prin
 
     run(kc)
     assert people_store.get_person(principal).directory_managed
-    rows = {r.email: r.directory_subject for r in allowed_emails()}
+    rows = {r.email: r.directory_subject for r in allowed_emails(_WEB_SERVER)}
     assert rows["dir-owner@example.com"] is None
     assert rows["dir-adviser@example.com"] is not None
 

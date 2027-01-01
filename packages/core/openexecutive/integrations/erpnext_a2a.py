@@ -354,8 +354,8 @@ def agent_card(rpc_url: str) -> dict[str, Any]:
         "protocolVersion": A2A_PROTOCOL_VERSION,
         "name": "Supplier desk",
         "description": (
-            "Answers a registered supplier's own agent about that supplier's submitted purchase "
-            "orders and purchase invoices: status, dates, quantities and amounts. Read-only; it "
+            "An AI agent. It answers a registered supplier's own agent about that supplier's submitted "
+            "purchase orders and purchase invoices: status, dates, quantities and amounts. Read-only; it "
             "changes, confirms or promises nothing. Every request must be signed with the key the "
             "company registered for the supplier."
         ),

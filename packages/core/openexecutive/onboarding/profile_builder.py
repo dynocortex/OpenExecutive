@@ -26,7 +26,8 @@ def build_and_save_profile(
     profile_path = Path(profile_path)
     raw = build_profile_from_answers(state.answers)
     profile = CompanyProfile.model_validate(raw)
-    profile.save_to_yaml(profile_path)
+    # The wizard asks for this year's priorities: the list is this year's as given.
+    profile.save_to_yaml(profile_path, priorities="now")
 
     # Persist any people extracted from wizard org-chart steps (Phase 3).
     # Failures are logged and swallowed — a people-persistence error must

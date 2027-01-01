@@ -145,12 +145,17 @@ def _goal_line(goal: Goal, area: str | None) -> str:
     return line
 
 
-def _priority_lines() -> tuple[list[str], list[str]]:
+def _priority_lines(now: datetime) -> tuple[list[str], list[str]]:
     """(lines, keys) for this year's priorities from the saved profile: what
-    the principal said they are working on, before any goal row exists."""
+    the principal said they are working on, before any goal row exists.
+    Empty once the year they were set for has passed (a setup in the last days
+    of December reaching the first week's briefs in January)."""
+    from openexecutive.memory.workspace_settings import get_user_timezone
     from openexecutive.onboarding.profile_builder import load_or_create_profile
 
     priorities = load_or_create_profile().strategic_priorities
+    if priorities.year is not None and priorities.year != now.astimezone(get_user_timezone()).year:
+        return [], []
     lines: list[str] = []
     keys: list[str] = []
     for item in priorities.current_year:
@@ -166,14 +171,14 @@ def _priority_lines() -> tuple[list[str], list[str]]:
     return lines, [f"priority:{k}" for k in keys[: len(lines)]]
 
 
-def _goals_or_priorities(solo: bool) -> tuple[list[str], list[str], list[str], list[str]]:
+def _goals_or_priorities(solo: bool, now: datetime) -> tuple[list[str], list[str], list[str], list[str]]:
     """(goals, priorities, leaderless, keys). Priorities only while there are
     no goal rows, so a goal the principal sets replaces them."""
     goals, leaderless, keys = _goal_lines(solo)
     priorities: list[str] = []
     if not goals:
         try:
-            priorities, priority_keys = _priority_lines()
+            priorities, priority_keys = _priority_lines(now)
             keys += priority_keys
         except Exception:
             logger.warning("first_week: profile priorities unreadable", exc_info=True)
@@ -289,10 +294,11 @@ def _assemble(
 def getting_started_shared(now: datetime | None = None, *, solo: bool = False) -> GettingStarted:
     """The block without the principal's own inbox: goals and departments,
     which everyone may see. Synchronous; reads no mailbox."""
+    now = now or datetime.now(UTC)
     if first_week_started(now) is None:
         return GettingStarted()
     try:
-        goals, priorities, leaderless, keys = _goals_or_priorities(solo)
+        goals, priorities, leaderless, keys = _goals_or_priorities(solo, now)
     except Exception:
         logger.warning("first_week: departments unreadable", exc_info=True)
         return GettingStarted()
@@ -308,7 +314,7 @@ async def getting_started(
     if await asyncio.to_thread(first_week_started, now) is None:
         return GettingStarted()
     try:
-        goals, priorities, leaderless, keys = await asyncio.to_thread(_goals_or_priorities, solo)
+        goals, priorities, leaderless, keys = await asyncio.to_thread(_goals_or_priorities, solo, now)
     except Exception:
         logger.warning("first_week: departments unreadable", exc_info=True)
         goals, priorities, leaderless, keys = [], [], [], []
