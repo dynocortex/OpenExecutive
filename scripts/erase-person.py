@@ -145,7 +145,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     mcp_runtime_tools_approved mcp_url_tool_not_allowed meeting_brief_offered
     meeting_brief_prepared notification_settings_changed
     outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
-    person_restored person_suspended principal_set promise_checked promise_closed
+    person_data_erased person_data_erasure_started person_restored person_suspended principal_set promise_checked promise_closed
     promise_forgotten promise_proposed promise_recorded promise_refused promise_reopened
     pushback_model python_job record_documents_read record_tag_removed record_tag_set
     review_bulk_approve review_curate right_now_ping roster_ack_sent roster_ack_uncertain
