@@ -35,6 +35,7 @@ from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.people.models import AuthorityScope
+from tests.legacy_rows import archive_the_principal
 
 
 @pytest.fixture(autouse=True)
@@ -1235,7 +1236,7 @@ def test_people_api_hides_contacts_while_no_one_is_principal(roster: SimpleNames
     # Before anyone is principal the owner rule lets anyone change the roster
     # (a first setup), but contacts stay private to a principal there is not
     # yet: a contact's id reads as missing and nobody may add one.
-    people_store.archive_person(roster.principal)
+    archive_the_principal(roster.principal)
     people_registry.invalidate()
     assert people_store.find_principal_person() is None
     client = _people_client()

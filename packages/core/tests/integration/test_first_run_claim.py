@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from openexecutive.api.routes.chat import CLAIM_HINT, log_claim_rule
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 from .principal_gate_support import EMAILS, app_client, headers
 from .test_onboarding_owner_only import setup  # noqa: F401 (a fixture)
@@ -28,7 +29,7 @@ START = "/onboard/interview/start"
 
 
 def _unclaimed(setup: dict[str, Any]) -> None:  # noqa: F811
-    people_store.archive_person(setup["ids"]["principal"])
+    archive_the_principal(setup["ids"]["principal"])
     people_registry.invalidate()
 
 

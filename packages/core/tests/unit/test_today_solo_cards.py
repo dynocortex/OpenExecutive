@@ -27,6 +27,7 @@ from openexecutive.memory import workspace_settings as ws
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 from openexecutive.workflows import persistence
+from tests.legacy_rows import archive_the_principal
 
 PRINCIPAL_EMAIL = "maya@example.com"
 TEAMMATE_EMAIL = "sam@example.com"
@@ -219,7 +220,7 @@ def test_anyone_but_the_principal_gets_null(
     for email in (TEAMMATE_EMAIL, STRANGER_EMAIL):
         assert _get(client, "/today/top-three", email) is None
     # No principal on the roster lets no signed-in caller in.
-    people_store.archive_person(ids["principal"])
+    archive_the_principal(ids["principal"])
     people_registry.invalidate()
     for email in (TEAMMATE_EMAIL, PRINCIPAL_EMAIL):
         assert _get(client, "/today/top-three", email) is None
@@ -321,7 +322,7 @@ def test_the_review_is_the_principals_alone(client: TestClient, _isolated: Path)
          artifact=_REVIEW)
     for email in (TEAMMATE_EMAIL, STRANGER_EMAIL):
         assert _get(client, "/today/weekly-review", email) is None
-    people_store.archive_person(ids["principal"])
+    archive_the_principal(ids["principal"])
     people_registry.invalidate()
     assert _get(client, "/today/weekly-review", TEAMMATE_EMAIL) is None
     # Team mode: null even for the principal.

@@ -34,6 +34,7 @@ from openexecutive.orchestrator.schedule_tools import (
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 
 @pytest.fixture(autouse=True)
@@ -869,7 +870,7 @@ def test_auto_execute_needs_an_active_principal(decisions_client: Any) -> None:
     assert decisions_client.put(url, json={"mode": "propose"}).status_code == 200
 
     pid = _principal()
-    people_store.archive_person(pid)
+    archive_the_principal(pid)
     assert decisions_client.put(url, json={"mode": "auto_execute"}).status_code == 409
 
     # Back on the roster (there is no un-archive API): now it can be set.
