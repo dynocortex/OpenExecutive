@@ -137,6 +137,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     review_bulk_approve review_curate right_now_ping roster_ack_sent roster_ack_uncertain
     roster_ack_withheld roster_email_answer_refused roster_message_replayed
     roster_request_resolved saved_tool_changed session_rewound session_shared
+    standing_rule_deleted standing_rule_replaced
     take_the_lead_changed task_assignment_notice value_summary_not_sent value_summary_sent
     watch_job_check watch_job_configured watch_job_run_notice watch_job_run_now watch_proposal
     watch_row_dismissed watch_row_reopened watch_run watchlist_auto_disabled
