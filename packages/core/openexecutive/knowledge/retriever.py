@@ -305,7 +305,7 @@ def retrieve(
     """Retrieve knowledge for ``query`` as a prompt-ready block ("" for none).
 
     ``n_synced`` is how many chunks each synced source (Notion, Drive,
-    OneDrive, Confluence) may add.
+    OneDrive, Confluence) may add. A source whose sync is off adds none.
 
     ``record_source(kind, title, url=None)`` is told about each document the
     block quotes — the web chat lists them under the answer (see
@@ -444,50 +444,33 @@ def retrieve(
         named = {name for name, _ in rules}
         company_results = [r for r in company_results if r["metadata"].get("filename") not in named]
 
-    # Synced Notion wiki — isolated from COMPANY because a Notion share is
+    # Synced sources: each only while its sync is on. Turning one off leaves
+    # what it stored in place, unread, until the sync is on again or its
+    # ``purge-*`` command removes it. An eval's fixed store holds the
+    # scenario's own documents, whatever this install syncs.
+    def synced(collection: str, sync_enabled: bool) -> list[dict[str, Any]]:
+        if n_synced <= 0 or not (sync_enabled or fixed):
+            return []
+        raw = store.query(
+            query_text=query,
+            collection=collection,
+            domain_filter=effective_domains,
+            n_results=n_synced,
+        )
+        return [r for r in raw if _passes_threshold(r, distance_threshold)]
+
+    # Notion wiki — isolated from COMPANY because a Notion share is
     # multi-writer and unreviewed. Ranked below curated company docs and
     # labelled so specialists do not treat it as policy.
-    raw_notion = store.query(
-        query_text=query,
-        collection=ChromaDBStore.NOTION_COLLECTION,
-        domain_filter=effective_domains,
-        n_results=n_synced,
-    ) if n_synced > 0 else []
-    notion_results = [
-        r for r in raw_notion if _passes_threshold(r, distance_threshold)
-    ]
-
-    # Synced Google Drive folders (knowledge.drive_sync) — isolated and
-    # labelled for the same reason as Notion: shared folders are multi-writer.
-    raw_drive = store.query(
-        query_text=query,
-        collection=ChromaDBStore.DRIVE_COLLECTION,
-        domain_filter=effective_domains,
-        n_results=n_synced,
-    ) if n_synced > 0 else []
-    drive_results = [r for r in raw_drive if _passes_threshold(r, distance_threshold)]
-
-    # Synced OneDrive folders (knowledge.onedrive_sync) — the same isolation
-    # and labelling as Drive.
-    raw_onedrive = store.query(
-        query_text=query,
-        collection=ChromaDBStore.ONEDRIVE_COLLECTION,
-        domain_filter=effective_domains,
-        n_results=n_synced,
-    ) if n_synced > 0 else []
-    onedrive_results = [r for r in raw_onedrive if _passes_threshold(r, distance_threshold)]
-
-    # Synced Confluence spaces (knowledge.confluence_sync) — isolated and
-    # labelled like Drive: a wiki is multi-writer and unreviewed.
-    raw_confluence = store.query(
-        query_text=query,
-        collection=ChromaDBStore.CONFLUENCE_COLLECTION,
-        domain_filter=effective_domains,
-        n_results=n_synced,
-    ) if n_synced > 0 else []
-    confluence_results = [
-        r for r in raw_confluence if _passes_threshold(r, distance_threshold)
-    ]
+    notion_results = synced(ChromaDBStore.NOTION_COLLECTION, settings.notion_sync_enabled)
+    # Google Drive folders (knowledge.drive_sync), OneDrive folders
+    # (knowledge.onedrive_sync) and Confluence spaces
+    # (knowledge.confluence_sync) — isolated and labelled for the same reason.
+    drive_results = synced(ChromaDBStore.DRIVE_COLLECTION, settings.drive_sync_enabled)
+    onedrive_results = synced(ChromaDBStore.ONEDRIVE_COLLECTION, settings.onedrive_sync_enabled)
+    confluence_results = synced(
+        ChromaDBStore.CONFLUENCE_COLLECTION, settings.confluence_sync_enabled
+    )
 
     # Recent research artifacts — kept in a separate collection and ranked
     # BELOW curated company docs. These are unvetted, web-sourced summaries

@@ -30,8 +30,8 @@ export default function AiLineCard({
           <div className="px-4 py-3">
             <h3 className="text-[15px] font-semibold text-fg">Act as me</h3>
             <p className="mt-0.5 mb-3 text-sm text-fg-muted leading-snug">
-              Choose whether replies sent as you end with “{asYou.line}”, so people can tell your AI assistant wrote
-              them.
+              Choose whether what it writes as you ends with “{asYou.line}”, so people can tell your AI assistant
+              wrote it.
             </p>
             <ReplyDisclosureSwitches disclosure={asYou} onSettings={onSettings} />
           </div>
