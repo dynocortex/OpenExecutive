@@ -2379,6 +2379,16 @@ chats, their chat topics, their notes (pinned ones included), their "How I
 write" profile, the lessons drawn from their chats and the figures worked
 out in them.
 
+The command doesn't touch their Act as me credential file. Archiving deletes
+it now, but not for someone archived on an older version, so check for it, for
+each address they had, and delete it if it's there:
+
+```bash
+docker compose exec api python -c "from openexecutive.delegation.gmail import credential_path as p; print(p('<their address>'))"
+```
+
+Then revoke the grant itself (**When someone leaves**, above).
+
 What stays: their messages in chats other people own, and company facts
 recorded from their words, which are the company's. Backups taken before
 still hold the data until they age out (14 days for a hosted install's
