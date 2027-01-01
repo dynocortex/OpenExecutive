@@ -85,6 +85,9 @@ class GateDecision:
     raw: str
 
 
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 def _parse_gate_output(raw: str) -> GateDecision:
     """Parse the gate response. Bias toward YES on any ambiguity.
 
@@ -99,7 +102,10 @@ def _parse_gate_output(raw: str) -> GateDecision:
         return GateDecision(allow=True, reason="allow", raw=raw)
     match = _NO_REASON_RE.match(cleaned)
     if match:
-        reason = match.group("reason").strip().lower()[:80] or _DEFAULT_NO_REASON
+        # The model's words can echo the thread it read, so the reason goes
+        # to the log and the audit row as one line, no control characters.
+        one_line = " ".join(_CONTROL_RE.sub(" ", match.group("reason")).split())
+        reason = one_line.lower()[:80] or _DEFAULT_NO_REASON
     else:
         reason = _DEFAULT_NO_REASON
     return GateDecision(allow=False, reason=reason, raw=raw)

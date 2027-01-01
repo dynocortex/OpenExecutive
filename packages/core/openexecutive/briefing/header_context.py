@@ -80,6 +80,9 @@ class HeaderContext:
     # ``{"kind": "alert", "alert_id"}`` or ``{"kind": "link", "url", "app"}``
     # (a chat message). Never part of the text.
     sources: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Tag → alert id for every line about an alert, outside signals included
+    # (for the "Right now" ping's pause check only). Never part of the text.
+    alerts: dict[str, int] = field(default_factory=dict)
 
 
 def _one_line(value: Any, limit: int = 160) -> str:
@@ -151,6 +154,7 @@ def render_header_context(
     moved = _Tagger()
     still_open: list[str] = []
     sources: dict[str, dict[str, Any]] = {}
+    alerts: dict[str, int] = {}
 
     if live is not None:
         for line in live.inbound:
@@ -257,7 +261,9 @@ def render_header_context(
         moved.add(line)
 
     for p in today_data.get("external") or []:
-        moved.add(f"Outside signal today (watchlist): {_one_line(p.get('headline'), 160)}")
+        tag = moved.add(f"Outside signal today (watchlist): {_one_line(p.get('headline'), 160)}")
+        if isinstance(p.get("alert_id"), int):
+            alerts[tag] = p["alert_id"]
 
     moved_tags = list(moved.tags)
     if live is not None and live.calendar:
@@ -316,6 +322,7 @@ def render_header_context(
         tags=frozenset(moved.tags),
         moved=frozenset(moved_tags),
         sources=sources,
+        alerts={**alerts, **{t: s["alert_id"] for t, s in sources.items() if s.get("kind") == "alert"}},
     )
 
 

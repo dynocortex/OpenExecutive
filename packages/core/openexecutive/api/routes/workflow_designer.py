@@ -32,8 +32,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from openexecutive.api.demo_gate import refuse_demo_reader
 from openexecutive.api.models import (
     WORKFLOW_DESIGNER_MESSAGE_MAX_CHARS,
     WorkflowDesignerDraftResponse,
@@ -90,6 +91,9 @@ class DesignerSession:
     # while a slow turn is still running, would otherwise interleave appends
     # and roll back each other's turns.
     busy: bool = False
+    # Who opened it (``api.caller.identity_key``): only they continue, draft
+    # or read it, as with the onboarding interview's sessions.
+    owner_key: str = ""
 
 
 # In-memory, single-process, not persisted — the same trade-off as the
@@ -99,9 +103,12 @@ class DesignerSession:
 _designer_sessions: OrderedDict[str, DesignerSession] = OrderedDict()
 _DESIGNER_TTL_SECONDS = 2 * 3600
 _MAX_DESIGNER_SESSIONS = 50
+# Each person's own sessions past this go first, their oldest, so one
+# person opening many doesn't push out everyone else's.
+_MAX_SESSIONS_PER_OWNER = 5
 
 
-def _sweep_designer_sessions() -> None:
+def _sweep_designer_sessions(owner_key: str | None = None) -> None:
     now = time.monotonic()
     for sid in [
         s
@@ -109,14 +116,22 @@ def _sweep_designer_sessions() -> None:
         if now - sess.last_touched > _DESIGNER_TTL_SECONDS
     ]:
         _designer_sessions.pop(sid, None)
+    if owner_key is not None:
+        theirs = [s for s, sess in _designer_sessions.items() if sess.owner_key == owner_key]
+        for sid in theirs[: max(0, len(theirs) - _MAX_SESSIONS_PER_OWNER)]:
+            _designer_sessions.pop(sid, None)
     while len(_designer_sessions) > _MAX_DESIGNER_SESSIONS:
         _designer_sessions.popitem(last=False)
 
 
-def _get_session(session_id: str) -> DesignerSession:
+def _get_session(session_id: str, request: Request) -> DesignerSession:
+    """The session, if the caller opened it. Someone else's answers exactly
+    like a missing one."""
+    from openexecutive.api.caller import identity_key
+
     _sweep_designer_sessions()
     session = _designer_sessions.get(session_id)
-    if session is None:
+    if session is None or session.owner_key != identity_key(request):
         raise HTTPException(
             status_code=404, detail="Workflow design session not found or expired."
         )
@@ -270,6 +285,7 @@ async def _advance(
 async def start_designer(body: WorkflowDesignerStartRequest, request: Request) -> WorkflowDesignerTurnResponse:
     """Open a design session from the user's description of the workflow."""
     text = _check_message(body.message, None)
+    from openexecutive.api.caller import identity_key
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.delegation.workflow_email import available_for
 
@@ -278,10 +294,11 @@ async def start_designer(body: WorkflowDesignerStartRequest, request: Request) -
     session = DesignerSession(
         transcript=[Turn(role="user", text=text)],
         context_block=build_context_block(as_me=available_for(caller_id), user_email=_email_of(caller_id)),
+        owner_key=identity_key(request),
     )
     _designer_sessions[session_id] = session
     # Sweep AFTER inserting so the cap holds on what is stored.
-    _sweep_designer_sessions()
+    _sweep_designer_sessions(session.owner_key)
     try:
         return await _advance(session_id, session)
     except HTTPException:
@@ -326,6 +343,7 @@ async def edit_designer(body: WorkflowDesignerEditRequest, request: Request) -> 
 
     _refuse_unless_may_change(original.name, request)
 
+    from openexecutive.api.caller import identity_key
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.delegation.workflow_email import available_for
     from openexecutive.workflows.dynamic_store import get_owner
@@ -341,14 +359,15 @@ async def edit_designer(body: WorkflowDesignerEditRequest, request: Request) -> 
         draft=WorkflowDraft(definition=original),
         editing=original.name,
         original=original,
+        owner_key=identity_key(request),
     )
-    _sweep_designer_sessions()
+    _sweep_designer_sessions(_designer_sessions[session_id].owner_key)
     return _turn_response(session_id, _designer_sessions[session_id])
 
 
 @router.post("/workflows/designer/message", response_model=WorkflowDesignerTurnResponse)
-async def designer_message(body: WorkflowDesignerMessageRequest) -> WorkflowDesignerTurnResponse:
-    session = _get_session(body.session_id)
+async def designer_message(body: WorkflowDesignerMessageRequest, request: Request) -> WorkflowDesignerTurnResponse:
+    session = _get_session(body.session_id, request)
     with _one_turn(session):
         # Checked inside the turn so a concurrent request gets 409, not a cap
         # measured against another request's not-yet-settled user turn.
@@ -371,14 +390,20 @@ async def designer_message(body: WorkflowDesignerMessageRequest) -> WorkflowDesi
 
 
 @router.post("/workflows/designer/draft", response_model=WorkflowDesignerTurnResponse)
-async def designer_draft(body: WorkflowDesignerSessionRequest) -> WorkflowDesignerTurnResponse:
+async def designer_draft(body: WorkflowDesignerSessionRequest, request: Request) -> WorkflowDesignerTurnResponse:
     """Draft now, however much is still unclear."""
-    session = _get_session(body.session_id)
+    session = _get_session(body.session_id, request)
     with _one_turn(session):
         return await _advance(body.session_id, session, force_draft=True)
 
 
-@router.get("/workflows/designer/{session_id}", response_model=WorkflowDesignerTurnResponse)
-async def get_designer(session_id: str) -> WorkflowDesignerTurnResponse:
+@router.get(
+    "/workflows/designer/{session_id}",
+    response_model=WorkflowDesignerTurnResponse,
+    # A demo person can't open the designer (the demo gate refuses its
+    # writes), so they read none of its sessions either.
+    dependencies=[Depends(refuse_demo_reader)],
+)
+async def get_designer(session_id: str, request: Request) -> WorkflowDesignerTurnResponse:
     """Resume after a refresh, or hand the draft to the advanced editor."""
-    return _turn_response(session_id, _get_session(session_id))
+    return _turn_response(session_id, _get_session(session_id, request))

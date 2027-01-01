@@ -394,7 +394,7 @@ def test_only_its_creator_runs_a_workflow_that_reads_their_mail(
 
     monkeypatch.setattr("openexecutive.api.routes.workflows._caller_person_id", lambda request: 1)
     monkeypatch.setattr(
-        "openexecutive.people.store.get_person", lambda pid: SimpleNamespace(email="olivia@co.example", is_principal=False, archived=False),
+        "openexecutive.people.store.get_person", lambda pid: SimpleNamespace(email="olivia@co.example", is_principal=False, archived=False, suspended=False),
     )
     monkeypatch.setattr(verified, "caller_refusal", lambda caller, email: verified.SIGNING_REQUIRED)
     r = client.post("/workflows/file_bills/runs", json={})

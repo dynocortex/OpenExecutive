@@ -70,11 +70,14 @@ class Viewer:
     the roster: they see team workflow outputs and nothing else.
     ``team_runs`` False keeps a workflow output to the runs ``person_id``
     started: the HTTP routes set it for anyone but the principal and an
-    active, non-demo teammate (``api.routes.workflows._run_reader``)."""
+    active, non-demo teammate (``api.routes.workflows._run_reader``).
+    ``demo`` is a person on the directory's demo list (never the principal):
+    they may read their own documents but not share or change them."""
 
     person_id: int | None
     is_principal: bool = False
     team_runs: bool = True
+    demo: bool = False
 
 
 NOBODY = Viewer(person_id=None)
@@ -82,7 +85,8 @@ NOBODY = Viewer(person_id=None)
 
 def viewer_for_person(person_id: int | None) -> Viewer:
     """The viewer for a resolved caller (None: nobody). Fails closed: a
-    roster that can't be read makes them no principal."""
+    roster that can't be read makes them no principal, and a demo person,
+    who may change nothing."""
     if person_id is None:
         return NOBODY
     from openexecutive.people.store import get_person
@@ -90,9 +94,10 @@ def viewer_for_person(person_id: int | None) -> Viewer:
     try:
         person = get_person(person_id)
     except Exception:
-        return Viewer(person_id=person_id)
+        return Viewer(person_id=person_id, demo=True)
     is_principal = bool(person is not None and person.is_principal and person.active)
-    return Viewer(person_id=person_id, is_principal=is_principal)
+    demo = bool(person is not None and getattr(person, "demo", False)) and not is_principal
+    return Viewer(person_id=person_id, is_principal=is_principal, demo=demo)
 
 
 def principal_viewer() -> Viewer:
@@ -353,6 +358,37 @@ def load_artifact(composite_id: str, *, viewer: Viewer) -> ArtifactRecord:
     return _record_from_run(_require_run(native_id, composite_id, viewer), with_body=True)
 
 
+def withheld_from_turn(record: ArtifactRecord) -> bool:
+    """Whether the turn in progress may not have ``record`` although its
+    viewer may: the principal's own run of a workflow whose text is private to
+    them (``Workflow.private_result``), in a turn that did not prove it is
+    the principal speaking (``content_trust.principal_speaking``). Their
+    pages read it as before."""
+    if record.kind != "workflow" or record.owner_person_id is None:
+        return False
+    from openexecutive.workflows import get_workflow
+
+    try:
+        private = get_workflow(record.source_label).private_result
+    except KeyError:
+        return False
+    if not private:
+        return False
+    from openexecutive.orchestrator.content_trust import principal_speaking
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return not principal_speaking(current_session.get())
+
+
+def load_for_turn(composite_id: str) -> ArtifactRecord:
+    """``load_artifact`` for the turn in progress (``current_viewer``), where
+    one ``withheld_from_turn`` is not found either."""
+    record = load_artifact(composite_id, viewer=current_viewer())
+    if withheld_from_turn(record):
+        raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
+    return record
+
+
 def list_artifacts(
     limit: int,
     *,
@@ -427,6 +463,7 @@ __all__ = [
     "draft_visible_to",
     "list_artifacts",
     "load_artifact",
+    "load_for_turn",
     "parse_artifact_id",
     "principal_viewer",
     "render_artifact_file",
@@ -435,4 +472,5 @@ __all__ = [
     "pinned_viewer",
     "runs_refused_for_nobody",
     "viewer_for_person",
+    "withheld_from_turn",
 ]
