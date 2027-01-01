@@ -206,3 +206,78 @@ def test_a_short_id_with_a_leading_zero_is_never_a_count() -> None:
 
     assert find_figures("So 03469 bills goods we already have; hold 03469 or pay it.") == []
     assert _statuses("Seven customers are waiting.") == {"Seven": "unconfirmed"}
+
+
+def test_the_check_takes_today_in_the_company_zone_not_the_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At 12:00 UTC on Dec 31 it is already Jan 1 in Auckland: an "as of
+    today" total and a weekday beside a date go by the company's day."""
+    from datetime import UTC, date, datetime
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import workspace_settings
+    from openexecutive.orchestrator import answer_check
+
+    instant = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(answer_check, "datetime", _Clock)
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda *a, **k: ZoneInfo("Pacific/Auckland"))
+    assert answer_check._company_today() == date(2027, 1, 1)
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda *a, **k: ZoneInfo("America/Los_Angeles"))
+    assert answer_check._company_today() == date(2026, 12, 31)
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("no settings")
+
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", broken)
+    assert answer_check._company_today() == date.today()
+
+
+def test_every_check_of_today_gets_the_company_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The weekday check (in check_reply and hold_to_results), the quick-way
+    totals, and the cash outlook's company and low point all take
+    _company_today()'s day, not the server's."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import erpnext_caller, figure_confirm, weekday_check
+
+    day = date(2027, 1, 1)
+    seen: dict[str, list[date]] = {}
+
+    def spy(name: str, result: Any) -> Any:
+        def record(*args: Any) -> Any:
+            seen.setdefault(name, []).append(args[-1])
+            return result(*args) if callable(result) else result
+        return record
+
+    monkeypatch.setattr(answer_check, "_company_today", lambda: day)
+    monkeypatch.setattr(weekday_check, "fix", spy("weekday", lambda text, _d: (text, 0)))
+    monkeypatch.setattr(figure_confirm, "quick_totals", spy("totals", {}))
+    monkeypatch.setattr(figure_confirm, "outlook_company", spy("outlook", "Aurora"))
+    monkeypatch.setattr(figure_confirm, "low_point_arguments", spy("low_point", {"company": "Aurora"}))
+    monkeypatch.setattr(figure_confirm, "low_point", lambda _p: None)
+
+    async def no_report(_arguments: Any) -> None:
+        return None
+
+    monkeypatch.setattr(answer_check, "_ask_confirm", no_report)
+    monkeypatch.setattr(figure_confirm, "ran_outlook", lambda _r: False)
+    monkeypatch.setattr(erpnext_caller, "signing_setting", lambda: True)
+    monkeypatch.setattr(answer_check, "_projection", lambda _q: True)
+
+    _check("Five customers are waiting.")
+    assert seen.pop("weekday") == [day]
+    asyncio.run(answer_check.hold_to_results("Five customers are waiting.", _turn()))
+    assert seen.pop("weekday") == [day]
+    seen.clear()
+    assert asyncio.run(answer_check._confirm(_turn(), [])) == []
+    assert seen.pop("totals") == [day]
+    flagged = SimpleNamespace(flagged=True, arithmetic=None)
+    assert asyncio.run(answer_check._low_point(_turn(), "next weeks?", [flagged], 5.0)) is None  # type: ignore[list-item]
+    assert seen.pop("outlook") == [day]
+    assert seen.pop("low_point") == [day]

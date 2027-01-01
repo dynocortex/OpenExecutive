@@ -11,7 +11,8 @@ empty.
 
 Reads are confined to the tool download folders (``tool_catalog.
 resolve_readable_file``, the same check workflow steps use) and the
-company documents folder. The tool is withheld on turns private to the
+company documents folder; a synced source's subfolder there is readable only
+while that source's sync is on. The tool is withheld on turns private to the
 principal (``schedule_tools.PRIVATE_TURN_WITHHELD_TOOLS``): those come from a
 contact's email, whose own attachments the poller has already read, and must
 not steer the Executive into the company's documents. The schema is static,
@@ -81,6 +82,25 @@ def _company_docs_dir() -> Path:
     return (get_settings().company_profile_path.parent / "docs").resolve()
 
 
+def _of_a_source_not_syncing(path: Path, docs_dir: Path) -> bool:
+    """Whether ``path`` is a file a Notion, Drive, OneDrive or Confluence sync
+    wrote and that sync is off now. Answers leave such a file unused, as
+    ``knowledge.retriever`` does, until the sync is on again."""
+    from openexecutive.config import get_settings
+
+    settings = get_settings()
+    switches = {
+        "notion": settings.notion_sync_enabled,
+        "drive": settings.drive_sync_enabled,
+        "onedrive": settings.onedrive_sync_enabled,
+        "confluence": settings.confluence_sync_enabled,
+    }
+    return any(
+        not on and path.is_relative_to((docs_dir / folder).resolve())
+        for folder, on in switches.items()
+    )
+
+
 def _parse_pages(raw: str) -> tuple[int, int] | str:
     """1-based inclusive ``pages`` → 0-based ``(start, end)``, or an error."""
     m = _PAGES_RE.match(raw)
@@ -133,6 +153,8 @@ async def handle_read_document(tool_input: dict[str, Any]) -> str:
     resolved = resolve_readable_file(raw_path, extra_dirs=[docs_dir])
     if isinstance(resolved, str):
         return _err(resolved)
+    if _of_a_source_not_syncing(resolved, docs_dir):
+        return _err("file not found")
     # A company document tagged to an ERP record is read only by an asker
     # who may read that record, on their own turn (knowledge/record_check.py);
     # anyone else gets the same answer as for no such file.

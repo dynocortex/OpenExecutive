@@ -77,6 +77,22 @@ def test_a_forward_drafts_the_latest_message_to_someone_they_know(roster: Simple
     assert result["subject"] == "Fwd: Brand refresh pilot"
 
 
+def test_a_forwards_note_gets_their_ai_line_when_approved_sends_is_on(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation.disclosure import LINE
+
+    monkeypatch.setenv("AI_DISCLOSURE", "true")
+    monkeypatch.setenv("AI_DISCLOSURE_APPROVED_SENDS", "true")
+    mailbox = FakeMailbox()
+    _ghostwrite(_session(mailbox, "forward Dana's email to Ben"), {
+        "intent": "FYI, can you check the dates?", "forward": "t1", "to": [TEAM],
+    })
+    spec = mailbox.drafts[0]
+    assert spec.body.endswith(LINE)
+    assert spec.forward is not None and LINE not in spec.forward.text
+
+
 def test_a_forward_to_someone_new_is_a_draft_they_check(roster: SimpleNamespace) -> None:
     mailbox = FakeMailbox()
     result = _ghostwrite(_session(mailbox, "forward it"), {
