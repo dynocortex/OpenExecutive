@@ -1776,9 +1776,13 @@ routing:
     on the arguments sent to the server, so gates, outbound-context records
     and audit rows see the model's words. Skipped when every recipient is
     the principal, when the body already has it, and for send_draft_message
-    (the draft got it when made). Only a last shown line counts as already
-    there. HTML that could hide what follows (disclosure.hides_what_follows)
-    is refused; the roster acknowledgement to a new sender gets
+    (the draft got it when made). In plain text only a last shown line
+    counts as already there; in HTML only exactly the block it adds. HTML
+    goes only through an allowlist (orchestrator.html_allowlist via
+    disclosure.html_refusal): listed tags, attributes and style values,
+    every element closed in order, values decoded first, html and body held
+    tighter, at most 90 KB; anything else is refused, never stripped, and
+    the refusal names what. The roster acknowledgement to a new sender gets
     BARE_MAIL_LINE, which names nobody. Every new calendar event
     (manage_event create, create-calendar-event,
     create-specific-calendar-event) ends its description with
@@ -1787,8 +1791,9 @@ routing:
     update-specific-calendar-event) gets it at the end of that text
     (mcp_gateway._with_invite_line), by the same switch and after the same
     gates. No guest list is read; keys match in any spelling or case.
-    Hiding markup, including an unclosed tag (disclosure._OPEN_TAG, for
-    mail too), is refused; deletes and RSVPs go as they are. Chat: the shorter line on the Executive's
+    Outlook HTML bodies use the mail allowlist; Google descriptions a
+    stricter form (nothing left open, no styles, address/link/word shapes
+    read as text); deletes and RSVPs go as they are. Chat: the shorter line on the Executive's
     Slack / Telegram / Discord / Google Chat replies and on send_slack_dm,
     send_discord_dm, send_telegram_message and broadcast_tools._dispatch,
     once per conversation per 24 hours (in memory; a restart shows it

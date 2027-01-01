@@ -227,9 +227,44 @@ def _ends_inside_tag(text: str) -> bool:
 
 
 def hides_what_follows(html_body: str) -> bool:
-    """Whether HTML mail carries markup that could hide the line after it."""
+    """Whether text carries markup that could hide the line after it: the
+    check for bodies sent as plain text (an Outlook "Text" event body). HTML
+    goes through ``html_refusal``'s allowlist instead."""
     text = html_body or ""
     return bool(_HIDING.search(text) or _ends_inside_tag(text))
+
+
+# The line's own look in HTML, so styles inherited from the body can't make
+# it unreadable; the inline-block's own background keeps it readable over
+# anything painted under the paragraph. Our own markup, outside the allowlist.
+_HTML_LINE = (
+    '<hr><p style="color:#000000;background-color:#ffffff;font-size:13px;line-height:1.4;'
+    'font-family:Arial,sans-serif;text-align:left;white-space:normal;text-decoration:none;direction:ltr">'
+    '<span style="display:inline-block;color:#000000;background-color:#ffffff">{line}</span></p>'
+)
+
+
+def _html_block(line: str) -> str:
+    return _HTML_LINE.format(line=html.escape(line))
+
+
+def _own_blocks() -> tuple[str, ...]:
+    """Our own HTML line blocks, exactly as ``add_mail_line`` writes them."""
+    blocks = [_html_block(BARE_MAIL_LINE)]
+    try:
+        blocks.append(_html_block(mail_line()))
+    except Exception:
+        logger.warning("disclosure: couldn't build the mail line", exc_info=True)
+    return tuple(blocks)
+
+
+def html_refusal(text: str, *, description: bool = False) -> str | None:
+    """What in this HTML (or, with ``description``, a Google event
+    description) keeps the line from going under it, in a few words, or
+    ``None`` (``orchestrator.html_allowlist``)."""
+    from openexecutive.orchestrator.html_allowlist import refusal
+
+    return refusal(text or "", description=description, own=_own_blocks())
 
 
 def _ends_with_line(body: str, line: str, *, as_html: bool) -> bool:
@@ -250,10 +285,15 @@ def add_mail_line(body: str, *, as_html: bool = False, bare: bool = False) -> st
     except Exception:
         logger.warning("disclosure: couldn't build the mail line", exc_info=True)
         return body
-    if _ends_with_line(body, line, as_html=as_html):
-        return body
     if as_html:
-        return f'{body}<hr><p style="color:#666;font-size:12px">{html.escape(line)}</p>'
+        # Present only as exactly our own block: the same words in other
+        # markup (styled away, say) get the real line after them.
+        block = _html_block(line)
+        if body.rstrip().endswith(block):
+            return body
+        return f"{body}{block}"
+    if _ends_with_line(body, line, as_html=False):
+        return body
     return f"{body.rstrip()}\n\n{_MAIL_RULE}\n{line}"
 
 
