@@ -294,6 +294,9 @@ def test_retrieve_widens_only_the_company_filter(monkeypatch: pytest.MonkeyPatch
     from openexecutive.knowledge import retriever
     from openexecutive.knowledge.store import ChromaDBStore
 
+    # Notion is queried only while its sync is on.
+    monkeypatch.setenv("NOTION_SYNC_ENABLED", "true")
+    monkeypatch.setenv("NOTION_API_KEY", "secret-test")  # gitleaks:allow
     store = _RecordingStore()
     monkeypatch.setattr(retriever, "_default_review_store", lambda: _NullReviewStore())
 
