@@ -338,15 +338,18 @@ def _keep_whole() -> bool:
     return get_settings().erpnext_answer_check == "correct_keep"
 
 
-def note_erpnext_result(normalized: str, arguments: Any, text: object, *, failed: bool) -> None:
+def note_erpnext_result(
+    normalized: str, arguments: Any, text: object, *, failed: bool, refused: bool = False
+) -> None:
     """Called by the gateway after every ``erpnext__*`` call: on a turn being
-    checked, keep a read's result."""
+    checked, keep a read's result. ``refused`` is a result whose text opens
+    as an error: its words still count, but it gives no figures."""
     turn = _bound.get()
     if turn is None or failed:
         return
     # Every ERPNext result's text: the planted cut's material and markers.
     turn.note_erpnext_text(text)
-    if normalized not in _FIGURE_TOOLS:
+    if refused or normalized not in _FIGURE_TOOLS:
         return
     turn.note_result(normalized, arguments, text)
 
