@@ -129,7 +129,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     history_conversation_forgotten history_note_changed history_note_forgotten
     history_notes_added history_reminder_sent history_settings_changed mcp_runtime_server_failed
     mcp_runtime_tools_approved mcp_url_tool_not_allowed meeting_brief_offered
-    meeting_brief_prepared notification_settings_changed open_loops_deleted
+    meeting_brief_prepared notification_settings_changed
     outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
     person_restored person_suspended principal_set promise_checked promise_closed
     promise_forgotten promise_proposed promise_recorded promise_refused promise_reopened

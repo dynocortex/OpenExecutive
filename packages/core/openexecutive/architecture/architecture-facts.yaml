@@ -1442,7 +1442,10 @@ routing:
       <UI_BASE_URL>/artifacts/<id>` after resolving the id through
       `artifact_records` (unknown / non-artifact ids error, nothing sent),
       as the speaker and again as the recipient: a link the recipient could
-      not open is refused (attach it to an email instead).
+      not open is refused (attach it to an email instead; a document made
+      from ERP data is never emailed as a file, so its refusal says the
+      owner can download it from their Documents page, and not to paste it
+      into the message).
       The link rides the normal DM path, outbound guard included; it only
       opens for its owner.
     - A mail send / draft through the MCP gateway may attach
