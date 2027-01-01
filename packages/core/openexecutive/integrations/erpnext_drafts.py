@@ -2180,8 +2180,9 @@ def job_card_view(operation: str, doctype: str, name: str | None, fields: dict[s
         return block_view(check.get("summary"))
     if operation == "match":
         from openexecutive.integrations.erpnext_match import card_view as match_view
+        from openexecutive.integrations.erpnext_users import table as users_of
 
-        return match_view(check.get("summary"))
+        return match_view(check.get("summary"), users_of(check))
     if operation == "fill":
         from openexecutive.integrations.erpnext_fill import card_view as fill_view
 

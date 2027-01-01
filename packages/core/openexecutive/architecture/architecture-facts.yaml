@@ -1776,10 +1776,24 @@ routing:
     on the arguments sent to the server, so gates, outbound-context records
     and audit rows see the model's words. Skipped when every recipient is
     the principal, when the body already has it, and for send_draft_message
-    (the draft got it when made). Only a last shown line counts as already
-    there. HTML that could hide what follows (disclosure.hides_what_follows)
-    is refused; the roster acknowledgement to a new sender gets
-    BARE_MAIL_LINE, which names nobody. Chat: the shorter line on the Executive's
+    (the draft got it when made). In plain text only a last shown line
+    counts as already there; in HTML only exactly the block it adds. HTML
+    goes only through an allowlist (orchestrator.html_allowlist via
+    disclosure.html_refusal): listed tags, attributes and style values,
+    every element closed in order, values decoded first, html and body held
+    tighter, at most 90 KB; anything else is refused, never stripped, and
+    the refusal names what. The roster acknowledgement to a new sender gets
+    BARE_MAIL_LINE, which names nobody. Every new calendar event
+    (manage_event create, create-calendar-event,
+    create-specific-calendar-event) ends its description with
+    BARE_MAIL_LINE whoever it invites, and an update that writes a
+    description (manage_event update, update-calendar-event,
+    update-specific-calendar-event) gets it at the end of that text
+    (mcp_gateway._with_invite_line), by the same switch and after the same
+    gates. No guest list is read; keys match in any spelling or case.
+    Outlook HTML bodies use the mail allowlist; Google descriptions a
+    stricter form (nothing left open, no styles, address/link/word shapes
+    read as text); deletes and RSVPs go as they are. Chat: the shorter line on the Executive's
     Slack / Telegram / Discord / Google Chat replies and on send_slack_dm,
     send_discord_dm, send_telegram_message and broadcast_tools._dispatch,
     once per conversation per 24 hours (in memory; a restart shows it
@@ -1791,7 +1805,11 @@ routing:
     (delegation_disclosure: handle_it default AI_DISCLOSURE_HANDLE_IT=true,
     approved_sends default AI_DISCLOSURE_APPROVED_SENDS=false), written into
     the reply when it is drafted (inbox._consider, follow_ups) so card,
-    draft and sent mail match. PUT /delegation/disclosure changes them;
+    draft and sent mail match. A workflow's email as its creator
+    (workflow_email) is signed the same way: a send by handle_it, a draft by
+    approved_sends; so is a draft chat saves in their mailbox
+    (delegation_tools ghostwrite_email, a forward's note included), by
+    approved_sends. PUT /delegation/disclosure changes them;
     turning one off needs a signed caller. tests/conftest.py sets
     AI_DISCLOSURE=false for the suite; test_ai_disclosure.py turns it on.
   outbound_antispam_invariant: |
@@ -3426,8 +3444,10 @@ memory:
     - The first week (briefing.first_week, seven days from the principal's
       People row) gives the briefs a GETTING STARTED block so a new install
       is never "quiet": goal rows or, while there are none (setup saves
-      no goal rows), the profile's strategic_priorities and north star,
-      departments with no
+      no goal rows), the profile's strategic_priorities and north star
+      (left out once strategic_priorities.year, the year save_to_yaml
+      stamped when the list last changed, has passed in the company's
+      zone), departments with no
       head_person_id and, only on PRINCIPAL_DELIVERY with Act as me and Draft replies to my inbox on (the watcher's consent) and gmail_status connected, up
       to five people who wrote to the owner's own mailbox in 48 hours as
       sender and subject (no message text, bulk mail skipped). Counts
@@ -3466,13 +3486,14 @@ peer_memory:
   when_off: |
     Every Honcho-only use falls back to the company's own database, so
     switching peer memory off loses no feature. ask_about_person reads
-    ``memory.person_recall`` (the asker's own Keep track notes and style
-    rules; for a teammate who shares their work style, role, departments
+    ``memory.person_recall`` (the asker's own style rules, never their
+    Keep track notes, which only recall_history reads; for a teammate who shares their work style, role, departments
     and style rules, never notes). append_department_note also writes
     ``department_notes`` (``memory.department_notes``, newest 200 per
     department), which a department-bound specialist's prefetch reads when
-    Honcho has nothing. The brief's person insight falls back to the shared
-    work style. Keep track of what happens is on by default for every team
+    Honcho has nothing. The brief's person insight asks Honcho, framed to
+    how they work, only for someone who shares their work style, falling
+    back to that shared work style when Honcho has nothing. Keep track of what happens is on by default for every team
     member. The About you card reads Honcho only and hides when it is off.
   what: |
     External peer-keyed memory layer that gives the Executive durable,
@@ -3518,7 +3539,11 @@ peer_memory:
       with RAG and episodic retrieval and hands the result in). Returns a
       short ``<peer_memory>`` block injected into the USER turn (never a
       cached system block, so it doesn't poison prompt caching); on
-      timeout or error the turn proceeds with an empty block.
+      timeout or error the turn proceeds with an empty block. Only in a
+      conversation nobody but the speaker reads (history_chat.private_chat,
+      Executive._private_peer_memory): the speaker's peer memory spans every
+      channel, so a channel turn or a shared web chat gets an empty block,
+      as the chat route skips a shared chat itself.
       ``HONCHO_PREFETCH_MODE`` picks how the block is produced:
 
       ``representation`` (default) reads the peer's card and the derived
@@ -4983,7 +5008,9 @@ people:
     the principal's conversation). PEER MEMORY: a private turn writes
     nothing to peer or department memory, and a person's peer memory
     answers only them (`ask_about_person` answers fully only when
-    `person_id` is the verified asker; `/memories/people` and
+    `person_id` is the verified asker, in a conversation nobody else reads
+    (history_chat.private_chat), else with their style rules alone;
+    `/memories/people` and
     `/conclusions` show each caller only their own entry, the principal
     included), unless they turned on "Share my work style with the team"
     (Settings → About you, `history_work_style_sharing`, a team member in a
@@ -5242,7 +5269,8 @@ people:
     preferred chat, other chats, email — for a chat sender or a
     company-domain email sender; an outside email sender waits on the
     card; capped by the same daily cap). The sender gets the fixed
-    `ACK_TEXT` at most once per `ROSTER_ACK_WINDOW_DAYS` (7) and at most
+    `ACK_TEXT` (in a chat app with the nameless AI line,
+    `chat_ack_text`) at most once per `ROSTER_ACK_WINDOW_DAYS` (7) and at most
     `ROSTER_ACK_DAILY_CAP` (20) a day overall (`claim_ack`, one BEGIN
     IMMEDIATE transaction; `release_ack` on a failed send). Unanswered
     requests expire after `ROSTER_REQUEST_TTL_DAYS` (14), swept lazily on
@@ -5516,7 +5544,10 @@ people:
     cached in the `person_insights` table (openexecutive.people.insights_cache,
     shares episodic_memory.db) keyed by person_id and an input_hash over that
     person's structured signals plus a daily bucket — so a note regenerates
-    when the person's situation changes or at least once a day. The /today
+    when the person's situation changes or at least once a day. The person's
+    "Share my work style with the team" switch is one of those signals
+    (off when it can't be read), so turning it off stops the cached note
+    from showing on the next /today instead of at the day's turn. The /today
     route serves cached notes inline and regenerates stale ones in a
     background task; the hot request never makes an LLM call. Stale notes
     are only collected when the roster has more than one person: the UI
@@ -5622,7 +5653,9 @@ scheduler:
     ask don't start. alerts.dispatcher
     (dispatch_all, push_to_named) keeps the card only and adds
     HELD_WHILE_PAUSED to channels_attempted; /today shows it as held_note,
-    and it isn't pushed on resume. Why: a person's own tap that sends one
+    and it isn't pushed on resume. A repeat after resume is pushed when it is
+    graver (high or urgent) while the card is unread, or as a new alert when
+    the card was already dealt with (coalesce_alert folds into unread only). Why: a person's own tap that sends one
     thing they see may work while paused, anything that decides by itself
     what to send may not. tests/unit/test_pause_covers_senders.py traces every
     sender back to its entry points and holds the reason for each
@@ -8737,6 +8770,16 @@ workflows:
     `cadence_person_id`. `workflows.dynamic_cadence` enqueues a
     `dynamic_workflow` scheduled action; the scheduler runs the workflow and
     DMs the artifact to that person, then re-chains. See the `scheduler:` key.
+    A fire whose creator (dynamic_store.get_owner) is suspended or archived
+    is skipped as it fires (workflows.paused_owner.paused_for, from
+    scheduler.runner._owner_paused), by the principal or the directory sync
+    alike: marked done, a principal-only workflow_run_skipped audit row, the
+    next occurrence chained (a Run again row isn't), so the first fire after
+    a restore runs. The same check refuses a start by hand (409), from chat
+    and Run again (rerun_target, 409, before queueing or closing the card),
+    and resumer._execute_resume ends a paused run whose owner or creator
+    became suspended or archived (workflow_resume_skipped). An unreadable
+    roster refuses or skips.
     A gate followed by more steps now resumes: the run pauses at
     awaiting_human and, once answered, the resumer executes the remaining
     steps and produces the artifact (see `human_in_the_loop` -> RESUME).
@@ -13045,7 +13088,8 @@ integrations:
     integrations/erpnext_a2a.py, erpnext_a2a_agent.py). A supplier's own AI
     agent asks over A2A (protocol 0.3, JSON-RPC message/send only) about
     that supplier's own submitted Purchase Orders and Purchase Invoices.
-    GET /.well-known/agent-card.json names two skills (purchase_orders,
+    GET /.well-known/agent-card.json says it is an AI agent ("An AI agent."
+    opens its description) and names two skills (purchase_orders,
     invoices), no streaming, no push notifications, and the signature as an
     apiKey header scheme; its url is ERPNEXT_A2A_URL (never the request's
     Host) and its version a fixed "1.0" (not the release). It is 404 until
@@ -14354,7 +14398,12 @@ watch:
     as _DOC_RE, each once, sorted. echo_refusal: the same line and
     operation, then slice_of (a key the rules need missing is "can't
     tell", no card; at most 5 vouchers and 20 creators; creators, importer
-    and voucher creators normalized as emails, never the bank's text),
+    and voucher creators normalized as emails, never the bank's text; they
+    are User IDs, read by address through the check's users list, beside
+    the summary, by erpnext_users.person: the ID matched in any case, an ID
+    without a row or whose user has no address unknown so no card, never
+    someone else; Administrator and Guest known and never an address;
+    without users only an ID that is itself an address is read),
     the expected company and bank account, the card's own vouchers, each on
     the line's direction, dated on or before it, for the line's party when
     it has one, allocated and cleared; check_currency when the line's
@@ -14845,7 +14894,8 @@ watch:
     PR, name}, lower [] (no lowering in v1), bill_no (oe_connector's
     pattern), bill_date ISO}. echo_refusal: the same draft and operation,
     slice_of (every summary key present, at most 100 rows and 20 people,
-    emails normalized), the expected company, supplier and sender_from,
+    emails normalized; creators and assigned_to are User IDs read by
+    address through the check's users, as for matches), the expected company, supplier and sender_from,
     slice_refusal (the card's source, bill number and date; the gate,
     check_fill_sender; bill_no_collides, check_fill_collides; a positive
     total; can_write), then check_fill_currency (not the company's
@@ -16601,8 +16651,8 @@ clients:
     one's narrative under the incoming one. Do not assume person_insights'
     input_hash self-guards: that hash covers role, is_principal, status,
     awaiting/reply counters, overdue, on_leave_until, reachable_now,
-    authority_scope, department_slugs, four hour-bucketed timestamps and the
-    UTC day — all per-person signals, and NOT person, name or company
+    authority_scope, department_slugs, four hour-bucketed timestamps, the
+    work-style sharing switch and the UTC day — all per-person signals, and NOT person, name or company
     identity. The key is a reused autoincrement person_id, so an outgoing
     principal and a freshly seeded incoming principal hash identically
     whenever those signals coincide. Ordinary steady state, not a collision.
