@@ -3676,3 +3676,29 @@ def test_a_card_that_came_in_while_paused_says_nobody_was_messaged(client: TestC
     notes = {p["headline"]: p["held_note"] for p in client.get("/today").json()["proposals"]}
     assert notes["Told while running"] == ""
     assert notes["Held by the pause"].endswith("was paused, so nobody was messaged about it.")
+
+
+def test_activity_can_leave_out_the_alerts_that_came_in_while_paused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rail keeps them (a history feed, and Home messages nobody); the
+    briefs and the reflection, which do message people, ask without them."""
+    from openexecutive.scheduler import pause
+
+    db = tmp_path / "paused-activity.db"
+    _setup_isolated_db(db, monkeypatch)
+    for headline, paused in (("Pallet count wrong", True), ("Invoice disputed", False)):
+        monkeypatch.setattr(pause, "is_paused", lambda paused=paused: paused)
+        alert_store.insert_alert(
+            source="system", external_id=f"x-{headline}", severity="high",
+            headline=headline, body="b", db_path=db,
+        )
+    monkeypatch.setattr(pause, "is_paused", lambda: False)
+
+    rail = [i.summary for i in today_route._build_activity(20).items if i.kind == "alert_raised"]
+    assert sorted(rail) == ["Invoice disputed", "Pallet count wrong"]
+    told = [
+        i.summary for i in today_route._build_activity(20, without_paused=True).items
+        if i.kind == "alert_raised"
+    ]
+    assert told == ["Invoice disputed"]
