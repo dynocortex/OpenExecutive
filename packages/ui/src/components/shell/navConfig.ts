@@ -68,6 +68,12 @@ interface BuildOpts {
    * Promises tab shows only then. Defaults to false.
    */
   promisesOn?: boolean;
+  /**
+   * Whether the viewer is a demo person (GET /people/me `is_demo`). Work's
+   * Documents tab is left out for them: a demo person makes, shares and
+   * changes no documents. Defaults to false.
+   */
+  isDemo?: boolean;
 }
 
 // What the profile at /company-profile is called. A team's is its company.
@@ -169,6 +175,9 @@ function youTabs(isOnboarded: boolean, roleKind: RoleKind | null): NavItem[] {
   ];
 }
 
+// The Documents page (/artifacts): no tab for a demo person (BuildOpts.isDemo).
+export const DOCUMENTS_HREF = "/artifacts";
+
 const WORK_TABS: NavItem[] = [
   {
     href: "/tasks",
@@ -183,7 +192,7 @@ const WORK_TABS: NavItem[] = [
     description: "Workflows that produce a deliverable, each with how it\u2019s done.",
   },
   {
-    href: "/artifacts",
+    href: DOCUMENTS_HREF,
     label: "Documents",
     icon: "book",
     description: "Your library of finished documents — drafts and workflow outputs.",
@@ -235,13 +244,17 @@ export function buildHubs({
   roleKind = null,
   hasDepartments = true,
   promisesOn = false,
+  isDemo = false,
 }: BuildOpts = {}): Hub[] {
+  const workTabs = isDemo ? WORK_TABS.filter((tab) => tab.href !== DOCUMENTS_HREF) : WORK_TABS;
   const work: Hub = {
     key: "work",
     label: "Work",
     icon: "briefcase",
-    description: "Tasks, workflows, finished documents and the watch list.",
-    tabs: promisesOn ? [...WORK_TABS, PROMISES_TAB] : WORK_TABS,
+    description: isDemo
+      ? "Tasks, workflows and the watch list."
+      : "Tasks, workflows, finished documents and the watch list.",
+    tabs: promisesOn ? [...workTabs, PROMISES_TAB] : workTabs,
   };
   const people: Hub =
     mode === "solo"
@@ -303,8 +316,9 @@ export function buildDestinations({
   roleKind = null,
   hasDepartments = true,
   promisesOn = false,
+  isDemo = false,
 }: BuildOpts = {}): Destination[] {
-  const hubs = buildHubs({ isOnboarded, mode, roleKind, hasDepartments, promisesOn });
+  const hubs = buildHubs({ isOnboarded, mode, roleKind, hasDepartments, promisesOn, isDemo });
   const hubEntry = (hub: Hub): Destination => ({
     key: hub.key,
     href: hub.tabs[0].href,
