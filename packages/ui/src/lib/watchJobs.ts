@@ -250,6 +250,8 @@ export const SAVE_REFUSALS: Record<string, string> = {
   no_principal: "Watch jobs need the account owner's entry in People, with their email.",
   caller_signing_required: "Setting up a watch job needs signed sign-ins on this server.",
   unknown_job: "This server doesn't know that job.",
+  // The server's own switch (ERPNEXT_WATCH_JOBS_ENABLED), not one in Settings.
+  master_off: "Watch jobs are off on this server, so this can't be saved.",
 };
 
 export const SAVE_FALLBACK = "Couldn't save it. Try again.";

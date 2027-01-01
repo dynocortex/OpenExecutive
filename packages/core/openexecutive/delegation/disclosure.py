@@ -132,6 +132,8 @@ def wanted(person_id: int, *, on_its_own: bool) -> bool:
 def sign(person_id: int, body: str, *, on_its_own: bool) -> str:
     """``body`` as the reply should be drafted: with ``LINE`` at the end
     when ``person_id``'s switch for this kind of send is on."""
-    if not body.strip() or LINE in body or not wanted(person_id, on_its_own=on_its_own):
+    # Only a closing line counts as already there: the sentence quoted or
+    # mentioned in the text doesn't, so words can't leave the line off.
+    if not body.strip() or body.rstrip().endswith(LINE) or not wanted(person_id, on_its_own=on_its_own):
         return body
     return f"{body.rstrip()}\n\n{LINE}"

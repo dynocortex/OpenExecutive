@@ -91,3 +91,6 @@ cd packages/core && uv run openexecutive sync-drive
 - `openexecutive purge-drive --file-id <id>` removes one file now.
 - `purge-drive --stale` runs a purge-only pass.
 - `purge-drive --all` removes everything synced.
+- Turning the sync off (`DRIVE_SYNC_ENABLED=false`) deletes nothing, but answers
+  stop using what was synced. Turn it back on and they use it again. To delete
+  it, run `purge-drive --all`, which also works while the sync is off.

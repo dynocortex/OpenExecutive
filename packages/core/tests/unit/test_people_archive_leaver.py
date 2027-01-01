@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from openexecutive.api.routes import people as people_route
-from openexecutive.delegation import gmail
+from openexecutive.delegation import credential_file, gmail, outlook
 from openexecutive.memory import episodic
 from openexecutive.orchestrator.people_tools import handle_archive_person
 from openexecutive.orchestrator.schedule_tools import current_session
@@ -118,6 +120,45 @@ def test_archiving_deletes_their_credential_files_only(
     assert not gmail.credential_path("s.kim@co.example").exists()
     assert gmail.credential_path("ben@co.example").exists()
     assert ("delegation_credential_deleted", {"person_id": team.sara, "files": 2}) in audited
+
+
+@pytest.mark.parametrize("writer", ["encrypt", "rotate"])
+def test_a_rewrite_in_progress_doesnt_bring_the_file_back(
+    team: SimpleNamespace, creds: Path, monkeypatch: pytest.MonkeyPatch, writer: str
+) -> None:
+    """An archive that lands between a rewrite's read and its write waits for
+    it, so the file is gone once both are done."""
+    path = gmail.credential_path("sara@co.example")
+    data = {"provider": "microsoft", "microsoft": {"refresh_token": "old"}}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    archiving = threading.Thread(target=people_store.archive_person, args=(team.sara,))
+    real_write = credential_file._write_bytes
+    reached = threading.Event()
+    real_path = gmail.credential_path
+
+    def seen(*a: object, **k: object) -> Path:
+        if threading.current_thread() is archiving:
+            reached.set()
+        return real_path(*a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gmail, "credential_path", seen)
+
+    def write(target: Path, blob: bytes) -> None:
+        # The rewrite has read the file; the archive now gets to its delete.
+        archiving.start()
+        assert reached.wait(10)
+        archiving.join(0.3)
+        real_write(target, blob)
+
+    monkeypatch.setattr(credential_file, "_write_bytes", write)
+    if writer == "encrypt":
+        fernet = Fernet(Fernet.generate_key())
+        credential_file._encrypt_if_unchanged(path, path.read_bytes(), data, fernet)
+    else:
+        outlook._store_rotated("sara@co.example", "old", "new", creds)
+    archiving.join(10)
+    assert not archiving.is_alive()
+    assert not path.exists()
 
 
 def test_no_credential_file_no_audit_row(team: SimpleNamespace, audited: list[tuple[str, dict]]) -> None:

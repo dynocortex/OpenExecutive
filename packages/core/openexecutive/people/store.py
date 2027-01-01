@@ -1132,6 +1132,43 @@ def archive_demo_person(person_id: int, db_path: Path | None = None) -> bool:
     return True
 
 
+def find_person_by_directory_subject_any(subject: str, db_path: Path | None = None) -> Person | None:
+    """The person linked to this directory identity, archived ones too, a
+    live row before an archived one; None when nobody is. For a caller that
+    must tell "nobody" from "archived already" (integrations.erpnext_demo_people)."""
+    if not subject or not _resolve_db_path(db_path).exists():
+        return None
+    with _get_conn(db_path) as conn:
+        if not _table_exists(conn, "people"):
+            return None
+        row = conn.execute(
+            "SELECT * FROM people WHERE directory_subject = ? ORDER BY archived ASC, id DESC LIMIT 1",
+            (subject,),
+        ).fetchone()
+        return _row_to_person(row, conn) if row is not None else None
+
+
+def archive_ended_demo_person(
+    person_id: int, *, suspended_before: datetime, db_path: Path | None = None
+) -> bool:
+    """Archive ``person_id`` only while they are a demo person the directory
+    manages, not the principal, not archived, and suspended since before
+    ``suspended_before``, all asserted in the UPDATE itself (the demo app's
+    hourly run, integrations/erpnext_demo_people.py). A missing or unreadable
+    ``suspended_at`` counts as too early. True when archived."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0"
+            " AND directory_demo = 1 AND directory_managed = 1 AND is_principal = 0 AND suspended = 1"
+            " AND julianday(suspended_at) IS NOT NULL AND julianday(suspended_at) <= julianday(?)",
+            (_now(), person_id, suspended_before.astimezone(UTC).isoformat()),
+        )
+        if cursor.rowcount == 0:
+            return False
+    _after_archive(person_id, db_path)
+    return True
+
+
 class PrincipalArchiveError(ValueError):
     """Raised when asked to archive the principal: the install would be left
     with no one who owns it."""
@@ -1302,14 +1339,18 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
 
 def _forget_mailbox_credentials(person_id: int, addresses: list[str]) -> None:
     """Delete the Act as me credential file of each of ``addresses`` and
-    audit how many went. Never a reason to fail the archive."""
+    audit how many went. Each goes under ``credential_file.LOCK``, so a
+    rewrite in progress (a rotated token, encrypt-in-place) finishes first and
+    a later one finds no file. Never a reason to fail the archive."""
     try:
+        from openexecutive.delegation import credential_file
         from openexecutive.delegation.gmail import credential_path
 
         deleted = 0
         for path in {credential_path(a) for a in addresses}:
             try:
-                path.unlink()
+                with credential_file.LOCK:
+                    path.unlink()
             except FileNotFoundError:
                 continue
             deleted += 1
