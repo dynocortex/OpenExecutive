@@ -157,6 +157,24 @@ test("a save carries exactly the job's keys, other settings as they are", () => 
   assert.equal(Object.hasOwn(updateFor(MATCHING, formFor(MATCHING)).settings, "toString"), false);
 });
 
+test("only turning a job off sends nothing else, so the server always takes it", () => {
+  const on = { ...MATCHING, enabled: true };
+  assert.deepEqual(updateFor(on, { ...formFor(on), enabled: false }), { enabled: false });
+  // Stray spaces and blank lines in the form are no change.
+  assert.deepEqual(
+    updateFor(on, { ...formFor(on), enabled: false, company: " Acme Ltd ", bankAccounts: "Main - ACME\n\n" }),
+    { enabled: false },
+  );
+  // Anything else changed with it is sent, never dropped.
+  for (const change of [{ company: "Acme GmbH" }, { bankAccounts: "Savings - ACME" }, { reviewerId: null }]) {
+    const sent = updateFor(on, { ...formFor(on), enabled: false, ...change });
+    assert.deepEqual(Object.keys(sent).sort(), ["enabled", "reviewer_person_id", "settings"], JSON.stringify(change));
+  }
+  // A job that stays on, or was off already, is sent whole.
+  assert.ok(updateFor(on, formFor(on)).settings);
+  assert.ok(updateFor(MATCHING, formFor(MATCHING)).settings);
+});
+
 test("bank accounts are one per line, trimmed, each once", () => {
   assert.deepEqual(bankAccountList(" A \r\nB\n\nA\n "), ["A", "B"]);
   assert.deepEqual(bankAccountList(""), []);
@@ -193,7 +211,7 @@ test("a refused save: our words by code, the API's own for a bad setting or revi
 test("saving while the server's switch is off says so", () => {
   assert.equal(
     saveRefusal("master_off", "Watch jobs are turned off on this server."),
-    "Watch jobs are off on this server, so this can't be saved.",
+    "Watch jobs are off on this server. You can turn a job off, but not change anything else.",
   );
 });
 
