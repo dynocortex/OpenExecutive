@@ -22,7 +22,11 @@ never anyone else), it:
    conversations, their kept ERP files, and what peer memory (Honcho) holds
    of them. On a row that is someone else's or the company's, only their
    number is emptied (``BLANKED``), or the row stays as it is and is counted
-   for a person to decide (``KEPT``, each with its reason). Rows that name
+   for a person to decide (``KEPT``, each with its reason). An approval card
+   they were the approver of goes unless it was decided: then its row stays
+   as the record of who decided what, when and with what result, without its
+   words (``CARD_WORDS``); an approval that stopped half way closes as failed.
+   Rows that name
    only the conversation they came from are found by it (``HANGING``,
    ``_from_their_chats``): what they sent or asked for goes, and a card
    someone else decides is kept and counted. Every column that can hold a
@@ -607,13 +611,30 @@ REWORDED: dict[Column, dict[str, str]] = {
     },
 }
 
+# A card that was decided: approved or refused, whatever came of it. One with
+# a resolver is decided too (a dismissal can be stored as "no answer"). The
+# rest waited, lapsed or was closed from outside, and says nothing of anyone.
+DECIDED_STATUSES: tuple[str, ...] = (
+    "approved_unchanged", "approved_with_edit", "executed", "executing", "failed", "rejected", "reversed",
+)
+# What takes the place of a decided card's words. "private" keeps the bare row
+# out of everyone's list but the account owner's. The conversation can be named
+# by a chat handle and the key by an address or a domain, so both go too. The
+# number of what it made (``external_event_id``) stays.
+CARD_WORDS: dict[str, str | None] = {
+    "proposed_payload_json": '{"private": true}', "final_payload_json": None, "reversal_reason": None,
+    "idempotency_key": None, "originating_session_id": None,
+}
+CARDS = Column("decision_instances", "approver_person_id")
+
 # Rows kept with their number, and why. Counted and printed, so a person can
 # decide on each; the number leads to a People row that is blank by then.
 KEPT: dict[Column, str] = {
     Column("audit_log", "private_to_person"): "emptied, others could read the row; its words are cleared",
     Column("alerts", "routed_to_person_id"): "someone else's alert; emptied, it would be shown to other people",
     Column("alert_approvals", "approved_by_person_id"): "who approved someone else's alert",
-    Column("decision_instances", "resolver_person_id"): "who decided someone else's card",
+    Column("decision_instances", "resolver_person_id"): "who decided a card",
+    CARDS: "the record of a decided card, without its words",
     Column("chat_messages", "sender_person_id"):
         "their message in someone else's chat; emptied, it would read as the chat owner's",
     Column("chat_messages", "feedback_by_person_id"): "their rating in someone else's chat",
@@ -662,10 +683,60 @@ KEPT_FROM_CHATS: dict[str, str] = {
 
 def own_columns() -> list[Column]:
     """Every column whose rows are theirs alone: the installed demo reset's
-    and THEIRS. The deletes and the read-back both go through this."""
+    and THEIRS. The deletes and the read-back both go through this. Not the
+    cards they approve, which the demo reset deletes: see ``_cards``."""
     from openexecutive.cli import demo_reset
 
-    return list(dict.fromkeys([*(Column(t, c) for t, c in demo_reset.PERSON_STATE), *THEIRS]))
+    own = dict.fromkeys([*(Column(t, c) for t, c in demo_reset.PERSON_STATE), *THEIRS])
+    own.pop(CARDS, None)
+    return list(own)
+
+
+def _cards(tables: dict[str, set[str]], person_id: int, *, decided: bool) -> tuple[str, list[Any]] | None:
+    """The WHERE for the cards they are the approver of: decided, or not."""
+    if not {CARDS.name, "status", "resolver_person_id"} <= tables.get(CARDS.table, set()):
+        return None
+    was = f"(status != 'proposed' AND (resolver_person_id IS NOT NULL OR status IN ({','.join('?' * len(DECIDED_STATUSES))})))"
+    return f"{CARDS.name} = ? AND {'' if decided else 'NOT '}{was}", [person_id, *DECIDED_STATUSES]
+
+
+def _count_cards(
+    conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int, *, decided: bool, with_words: bool = False
+) -> int:
+    where = _cards(tables, person_id, decided=decided)
+    if where is None:
+        return 0
+    sql, params = where
+    if with_words:
+        sql += f" AND ({' OR '.join(f'{c} IS NOT ?' for c in CARD_WORDS)})"
+        params = [*params, *CARD_WORDS.values()]
+    return int(conn.execute(f"SELECT COUNT(*) FROM {CARDS.table} WHERE {sql}", params).fetchone()[0])  # noqa: S608
+
+
+def _delete_undecided_cards(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int) -> int:
+    where = _cards(tables, person_id, decided=False)
+    if where is None:
+        return 0
+    return conn.execute(f"DELETE FROM {CARDS.table} WHERE {where[0]}", where[1]).rowcount  # noqa: S608
+
+
+def _clear_decided_cards(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int) -> int:
+    where = _cards(tables, person_id, decided=True)
+    if where is None:
+        return 0
+    cleared = conn.execute(
+        f"UPDATE {CARDS.table} SET {', '.join(f'{c} = ?' for c in CARD_WORDS)} WHERE {where[0]}",  # noqa: S608
+        [*CARD_WORDS.values(), *where[1]],
+    ).rowcount
+    # An approval that stopped half way. The app reads from the words whether
+    # it was tried, and without them would let the card wait again, so it
+    # closes as the app closes a tried one.
+    conn.execute(
+        f"UPDATE {CARDS.table} SET status = 'failed', resolved_at = COALESCE(resolved_at, ?)"  # noqa: S608
+        f" WHERE {CARDS.name} = ? AND status = 'executing'",
+        (datetime.now(UTC).isoformat(), person_id),
+    )
+    return cleared
 
 
 def _count_column(conn: sqlite3.Connection, tables: dict[str, set[str]], column: Column, person_id: int) -> int:
@@ -713,7 +784,10 @@ def kept_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dic
     counts: dict[str, int] = {}
     for column in KEPT:
         name = f"{column.table}.{column.name}"
-        counts[name] = counts.get(name, 0) + _count_column(conn, tables, column, person.id)
+        counts[name] = counts.get(name, 0) + (
+            _count_cards(conn, tables, person.id, decided=True) if column == CARDS
+            else _count_column(conn, tables, column, person.id)
+        )
     cards: set[int] = set()
     if {"originating_session_id", "approver_person_id"} <= tables.get("decision_instances", set()):
         cards = set(_select_in(
@@ -987,6 +1061,8 @@ def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> di
         add(table, _count_in(conn, tables, table, column, getattr(held, which)))
     for own in own_columns():
         add(own.table, _count_column(conn, tables, own, person.id))
+    add(CARDS.table, _count_cards(conn, tables, person.id, decided=False))
+    add(f"{CARDS.table}.words", _count_cards(conn, tables, person.id, decided=True, with_words=True))
     for blanked in BLANKED:
         add(f"{blanked.table}.{blanked.name}", _count_column(conn, tables, blanked, person.id))
     add("scheduled_actions", _from_their_chats(conn, tables, person, held.sessions))
@@ -1390,6 +1466,8 @@ def clear_and_delete_rows(paths: Paths, person: Person, held: Holdings) -> dict[
             add(table, _delete_in(conn, tables, table, column, getattr(held, which)))
         for own in own_columns():
             add(own.table, _delete_column(conn, tables, own, person.id))
+        add(CARDS.table, _delete_undecided_cards(conn, tables, person.id))
+        done["cards_cleared"] = _clear_decided_cards(conn, tables, person.id)
         add("alerts", _delete_in(conn, tables, "alerts", "id", held.alerts))
         add("document_records", _delete_column(conn, tables, Column("document_records", "uploaded_by"), person.id))
         add("sessions", _delete_in(conn, tables, "sessions", "session_id", held.sessions))

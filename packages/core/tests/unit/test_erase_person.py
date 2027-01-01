@@ -909,6 +909,8 @@ def test_each_list_does_what_it_says_and_to_no_one_else(schema: SimpleNamespace,
             if column.only is not None:
                 values[column.only[0]] = column.only[1][0]
             values |= {t: "words" for t in erase.BLANKED.get(column, ())}
+            if column == erase.CARDS:  # only a decided card is kept
+                values["status"] = "rejected"
             rows.setdefault(column, {})[who] = _seed(conn, schema, column.table, values, n)
     conn.commit()
     conn.close()
@@ -1308,3 +1310,83 @@ def test_the_home_notices_of_an_archive_lose_their_name(schema: SimpleNamespace,
         ("Cards waiting on Deleted person 7 passed to you", ""),
         *[("Dana has left", "Dana's")] * 4,
     ]
+
+
+def test_a_decided_card_keeps_its_row_without_its_words_and_an_undecided_one_goes(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = sqlite3.connect(str(world.db))
+    cards = [
+        # (approver, status, resolver)
+        (world.dana, "approved_unchanged", world.dana), (world.dana, "rejected", world.dana),
+        (world.dana, "failed", None), (world.dana, "auto_no_response", world.dana),
+        # Passed on when they were archived, then dismissed by someone else.
+        (world.dana, "rejected", world.other),
+        (world.dana, "proposed", None), (world.dana, "auto_no_response", None),
+        (world.dana, "closed_externally", None),
+        (world.other, "rejected", world.other), (world.other, "proposed", None),
+    ]
+    for n, (approver, status, resolver) in enumerate(cards, start=1):
+        conn.execute(
+            "INSERT INTO decision_instances (id, decision_class, created_at, originating_session_id,"
+            " proposed_payload_json, idempotency_key, approver_person_id, status, resolved_at, resolver_person_id,"
+            " final_payload_json, external_event_id, reversal_reason)"
+            " VALUES (?, 'erpnext_draft', ?, 'priya-1', ?, ?, ?, ?, ?, ?, ?, 'MAT-1', 'words')",
+            (n, NOW, json.dumps({"body": "words"}), f"key-words-{n}", approver, status, NOW, resolver,
+             json.dumps({"body": "words"})),
+        )
+    conn.commit()
+    conn.close()
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    out = capsys.readouterr().out
+    before = _report(out)["tables"]
+    assert (before["decision_instances"], before["decision_instances.words"]) == (3, 5)
+
+    for folder in ("b1", "b2"):  # a second run finds nothing more to do
+        assert _apply(world, folder) == 0, capsys.readouterr().out
+        assert "Kept: 5 row(s) with their number in decision_instances.approver_person_id" in capsys.readouterr().out
+        kept = _rows(
+            world.db, "SELECT id, status, resolved_at, resolver_person_id, external_event_id, proposed_payload_json"
+            " FROM decision_instances WHERE approver_person_id = ? ORDER BY id", world.dana,
+        )
+        assert kept == [
+            (n, status, NOW, resolver, "MAT-1", '{"private": true}')
+            for n, (_a, status, resolver) in enumerate(cards[:5], start=1)
+        ]
+        assert _rows(
+            world.db, "SELECT COUNT(*) FROM decision_instances WHERE approver_person_id = ? AND (final_payload_json"
+            " IS NOT NULL OR reversal_reason IS NOT NULL OR idempotency_key IS NOT NULL OR originating_session_id"
+            " IS NOT NULL)", world.dana,
+        ) == [(0,)]
+    # Someone else's cards are as they were.
+    assert _rows(
+        world.db, "SELECT id, final_payload_json, idempotency_key FROM decision_instances"
+        " WHERE approver_person_id = ? ORDER BY id", world.other,
+    ) == [(n, '{"body": "words"}', f"key-words-{n}") for n in (9, 10)]
+
+
+def test_an_approval_that_stopped_half_way_never_waits_again(world: SimpleNamespace) -> None:
+    """Its words say whether it was tried; without them it must not reopen."""
+    from openexecutive.memory import decision_ledger
+
+    conn = sqlite3.connect(str(world.db))
+    conn.execute(
+        "INSERT INTO decision_instances (id, decision_class, created_at, proposed_payload_json, approver_person_id,"
+        " status, resolver_person_id) VALUES (1, 'erpnext_draft', ?, '{\"tried\": true}', ?, 'executing', ?)",
+        (NOW, world.dana, world.dana),
+    )
+    conn.commit()
+    conn.close()
+    assert _apply(world) == 0
+    ((status, resolved, payload),) = _rows(
+        world.db, "SELECT status, resolved_at, proposed_payload_json FROM decision_instances",
+    )
+    assert (status, payload) == ("failed", '{"private": true}') and resolved
+    assert not decision_ledger.release_claim(1, db_path=world.db)
+
+
+def test_the_decided_statuses_are_the_ledgers() -> None:
+    from openexecutive.memory import decision_ledger
+
+    every = {v for k, v in vars(decision_ledger).items() if k.startswith("STATUS_")}
+    assert every - set(erase.DECIDED_STATUSES) == {"proposed", "auto_no_response", "closed_externally"}
