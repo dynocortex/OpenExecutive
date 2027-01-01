@@ -124,3 +124,6 @@ Graph's redirect to a pre-authenticated link without the token.
 - `openexecutive purge-onedrive --key <drive id>:<item id>` removes one file now.
 - `purge-onedrive --stale` runs a purge-only pass.
 - `purge-onedrive --all` removes everything synced.
+- Turning the sync off (`ONEDRIVE_SYNC_ENABLED=false`) deletes nothing, but answers
+  stop using what was synced. Turn it back on and they use it again. To delete
+  it, run `purge-onedrive --all`, which also works while the sync is off.

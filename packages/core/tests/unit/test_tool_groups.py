@@ -288,6 +288,17 @@ def test_no_synced_count_skips_the_synced_sources(monkeypatch: pytest.MonkeyPatc
     from openexecutive.knowledge.store import ChromaDBStore
 
     monkeypatch.setattr(retriever_mod, "_audit_log", lambda *a, **k: None)
+    # Every sync on, so only the count decides (test_synced_sources_switch.py has the switches).
+    for name, value in {
+        "NOTION_SYNC_ENABLED": "true", "NOTION_API_KEY": "secret-test",  # gitleaks:allow
+        "DRIVE_SYNC_ENABLED": "true", "DRIVE_SYNC_SERVICE_ACCOUNT_FILE": "/nonexistent/key.json",
+        "DRIVE_SYNC_FOLDER_IDS": "folder1",
+        "ONEDRIVE_SYNC_ENABLED": "true", "ONEDRIVE_SYNC_FOLDERS": "b!drive1/01ITEM",
+        "CONFLUENCE_SYNC_ENABLED": "true", "CONFLUENCE_URL": "https://wiki.example.com",
+        "CONFLUENCE_PERSONAL_TOKEN": "token-test",  # gitleaks:allow
+        "CONFLUENCE_SYNC_SPACE_KEYS": "ENG",
+    }.items():
+        monkeypatch.setenv(name, value)
     review_store = SimpleNamespace(
         get_withheld_keys=lambda _ct: set(),
         get_withheld_source_ids=lambda: set(),
