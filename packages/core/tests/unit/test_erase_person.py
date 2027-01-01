@@ -30,6 +30,7 @@ from chromadb.config import Settings as ChromaSettings
 
 from openexecutive.audit import kept_text
 from openexecutive.audit import logger as audit_logger
+from openexecutive.delegation import gmail
 from openexecutive.memory import episodic
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
@@ -154,6 +155,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     from openexecutive.workflows import persistence
 
     persistence.initialize_runs_db(db)
+    creds = tmp_path / "delegation_google"
+    creds.mkdir()
+    monkeypatch.setattr(gmail, "credentials_dir", lambda: creds)
     people_registry.invalidate()
     marks: list[dict[str, Any]] = []
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: marks.append(k.get("details", {})))
@@ -396,6 +400,107 @@ def test_a_shared_address_keeps_the_other_accounts_rows(
     assert _rows(world.db, "SELECT actor FROM audit_log WHERE event_type = 'auth_login' AND ts != ?", later) == [
         (f"person:{world.dana}",)
     ]
+
+
+# --------------------------------------------------------------------------- #
+# Their Act as me credential files
+# --------------------------------------------------------------------------- #
+
+
+def _credentials(*addresses: str) -> list[Path]:
+    paths = [gmail.credential_path(a) for a in addresses]
+    for path in paths:
+        path.write_text("{}", encoding="utf-8")
+    return paths
+
+
+def _apply(world: SimpleNamespace, folder: str = "b") -> int:
+    return erase.main([
+        "--person-id", str(world.dana), "--apply", "--identity-user-removed", "--backup-dir", str(world.tmp / folder),
+    ])
+
+
+def test_their_credential_files_go_and_no_one_elses(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    people_store.set_person_emails(world.dana, ["d.erase@demo.example"])
+    own, alias, priyas = _credentials(DANA_EMAIL, "d.erase@demo.example", "priya@co.example")
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    assert '"credential_files": 2' in capsys.readouterr().out
+    assert own.exists() and alias.exists()
+
+    code = _apply(world)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert '"credential_files_deleted": 2' in out and '"credential_files": 0' in out
+    assert not own.exists() and not alias.exists()
+    assert priyas.exists()
+
+
+def test_someone_archived_already_has_their_credential_file_deleted(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert people_store.archive_person(world.dana, db_path=world.db)
+    (own,) = _credentials(DANA_EMAIL)
+    assert people_store.archive_person(world.dana) is False  # Nothing left for an archive to do.
+    assert own.exists()
+    code = _apply(world)
+    assert code == 0, capsys.readouterr().out
+    assert not own.exists()
+
+
+def test_a_file_under_an_address_an_archive_dropped_is_counted_and_kept(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    people_store.set_person_emails(world.dana, ["d.erase@demo.example"])
+    own, alias, _priyas = _credentials(DANA_EMAIL, "d.erase@demo.example", "priya@co.example")
+    assert people_store.archive_person(world.dana, db_path=world.db)
+    code = _apply(world)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "1 Act as me credential file(s) are under no address on the People list" in out
+    assert "d.erase@demo.example" not in out
+    assert not own.exists() and alias.exists()
+
+
+def test_a_credential_file_that_cant_be_deleted_stops_the_run_and_is_picked_up(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (own,) = _credentials(DANA_EMAIL)
+    real = Path.unlink
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        if self == own:
+            raise PermissionError("busy")
+        real(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", refuse)
+        assert _apply(world, "b1") == 3
+    assert "Stopped part-way (PermissionError)" in capsys.readouterr().out
+    # Their address is still on the row, so the next run finds the file.
+    assert _rows(world.db, "SELECT email FROM people WHERE id = ?", world.dana) == [(DANA_EMAIL,)]
+    assert _apply(world, "b2") == 0, capsys.readouterr().out
+    assert not own.exists()
+
+
+def test_a_credential_file_under_a_shared_address_is_kept_and_counted(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = sqlite3.connect(str(world.db))
+    conn.execute(
+        "INSERT INTO people (full_name, email, created_at, updated_at) VALUES ('New Account', ?, ?, ?)",
+        (DANA_EMAIL, "2998-01-01T00:00:00+00:00", "2998-01-01T00:00:00+00:00"),
+    )
+    conn.commit()
+    conn.close()
+    (shared,) = _credentials(DANA_EMAIL)
+    code = _apply(world)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert DANA_EMAIL not in out
+    assert "1 Act as me credential file(s) are under an address someone else" in out
+    assert shared.exists()
 
 
 # --------------------------------------------------------------------------- #
