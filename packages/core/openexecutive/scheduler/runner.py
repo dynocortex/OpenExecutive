@@ -2771,6 +2771,15 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
         )
         mark_action_done(action.id)
         return
+    # A suspended creator's workflows pause: checked as each one fires, so a
+    # suspension from the People page or the directory sync, before or
+    # during the schedule, always holds. The cadence keeps its place, and
+    # the next occurrence after they're restored runs (``_owner_paused``).
+    if _owner_paused(name, action):
+        mark_action_done(action.id)
+        if not is_rerun(getattr(action, "scope_key", None)):
+            schedule_dynamic_workflow_cadence(defn, after=datetime.now(UTC))
+        return
 
     from openexecutive.delegation.workflow_reads import owns_runs, private_run
     from openexecutive.orchestrator.artifact_records import pinned_viewer, viewer_for_person
@@ -2879,6 +2888,24 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
     # A Run again is a one-off: the cadence already has its next occurrence.
     if not is_rerun(getattr(action, "scope_key", None)):
         schedule_dynamic_workflow_cadence(defn, after=datetime.now(UTC))
+
+
+def _owner_paused(name: str, action: ScheduledAction) -> bool:
+    """Whether this fire of the workflow ``name`` is skipped because its
+    creator is suspended or archived (``workflows.paused_owner``): logged,
+    with one audit row for the principal. A roster that can't be read
+    skips, failing closed."""
+    from openexecutive.workflows.paused_owner import audit_skip, paused_for
+
+    paused = paused_for(name)
+    if paused is None:
+        return False
+    logger.info("scheduler: dynamic_workflow %r skipped: %s (person %s)", name, paused[1], paused[0])
+    audit_skip(
+        "workflow_run_skipped", "Skipped a scheduled workflow run: its creator is suspended or archived",
+        name, paused, action_id=action.id,
+    )
+    return True
 
 
 async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
