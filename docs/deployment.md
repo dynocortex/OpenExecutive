@@ -2388,7 +2388,9 @@ uses that address now (archiving frees it, and the file is then theirs):
 docker compose exec api python -c "from openexecutive.delegation.gmail import credential_path as p; print(p('<their address>'))"
 ```
 
-Then revoke the grant itself (**When someone leaves**, above).
+Then revoke the grant itself (**When someone leaves**, above). If someone on the
+team uses that address now, this can end their own connection too, and they then
+have to connect it again.
 
 What stays: their messages in chats other people own, and company facts
 recorded from their words, which are the company's. Backups taken before
