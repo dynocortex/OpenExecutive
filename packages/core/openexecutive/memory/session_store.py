@@ -555,9 +555,10 @@ def delete_session(session_id: str, db_path: Path = DB_PATH, *, clear_audit_text
 
     ``clear_audit_text`` also clears its words from the audit log, every
     speaker's since the conversation began, unless a legal hold is set
-    (audit/text_retention.py): only for
-    a person deleting their own chat (``DELETE /sessions/{id}``, after its
-    access check), never for a clean-up on an id a caller named. It runs
+    (audit/text_retention.py): only for a person deleting their own chat
+    (``DELETE /sessions/{id}``, after its access check) and the operator's
+    erasure of an archived teammate's chats (``people.erasure``), never for
+    a clean-up on an id a caller named. It runs
     first: a failure raises before anything is deleted, so the delete can be
     tried again rather than leave the words."""
     from openexecutive.orchestrator import conversation_files

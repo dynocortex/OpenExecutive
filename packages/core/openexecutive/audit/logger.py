@@ -126,6 +126,8 @@ EVENT_TYPES: tuple[str, ...] = (
     "fact_confirmation",            # an emailed standing-fact change held, confirmed, cancelled or refused (integrations/fact_confirmation.py)
     # People (people/store.py) — private to the principal.
     "person_suspended",  # someone was taken out of every access decision, reversibly (details.by: principal | directory)
+    "person_data_erasure_started",  # an operator began that erasure (details: request_ref and the planned counts)
+    "person_data_erased",  # an operator erased a former teammate's chats and notes on the client's request (people.erasure; details: request_ref and counts, never content)
     "person_restored",   # a suspended person was brought back with everything they had
     "delegation_credential_deleted",  # archiving someone deleted their Act as me credential file(s) (details.files)
     "cards_passed_to_principal",  # archiving someone passed the cards only they could decide to the principal, to read and dismiss (people/leaver_cards.py)
