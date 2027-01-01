@@ -14345,7 +14345,12 @@ watch:
     as _DOC_RE, each once, sorted. echo_refusal: the same line and
     operation, then slice_of (a key the rules need missing is "can't
     tell", no card; at most 5 vouchers and 20 creators; creators, importer
-    and voucher creators normalized as emails, never the bank's text),
+    and voucher creators normalized as emails, never the bank's text; they
+    are User IDs, read by address through the check's users list, beside
+    the summary, by erpnext_users.person: the ID matched in any case, an ID
+    without a row or whose user has no address unknown so no card, never
+    someone else; Administrator and Guest known and never an address;
+    without users only an ID that is itself an address is read),
     the expected company and bank account, the card's own vouchers, each on
     the line's direction, dated on or before it, for the line's party when
     it has one, allocated and cleared; check_currency when the line's
@@ -14836,7 +14841,8 @@ watch:
     PR, name}, lower [] (no lowering in v1), bill_no (oe_connector's
     pattern), bill_date ISO}. echo_refusal: the same draft and operation,
     slice_of (every summary key present, at most 100 rows and 20 people,
-    emails normalized), the expected company, supplier and sender_from,
+    emails normalized; creators and assigned_to are User IDs read by
+    address through the check's users, as for matches), the expected company, supplier and sender_from,
     slice_refusal (the card's source, bill number and date; the gate,
     check_fill_sender; bill_no_collides, check_fill_collides; a positive
     total; can_write), then check_fill_currency (not the company's
