@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE
 from openexecutive.people.models import Person
 
 logger = logging.getLogger(__name__)
@@ -111,11 +112,12 @@ def _routable_person(person_id: int) -> bool:
 
 # Sources only code raises alerts under, with what only it can attach or
 # grant: an ERPNext alert's suggested draft (integrations.erpnext_alert_drafts),
-# and a watch job's notice, which its reviewer reads on their own Home
-# (watch.cards.reviewer_notice_ids). The model may say an alert came from
-# one, but it is stored as ``executive_<source>``, so it never passes for the
-# code's own, nor coalesces into one of its rows.
-RESERVED_SOURCES: frozenset[str] = frozenset({"erpnext", "watch"})
+# a decision card's companion alert, whose routing lets its assignee read the
+# card (decisions._card_routees), and a watch job's notice, which its reviewer
+# reads on their own Home (watch.cards.reviewer_notice_ids). The model may say
+# an alert came from one, but it is stored as ``executive_<source>``, so it
+# never passes for the code's own, nor coalesces into one of its rows.
+RESERVED_SOURCES: frozenset[str] = frozenset({"erpnext", "watch", DECISION_ALERT_SOURCE})
 
 
 def _source(tool_input: dict[str, Any]) -> str:

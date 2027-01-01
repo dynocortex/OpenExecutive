@@ -77,9 +77,20 @@ def test_only_the_owner(client: TestClient, principal: dict[str, bool]) -> None:
     assert saved_tools.get("count_files").enabled  # type: ignore[union-attr]
 
 
-def test_the_switch_shows(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_switched_off_nothing_is_shown_or_changed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, audit: list[dict[str, Any]]
+) -> None:
     monkeypatch.setenv("SAVED_TOOLS_ENABLED", "false")
-    assert client.get("/saved-tools").json()["enabled"] is False
+    assert client.get("/saved-tools").json() == {"enabled": False, "tools": []}
+    for answer in (
+        client.get("/saved-tools/count_files"),
+        client.put("/saved-tools/count_files", json={"enabled": False}),
+        client.post("/saved-tools/count_files/rollback", json={"version": 1}),
+    ):
+        assert (answer.status_code, answer.json()["detail"]) == (409, route.OFF_TEXT)
+    kept = saved_tools.get("count_files")
+    assert kept is not None and (kept.enabled, kept.version) == (True, 2)
+    assert audit == []
 
 
 def test_turning_workflows_on_needs_a_request_tied_to_the_owner(

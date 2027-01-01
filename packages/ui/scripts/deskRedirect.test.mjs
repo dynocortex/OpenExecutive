@@ -202,6 +202,7 @@ const REDIRECTED_ROUTES = new Set([
   "/architecture",
   "/artifacts",
   "/artifacts/[id]",
+  "/artifacts/links",
   "/audit",
   "/audit/session/[id]",
   "/audit/usage",
