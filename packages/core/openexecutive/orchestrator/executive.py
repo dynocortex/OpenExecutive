@@ -270,6 +270,33 @@ _RECORD_DOC_TOOL_NAMES: frozenset[str] = record_doc_tools.RECORD_DOC_TOOL_NAMES
 _ERP_FILE_TOOL_NAMES: frozenset[str] = erp_file_tools.ERP_FILE_TOOL_NAMES
 
 
+async def _private_peer_memory(
+    user_message: str, person_id: int | None, session: Any, reasoning_level: Any
+) -> str:
+    """The speaker's own peer memory for this turn, which spans every
+    channel, private ones included: only in a conversation nobody else reads
+    (``history_chat.private_chat``), as the web route skips a shared chat.
+    "" elsewhere, and when that can't be told."""
+    try:
+        from openexecutive.memory.history_chat import private_chat
+
+        if not private_chat(session):
+            return ""
+    except Exception:
+        logger.warning(
+            "peer memory: couldn't tell whether the chat is private — not reading it", exc_info=True
+        )
+        return ""
+    from openexecutive.memory.honcho_client import prefetch as _honcho_prefetch
+
+    return await _honcho_prefetch(
+        user_message,
+        person_id=person_id,
+        session_id=session.session_id,
+        reasoning_level=reasoning_level,
+    )
+
+
 def _private_to_principal(session: Any) -> bool:
     """Whether this turn is about the principal's private mail (set by the
     email poller for mail from a contact and mail the principal forwarded)."""
@@ -1772,12 +1799,8 @@ class Executive:
             # context (see api/routes/chat.py) and pass the result through —
             # in that case we skip the await here entirely.
             if peer_memory_context is None:
-                from openexecutive.memory.honcho_client import prefetch as _honcho_prefetch
-                peer_memory_context = await _honcho_prefetch(
-                    user_message,
-                    person_id=person_id,
-                    session_id=session.session_id,
-                    reasoning_level=peer_memory_reasoning_level,
+                peer_memory_context = await _private_peer_memory(
+                    user_message, person_id, session, peer_memory_reasoning_level
                 )
             from openexecutive.attunement.style import build_style_block
 
@@ -2264,12 +2287,8 @@ class Executive:
         # Per-person prefetch from Honcho (see stream_chat for rationale).
         # Skip when caller pre-resolved (e.g. parallel context fetch in route).
         if peer_memory_context is None:
-            from openexecutive.memory.honcho_client import prefetch as _honcho_prefetch
-            peer_memory_context = await _honcho_prefetch(
-                user_message,
-                person_id=person_id,
-                session_id=session.session_id,
-                reasoning_level=peer_memory_reasoning_level,
+            peer_memory_context = await _private_peer_memory(
+                user_message, person_id, session, peer_memory_reasoning_level
             )
         from openexecutive.attunement.style import build_style_block
 

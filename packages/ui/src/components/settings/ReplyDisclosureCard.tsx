@@ -11,12 +11,13 @@ const SWITCHES: { key: Switch; label: string; help: string }[] = [
   {
     key: "handle_it",
     label: "Replies it sends on its own",
-    help: "No one reads these before they go.",
+    help: "No one reads these before they go. It also covers the emails a workflow sends as you.",
   },
   {
     key: "approved_sends",
     label: "Drafts you approve and send",
-    help: "You read these first, so they go out as you wrote them unless you turn this on.",
+    help:
+      "You read these first, so they go out as you wrote them unless you turn this on. It also covers the drafts chat or a workflow saves in your mailbox.",
   },
 ];
 
@@ -43,7 +44,7 @@ export default function ReplyDisclosureCard({
   return (
     <SettingsCard
       title={title}
-      description={`Choose whether these replies end with “${disclosure.line}”, so people can tell your AI assistant wrote them.`}
+      description={`Choose whether what it writes as you ends with “${disclosure.line}”, so people can tell your AI assistant wrote it.`}
     >
       <ReplyDisclosureSwitches disclosure={disclosure} onSettings={onSettings} only={only} />
     </SettingsCard>
@@ -108,7 +109,7 @@ export function ReplyDisclosureSwitches({
         {confirmOff && (
           <div className="rounded-md border border-line p-3 text-sm">
             <p className="text-fg">
-              Replies it sends on its own as you will no longer say your AI assistant wrote them.
+              What it sends on its own as you will no longer say your AI assistant wrote it.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button

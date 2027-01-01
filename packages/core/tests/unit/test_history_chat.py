@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +23,14 @@ from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 
 WHEN = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The notes' clock, an hour after WHEN. The notes are dated WHEN and kept
+    90 days by default, so on the real clock they expire 90 days after WHEN and
+    the tests would start failing on that date."""
+    monkeypatch.setattr(h, "_now", lambda now=None: now or WHEN + timedelta(hours=1))
 MESSAGE = "Quick update: I told Dana Lee I'll send the Q4 price list on Friday, and we agreed on 12% off."
 
 

@@ -3,6 +3,8 @@ import builtins
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from openexecutive.memory.company_profile import CompanyProfile
 
 
@@ -238,3 +240,100 @@ def test_profile_vendors_and_tickers_render_and_roundtrip(tmp_path: Path):
     assert loaded.vendors == ["Stripe", "AWS"] and loaded.tickers == ["ACME"]
     # Older profile files without the fields still load.
     assert CompanyProfile.model_validate({"name": "Old"}).vendors == []
+
+
+def _priorities_profile(items: list[str], year: int | None = None) -> CompanyProfile:
+    from openexecutive.memory.company_profile import StrategicPriorities
+
+    return CompanyProfile(name="Acme", strategic_priorities=StrategicPriorities(current_year=items, year=year))
+
+
+def test_new_priorities_are_stamped_with_the_year(tmp_path: Path):
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Launch same-day delivery"]).save_to_yaml(path, year=2026)
+    loaded = CompanyProfile.load_from_yaml(path)
+    assert loaded.strategic_priorities.year == 2026
+    assert "**Strategic Priorities (set for 2026)**:" in loaded.to_prompt_block()
+    assert "Current Year" not in loaded.to_prompt_block()
+
+
+def test_unchanged_priorities_keep_their_year_next_year(tmp_path: Path):
+    # Any later save (a mission edit in January, say) must not move last
+    # year's list into this year, even from a writer that drops the field,
+    # as the settings PATCH does (its model has no year).
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Launch same-day delivery"]).save_to_yaml(path, year=2026)
+    loaded = CompanyProfile.load_from_yaml(path)
+    patched = loaded.model_copy(
+        update={"mission": "Faster", "strategic_priorities": {"current_year": ["Launch same-day delivery"]}}
+    )
+    CompanyProfile.model_validate(patched.model_dump()).save_to_yaml(path, year=2027)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2026
+
+
+def test_changed_priorities_take_this_year(tmp_path: Path):
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Launch same-day delivery"]).save_to_yaml(path, year=2026)
+    loaded = CompanyProfile.load_from_yaml(path)
+    loaded.strategic_priorities.current_year = ["Open a second warehouse"]
+    loaded.save_to_yaml(path, year=2027)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2027
+
+
+def test_a_legacy_list_stays_without_a_year(tmp_path: Path):
+    # Saved before the year was kept: its year can't be known, so it isn't
+    # guessed, and the prompt says so rather than calling it this year's.
+    path = tmp_path / "profile.yaml"
+    path.write_text(
+        "company:\n  name: Acme\n  strategic_priorities:\n    current_year:\n    - Grow\n", encoding="utf-8"
+    )
+    loaded = CompanyProfile.load_from_yaml(path)
+    loaded.mission = "Faster"
+    loaded.save_to_yaml(path, year=2027)
+    again = CompanyProfile.load_from_yaml(path)
+    assert again.strategic_priorities.year is None
+    assert "**Strategic Priorities (year not recorded)**:" in again.to_prompt_block()
+
+
+def test_a_year_the_writer_gives_is_kept_and_an_empty_list_has_none(tmp_path: Path):
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Grow"], year=2025).save_to_yaml(path, year=2027)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2025
+    _priorities_profile([], year=2025).save_to_yaml(path, year=2027)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year is None
+
+
+def test_the_stamp_reads_the_workspace_zone(tmp_path: Path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import company_profile
+
+    zone = ZoneInfo("Pacific/Kiritimati")
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda *a, **k: zone)
+    assert company_profile._company_year() == datetime.now(zone).year
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Grow"]).save_to_yaml(path)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == datetime.now(zone).year
+
+
+def test_now_confirms_an_unchanged_list_for_this_year(tmp_path: Path):
+    # Setup in January with last year's goals: the person has just said
+    # they are this year's.
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Grow"]).save_to_yaml(path, year=2026)
+    loaded = CompanyProfile.load_from_yaml(path)
+    loaded.save_to_yaml(path, year=2027)
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2026
+    loaded.save_to_yaml(path, year=2027, priorities="now")
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == 2027
+
+
+@pytest.mark.parametrize("incoming", [2026, None])
+def test_keep_writes_the_year_as_loaded_over_another_companys_file(tmp_path: Path, incoming):
+    # A whole profile put back over another company's: the stamp would see a
+    # changed list and say 2027; "keep" writes it as it was, none included.
+    path = tmp_path / "profile.yaml"
+    _priorities_profile(["Expand"], year=2026).save_to_yaml(path, year=2026)
+    _priorities_profile(["Grow"], year=incoming).save_to_yaml(path, year=2027, priorities="keep")
+    assert CompanyProfile.load_from_yaml(path).strategic_priorities.year == incoming
