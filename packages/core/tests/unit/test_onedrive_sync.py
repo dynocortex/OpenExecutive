@@ -524,6 +524,8 @@ async def test_the_real_helper_runner_passes_scopes_on_stdin(tmp_path: Path) -> 
 def test_retriever_labels_onedrive_chunks_and_records_sources(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("ONEDRIVE_SYNC_ENABLED", "true")
+    monkeypatch.setenv("ONEDRIVE_SYNC_FOLDERS", "b!drive1/01ITEM")
     from openexecutive.knowledge import retriever
     from openexecutive.knowledge.review_store import ReviewStore
 
