@@ -1048,6 +1048,26 @@ def test_the_principal_configures_a_job_and_it_is_recorded(
     assert row.actor == "api"
 
 
+def test_with_the_master_switch_off_a_job_can_only_be_turned_off(
+    client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    monkeypatch.setenv("ERPNEXT_WATCH_JOBS_ENABLED", "false")
+    for body in (
+        {"enabled": True},
+        {"settings": {"company": "Bolt Industries", "limit": 50}},
+        {"reviewer_person_id": roster.teammate},
+        {"enabled": False, "reviewer_person_id": None},
+    ):
+        response = client.put("/watch/jobs/example", json=body)
+        assert response.status_code == 409, body
+        assert response.json()["detail"]["code"] == "master_off"
+    assert _audit_rows("watch_job_configured") == []
+    response = client.put("/watch/jobs/example", json={"enabled": False})
+    assert response.status_code == 200, response.text
+    assert watch_settings.get_row("example").enabled is False
+
+
 def _signed_client(email: str, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     """The routes behind signed sign-ins, the gate having verified ``email``."""
     from fastapi import Request
