@@ -170,3 +170,31 @@ def test_bad_zone_in_fixture_file_does_not_abort_the_load(settings: Any, tmp_pat
     _load(settings)
     assert ws.get_workspace() == ws.WorkspaceSettings(mode="solo", timezone=None)
     assert "Demo Co" in settings.company_profile_path.read_text()  # the load completed
+
+
+@pytest.mark.parametrize("own_year", [2026, None])
+def test_a_fixture_is_this_years_and_unload_restores_the_users_year(
+    settings: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_year: int | None
+) -> None:
+    # A bundled fixture's priorities stand for this year; the user's own
+    # backup comes back with its year exactly as saved, none included, though
+    # its list is the same as the fixture's.
+    from openexecutive.memory import company_profile
+    from openexecutive.memory.company_profile import CompanyProfile
+
+    monkeypatch.setattr(company_profile, "_company_year", lambda: 2027)
+    extra = f"    year: {own_year}\n" if own_year is not None else ""
+    settings.company_profile_path.write_text(
+        f"company:\n  name: My Co\n  strategic_priorities:\n    current_year:\n    - Grow\n{extra}"
+    )
+    (tmp_path / "fixtures" / "demo" / "profile.yaml").write_text(
+        "company:\n  name: Demo Co\n  strategic_priorities:\n    current_year:\n    - Grow\n    year: 2025\n"
+    )
+
+    def live() -> CompanyProfile:
+        return CompanyProfile.load_from_yaml(settings.company_profile_path)
+
+    _load(settings)
+    assert live().name == "Demo Co" and live().strategic_priorities.year == 2027
+    _unload(settings)
+    assert live().name == "My Co" and live().strategic_priorities.year == own_year

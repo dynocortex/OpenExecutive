@@ -123,7 +123,9 @@ def test_the_principal_asks_as_their_people_email(roster: dict[str, Any]) -> Non
 def test_a_teammate_asks_only_where_nobody_else_reads(roster: dict[str, Any]) -> None:
     roster["teammate"] = TEAMMATE
     assert caller_for(_session(private_chat=True)) == ErpnextCaller("user", "ana@example.com")
-    assert caller_for(_session(origin_channel="telegram")) == ErpnextCaller("user", "ana@example.com")
+    assert caller_for(_session(origin_channel="telegram", origin_channel_ref="5001")) == ErpnextCaller("user", "ana@example.com")
+    # A Telegram chat with no chat id isn't known to be one person's.
+    assert _refusal(_session(origin_channel="telegram")) == "shared_conversation"
     assert _refusal(_session(origin_channel="slack", session_id="slack-thread-1")) == "shared_conversation"
     assert _refusal(_session()) == "shared_conversation"
 
