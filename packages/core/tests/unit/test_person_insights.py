@@ -119,3 +119,51 @@ def test_hash_authority_scope_order_invariant() -> None:
     a = _signals(authority_scope=["spend_lt_10k", "hiring_signoff"])
     b = _signals(authority_scope=["hiring_signoff", "spend_lt_10k"])
     assert insights.build_insight_input_hash(a) == insights.build_insight_input_hash(b)
+
+
+# --------------------------------------------------------------------------- #
+# Peer memory in the note
+# --------------------------------------------------------------------------- #
+
+
+def _snippet(monkeypatch: pytest.MonkeyPatch, *, may_share: bool, shares: bool) -> tuple[str, list[str]]:
+    import asyncio
+    from types import SimpleNamespace
+
+    from openexecutive.memory import history
+
+    asked: list[str] = []
+
+    async def _chat(_pid: int, question: str, **_kw: Any) -> str:
+        asked.append(question)
+        return "Likes updates as bullet points"
+
+    monkeypatch.setattr("openexecutive.config.get_settings", lambda: SimpleNamespace(honcho_enabled=True))
+    monkeypatch.setattr("openexecutive.memory.honcho_client.directional_chat", _chat)
+    monkeypatch.setattr(history, "can_share_work_style", lambda _p: may_share)
+    monkeypatch.setattr(history, "shares_work_style", lambda _pid, **_k: shares)
+    person = SimpleNamespace(id=5, kind="team", archived=False, active=True)
+    return asyncio.run(insights._honcho_snippet(person)), asked  # type: ignore[arg-type]
+
+
+def test_note_asks_peer_memory_only_for_someone_who_shares(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Someone who hasn't shared their work style (or may not) gets a note
+    from status signals alone: peer memory isn't asked about them."""
+    for may_share, shares in ((True, False), (False, True)):
+        text, asked = _snippet(monkeypatch, may_share=may_share, shares=shares)
+        assert text == "" and asked == []
+
+
+def test_note_frames_the_question_to_how_they_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator.people_tools import WORK_STYLE_FRAME
+
+    text, asked = _snippet(monkeypatch, may_share=True, shares=True)
+    assert text == "Likes updates as bullet points"
+    assert asked == [WORK_STYLE_FRAME.format(question=insights._HONCHO_QUESTION)]
+
+
+def test_hash_changes_with_the_rules_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Notes cached under an earlier rule no longer match, so none is served again."""
+    now = insights.build_insight_input_hash(_signals())
+    monkeypatch.setattr(insights, "_INSIGHT_RULES_VERSION", insights._INSIGHT_RULES_VERSION - 1)
+    assert insights.build_insight_input_hash(_signals()) != now
