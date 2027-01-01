@@ -109,6 +109,54 @@ def test_hash_changes_when_status_changes() -> None:
         insights.build_insight_input_hash(_signals(status="clear"))
 
 
+def test_hash_changes_when_work_style_sharing_flips() -> None:
+    """Turning sharing off must not leave yesterday's note on Today."""
+    assert insights.build_insight_input_hash(_signals(shares_work_style=True)) != \
+        insights.build_insight_input_hash(_signals(shares_work_style=False))
+    assert insights.build_insight_input_hash(_signals()) == \
+        insights.build_insight_input_hash(_signals(shares_work_style=False))
+
+
+def test_today_reads_sharing_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import today
+    from openexecutive.memory import history
+
+    person = SimpleNamespace(id=4)
+    monkeypatch.setattr(history, "can_share_work_style", lambda p: True)
+    monkeypatch.setattr(history, "shares_work_style", lambda pid: pid == 4)
+    assert today._shares_work_style_now(person) is True
+    monkeypatch.setattr(history, "can_share_work_style", lambda p: False)
+    assert today._shares_work_style_now(person) is False
+
+    def boom(_p: Any) -> bool:
+        raise RuntimeError("roster unreadable")
+
+    monkeypatch.setattr(history, "can_share_work_style", boom)
+    assert today._shares_work_style_now(person) is False
+
+
+@pytest.mark.parametrize(("now_on", "kept"), [(False, True), (True, False)])
+async def test_regen_keeps_a_note_only_under_the_switch_it_was_hashed_with(
+    db: Path, monkeypatch: pytest.MonkeyPatch, now_on: bool, kept: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import today
+
+    person = SimpleNamespace(id=9)
+
+    async def fake_generate(_person: Any, _signals: dict[str, Any]) -> str:
+        return "Owes two replies."
+
+    monkeypatch.setattr(insights, "generate_person_insight", fake_generate)
+    monkeypatch.setattr(today, "_shares_work_style_now", lambda _p: now_on)
+    await today._regen_stale_insights([(person, _signals(shares_work_style=False), "h-off")])  # type: ignore[list-item]
+    cached = insights_cache.get(9, db_path=db)
+    assert (cached is not None and cached.input_hash == "h-off") is kept
+
+
 def test_hash_changes_across_the_hour_boundary() -> None:
     a = _signals(last_contact_at="2026-05-25T12:59:00+00:00")
     b = _signals(last_contact_at="2026-05-25T13:00:00+00:00")

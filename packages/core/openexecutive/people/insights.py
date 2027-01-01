@@ -10,7 +10,9 @@ Generation is the slow part, so it never runs on the hot /today request: the
 route serves notes from `insights_cache` and regenerates stale ones in the
 background. `build_insight_input_hash` keys that cache off the structured
 signals (timestamps bucketed to the hour to avoid per-request churn) plus a
-daily bucket, so the Honcho-derived nuance refreshes at least once a day.
+daily bucket, so the Honcho-derived nuance refreshes at least once a day. The
+person's "Share my work style with the team" switch is one of those signals,
+so turning it off stops a cached note from showing on the next /today.
 """
 from __future__ import annotations
 
@@ -63,7 +65,8 @@ def _bucket_hour(iso: str | None) -> str | None:
 def build_insight_input_hash(signals: dict[str, Any]) -> str:
     """Deterministic SHA-256 over the structured signals that should, when
     changed, invalidate a cached note. Timestamps are hour-bucketed and a
-    daily bucket forces at-least-daily refresh of Honcho-derived nuance.
+    daily bucket forces at-least-daily refresh of Honcho-derived nuance, and
+    the work-style sharing switch is in it so a flip refreshes the note.
     """
     material = {
         "role": signals.get("role") or "",
@@ -80,6 +83,7 @@ def build_insight_input_hash(signals: dict[str, Any]) -> str:
         "oldest_awaiting_reply_at": _bucket_hour(signals.get("oldest_awaiting_reply_at")),
         "next_window_at": _bucket_hour(signals.get("next_window_at")),
         "last_contact_at": _bucket_hour(signals.get("last_contact_at")),
+        "shares_work_style": bool(signals.get("shares_work_style")),
         "day": datetime.now(UTC).date().isoformat(),
         "rules": _INSIGHT_RULES_VERSION,
     }
