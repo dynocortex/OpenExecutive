@@ -1315,6 +1315,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             party_cards.forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
+    # Their saved workflows move to the principal; one that reads their mail
+    # or writes email as them moves switched off (workflows.leaver). Never
+    # raises for one workflow; never a reason to fail the archive.
+    try:
+        from openexecutive.workflows.leaver import pass_to_principal
+
+        pass_to_principal(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: moving their workflows failed", exc_info=True)
 
 
 

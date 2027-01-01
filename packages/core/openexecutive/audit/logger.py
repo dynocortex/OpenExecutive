@@ -128,6 +128,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "person_suspended",  # someone was taken out of every access decision, reversibly (details.by: principal | directory)
     "person_restored",   # a suspended person was brought back with everything they had
     "delegation_credential_deleted",  # archiving someone deleted their Act as me credential file(s) (details.files)
+    "workflows_passed_to_principal",  # archiving someone moved their saved workflows to the principal, ones with tool steps switched off (workflows/leaver.py)
     "demo_person_archived",  # the demo admin console archived a demo person (integrations/erpnext_demo_people.py)
     "demo_person_archive_refused",  # it asked to archive someone it may not, or a non-principal signed it
     "demo_admin_refused",  # a demo admin console list request signed for someone other than the principal
