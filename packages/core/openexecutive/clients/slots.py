@@ -511,7 +511,9 @@ async def _restore_slot_state(
         if profile_path.exists()
         else CompanyProfile()
     )
-    profile.save_to_yaml(settings.company_profile_path)
+    # Another company's whole profile put back: its priorities' year exactly
+    # as its slot saved it, never this year's.
+    profile.save_to_yaml(settings.company_profile_path, priorities="keep")
     _replace_dir_copy(slot / "docs", company_dir / "docs")
     (company_dir / "docs").mkdir(parents=True, exist_ok=True)
     _replace_dir_copy(slot / "skills", company_dir / "skills")
@@ -918,9 +920,14 @@ def _write_generated_slot(
         bundle_to_serialized,
         materialize_to_dir,
     )
+    from openexecutive.memory.company_profile import CompanyProfile
 
     serialized = bundle_to_serialized(bundle, intake_description)
     materialize_to_dir(serialized, slot)
+    # The intake states the client's goals now: its priorities are this
+    # year's, kept as such when the slot is switched in ("keep").
+    profile_path = slot / "profile.yaml"
+    CompanyProfile.load_from_yaml(profile_path).save_to_yaml(profile_path, priorities="now")
     _write_meta(
         slot,
         origin="generated",

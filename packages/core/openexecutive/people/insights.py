@@ -3,7 +3,8 @@
 A note is one terse sentence an executive reads in the daily brief next to a
 team member — "who owes a reply, an SLA risk, on leave, or available". It is
 synthesised from the structured signals the /today builder already computes,
-optionally enriched with a low-reasoning Honcho relationship snippet.
+optionally enriched with a low-reasoning Honcho snippet on how they work,
+only for someone who shares their work style with the team.
 
 Generation is the slow part, so it never runs on the hot /today request: the
 route serves notes from `insights_cache` and regenerates stale ones in the
@@ -41,9 +42,11 @@ _INSIGHT_SYSTEM = (
 
 _HONCHO_QUESTION = (
     "In one short sentence, what is the single most relevant thing to know "
-    "about working with this person right now — a current concern, preference, "
-    "or commitment?"
+    "about how this person likes to work right now?"
 )
+# Bumped when what a note may draw on changes, so every cached note is
+# regenerated under the new rule instead of being served again.
+_INSIGHT_RULES_VERSION = 2
 _HONCHO_TIMEOUT_S = 4.0
 _MAX_NOTE_CHARS = 140
 
@@ -82,6 +85,7 @@ def build_insight_input_hash(signals: dict[str, Any]) -> str:
         "last_contact_at": _bucket_hour(signals.get("last_contact_at")),
         "shares_work_style": bool(signals.get("shares_work_style")),
         "day": datetime.now(UTC).date().isoformat(),
+        "rules": _INSIGHT_RULES_VERSION,
     }
     canonical = json.dumps(material, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -130,7 +134,10 @@ def _render_signals(signals: dict[str, Any]) -> str:
 
 
 async def _honcho_snippet(person: Person) -> str:
-    """Low-reasoning Honcho relationship snippet, or "" when unavailable.
+    """Low-reasoning Honcho snippet on how the person works, or "" when
+    unavailable: only for someone who shares their work style with the team,
+    as ``_local_snippet`` below, and framed to how they work
+    (``people_tools.WORK_STYLE_FRAME``), never what they said.
 
     Never raises — Honcho being off, slow, or erroring degrades to a
     structured-only note rather than dropping the insight entirely.
@@ -140,10 +147,17 @@ async def _honcho_snippet(person: Person) -> str:
 
         if person.id is None or not get_settings().honcho_enabled:
             return ""
+        from openexecutive.memory import history
+
+        if not history.can_share_work_style(person) or not history.shares_work_style(person.id):
+            return ""
         from openexecutive.memory.honcho_client import directional_chat
+        from openexecutive.orchestrator.people_tools import WORK_STYLE_FRAME
 
         return await asyncio.wait_for(
-            directional_chat(person.id, _HONCHO_QUESTION, reasoning_level="minimal"),
+            directional_chat(
+                person.id, WORK_STYLE_FRAME.format(question=_HONCHO_QUESTION), reasoning_level="minimal"
+            ),
             timeout=_HONCHO_TIMEOUT_S,
         )
     except Exception:

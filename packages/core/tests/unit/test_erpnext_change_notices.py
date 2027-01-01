@@ -501,17 +501,24 @@ def test_woken_runs_are_capped_and_spaced(wakeable: WatchJob, monkeypatch: pytes
 
 
 def test_two_wakes_racing_for_one_job_start_one_run(wakeable: WatchJob, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def instant(job: WatchJob, day: str, *, slot: str = "", path: Any = None) -> runner.RunOutcome:
-        await asyncio.sleep(0.05)
+    # The run doesn't end until both wakes have answered. With a timed run
+    # instead, a slow host could end it before the second wake's claim, which
+    # then (rightly) sees a finished run inside the gap: "too_soon".
+    both_answered: list[asyncio.Event] = []
+
+    async def held(job: WatchJob, day: str, *, slot: str = "", path: Any = None) -> runner.RunOutcome:
+        await both_answered[0].wait()
         runner._finish(job.id, day, runner.RunOutcome("done"), [], path=None, slot=slot)
         return runner.RunOutcome("done")
 
-    monkeypatch.setattr(runner, "run_job", instant)
+    monkeypatch.setattr(runner, "run_job", held)
 
     async def go() -> list[str]:
+        both_answered.append(asyncio.Event())
         outcomes = await asyncio.gather(
             runner.start_on_notice(wakeable, NOW), runner.start_on_notice(wakeable, NOW + timedelta(seconds=1)),
         )
+        both_answered[0].set()
         await runner._tasks[wakeable.id]
         return sorted(outcomes)
 

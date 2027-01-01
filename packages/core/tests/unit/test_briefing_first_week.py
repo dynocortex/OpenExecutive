@@ -95,11 +95,12 @@ def test_goal_text_is_one_line(setup: SimpleNamespace) -> None:
     assert "\nYOUR DECISION" not in text
 
 
-def _profile(priorities: list[str], north_star: str = "") -> Any:
+def _profile(priorities: list[str], north_star: str = "", year: int | None = None) -> Any:
     from openexecutive.memory.company_profile import CompanyProfile, StrategicPriorities
 
     return CompanyProfile(
-        name="Acme", strategic_priorities=StrategicPriorities(current_year=priorities, north_star_metric=north_star),
+        name="Acme",
+        strategic_priorities=StrategicPriorities(current_year=priorities, north_star_metric=north_star, year=year),
     )
 
 
@@ -120,6 +121,34 @@ def test_a_fresh_install_lists_the_priorities_from_setup(
     assert "priority:Launch same-day delivery" in block.keys
     solo = first_week.getting_started_shared(NOW, solo=True)
     assert "YOUR PRIORITIES THIS YEAR" in solo.text and "NO LEADER" not in solo.text
+
+
+@pytest.mark.parametrize(
+    ("year", "zone", "now", "shown"),
+    [
+        (2026, "UTC", NOW, True),
+        (None, "UTC", NOW, True),  # saved before the year was kept
+        (2025, "UTC", NOW, False),
+        # Set on Dec 31; on Jan 1 in the company's zone they are last year's,
+        # even while the server's clock is still on Dec 31.
+        (2026, "Pacific/Kiritimati", datetime(2026, 12, 31, 12, 0, tzinfo=UTC), False),
+        (2026, "UTC", datetime(2026, 12, 31, 12, 0, tzinfo=UTC), True),
+    ],
+)
+def test_priorities_show_only_in_the_year_they_were_set_for(
+    setup: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, year: int | None, zone: str, now: datetime, shown: bool,
+) -> None:
+    setup.departments = [_dept("sales", "Sales", head=None)]
+    setup.principal = _principal(now - timedelta(days=1))
+    monkeypatch.setattr(
+        "openexecutive.onboarding.profile_builder.load_or_create_profile",
+        lambda *a, **k: _profile(["Launch same-day delivery"], year=year),
+    )
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda *a, **k: ZoneInfo(zone))
+    block = first_week.getting_started_shared(now)
+    assert ("YOUR PRIORITIES THIS YEAR" in block.text) is shown
+    assert ("priority:Launch same-day delivery" in block.keys) is shown
+    assert "DEPARTMENTS WITH NO LEADER" in block.text
 
 
 def test_goal_rows_replace_the_priorities(setup: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
