@@ -20,6 +20,9 @@ interface FileEditorProps {
   onChange: (v: string) => void;
   onSave: () => void;
   onDelete: () => void;
+  /** Whether the viewer may change the file or its review: the account owner
+   * only (api/routes/knowledge.py, api/routes/review.py). Anyone else reads it. */
+  canEdit: boolean;
 }
 
 const PROSE_CLASS =
@@ -36,8 +39,10 @@ export default function FileEditor({
   onChange,
   onSave,
   onDelete,
+  canEdit,
 }: FileEditorProps) {
-  const [mode, setMode] = useState<"edit" | "preview">("preview");
+  const [chosenMode, setMode] = useState<"edit" | "preview">("preview");
+  const mode = canEdit ? chosenMode : "preview";
   const isFailure = variant === "failure";
   const accent = isFailure ? "text-rose-500" : "text-accent";
 
@@ -65,7 +70,7 @@ export default function FileEditor({
                 reviewedAt={review.reviewed_at}
                 trustedDefault={review.trusted_default}
               />
-              {review.status !== "approved" && (
+              {canEdit && review.status !== "approved" && (
                 <Button size="sm" onClick={() => onSetReviewStatus("approved")}>
                   Approve
                 </Button>
@@ -73,6 +78,7 @@ export default function FileEditor({
             </div>
           )}
         </div>
+        {canEdit && (
         <div className="flex items-center gap-2">
           <div
             role="group"
@@ -97,6 +103,7 @@ export default function FileEditor({
           </Button>
           <OverflowMenu items={menu} label="More file actions" />
         </div>
+        )}
       </div>
 
       {mode === "edit" ? (
