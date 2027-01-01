@@ -391,8 +391,8 @@ def _is_verified_speaker_surface(session: Any) -> bool:
     # never does.
     if getattr(session, "from_mcp_client", False) is True:
         return getattr(session, "mcp_client_may_act", False) is True and _adapter_verified_turn(session)
-    # A Google Chat space: Google Chat turns no one away, so people off
-    # People write into the conversation this turn reads, unlabelled. Only
+    # A Google Chat space: people off People still post there (they get no
+    # turn of their own) and read every reply in it. Only
     # the DM between the app and the sender alone counts as theirs; in a
     # space the sender is still the department gate's (caller_person_id),
     # but nothing private to them (ERPNext as them, contacts) is offered.

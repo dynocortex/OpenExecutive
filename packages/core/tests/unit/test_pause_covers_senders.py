@@ -505,7 +505,10 @@ def test_the_people_an_alert_names_are_not_messaged_while_paused(
     for _ in range(2):
         assert asyncio.run(dispatcher.push_to_named(alert, [7], db_path=db)) == 0
     kept = store.get_alert(alert.id, db_path=db)
-    assert kept is not None and kept.channels_attempted == [dispatcher.HELD_WHILE_PAUSED]
+    # Stored while paused, and held from a push.
+    assert kept is not None and kept.channels_attempted == [
+        dispatcher.CAME_IN_WHILE_PAUSED, dispatcher.HELD_WHILE_PAUSED,
+    ]
 
     # Raised again after the resume, on Home only: still nobody was messaged.
     monkeypatch.setattr(pause, "is_paused", lambda: False)

@@ -392,6 +392,10 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
     refusal = _principal_only_refusal(name, workflow)
     if refusal is not None:
         return refusal
+    from openexecutive.workflows.paused_owner import start_refusal
+
+    if (paused := start_refusal(name)) is not None:
+        return _err("run_workflow", paused, kind="write")
 
     from openexecutive.workflows.base import held_by_pause
 
@@ -428,10 +432,14 @@ async def handle_run_workflow(tool_input: dict[str, Any]) -> str:
     run_id = uuid.uuid4().hex
     try:
         from openexecutive.orchestrator.artifact_records import turn_owner
+        from openexecutive.workflows.base import titled_run
 
+        owner = turn_owner()
         create_run(
-            run_id, name, f"{workflow.title} (chat-tool fire)", wf_inputs.model_dump(),
-            owner_person_id=turn_owner(),
+            run_id, name,
+            f"{titled_run(workflow, wf_inputs, workflow.title, owned=owner is not None)} (chat-tool fire)",
+            wf_inputs.model_dump(),
+            owner_person_id=owner,
         )
     except Exception as exc:
         # Don't run an untracked workflow: without the run row, a later
