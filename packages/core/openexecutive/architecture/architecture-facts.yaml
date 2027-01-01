@@ -8512,7 +8512,8 @@ workflows:
     per tool; at most 200 tools. Owner-only routes /saved-tools (list,
     detail with script/versions/last 20 runs, PUT enabled, POST rollback;
     audited saved_tool_changed) back Settings -> Advanced -> Saved tools.
-    SAVED_TOOLS_ENABLED=false stops saving and running everywhere.
+    SAVED_TOOLS_ENABLED=false stops saving and running everywhere, and the
+    routes then list none (enabled false) and answer 409 to the rest.
     list_saved_tools is allowed under the Act as me lockdown (local read)
     and withheld on a turn private to the principal, like run_script.
 
