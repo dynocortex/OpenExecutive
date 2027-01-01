@@ -133,6 +133,9 @@ def test_workflow_registered_with_schema() -> None:
     field_names = set(meta.input_schema["properties"])
     assert {"client_slug", "period_start", "period_end", "audience_note"} <= field_names
     assert [s.id for s in wf.steps()] == ["context", "gather", "narrative", "assemble"]
+    # The engagement's own record, a parked client's included: only the
+    # principal starts it, in either mode.
+    assert wf.principal_only_modes == frozenset({"solo", "team"})
 
 
 @pytest.fixture()
@@ -217,6 +220,9 @@ async def test_workflow_artifact_for_active_client(
     assert "1 follow-ups completed" in artifact
     assert "Engagement renewal/review: 2026-07-01" in artifact
     assert not [e for e in events if e.type == "error"]
+    # Its text stays out of the run history everyone signed in reads.
+    [result] = [e for e in events if e.type == "result"]
+    assert result.data == {"private_to_principal": True}
 
 
 async def test_workflow_reads_parked_slot_without_activation(

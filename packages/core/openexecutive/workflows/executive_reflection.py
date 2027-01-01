@@ -669,11 +669,15 @@ class ExecutiveReflectionWorkflow(Workflow):
             step_title="Gather org signals",
         )
 
+        from openexecutive.alerts.dispatcher import came_in_while_paused, without_paused
         from openexecutive.alerts.lifecycle import list_live_alerts
         from openexecutive.api.routes import today as today_route
 
         try:
             today_data = today_route._build_today().model_dump()
+            # An alert that came in while paused reaches nobody, then or later:
+            # this pass never sees it, so it can't message anyone about it.
+            today_data["proposals"] = without_paused(today_data.get("proposals") or [])
         except Exception:
             logger.exception("reflection: /today aggregation failed")
             today_data = {"departments": [], "people": [], "proposals": []}
@@ -681,7 +685,7 @@ class ExecutiveReflectionWorkflow(Workflow):
         try:
             activity = [
                 item.model_dump()
-                for item in today_route._build_activity(limit=20).items
+                for item in today_route._build_activity(limit=20, without_paused=True).items
             ]
         except Exception:
             logger.exception("reflection: /today/activity aggregation failed")
@@ -691,7 +695,11 @@ class ExecutiveReflectionWorkflow(Workflow):
         # grounding audit rows quote the pass's text, so they stay private then.
         private_context = False
         try:
-            recent_alerts_objs = list_live_alerts(limit=10)
+            # Read past the ones that came in while paused, so they never
+            # crowd out older ones that may still reach someone.
+            recent_alerts_objs = [
+                a for a in list_live_alerts(limit=50) if not came_in_while_paused(a)
+            ][:10]
             from openexecutive.alerts.models import is_private_alert
 
             private_context = any(is_private_alert(a) for a in recent_alerts_objs)

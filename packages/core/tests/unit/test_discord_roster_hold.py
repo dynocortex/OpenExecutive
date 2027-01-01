@@ -38,6 +38,33 @@ def _handle(*, is_dm: bool, gate_eligible: bool = False) -> tuple[AsyncMock, Asy
     return hold, send_fn
 
 
+def test_a_rejected_senders_words_reach_no_audit_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: rows.append((a, kw)))
+    _handle(is_dm=True)
+    assert [kw["details"].get("outcome") for _a, kw in rows] == ["rejected_unknown_sender"]
+    assert not any("Annamarie" in str(a) + str(kw) for a, kw in rows)
+
+
+def test_a_roster_that_cant_be_read_drops_the_message_with_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: rows.append(kw["details"]))
+    hold, send_fn = AsyncMock(), AsyncMock()
+    with (
+        patch("openexecutive.people.store.find_person_by_discord_id", side_effect=RuntimeError("database is locked")),
+        patch.object(discord_bot, "_hold_unknown_sender", new=hold),
+    ):
+        asyncio.run(discord_bot._handle_message(
+            text="hi", discord_user_id="42", discord_channel="C1",
+            message_id="m1", thread_id="C1", send_fn=send_fn, is_dm=True,
+            session_id="discord:dm:42", session_title="Discord DM",
+            author_display_name="Annamarie", gate_eligible=False,
+        ))
+    hold.assert_not_awaited()
+    send_fn.assert_not_awaited()
+    assert [d.get("outcome") for d in rows] == ["dropped_roster_unreadable"]
+
+
 def test_a_dm_is_held_and_acknowledged_in_the_dm() -> None:
     hold, send_fn = _handle(is_dm=True)
     hold.assert_awaited_once()
