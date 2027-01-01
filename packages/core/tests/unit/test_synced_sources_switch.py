@@ -2,10 +2,11 @@
 
 Turning Notion, Drive, OneDrive or Confluence sync off keeps what was synced in
 its collection, but ``retrieve()`` neither queries nor quotes it until the sync
-is on again. Only the matching ``purge-*`` command deletes it.
+is on again, and ``read_document`` doesn't open its files. Only the matching ``purge-*`` command deletes it.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -100,3 +101,31 @@ def test_an_evals_own_documents_are_read_whatever_this_install_syncs(
     finally:
         retriever.store_override.reset(token)
     assert all(f"text from {c}" in out for c in SWITCHES)
+
+
+@pytest.mark.parametrize("folder", ["notion", "drive", "onedrive", "confluence"])
+async def test_a_synced_file_is_opened_by_path_only_while_its_sync_is_on(
+    folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator.document_tools import handle_read_document
+
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "profile.yaml"))
+    docs = tmp_path / "docs"
+    synced = docs / folder / "page.md"
+    synced.parent.mkdir(parents=True)
+    synced.write_text("The renewal is in May.", encoding="utf-8")
+    (docs / "plan.md").write_text("The plan is ready.", encoding="utf-8")
+    assert "renewal is in May" in await handle_read_document({"path": str(synced)})
+
+    switch = f"{folder.upper()}_SYNC_ENABLED"
+    monkeypatch.setenv(switch, "false")
+    # The same answer as for no such file, and however the path is written.
+    roundabout = docs / folder / ".." / folder / "page.md"
+    for path in (synced, roundabout):
+        out = await handle_read_document({"path": str(path)})
+        assert "file not found" in out
+        assert "renewal" not in out
+    assert "plan is ready" in await handle_read_document({"path": str(docs / "plan.md")})
+
+    monkeypatch.setenv(switch, "true")
+    assert "renewal is in May" in await handle_read_document({"path": str(synced)})
