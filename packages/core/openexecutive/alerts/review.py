@@ -1051,8 +1051,9 @@ async def apply_verdict(
     # `close` is only ever a consequence of a resolved / stale verdict
     # (handled above); as a standalone move it means nothing.
     move = "none" if verdict.recommended_move == "close" else verdict.recommended_move
-    # An alert that came in during a pause reaches nobody, then or later
-    # (Settings says so): no move that messages someone, only bookkeeping.
+    # An alert that came in during a pause reaches nobody, then or on resume
+    # (Settings says so), until it's raised again: no move that messages
+    # someone, only bookkeeping.
     reaches_out = ctx.can_move and not _held_during_pause(alert)
     if move == "merge":
         if _apply_merge(ctx):
