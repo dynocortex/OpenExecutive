@@ -1029,6 +1029,23 @@ async def test_other_message_subtypes_are_still_ignored() -> None:
 # --- someone off the roster: held for the principal, told it arrived ---------
 
 @pytest.mark.asyncio
+async def test_a_roster_that_cant_be_read_drops_the_message_with_a_row() -> None:
+    """Fail closed, but /audit still shows the message arrived (ids only)."""
+    intake = AsyncMock(return_value=None)
+    async with _listeners() as listeners:
+        with (
+            _Harness() as h,
+            patch("openexecutive.integrations.roster_intake.intake", new=intake),
+            patch("openexecutive.people.store.find_person_by_slack_id", side_effect=RuntimeError("database is locked")),
+        ):
+            await listeners["handle_message"](event=dict(DM_EVENT), say=h.say, client=h.client)
+            h.chat.assert_not_awaited()
+            intake.assert_not_awaited()
+            assert [d.get("outcome") for d in h.audit_details()] == ["dropped_roster_unreadable"]
+            assert not any(DM_EVENT["text"] in str(c.args) + str(c.kwargs) for c in h.audit.call_args_list)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("event", "mode"), [(DM_EVENT, "dm"), (MENTION_EVENT, "mention")])
 async def test_an_unknown_sender_is_held_and_told_privately(event: dict[str, Any], mode: str) -> None:
     intake = AsyncMock(return_value=None)
@@ -1042,6 +1059,11 @@ async def test_an_unknown_sender_is_held_and_told_privately(event: dict[str, Any
             name = "handle_message" if mode == "dm" else "handle_mention"
             await listeners[name](event=dict(event), say=h.say, client=h.client)
             h.chat.assert_not_awaited()
+            # One row, ids only: none of their words reaches the audit.
+            assert [d.get("outcome") for d in h.audit_details()] == ["rejected_unknown_sender"]
+            words = event["text"].split(">")[-1].strip()  # what's left after an @-mention
+            assert words
+            assert not any(words in str(c.args) + str(c.kwargs) for c in h.audit.call_args_list)
             intake.assert_awaited_once()
             kwargs = intake.await_args.kwargs
             assert intake.await_args.args == ("slack", "U123")
