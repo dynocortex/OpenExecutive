@@ -949,30 +949,31 @@ async def _handle_message(
     # (memory.conversations). Threads come back unchanged.
     session_id = await asyncio.to_thread(conversation_for, session_id)
 
-    audit_log(
-        "integration_inbound",
-        f"Inbound discord from user={discord_user_id} channel={discord_channel}: {text[:160]}",
-        actor="discord",
-        session_id=session_id,
-        details={
-            "channel": "discord",
-            "discord_channel": discord_channel,
-            "discord_user": discord_user_id,
-            "message_id": message_id,
-            "thread_id": thread_id,
-            "text_len": len(text),
-            "attachments": attachment_count,
-        },
-    )
-
     # Roster gate. Drop messages from any Discord user not represented
-    # in the People roster — there's no other access control. Emit a
-    # second audit row tagged ``rejected_unknown_sender`` so /audit
-    # shows both the attempt and the rejection.
+    # in the People roster — there's no other access control. A rejected
+    # attempt gets one audit row tagged ``rejected_unknown_sender``, ids
+    # only; the message's own row, with its words, follows the gate.
     from openexecutive.people.store import find_person_by_discord_id
-    sender_person = (
-        find_person_by_discord_id(discord_user_id) if discord_user_id else None
-    )
+    try:
+        sender_person = (
+            find_person_by_discord_id(discord_user_id) if discord_user_id else None
+        )
+    except Exception:
+        # Fail closed, but leave a row (ids only), so /audit shows the
+        # message arrived and wasn't answered.
+        logger.exception("Discord: couldn't look the sender up on People; message dropped")
+        audit_log(
+            "integration_inbound",
+            f"Dropped: couldn't check discord user={discord_user_id} on the People roster",
+            actor="discord",
+            session_id=session_id,
+            details={
+                "channel": "discord",
+                "discord_user": discord_user_id,
+                "outcome": "dropped_roster_unreadable",
+            },
+        )
+        return
     if sender_person is None:
         audit_log(
             "integration_inbound",
@@ -1002,6 +1003,22 @@ async def _handle_message(
                 send_ack=send_fn if is_dm else None,
             )
         return
+
+    audit_log(
+        "integration_inbound",
+        f"Inbound discord from user={discord_user_id} channel={discord_channel}: {text[:160]}",
+        actor="discord",
+        session_id=session_id,
+        details={
+            "channel": "discord",
+            "discord_channel": discord_channel,
+            "discord_user": discord_user_id,
+            "message_id": message_id,
+            "thread_id": thread_id,
+            "text_len": len(text),
+            "attachments": attachment_count,
+        },
+    )
 
     # "new chat" (or /new) starts a fresh conversation instead of a turn.
     from openexecutive.integrations.conversations import (
@@ -1545,7 +1562,9 @@ def create_discord_bot():
             )
             return
 
-        await interaction.response.defer(thinking=True)
+        # Only the sender sees it, wherever they typed it: the principal's
+        # counts cover every department.
+        await interaction.response.defer(thinking=True, ephemeral=True)
         try:
             summary = await asyncio.to_thread(today_summary, person.id)
         except Exception:
@@ -1553,7 +1572,7 @@ def create_discord_bot():
             summary = "Unable to load Today dashboard right now."
 
         for chunk in _split_message(summary):
-            await interaction.followup.send(chunk)
+            await interaction.followup.send(chunk, ephemeral=True)
 
     # ------------------------------------------------------------------ #
     # Gateway events
@@ -1583,9 +1602,9 @@ def create_discord_bot():
     async def on_message(message: discord.Message) -> None:
         if message.author == bot.user:
             return
-        # Roster gate happens inside _handle_message after the
-        # integration_inbound audit row, so we get full observability
-        # for rejected attempts.
+        # Roster gate happens inside _handle_message: a rejected attempt
+        # gets an ids-only rejected_unknown_sender row, a rostered one its
+        # integration_inbound row after the gate.
 
         cleaned = _clean_message(message.content)
         # Allow attachment-only messages (no caption text) through the early
@@ -1746,11 +1765,8 @@ def create_discord_bot():
         # indexed its text.
         #
         # The message still goes to _handle_message, so a rejected attempt
-        # still produces both the integration_inbound row and the
-        # rejected_unknown_sender row. What changes is that row's preview:
-        # extracted attachment text used to be prepended to `cleaned` and so
-        # appeared in it. Not extracting an unrostered sender's file is the
-        # point, and `attachments` below records that one was sent.
+        # still produces its rejected_unknown_sender row (ids only). Not
+        # extracting an unrostered sender's file is the point.
         att_image_blocks: list[dict] = []
         if message.attachments and _is_rostered(discord_user_id):
             try:
