@@ -2528,6 +2528,12 @@ async def _expand_artifact_entries(
                 "person they can download it from their Documents page and send it themselves; don't paste "
                 "it into the email instead"
             ))
+        # Nor one drafted in a conversation that read ERPNext, or a run's that
+        # did: it stays in the app, as it does for a share link.
+        from openexecutive.orchestrator.artifact_shares import built_on_erp, erp_attach_refusal
+
+        if await asyncio.to_thread(built_on_erp, rec.id):
+            return _refuse_attachment(tool, arguments, erp_attach_refusal(rec.id))
         try:
             file = await asyncio.to_thread(render_artifact_file, rec, as_)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
