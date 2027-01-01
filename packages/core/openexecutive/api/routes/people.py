@@ -213,7 +213,7 @@ def list_people(
     # person existed — ``include_archived`` included.
     principal = (include_contacts or include_suspended or include_archived) and caller_is_principal(request)
     people = people_store.list_people(
-        include_archived=include_archived,
+        include_archived=include_archived and principal,
         include_contacts=include_contacts and principal,
         include_suspended=include_suspended and principal,
     )

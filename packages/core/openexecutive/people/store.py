@@ -1132,6 +1132,43 @@ def archive_demo_person(person_id: int, db_path: Path | None = None) -> bool:
     return True
 
 
+def find_person_by_directory_subject_any(subject: str, db_path: Path | None = None) -> Person | None:
+    """The person linked to this directory identity, archived ones too, a
+    live row before an archived one; None when nobody is. For a caller that
+    must tell "nobody" from "archived already" (integrations.erpnext_demo_people)."""
+    if not subject or not _resolve_db_path(db_path).exists():
+        return None
+    with _get_conn(db_path) as conn:
+        if not _table_exists(conn, "people"):
+            return None
+        row = conn.execute(
+            "SELECT * FROM people WHERE directory_subject = ? ORDER BY archived ASC, id DESC LIMIT 1",
+            (subject,),
+        ).fetchone()
+        return _row_to_person(row, conn) if row is not None else None
+
+
+def archive_ended_demo_person(
+    person_id: int, *, suspended_before: datetime, db_path: Path | None = None
+) -> bool:
+    """Archive ``person_id`` only while they are a demo person the directory
+    manages, not the principal, not archived, and suspended since before
+    ``suspended_before``, all asserted in the UPDATE itself (the demo app's
+    hourly run, integrations/erpnext_demo_people.py). A missing or unreadable
+    ``suspended_at`` counts as too early. True when archived."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0"
+            " AND directory_demo = 1 AND directory_managed = 1 AND is_principal = 0 AND suspended = 1"
+            " AND julianday(suspended_at) IS NOT NULL AND julianday(suspended_at) <= julianday(?)",
+            (_now(), person_id, suspended_before.astimezone(UTC).isoformat()),
+        )
+        if cursor.rowcount == 0:
+            return False
+    _after_archive(person_id, db_path)
+    return True
+
+
 def archive_person(person_id: int, db_path: Path | None = None) -> bool:
     """Soft-delete a person. Returns True if a row was found and archived."""
     with _get_conn(db_path) as conn:
@@ -1165,6 +1202,9 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         # gone (people.profile).
         if _table_exists(conn, "person_profiles"):
             conn.execute("DELETE FROM person_profiles WHERE person_id = ?", (person_id,))
+        # Whether they were a demo person, for their loops below.
+        demo_row = conn.execute("SELECT directory_demo FROM people WHERE id = ?", (person_id,)).fetchone()
+        demo = bool(demo_row and demo_row[0])
         # Their conversations, for the audit log's words below.
         session_ids = (
             [str(r[0]) for r in conn.execute("SELECT session_id FROM sessions WHERE caller_person_id = ?", (person_id,))]
@@ -1218,6 +1258,15 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             close_loops_for_person(person_id, reason="owner_archived")
         except Exception:
             logger.warning("archive_person: closing open loops failed", exc_info=True)
+        if demo:
+            # A demo person's words in a loop someone else owns (opened before
+            # the Executive stopped the pass on demo turns) go with them.
+            try:
+                from openexecutive.attunement.open_loops import delete_loops_from_sessions
+
+                delete_loops_from_sessions(session_ids)
+            except Exception:
+                logger.warning("archive_person: deleting a demo person's loops failed", exc_info=True)
         try:
             from openexecutive.attunement.style import delete_profile
 
