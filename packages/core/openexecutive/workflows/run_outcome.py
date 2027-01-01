@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT
+from openexecutive.workflows.persistence import OLD_PRIVATE_RUN_ARTIFACT, PRIVATE_RUN_ARTIFACT
 
 # The plain name each scheduled or system workflow goes by in the feed.
 _NAMES: dict[str, str] = {
@@ -37,7 +37,9 @@ _NO_LINE: frozenset[str] = frozenset({
 _NO_LINK: frozenset[str] = frozenset({"executive_reflection"})
 
 # Stored when a run finished without a write-up.
-_EMPTY_ARTIFACTS: frozenset[str] = frozenset({"", "(no artifact)", PRIVATE_RUN_ARTIFACT})
+_EMPTY_ARTIFACTS: frozenset[str] = frozenset({
+    "", "(no artifact)", PRIVATE_RUN_ARTIFACT, OLD_PRIVATE_RUN_ARTIFACT,
+})
 
 _MAX_LINE = 160
 

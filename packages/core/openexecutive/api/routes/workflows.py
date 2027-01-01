@@ -941,12 +941,17 @@ async def start_workflow_run(name: str, request: Request) -> StreamingResponse:
                 # was terminal, so nothing more is emitted.
                 pass
             elif artifact:
-                # Run history is readable by everyone signed in; a run that
-                # drew on what is private to the principal keeps a stand-in
-                # (the stream above already carried the text to this caller).
+                # A run that drew on what is private to the principal keeps
+                # its text only when it is the principal's own, which nobody
+                # else can open: the Jobs page sends them to the run's page
+                # to read it. Any other keeps a stand-in.
                 complete_run(
                     run_id=run_id,
-                    artifact=stored_artifact(artifact, private_to_principal=private_to_principal),
+                    artifact=stored_artifact(
+                        artifact,
+                        private_to_principal=private_to_principal,
+                        principals_own_run=run_viewer.is_principal,
+                    ),
                 )
                 yield _sse({"type": "done", "run_id": run_id})
             else:
