@@ -78,6 +78,8 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
+from openexecutive.integrations import erpnext_users
+
 TOOL = "erpnext__draft_fill_purchase_invoice"
 PIN_NAME = "draft_fill_purchase_invoice"
 OPERATION = "fill"
@@ -437,10 +439,12 @@ def _text(value: Any, limit: int = _TEXT_MAX) -> str:
     return " ".join(value.split())[:limit]
 
 
-def _emails(value: Any) -> list[str] | None:
+def _emails(value: Any, users: Any = erpnext_users.NO_USERS) -> list[str] | None:
+    """User IDs as the card keeps them, by address (``erpnext_users.person``),
+    or None when any can't be read."""
     if not isinstance(value, list) or len(value) > MAX_PEOPLE:
         return None
-    kept = [_email(v) for v in value]
+    kept = [_email(erpnext_users.person(v, users)) for v in value]
     if any(v is None for v in kept):
         return None
     return sorted({v for v in kept if v is not None})
@@ -453,13 +457,17 @@ _SUMMARY_KEYS = (
 )
 
 
-def slice_of(summary: Any) -> dict[str, Any] | None:
+def slice_of(summary: Any, users: Any = erpnext_users.NO_USERS) -> dict[str, Any] | None:
     """The part of a fill check's summary the card keeps for approval,
     cleaned and capped, or None when the summary can't be read whole: a key
     the rules rely on missing ("can't tell"), a value of the wrong kind, more
-    than a hundred rows or twenty people. A history fill's: ``history_slice``."""
+    than a hundred rows or twenty people, or a person it can't tell by
+    address. ``users``: the check's own (``erpnext_users.table``), through
+    which the creators and assignees, User IDs, are read by address; a
+    stored slice, already by address, is read without. A history fill's:
+    ``history_slice``."""
     if isinstance(summary, dict) and summary.get("shape") == HISTORY:
-        return history_slice(summary)
+        return history_slice(summary, users)
     if not isinstance(summary, dict) or summary.get("shape", "source") != "source" or any(
         k not in summary for k in _SUMMARY_KEYS
     ):
@@ -486,7 +494,7 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
     collides = summary.get("bill_no_collides")
     if collides is not None and _doc_name(collides) is None:
         return None
-    people = _people_slice(summary)
+    people = _people_slice(summary, users)
     sender = _sender_slice(summary)
     if people is None or sender is None:
         return None
@@ -509,10 +517,10 @@ def slice_of(summary: Any) -> dict[str, Any] | None:
     }
 
 
-def _people_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
+def _people_slice(summary: dict[str, Any], users: Any = erpnext_users.NO_USERS) -> dict[str, Any] | None:
     """Who ERPNext names: the creators the approver mustn't be, the draft's
     assignees, and whether the reviewer may write it."""
-    creators, assigned = _emails(summary.get("creators")), _emails(summary.get("assigned_to"))
+    creators, assigned = _emails(summary.get("creators"), users), _emails(summary.get("assigned_to"), users)
     if creators is None or assigned is None or not isinstance(summary.get("can_write"), bool):
         return None
     return {"creators": creators, "assigned_to": assigned, "can_write": summary["can_write"]}
@@ -552,7 +560,7 @@ _HISTORY_SUMMARY_KEYS = (
 _LINE_KEYS = ("item_code", "uom", "expense_account", "cost_center")
 
 
-def history_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
+def history_slice(summary: dict[str, Any], users: Any = erpnext_users.NO_USERS) -> dict[str, Any] | None:
     """A history fill's check (oe_connector's ``fill_history.summary``),
     cleaned and capped as the card keeps it for approval, or None when it
     can't be read whole: the bills followed, the line's coding and amount,
@@ -607,7 +615,7 @@ def history_slice(summary: dict[str, Any]) -> dict[str, Any] | None:
     collides = summary.get("bill_no_collides")
     if collides is not None and _doc_name(collides) is None:
         return None
-    people, sender = _people_slice(summary), _sender_slice(summary)
+    people, sender = _people_slice(summary, users), _sender_slice(summary)
     if people is None or sender is None:
         return None
     return {
@@ -702,7 +710,7 @@ def echo_refusal(
         or summary.get("doctype") != DOCTYPE or summary.get("name") != name
     ):
         return "check_mismatch"
-    kept = slice_of(summary)
+    kept = slice_of(summary, erpnext_users.table(checked))
     if kept is None or any(
         kept.get(k) != expect.get(k) for k in ("company", "supplier", "sender_from")
     ):
@@ -743,7 +751,7 @@ def capped(kept: dict[str, Any]) -> float:
 def card_amount(checked: dict[str, Any]) -> float | None:
     """What a checked fill counts against the day's cap (``capped``), in
     the company's currency (a fill in another currency leaves no card)."""
-    kept = slice_of(checked.get("summary"))
+    kept = slice_of(checked.get("summary"), erpnext_users.table(checked))
     return capped(kept) if kept is not None else None
 
 

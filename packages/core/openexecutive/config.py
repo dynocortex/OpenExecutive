@@ -633,8 +633,8 @@ class Settings(BaseSettings):
     # make or recommend a tax, legal, credit or investment decision
     # (prompts.advice_policy). Unset: the persona's usual advice boundary.
     advice_policy: str = Field("", alias="ADVICE_POLICY")
-    # AI disclosure (orchestrator.disclosure): a line on the mail and chat
-    # messages the Executive sends saying it is an AI assistant. On unless
+    # AI disclosure (orchestrator.disclosure): a line on the mail, calendar
+    # invitations and chat messages the Executive sends saying it is an AI assistant. On unless
     # turned off. The texts replace the built-in wording; one that doesn't
     # say "AI" is ignored, so the line can't be reworded into hiding it.
     ai_disclosure: bool = Field(True, alias="AI_DISCLOSURE")
@@ -1579,6 +1579,11 @@ class Settings(BaseSettings):
     delegation_google_credentials_dir: Path = Field(
         _ROOT / "company" / "delegation_google", alias="DELEGATION_GOOGLE_CREDENTIALS_DIR"
     )
+    # The Fernet key each credential file there is encrypted with at rest
+    # (delegation.credential_file). Keep it in the environment, never on the
+    # volume or in a backup. Required on a public deployment; unset on a
+    # local install, the files stay as the connect scripts wrote them.
+    delegation_credentials_key: str | None = Field(None, alias="DELEGATION_CREDENTIALS_KEY")
     # The model that learns "How I write" and writes drafts; unset = DEFAULT_MODEL.
     delegation_composer_model: str | None = Field(None, alias="DELEGATION_COMPOSER_MODEL")
     # Ceiling on drafts written as one person per UTC day (a cost guard),
