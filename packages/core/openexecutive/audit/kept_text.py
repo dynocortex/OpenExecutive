@@ -16,7 +16,8 @@ Before leaving a type out, check that nothing reads its text back.
 from __future__ import annotations
 
 # A record of what was decided or set up: its wording stays, because it says
-# what that was. Each with what the wording is.
+# what that was, for 183 days (audit.decision_retention). Each with what the
+# wording is.
 DECISION_RECORDS: dict[str, str] = {
     **dict.fromkeys(
         ("fact_retired", "fact_edited", "fact_reviewed"), "a company fact's subject and statement"),
@@ -44,7 +45,9 @@ DECISION_RECORDS: dict[str, str] = {
         ("external_monitor_poll", "external_signal_deferred", "external_signal_promoted",
          "external_signal_received", "external_signal_suppressed"),
         "what a watched public source said"),
-    **dict.fromkeys(("document_shared", "document_share_stopped", "record_tag_set"), "a document's name"),
+    **dict.fromkeys((
+        "document_shared", "document_share_stopped", "record_tag_set", "standing_rule_deleted",
+        "standing_rule_replaced"), "a document's name"),
     **dict.fromkeys(
         ("dynamic_workflow", "workflow_rerun", "workflow_run_stopped", "saved_tool_changed"),
         "a workflow's or tool's name"),
@@ -92,7 +95,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     history_note_changed history_note_forgotten history_notes_added history_reminder_sent
     history_settings_changed mcp_runtime_server_failed mcp_runtime_tools_approved mcp_url_tool_not_allowed
     meeting_brief_offered meeting_brief_prepared notification_settings_changed
-    open_loops_deleted outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
+    outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
     person_restored person_suspended principal_set promise_checked promise_closed promise_forgotten
     promise_proposed promise_recorded promise_refused promise_reopened pushback_model python_job
     record_documents_read record_tag_removed review_bulk_approve review_curate right_now_ping
