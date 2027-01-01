@@ -48,18 +48,18 @@ function PatchCard({
 }) {
   if (card.stale) {
     return (
-      <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
         <p className="font-medium mb-1">
           Suggested values arrived, but the form is no longer on screen.
         </p>
-        <pre className="whitespace-pre-wrap break-all text-[11px] text-amber-200/80">
+        <pre className="whitespace-pre-wrap break-all text-[11px] text-amber-800/90 dark:text-amber-200/80">
           {JSON.stringify(card.patch.fields, null, 2)}
         </pre>
       </div>
     );
   }
   return (
-    <div className="mt-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
+    <div className="mt-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-800 dark:text-indigo-200">
       <div className="flex items-start justify-between gap-2">
         <p className="font-medium">
           {card.undone
@@ -70,22 +70,22 @@ function PatchCard({
           <button
             type="button"
             onClick={onUndo}
-            className="flex-shrink-0 text-[11px] text-indigo-300 hover:text-indigo-100 underline"
+            className="flex-shrink-0 text-[11px] text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-100 underline"
           >
             Undo
           </button>
         )}
       </div>
       {card.applied.length > 0 && !card.undone && (
-        <p className="mt-1 text-indigo-200/80">{card.applied.join(", ")}</p>
+        <p className="mt-1 text-indigo-800/90 dark:text-indigo-200/80">{card.applied.join(", ")}</p>
       )}
       {card.skipped.length > 0 && (
-        <p className="mt-1 text-amber-200/80">
+        <p className="mt-1 text-amber-800/90 dark:text-amber-200/80">
           Skipped (not recognized): {card.skipped.join(", ")}
         </p>
       )}
       {card.patch.rationale && (
-        <p className="mt-1 text-indigo-200/60 italic">{card.patch.rationale}</p>
+        <p className="mt-1 text-indigo-800/80 dark:text-indigo-200/60 italic">{card.patch.rationale}</p>
       )}
     </div>
   );
@@ -329,7 +329,7 @@ export default function AskOEPanel() {
       >
         <div className="h-14 px-4 border-b border-line flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <Icon name="bolt" size="w-4 h-4" className="text-indigo-300 flex-shrink-0" />
+            <Icon name="bolt" size="w-4 h-4" className="text-indigo-700 dark:text-indigo-300 flex-shrink-0" />
             <span className="text-sm font-semibold text-fg truncate">{ctx.pageTitle}</span>
           </div>
           <div className="flex items-center gap-1">
@@ -415,7 +415,7 @@ export default function AskOEPanel() {
           )}
 
           {error && (
-            <div className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <div className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
               {error}
             </div>
           )}
