@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { UNKNOWN_SHARER, shareLinkRows } from "../src/lib/shareLinks.ts";
+import { MAX_TITLE_LOOKUPS, UNKNOWN_SHARER, idsWithoutTitle, shareLinkRows } from "../src/lib/shareLinks.ts";
 
 const links = [
   { id: "alert:1", shared_by: 1, created_at: "2026-12-01T10:00:00Z" },
@@ -37,4 +37,20 @@ test("the Documents page shows Share links to the owner only, and the nav drops 
   // Archive, Restore and Delete follow the server's can_change on both pages.
   assert.match(page, /item\.can_change/);
   assert.match(read("app/artifacts/[id]/page.tsx"), /art\.can_change && \(/);
+});
+
+test("only links the document lists didn't name are looked up, once each and capped", () => {
+  const titles = new Map([["a1", "Known"]]);
+  const links = [{ id: "a1" }, { id: "a2" }, { id: "a2" }, { id: "a3" }];
+  assert.deepEqual(idsWithoutTitle(links, titles), ["a2", "a3"]);
+  const many = Array.from({ length: MAX_TITLE_LOOKUPS + 5 }, (_, i) => ({ id: `x${i}` }));
+  assert.equal(idsWithoutTitle(many, new Map()).length, MAX_TITLE_LOOKUPS);
+  assert.deepEqual(idsWithoutTitle(links, titles, 1), ["a2"]);
+});
+
+test("the Share links page looks up the titles its lists missed", async () => {
+  const { readFileSync } = await import("node:fs");
+  const page = readFileSync(new URL("../src/app/artifacts/links/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /idsWithoutTitle\(links, titles\)/);
+  assert.match(page, /getArtifact\(id\)/);
 });
