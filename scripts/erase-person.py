@@ -110,7 +110,8 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     alert_snoozed alert_snoozed_own_copy alert_sweep alert_unsnoozed alert_unsnoozed_own_copy
     alerts_bulk_ack answer_check app_action_done app_action_proposed app_action_refused
     approvals_offer_allowed approvals_offer_kept artifact_archived artifact_deleted
-    artifact_restored audit_text_cleared auth_login auth_logout cache_event chat_card_sent
+    artifact_restored audit_text_cleared auth_login auth_logout cache_event cards_passed_to_principal
+    chat_card_sent
     contact_change_accepted contact_change_dismissed contact_change_undone contact_note_edited
     contact_note_removed contacts_kept cost_cap_reached decision_class_mode_changed
     delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed
@@ -133,7 +134,7 @@ KEPT_EVENT_TYPES: frozenset[str] = frozenset("""
     department_action_held department_created department_deleted department_updated
     directory_admit directory_person_created directory_person_linked directory_person_restored
     directory_person_suspended directory_person_unlinked directory_person_updated directory_sync
-    document_share_stopped document_shared dynamic_workflow erp_file_deleted erp_file_downloaded
+    document_deleted document_replaced document_share_stopped document_shared dynamic_workflow erp_file_deleted erp_file_downloaded
     erp_file_made erp_file_refused erp_file_used erpnext_a2a_exchange erpnext_a2a_refused
     erpnext_alert_kept_up erpnext_authority_read erpnext_carried erpnext_credit_approver_checked
     erpnext_draft_already_open erpnext_draft_changed erpnext_draft_configurer_refused

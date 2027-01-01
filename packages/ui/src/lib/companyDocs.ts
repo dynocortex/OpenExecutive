@@ -18,7 +18,7 @@ export interface UploadedDocIn {
   record?: DocRecord | null;
   /** Whether the viewer may link it to a record or remove its link. */
   may_tag?: boolean;
-  /** Whether the viewer may delete it (a standing rule: the owner only). */
+  /** Whether the viewer may delete it: its uploader or the owner, and a standing rule the owner only. */
   may_delete?: boolean;
 }
 
@@ -67,7 +67,9 @@ export interface DocRow {
   record: DocRecord | null;
   /** Upload: whether the viewer may link it or remove its link. */
   mayTag: boolean;
-  /** Upload: whether the viewer may delete it (a standing rule: the owner only). */
+  /** Upload: whether the viewer may delete it: its uploader or the owner,
+   * and a standing rule the owner only (DELETE /documents/{filename}); a
+   * server that doesn't say keeps Delete, and answers for itself. */
   mayDelete: boolean;
 }
 

@@ -754,7 +754,7 @@ export interface CompanyDoc {
   record?: DocRecord | null;
   /** Whether the viewer may link it to a record or remove its link. */
   may_tag?: boolean;
-  /** Whether the viewer may delete it (a standing rule: the owner only). */
+  /** Whether the viewer may delete it: its uploader or the owner, and a standing rule the owner only. */
   may_delete?: boolean;
 }
 
@@ -7770,6 +7770,11 @@ export interface DecisionInstance {
   external_event_id: string | null;
   reversal_reason: string | null;
   severity: string;
+  // Passed to the account owner because the person it waited on left
+  // (people/leaver_cards.py): never approved, only read and dismissed.
+  passed_at?: string | null;
+  passed_from?: string | null;
+  passed_text?: string | null;
 }
 
 // Approve a proposal card that has no decision behind it: the server records

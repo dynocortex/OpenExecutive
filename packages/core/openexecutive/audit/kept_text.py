@@ -51,8 +51,8 @@ DECISION_RECORDS: dict[str, str] = {
          "external_signal_received", "external_signal_suppressed"),
         "what a watched public source said"),
     **dict.fromkeys((
-        "document_shared", "document_share_stopped", "record_tag_set", "standing_rule_deleted",
-        "standing_rule_replaced"), "a document's name"),
+        "document_deleted", "document_replaced", "document_shared", "document_share_stopped", "record_tag_set",
+        "standing_rule_deleted", "standing_rule_replaced"), "a document's name"),
     **dict.fromkeys(
         ("dynamic_workflow", "workflow_rerun", "workflow_run_skipped", "workflow_resume_skipped", "workflow_run_stopped", "saved_tool_changed"),
         "a workflow's or tool's name"),
@@ -68,7 +68,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     alert_ack alert_dismissed_own_copy alert_reopened alert_reopened_own_copy alert_snoozed
     alert_snoozed_own_copy alert_sweep alert_unsnoozed alert_unsnoozed_own_copy alerts_bulk_ack
     answer_check approvals_offer_kept artifact_archived artifact_deleted artifact_restored audit_text_cleared
-    auth_login auth_logout cache_event chat_card_sent
+    auth_login auth_logout cache_event cards_passed_to_principal chat_card_sent
     contact_change_accepted contact_change_dismissed contact_change_undone contact_note_edited
     contact_note_removed contacts_kept cost_cap_reached decision_class_mode_changed
     delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed

@@ -746,7 +746,8 @@ function DocListRow({
       });
       if (row.record) menu.push({ label: "Remove the link", onSelect: onUnlink });
     }
-    // A standing rule is the owner's to delete; the server refuses anyone else.
+    // Its uploader's or the owner's to delete, a standing rule the owner's
+    // only; the server refuses anyone else.
     if (row.mayDelete) menu.push({ label: "Delete", danger: true, onSelect: onDelete });
   } else {
     // Synced files are removed at their source; say so where Delete would be.
