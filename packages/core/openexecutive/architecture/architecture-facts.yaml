@@ -1791,7 +1791,11 @@ routing:
     (delegation_disclosure: handle_it default AI_DISCLOSURE_HANDLE_IT=true,
     approved_sends default AI_DISCLOSURE_APPROVED_SENDS=false), written into
     the reply when it is drafted (inbox._consider, follow_ups) so card,
-    draft and sent mail match. PUT /delegation/disclosure changes them;
+    draft and sent mail match. A workflow's email as its creator
+    (workflow_email) is signed the same way: a send by handle_it, a draft by
+    approved_sends; so is a draft chat saves in their mailbox
+    (delegation_tools ghostwrite_email, a forward's note included), by
+    approved_sends. PUT /delegation/disclosure changes them;
     turning one off needs a signed caller. tests/conftest.py sets
     AI_DISCLOSURE=false for the suite; test_ai_disclosure.py turns it on.
   outbound_antispam_invariant: |
@@ -5244,7 +5248,8 @@ people:
     preferred chat, other chats, email — for a chat sender or a
     company-domain email sender; an outside email sender waits on the
     card; capped by the same daily cap). The sender gets the fixed
-    `ACK_TEXT` at most once per `ROSTER_ACK_WINDOW_DAYS` (7) and at most
+    `ACK_TEXT` (in a chat app with the nameless AI line,
+    `chat_ack_text`) at most once per `ROSTER_ACK_WINDOW_DAYS` (7) and at most
     `ROSTER_ACK_DAILY_CAP` (20) a day overall (`claim_ack`, one BEGIN
     IMMEDIATE transaction; `release_ack` on a failed send). Unanswered
     requests expire after `ROSTER_REQUEST_TTL_DAYS` (14), swept lazily on
@@ -13038,7 +13043,8 @@ integrations:
     integrations/erpnext_a2a.py, erpnext_a2a_agent.py). A supplier's own AI
     agent asks over A2A (protocol 0.3, JSON-RPC message/send only) about
     that supplier's own submitted Purchase Orders and Purchase Invoices.
-    GET /.well-known/agent-card.json names two skills (purchase_orders,
+    GET /.well-known/agent-card.json says it is an AI agent ("An AI agent."
+    opens its description) and names two skills (purchase_orders,
     invoices), no streaming, no push notifications, and the signature as an
     apiKey header scheme; its url is ERPNEXT_A2A_URL (never the request's
     Host) and its version a fixed "1.0" (not the release). It is 404 until
