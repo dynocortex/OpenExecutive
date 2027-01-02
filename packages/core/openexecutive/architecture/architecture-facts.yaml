@@ -15499,7 +15499,7 @@ watch:
     quotes as nothing shows UNSHOWN_UPDATE "An update was posted; its text
     couldn't be shown", not "No status update this week", and no facts. Late-task lines lead with the count ("8, 3
     not shown: ..."), subjects shortened to 36; held lines lead with the
-    count and oldest due date, titles shortened to 100; MORE_HELD_LINE past
+    title, shortened to 100, then the count and oldest due date; MORE_HELD_LINE past
     10 on hold; PROJECTS_CUT_LINE names both the 50 cap and a name the slot
     refused. Read 3's result is bounded by its limit 500 rows; each row's
     text is cut as read, before any cleaning. Order: days
