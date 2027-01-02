@@ -11177,8 +11177,9 @@ integrations:
     cannot write company files into a stranger's shared folder.
     Google has the same rule (_check_google_file_write): any google_workspace
     write (a name starting with a write verb) that names a file
-    (document_id, spreadsheet_id, presentation_id, form_id, file_id) or a
-    destination folder (folder_id, parent_folder_id, add_parents) runs only
+    (document_id, spreadsheet_id, presentation_id, form_id, file_id) or where
+    something goes (folder_id, parent_folder_id, add_parents, and
+    destination_spreadsheet_id, the one a sheet is copied into) runs only
     when get_drive_file_permissions names the Executive's own address as the
     owner, or the item is the company's own (_company_item, read from the
     lookup's last "ID: <id>" line on, since the name before it is anyone's):
