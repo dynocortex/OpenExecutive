@@ -1392,18 +1392,20 @@ def test_an_approval_that_stopped_half_way_never_waits_again(world: SimpleNamesp
     from openexecutive.memory import decision_ledger
 
     conn = sqlite3.connect(str(world.db))
-    conn.execute(
+    conn.executemany(
         "INSERT INTO decision_instances (id, decision_class, created_at, proposed_payload_json, approver_person_id,"
-        " status, resolver_person_id) VALUES (1, 'erpnext_draft', ?, '{\"tried\": true}', ?, 'executing', ?)",
-        (NOW, world.dana, world.dana),
+        " status, resolver_person_id) VALUES (?, 'erpnext_draft', ?, '{\"tried\": true}', ?, 'executing', ?)",
+        [(1, NOW, world.dana, world.dana), (2, NOW, world.other, world.other)],
     )
     conn.commit()
     conn.close()
     assert _apply(world) == 0
-    ((status, resolved, payload),) = _rows(
-        world.db, "SELECT status, resolved_at, proposed_payload_json FROM decision_instances",
+    (status, resolved, payload), others = _rows(
+        world.db, "SELECT status, resolved_at, proposed_payload_json FROM decision_instances ORDER BY id",
     )
     assert (status, payload) == ("failed", '{"private": true}') and resolved
+    # Someone else's approval under way is left to finish.
+    assert others == ("executing", None, '{"tried": true}')
     assert not decision_ledger.release_claim(1, db_path=world.db)
 
 
