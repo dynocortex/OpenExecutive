@@ -92,9 +92,12 @@ def test_discord_py_reaches_its_json_only_through_utils() -> None:
 
 
 def test_a_release_without_those_functions_is_logged(
-    orjson_first: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    orjson_first: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Not caplog: once the app's logging is set up, its logger doesn't propagate.
+    warnings: list[str] = []
+    monkeypatch.setattr(discord_bot.logger, "warning", warnings.append)
     monkeypatch.delattr(discord.utils, "_to_json")
     discord_bot._use_standard_json()
-    assert "no JSON functions to replace" in caplog.text
+    assert len(warnings) == 1 and "no JSON functions to replace" in warnings[0]
     assert not hasattr(discord.utils, "_to_json")
