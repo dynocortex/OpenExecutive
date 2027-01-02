@@ -48,14 +48,16 @@ never anyone else), it:
    address, name or chat handle. The saved copies of other clients' databases
    (``_client_slots``) are searched the same way, never changed.
 
-It prints counts and table names only, never a name, address or text. With
-no ``--apply`` it changes nothing and prints what it would do: it reads the
-database and the search index's own SQLite file opened immutable, so no file
-beside them is made or touched, and never opens the search index's client. A
-file with changes still waiting beside it (a ``-wal`` or ``-journal`` that
-holds any), or an index with queued writes its segment hasn't applied, both
-left by a process that didn't stop cleanly, can't be read that way: the
-report refuses, and starting the API and stopping it again writes them in.
+It prints counts, table names and the numbers of decided cards
+(``decided_cards``: a person looks at each before ``--apply`` takes its words),
+never a name, address or text. With no ``--apply`` it changes nothing and
+prints what it would do: it reads the database and the search index's own
+SQLite file opened immutable, so no file beside them is made or touched, and
+never opens the search index's client. A file with changes still waiting beside
+it (a ``-wal`` or ``-journal`` that holds any), or an index with queued writes
+its segment hasn't applied, both left by a process that didn't stop cleanly,
+can't be read that way: the report refuses, and starting the API and stopping
+it again writes them in.
 
 **Before running it:** delete (or disable) their user in the identity
 provider, or the directory sync brings them back. Stop the API, so nothing
@@ -713,6 +715,18 @@ def _count_cards(
     return int(conn.execute(f"SELECT COUNT(*) FROM {CARDS.table} WHERE {sql}", params).fetchone()[0])  # noqa: S608
 
 
+def decided_cards(conn: sqlite3.Connection, person_id: int) -> list[dict[str, Any]]:
+    """The cards whose row stays, by number, so each can be looked at before
+    its words go. Nothing a person wrote is in this."""
+    where = _cards(_tables(conn), person_id, decided=True)
+    if where is None:
+        return []
+    rows = conn.execute(
+        f"SELECT id, decision_class, status FROM {CARDS.table} WHERE {where[0]} ORDER BY id", where[1]  # noqa: S608
+    )
+    return [{"id": int(r[0]), "kind": r[1], "status": r[2]} for r in rows]
+
+
 def _delete_undecided_cards(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int) -> int:
     where = _cards(tables, person_id, decided=False)
     if where is None:
@@ -1329,8 +1343,9 @@ def unmatched_credential_files(conn: sqlite3.Connection) -> int:
 
 
 def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Holdings, dict[str, Any]]:
-    """What they have, counts only. ``at_rest`` (a report): every file read
-    as ``read_only`` opens it at rest, so none is touched."""
+    """What they have: counts, and the numbers of their decided cards.
+    ``at_rest`` (a report): every file read as ``read_only`` opens it at
+    rest, so none is touched."""
     if not paths.db.exists():
         raise Refused("there is no database there")
     conn = read_only(paths.db, at_rest=at_rest)
@@ -1340,6 +1355,7 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
         report: dict[str, Any] = {
             "tables": table_counts(conn, person, held),
             "kept": kept_counts(conn, person, held),
+            "decided_cards": decided_cards(conn, person.id),
             "mentions": mention_counts(conn, person),
             "unlinked_sends": unlinked_sends(conn),
             "passed_workflows": passed_workflows(conn, person),

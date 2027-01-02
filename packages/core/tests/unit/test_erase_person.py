@@ -1360,6 +1360,9 @@ def test_a_decided_card_keeps_its_row_without_its_words_and_an_undecided_one_goe
     out = capsys.readouterr().out
     before = _report(out)["tables"]
     assert (before["decision_instances"], before["decision_instances.words"]) == (3, 5)
+    assert _report(out)["decided_cards"] == [
+        {"id": n, "kind": "erpnext_draft", "status": status} for n, (_a, status, _r) in enumerate(cards[:5], start=1)
+    ]
 
     for folder in ("b1", "b2"):  # a second run finds nothing more to do
         assert _apply(world, folder) == 0, capsys.readouterr().out
