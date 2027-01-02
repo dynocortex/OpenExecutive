@@ -53,14 +53,21 @@ def test_a_name_with_a_backslash_is_used_as_written(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_long_reply_is_rewritten_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This thread's CPU time, and the fastest of three runs: a busy machine
+    or one garbage collection can't fail it, and code that got slower is slow
+    every time. A run takes about 0.004 s; reading back over the whole reply
+    at each match, not a short window, would take well over a second."""
     import time
 
     _named(monkeypatch, "Dynocortex")
     reply = "ERPNext. " * 3000
-    t0 = time.monotonic()
-    out = erpnext_panel.in_product_reply(reply)
-    assert time.monotonic() - t0 < 0.5
-    assert out.count("The ERP.") == 3000
+    took = []
+    for _ in range(3):
+        t0 = time.thread_time()
+        out = erpnext_panel.in_product_reply(reply)
+        took.append(time.thread_time() - t0)
+        assert out.count("The ERP.") == 3000
+    assert min(took) < 0.25
 
 
 def test_without_a_name_the_reply_is_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
