@@ -295,8 +295,8 @@ def test_the_notice_in_the_demos_order_with_on_hold_last() -> None:
     assert _values(keystone)["The team wrote"] == "“Commissioning slipped; the client's inspector moved.”"
     assert "Late tasks" not in _values(bayview)
     assert held.values == (
-        ("Project", f"1 overdue task, the oldest due {_in(-21)}: Isolate supply and make safe; "
-                    "Cedar & Pine school extension wiring"),
+        ("Project", "Cedar & Pine school extension wiring, 1 overdue task, "
+                    f"the oldest due {_in(-21)}: Isolate supply and make safe"),
     )
     # No model line anywhere: no row carries facts for one.
     assert all(row.facts == {} for row in spec.items)
@@ -560,8 +560,16 @@ def test_more_than_ten_on_hold_are_counted_and_each_line_keeps_its_count_and_dat
     assert spec.notes == (ps.MORE_HELD_LINE.format(n=2, shown=10),)
     body = runner.notice_body(JOB, DAY, spec, "")
     for label, value in row.values:
-        assert len(value) <= ps.QUOTE_MAX and value.startswith("1 overdue task, the oldest due 20")
+        # The project's name opens the line; the count and date still fit.
+        assert len(value) <= ps.QUOTE_MAX and value.startswith("TTT")
+        assert ", 1 overdue task, the oldest due 20" in value
         assert f"   {label}: {value}" in body
+
+
+def test_an_on_hold_project_with_nothing_overdue_is_named_first_too() -> None:
+    held = _project("PROJ-0001", "Harbour lighting", status="On Hold")
+    [row] = _notice(projects=[held], tasks=[], updates=[]).items
+    assert row.values == (("Project", "Harbour lighting, no overdue task"),)
 
 
 def test_a_long_late_task_list_keeps_its_count_within_the_line() -> None:
