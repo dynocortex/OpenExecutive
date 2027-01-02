@@ -1472,7 +1472,8 @@ def _use_standard_json() -> None:
         return json.dumps(obj, separators=(",", ":"), ensure_ascii=True)
 
     utils._to_json = to_json
-    utils._from_json = json.loads
+    # discord.py types this with orjson's wider input; it passes only text.
+    utils._from_json = json.loads  # type: ignore[assignment]
 
 
 def create_discord_bot():

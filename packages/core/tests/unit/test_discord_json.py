@@ -82,9 +82,12 @@ def test_discord_py_reaches_its_json_only_through_utils() -> None:
         source = path.read_text(encoding="utf-8")
         name = path.relative_to(root).as_posix()
         assert "orjson" not in source, f"discord/{name} uses orjson itself"
-        for match in re.finditer(r"(\S*)\b_(?:to|from)_json\b", source):
+        for match in re.finditer(r"(\S*)\b_(?:to|from)_json\b(\(?)", source):
             uses += 1
-            assert match.group(1).endswith("utils."), f"discord/{name} binds {match.group()} itself"
+            # Called on utils there and then: a name kept for later would
+            # still be the function from before the replacement.
+            called = match.group(1).endswith("utils.") and match.group(2) == "("
+            assert called, f"discord/{name} keeps {match.group()} instead of calling it on utils"
     assert uses > 0
 
 
