@@ -2483,13 +2483,11 @@ async def _expand_artifact_entries(
     from openexecutive.orchestrator.artifact_records import (
         ArtifactNotFound,
         MalformedArtifactId,
-        current_viewer,
-        load_artifact,
+        load_for_turn,
         render_artifact_file,
     )
 
     # Only an artifact the speaker may see themselves can be attached.
-    viewer = current_viewer()
     wanted: list[tuple[str, str | None]] = []
     for entry in attachments:
         if not (isinstance(entry, dict) and "artifact_id" in entry):
@@ -2515,7 +2513,7 @@ async def _expand_artifact_entries(
     total = 0
     for artifact_id, as_ in wanted:
         try:
-            rec = await asyncio.to_thread(load_artifact, artifact_id, viewer=viewer)
+            rec = await asyncio.to_thread(load_for_turn, artifact_id)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
             return _refuse_attachment(tool, arguments, str(exc))
         # A document drafted after a job on the person's ERP files, or one
@@ -2528,6 +2526,12 @@ async def _expand_artifact_entries(
                 "person they can download it from their Documents page and send it themselves; don't paste "
                 "it into the email instead"
             ))
+        # Nor one drafted in a conversation that read ERPNext, or a run's that
+        # did: it stays in the app, as it does for a share link.
+        from openexecutive.orchestrator.artifact_shares import built_on_erp, erp_attach_refusal
+
+        if await asyncio.to_thread(built_on_erp, rec.id):
+            return _refuse_attachment(tool, arguments, erp_attach_refusal(rec.id))
         try:
             file = await asyncio.to_thread(render_artifact_file, rec, as_)
         except (MalformedArtifactId, ArtifactNotFound) as exc:
@@ -2917,13 +2921,24 @@ def _mail_recipients(*values: Any) -> list[str]:
 
 
 def _m365_recipients(message: dict[str, Any]) -> list[str]:
+    """Every address on a Graph message, its keys read in any case or form:
+    a list spelled another way still counts, so mail that also goes to
+    others never looks as if it goes only to the principal. An entry that
+    can't be read counts as someone else."""
     found: list[str] = []
-    for key in ("toRecipients", "ccRecipients", "bccRecipients"):
-        entries = message.get(key)
-        for entry in entries if isinstance(entries, list) else []:
-            address = entry.get("emailAddress") if isinstance(entry, dict) else None
-            if isinstance(address, dict) and isinstance(address.get("address"), str):
-                found.append(address["address"])
+    for list_key in ("toRecipients", "ccRecipients", "bccRecipients"):
+        for key in _keys_for(message, list_key):
+            entries = message[key]
+            if entries is None:
+                continue
+            for entry in entries if isinstance(entries, list) else [entries]:
+                addresses: list[Any] = []
+                if isinstance(entry, dict):
+                    for ek in _keys_for(entry, "emailAddress"):
+                        if isinstance(entry[ek], dict):
+                            addresses += [entry[ek][ak] for ak in _keys_for(entry[ek], "address")]
+                strings = [a for a in addresses if isinstance(a, str)]
+                found += strings or ["<unreadable recipient>"]
     return found
 
 
@@ -2935,20 +2950,23 @@ def _with_disclosure(
     that could hide it. Runs after every gate, on a copy; a shape it doesn't
     know is left as it is. ``bare``: the acknowledgement to a new sender,
     whose line names nobody."""
-    from openexecutive.orchestrator.disclosure import applies, hides_what_follows, with_mail_line
+    from openexecutive.orchestrator import disclosure
+    from openexecutive.orchestrator.disclosure import applies, with_mail_line
 
     def html_refusal(key: str, text: str, recipients: list[str] | None) -> str | None:
-        if applies(recipients) and hides_what_follows(text):
-            return _refuse(
-                str(tool_name), key, "<hidden-markup>",
-                reason=(
-                    "this HTML has markup that can hide text after it (a comment, a style or "
-                    "script block, or text styled out of sight), so the line saying it was "
-                    "written by an AI could be hidden — refusing. Send it as plain text, or "
-                    "as HTML without that markup."
-                ),
-            )
-        return None
+        if not applies(recipients):
+            return None
+        what = disclosure.html_refusal(text)
+        if what is None:
+            return None
+        return _refuse(
+            str(tool_name), key, "<hidden-markup>",
+            reason=(
+                f"this HTML has {what}, which could hide the line saying it was written by an "
+                "AI, so it isn't sent — refusing. Send it as plain text, or as HTML with only "
+                "simple formatting, every tag closed."
+            ),
+        )
 
     if tool_name in _GATED_GMAIL_TOOLS:
         out = dict(arguments)
@@ -2967,35 +2985,173 @@ def _with_disclosure(
         return out
     if normalized not in _GATED_M365_MAIL_TOOLS or normalized == _M365_SEND_DRAFT_TOOL:
         return arguments
-    body = arguments.get("body")
-    if not isinstance(body, dict):
+    # Keys are read in any case or form, as Graph reads them; more than one
+    # spelling of one is refused, so the check and the line can't be sent
+    # under one spelling while the server reads another.
+    def one_key(mapping: dict[str, Any], name: str) -> str | None:
+        keys = _keys_for(mapping, name)
+        if len(keys) > 1:
+            raise ValueError(name)
+        return keys[0] if keys else None
+
+    try:
+        body_key = one_key(arguments, "body")
+        body = arguments.get(body_key) if body_key else None
+        if not isinstance(body, dict):
+            return arguments
+        body = dict(body)
+        # A reply or forward carries its words as Comment, which Graph puts in
+        # the HTML reply; a new message or a draft as a Graph message (under
+        # Message for send_mail).
+        comment_key = one_key(body, "Comment")
+        if comment_key and isinstance(body[comment_key], str) and body[comment_key]:
+            refused = html_refusal(comment_key, body[comment_key], None)
+            if refused is not None:
+                return refused
+            body[comment_key] = with_mail_line(body[comment_key], as_html=True)
+            return {**arguments, str(body_key): body}
+        message_key = one_key(body, "Message")
+        wrapped = message_key is not None and isinstance(body[message_key], dict)
+        message = dict(body[message_key]) if wrapped and message_key else body
+        content_key = one_key(message, "body")
+        content = message.get(content_key) if content_key else None
+        if not isinstance(content, dict):
+            return arguments
+        text_key = one_key(content, "content")
+        type_key = one_key(content, "contentType")
+    except ValueError as twice:
+        return _refuse(
+            str(tool_name), str(twice), "<respelled>",
+            reason=f"{twice} is given in more than one spelling — refusing. Give it once.",
+        )
+    if not (text_key and isinstance(content[text_key], str) and content[text_key]):
         return arguments
-    body = dict(body)
-    # A reply or forward carries its words as Comment, which Graph puts in
-    # the HTML reply; a new message or a draft as a Graph message (under
-    # Message for send_mail).
-    if isinstance(body.get("Comment"), str) and body["Comment"]:
-        refused = html_refusal("Comment", body["Comment"], None)
-        if refused is not None:
-            return refused
-        body["Comment"] = with_mail_line(body["Comment"], as_html=True)
-        return {**arguments, "body": body}
-    wrapped = isinstance(body.get("Message"), dict)
-    message = body["Message"] if wrapped else body
-    content = message.get("body")
-    if not (isinstance(content, dict) and isinstance(content.get("content"), str) and content["content"]):
-        return arguments
-    as_html = str(content.get("contentType") or "").lower() == "html"
+    as_html = str(content.get(type_key) or "").lower() == "html" if type_key else False
     recipients = _m365_recipients(message)
-    refused = html_refusal("body", content["content"], recipients) if as_html else None
+    refused = html_refusal("body", content[text_key], recipients) if as_html else None
     if refused is not None:
         return refused
+    # contentType is written as one of the two values Graph documents, so
+    # the server can't read as HTML a body that was checked as text.
     content = {
-        **content,
-        "content": with_mail_line(content["content"], recipients=recipients, as_html=as_html),
+        **{k: v for k, v in content.items() if k != type_key},
+        "contentType": "HTML" if as_html else "Text",
+        text_key: with_mail_line(content[text_key], recipients=recipients, as_html=as_html),
     }
-    message = {**message, "body": content}
-    return {**arguments, "body": {**body, "Message": message} if wrapped else message}
+    message = {**message, str(content_key): content}
+    return {**arguments, str(body_key): {**body, str(message_key): message} if wrapped else message}
+
+
+# Calendar tools that write an event the Executive's calendar sends to its
+# guests: its description carries the nameless AI line (``_with_invite_line``).
+_M365_INVITE_CREATE_TOOLS = frozenset({
+    "microsoft_365__create_calendar_event",
+    "microsoft_365__create_specific_calendar_event",
+})
+_M365_INVITE_UPDATE_TOOLS = frozenset({
+    "microsoft_365__update_calendar_event",
+    "microsoft_365__update_specific_calendar_event",
+})
+_M365_INVITE_TOOLS = _M365_INVITE_CREATE_TOOLS | _M365_INVITE_UPDATE_TOOLS
+# manage_event actions that write no event text a guest is sent.
+_NO_INVITE_TEXT_ACTIONS = frozenset({"delete", "rsvp"})
+
+
+def _keys_for(mapping: dict[str, Any], name: str) -> list[str]:
+    """Every key of ``mapping`` that spells ``name``, in any case or form."""
+    target = _norm_key(name)
+    return [k for k in mapping if isinstance(k, str) and _norm_key(k) == target]
+
+
+def _with_invite_line(tool_name: Any, normalized: str, arguments: dict[str, Any]) -> dict[str, Any] | str:
+    """An event the Executive's calendar sends, with the AI line that names
+    nobody (``disclosure.BARE_MAIL_LINE``) at the end of its description, by
+    the same switch as mail.
+
+    Every new event gets it, whoever it invites, so a guest added later is
+    sent it too. An update that writes a description gets it at the end of
+    that text; one that leaves the description alone keeps the event's own.
+    No guest list is read, so no shape of one can skip it. A delete or an
+    RSVP is left as it is. HTML that could hide the line is refused on both
+    calendars, as for mail."""
+    from openexecutive.orchestrator.disclosure import (
+        BARE_MAIL_LINE,
+        add_mail_line,
+        enabled,
+        hides_what_follows,
+        html_refusal,
+    )
+
+    if not enabled():
+        return arguments
+
+    def refusal(key: str, what: str) -> str:
+        return _refuse(
+            str(tool_name), key, "<hidden-markup>",
+            reason=(
+                f"this text has {what}, which could hide the line saying it was written by an "
+                "AI — refusing. Write it as plain text, or as HTML with only simple formatting, "
+                "every tag closed."
+            ),
+        )
+
+    if tool_name in _GATED_CALENDAR_TOOLS:
+        actions = {str(v or "").strip().lower() for v in _arg_values(arguments, "action")}
+        creates = "create" in actions or not actions - {""}
+        # Skipped only when every spelling says delete or RSVP: the server
+        # keeps one of them, and any other may write the description.
+        if actions and actions <= _NO_INVITE_TEXT_ACTIONS:
+            return arguments
+        keys = _keys_for(arguments, "description")
+        # On an update a null description is not given (the server keeps the
+        # event's own text), so it stays as it is.
+        if not creates and all(arguments[k] is None for k in keys):
+            return arguments
+        texts = [arguments[k] for k in keys if isinstance(arguments[k], str) and arguments[k].strip()]
+        text = "\n\n".join(texts)
+        # Checked as it is sent: every spelling joined into one.
+        what = html_refusal(text, description=True) if text else None
+        if what is not None:
+            return refusal("description", what)
+        out = {k: v for k, v in arguments.items() if k not in keys}
+        out["description"] = add_mail_line(text, bare=True) if text else BARE_MAIL_LINE
+        return out
+    if normalized not in _M365_INVITE_TOOLS:
+        return arguments
+    event = _ci_get(arguments, "body")
+    if not isinstance(event, dict):
+        return arguments
+    creates = normalized in _M365_INVITE_CREATE_TOOLS
+    body_keys = _keys_for(event, "body")
+    contents = [event[k] for k in body_keys if isinstance(event[k], dict)]
+    # On an update a null body is not given: the event keeps its own text.
+    if not creates and all(event[k] is None for k in body_keys):
+        return arguments
+    words: list[str] = []
+    as_html = False
+    for content in contents:
+        for k in _keys_for(content, "content"):
+            if isinstance(content[k], str) and content[k].strip():
+                words.append(content[k])
+        if any(str(content[k] or "").lower() == "html" for k in _keys_for(content, "contentType")):
+            as_html = True
+    # On an update a body whose content is null or missing writes no text.
+    given = any(isinstance(c[k], str) for c in contents for k in _keys_for(c, "content"))
+    if not creates and not given:
+        return arguments
+    joined = ("<br>" if as_html else "\n\n").join(words)
+    # Checked as it is sent: every spelling joined into one.
+    if as_html:
+        what = html_refusal(joined) if joined else None
+    else:
+        what = "markup that can hide what follows" if hides_what_follows(joined) else None
+    if what is not None:
+        return refusal("body", what)
+    line = add_mail_line(joined, as_html=as_html, bare=True) if joined else BARE_MAIL_LINE
+    new_event = {k: v for k, v in event.items() if k not in body_keys}
+    new_event["body"] = {"contentType": "HTML" if as_html else "Text", "content": line}
+    outer = [k for k in arguments if isinstance(k, str) and k.lower() == "body"]
+    return {**{k: v for k, v in arguments.items() if k not in outer}, "body": new_event}
 
 
 def _pin_calendar_notifications(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -3705,14 +3861,14 @@ async def _check_m365_drive_write(
 # append company data there ("add the Q3 numbers to this sheet"), with
 # nothing shared and no roster check; a company file shared outside the
 # company is the same open door. Every Google write that names a file
-# (`_GOOGLE_WRITTEN_FILE_KEYS`) or a destination folder
-# (`_GOOGLE_DESTINATION_KEYS`) is checked; a write is any tool whose name
+# (`_GOOGLE_WRITTEN_FILE_KEYS`) or where something goes, a folder or the
+# spreadsheet a sheet is copied into (`_GOOGLE_DESTINATION_KEYS`), is checked; a write is any tool whose name
 # starts with a write verb (`outside_content.gateway_call_reads`). Sharing has
 # its own gate (`_GATED_DRIVE_TOOLS`), and mail and calendar name no file.
 # Reading what others shared stays open. A rename or move the person approved
 # on a card (`tapped_drive_call`) checks only where the file goes.
 _GOOGLE_WRITTEN_FILE_KEYS = frozenset({"documentid", "spreadsheetid", "presentationid", "formid", "fileid"})
-_GOOGLE_DESTINATION_KEYS = frozenset({"folderid", "parentfolderid", "addparents"})
+_GOOGLE_DESTINATION_KEYS = frozenset({"folderid", "parentfolderid", "addparents", "destinationspreadsheetid"})
 # Writes whose file argument is only read: the copy or PDF goes to the
 # destination folder, which is checked (and a copy with none stays beside its
 # source, owned by whoever owns that).
@@ -3939,7 +4095,7 @@ async def _google_company_items(
 # after it, only read; every other name is checked as a write (fail closed:
 # a new write verb is covered).
 _GOOGLE_READ_VERBS = frozenset({
-    "check", "debug", "get", "inspect", "list", "query", "read", "search",
+    "check", "debug", "get", "inspect", "list", "query", "read", "render", "search",
 })
 
 
@@ -3967,7 +4123,7 @@ async def _check_google_file_write(
     """Keep Google writes in files and folders the Executive's own account
     owns or the company's own (see `_GOOGLE_WRITTEN_FILE_KEYS`). Fail closed
     when an owner can't be read. ``tapped``: a rename or move the person
-    approved on a card, so only the folder it goes to is checked."""
+    approved on a card, so only where it goes is checked."""
     if _google_reads_only(tool) or tool in _GATED_DRIVE_TOOLS:
         return None
     files = [] if tool in _GOOGLE_SOURCE_ONLY_TOOLS or tapped else _google_ids(arguments, _GOOGLE_WRITTEN_FILE_KEYS)
@@ -5739,6 +5895,11 @@ class MCPGateway:
             if isinstance(disclosed, str):
                 return disclosed
             wire_arguments = disclosed
+        elif tool_name in _GATED_CALENDAR_TOOLS or normalized in _M365_INVITE_TOOLS:
+            invited = _with_invite_line(tool_name, normalized, arguments)
+            if isinstance(invited, str):
+                return invited
+            wire_arguments = invited
         def _wire_input() -> dict[str, Any]:
             # An ERPNext call carries a fresh caller assertion each time it goes out.
             return {
@@ -5861,9 +6022,13 @@ class MCPGateway:
             from openexecutive.orchestrator.answer_check import note_erpnext_result
 
             failed = bool(getattr(result, "isError", False)) or _is_error_payload(result_text)
-            note_erpnext_call(normalized, arguments, failed=failed)
+            # A refusal the MCP client renders as text ("Tool error: ...") is
+            # no read either: it never names the list, call or view an answer
+            # came from, nor gives its figures.
+            read_refused = failed or str(result_text).lstrip().startswith(_ERROR_TEXT_PREFIXES)
+            note_erpnext_call(normalized, arguments, failed=read_refused)
             # On a turn being checked, what its figures may come from.
-            note_erpnext_result(normalized, arguments, result_text, failed=failed)
+            note_erpnext_result(normalized, arguments, result_text, failed=failed, refused=read_refused)
         return result_text
 
     def _refuse_changed_erpnext_tool(self, tool_name: str) -> str:

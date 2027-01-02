@@ -938,32 +938,34 @@ async def create_slack_app():
         # the same DB — under contention an inline call would stall the whole
         # application event loop for that long.
         from openexecutive.audit import log_event as audit_log
-        await asyncio.to_thread(
-            audit_log,
-            "integration_inbound",
-            f"Inbound slack from user={slack_user_id} channel={event.get('channel', '')}: {cleaned[:160]}",
-            actor="slack",
-            session_id=session_id,
-            details={
-                "channel": "slack",
-                "slack_channel": event.get("channel"),
-                "slack_user": slack_user_id,
-                "ts": event.get("ts"),
-                "thread_ts": thread_ts,
-                "text_len": len(cleaned),
-                "mode": mode,
-            },
-        )
 
         # Roster gate. Slack has no env allowlist — the People roster is
         # the only access control. Drop messages from any Slack user
         # without a matching slack_user_id on a non-archived Person row.
         from openexecutive.people.store import find_person_by_slack_id
-        sender_person = (
-            await asyncio.to_thread(find_person_by_slack_id, slack_user_id)
-            if slack_user_id
-            else None
-        )
+        try:
+            sender_person = (
+                await asyncio.to_thread(find_person_by_slack_id, slack_user_id)
+                if slack_user_id
+                else None
+            )
+        except Exception:
+            # Fail closed, but leave a row (ids only), so /audit shows the
+            # message arrived and wasn't answered.
+            logger.exception("Slack: couldn't look the sender up on People; message dropped")
+            await asyncio.to_thread(
+                audit_log,
+                "integration_inbound",
+                f"Dropped: couldn't check slack user={slack_user_id} on the People roster",
+                actor="slack",
+                session_id=session_id,
+                details={
+                    "channel": "slack",
+                    "slack_user": slack_user_id,
+                    "outcome": "dropped_roster_unreadable",
+                },
+            )
+            return
         if sender_person is None:
             await asyncio.to_thread(
                 audit_log,
@@ -984,6 +986,25 @@ async def create_slack_app():
             if mode in ("dm", "mention") and slack_user_id:
                 await _hold_unknown_sender(event, say, client, mode, slack_user_id, cleaned)
             return
+
+        # The message's own row, with a preview of its words, only once the
+        # sender is on the roster: a rejected one's row above holds ids only.
+        await asyncio.to_thread(
+            audit_log,
+            "integration_inbound",
+            f"Inbound slack from user={slack_user_id} channel={event.get('channel', '')}: {cleaned[:160]}",
+            actor="slack",
+            session_id=session_id,
+            details={
+                "channel": "slack",
+                "slack_channel": event.get("channel"),
+                "slack_user": slack_user_id,
+                "ts": event.get("ts"),
+                "thread_ts": thread_ts,
+                "text_len": len(cleaned),
+                "mode": mode,
+            },
+        )
 
         if thread_unreadable:
             await asyncio.to_thread(

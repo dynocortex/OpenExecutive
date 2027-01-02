@@ -251,7 +251,7 @@ def _good() -> dict[str, str]:
 
 def test_gateway_env_check_passes_a_good_env(tmp_path: Path) -> None:
     _env(tmp_path, _good())
-    _workspace(tmp_path / "ws", {"workspace-mcp": "2.1.0", "certifi": "2026.10.23", "oauthlib": "4.0.1"})
+    _workspace(tmp_path / "ws", {"workspace-mcp": "2.4.2", "certifi": "2026.10.23", "oauthlib": "4.0.1"})
     assert _check_script().main(["x", str(tmp_path), str(tmp_path / "marker"), str(tmp_path / "ws")]) == 0
 
 
@@ -265,10 +265,10 @@ def _workspace(venv: Path, versions: dict[str, str]) -> None:
 @pytest.mark.parametrize(
     ("versions", "problem"),
     [
-        ({"workspace-mcp": "2.1.0", "certifi": "2026.7.22"}, "workspace-mcp env: certifi 2026.7.22 < 2026.10.18"),
-        ({"workspace-mcp": "2.1.0", "oauthlib": "3.3.1"}, "workspace-mcp env: oauthlib 3.3.1 < 4.0.1"),
-        ({"workspace-mcp": "2.2.0"}, "workspace-mcp env: workspace-mcp 2.2.0 != 2.1.0"),
-        ({"certifi": "2026.10.23"}, "workspace-mcp env: workspace-mcp missing != 2.1.0"),
+        ({"workspace-mcp": "2.4.2", "certifi": "2026.7.22"}, "workspace-mcp env: certifi 2026.7.22 < 2026.10.18"),
+        ({"workspace-mcp": "2.4.2", "oauthlib": "3.3.1"}, "workspace-mcp env: oauthlib 3.3.1 < 4.0.1"),
+        ({"workspace-mcp": "2.2.0"}, "workspace-mcp env: workspace-mcp 2.2.0 != 2.4.2"),
+        ({"certifi": "2026.10.23"}, "workspace-mcp env: workspace-mcp missing != 2.4.2"),
     ],
 )
 def test_workspace_env_check(tmp_path: Path, versions: dict[str, str], problem: str) -> None:

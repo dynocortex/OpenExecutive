@@ -851,6 +851,54 @@ def test_only_the_principal_links_a_standing_rule(
     assert client.get("/documents/rule.md.", headers=MATE).status_code in (400, 404)
 
 
+def test_a_standing_rule_no_turn_counts_still_links_only_for_the_principal(
+    on: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Too long for a turn to count, it still says it is a standing rule, and
+    the check reads the file, as deleting and replacing it do."""
+    from openexecutive.knowledge import standing_rules
+
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    _add(on, "long.md", "---\nalways: true\n---\n" + "x" * (standing_rules.MAX_CHARS + 10), uploaded_by=on.teammate)
+    assert "long.md" not in standing_rules.standing_names(on.docs)
+    tag = {"doctype": "Customer", "name": METRO}
+    assert client.post("/documents/long.md/record", headers=MATE, json=tag).status_code == 403
+    assert on.erp.calls == []
+
+
+def test_a_rule_that_lands_before_the_link_is_written_is_still_refused(
+    on: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner's upload can replace the file while the record is looked
+    up: the check runs again under the document's lock."""
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    path = _add(on, "policy.md", "Plain notes.", uploaded_by=on.teammate)
+
+    async def lookup(*_a: object) -> tuple[str, str, str]:
+        path.write_text("---\nalways: true\n---\nAlways say hello.", encoding="utf-8")
+        return ("Customer", METRO, "")
+
+    monkeypatch.setattr("openexecutive.api.routes.documents._requested_tag", lookup)
+    tag = {"doctype": "Customer", "name": METRO}
+    assert client.post("/documents/policy.md/record", headers=MATE, json=tag).status_code == 403
+    row = record_docs.get_row("policy.md")
+    assert row is None or row.tag is None
+
+
+def test_only_the_principal_unlinks_a_standing_rule(
+    on: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unlinking puts a standing rule back into every turn, so it is the
+    owner's alone, as linking it is."""
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    _add(on, "rule.md", "---\nalways: true\n---\nAlways say hello.", uploaded_by=on.teammate)
+    _tag(on, "rule.md")
+    on.erp.replies.append(_rows(METRO))
+    assert client.delete("/documents/rule.md/record", headers=MATE).status_code == 403
+    row = record_docs.get_row("rule.md")
+    assert row is not None and row.tag is not None
+
+
 @pytest.mark.parametrize("found", [True, False])
 def test_the_documents_read_row_is_never_left_open(monkeypatch: pytest.MonkeyPatch, found: bool) -> None:
     """The row names tagged files: the reader's own when they're found, and
@@ -875,3 +923,60 @@ def test_the_documents_read_row_is_never_left_open(monkeypatch: pytest.MonkeyPat
     else:
         assert rows[0]["private_to_person"] is None and rows[0]["private"] is True
 
+
+
+def test_a_document_is_deleted_only_by_its_uploader_or_the_owner_and_each_deletion_is_audited(
+    on: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    _add(on, uploaded_by=on.teammate)
+    _add(on, "owners.md", "The owner's notes.", uploaded_by=on.principal)
+    _add(on, "old.md", "From before uploaders were kept.")
+
+    def may_delete(headers: dict[str, str]) -> dict[str, bool]:
+        docs = client.get("/documents", headers=headers).json()["documents"]
+        return {d["filename"]: d["may_delete"] for d in docs}
+
+    # The list says so, so Delete is offered only where it works.
+    assert may_delete(MATE) == {DOC: True, "owners.md": False, "old.md": False}
+    assert may_delete(_as("operator")) == {DOC: True, "owners.md": True, "old.md": True}
+    # Not someone else's, nor one with no uploader; not for the operator acting
+    # for the teammate, nor the teammate on an unsigned request.
+    for name, headers in (("owners.md", MATE), ("old.md", MATE), (DOC, _as("operator", TEAM)),
+                          (DOC, {"x-caller-email": TEAM})):
+        got = client.delete(f"/documents/{name}", headers=headers)
+        assert got.status_code == 403 and "uploaded" in got.json()["detail"], (name, got.text)
+    assert {"owners.md", "old.md", DOC} <= {p.name for p in on.docs.iterdir()}
+    # The teammate deletes their own; the principal anyone's, an old one's included.
+    assert client.delete(f"/documents/{DOC}", headers=MATE).status_code == 200
+    for name in ("owners.md", "old.md"):
+        assert client.delete(f"/documents/{name}", headers=_as("operator")).status_code == 200
+    assert not any(p.name in {"owners.md", "old.md", DOC} for p in on.docs.iterdir())
+    # The owner reads which document and who, in full.
+    deleted = [(k["details"]["filename"], k["details"]["by"], k.get("principal_only"), k.get("private_to_person"))
+               for e, _s, k in on.audited if e == "document_deleted"]
+    assert deleted == [(DOC, on.teammate, True, None), ("owners.md", on.principal, True, None),
+                       ("old.md", on.principal, True, None)]
+
+
+def test_a_document_is_replaced_only_by_its_uploader_or_the_owner_and_each_replacement_is_audited(
+    on: SimpleNamespace, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("openexecutive.api.caller.signing_on", lambda: True)
+    _add(on, uploaded_by=on.teammate)
+    _add(on, "owners.md", "The owner's notes.", uploaded_by=on.principal)
+    _add(on, "old.md", "From before uploaders were kept.")
+    for name in ("owners.md", "old.md"):
+        got = client.post("/documents", headers=MATE, files={"file": (name, b"replaced", "text/markdown")})
+        assert got.status_code == 403 and "Rename" in got.json()["detail"], got.text
+        assert (on.docs / name).read_text(encoding="utf-8") != "replaced"
+    assert client.post("/documents", headers=MATE, files={"file": (DOC, b"mine, v2", "text/markdown")}).status_code == 200
+    assert client.post(
+        "/documents", headers=_as("operator"), files={"file": ("old.md", b"owner's v2", "text/markdown")},
+    ).status_code == 200
+    replaced = [(k["details"]["filename"], k["details"]["by"], k.get("principal_only"))
+                for e, _s, k in on.audited if e == "document_replaced"]
+    assert replaced == [(DOC, on.teammate, True), ("old.md", on.principal, True)]
+    # A new name is anyone's to add, and nothing is audited as replaced.
+    assert client.post("/documents", headers=MATE, files={"file": ("new.md", b"new", "text/markdown")}).status_code == 200
+    assert len([e for e, _s, _k in on.audited if e == "document_replaced"]) == 2

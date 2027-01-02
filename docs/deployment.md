@@ -267,6 +267,13 @@ Host it like this:
   still stand: the UI's proxy refuses every same-site write except the host list from the
   exact host origin.
 
+The origin also gives an ERP alert's documents their address: *Open* on the alert's card
+and the document names under *What moved* link to `<origin>/desk/<doctype>/<name>`, and
+ERPNext decides who may open them. With several origins listed, a page outside a frame
+uses `OE_DESK_BASE`'s; without that it shows the names as text, since nothing says which
+host is ERPNext. So if the only origin listed isn't an ERPNext site, its links lead
+nowhere useful.
+
 Never list the UI's own origin: its pages' writes would then be judged as a host's and
 refused.
 
@@ -496,12 +503,52 @@ No restart is needed. The address must be the owner's email on the People
 page, and it must not be the Executive's own `EXEC_EMAIL_ADDRESS`. Then turn
 it on in Delegate → Act as me; the setup status page shows the connection.
 
+**The file is a standing key to that mailbox.** It holds the person's
+long-lived refresh token (and, for Gmail, the OAuth client's secret): whoever
+reads it can read, draft and send from that mailbox until the person revokes
+the app's access in their Google or Microsoft account settings. So the API
+keeps it encrypted:
+
+```bash
+# Once, kept with the deployment's other secrets, never on /data:
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# → DELEGATION_CREDENTIALS_KEY=<that value> in the API's environment
+docker compose stop api
+docker compose run --rm --no-deps api openexecutive delegation-credentials --encrypt
+docker compose start api
+```
+
+The connect scripts write a plain file, 0600; the API encrypts it in place
+the first time it reads it, and the command above does every file at once
+(`--dry-run` counts first; without `--encrypt` it reports, counts only).
+Run `--encrypt` with the API stopped, as above: the API guards its own
+rewrites, but not against another process writing the same file.
+With `OE_PUBLIC_DEPLOYMENT` set the key is required: a plain file is never
+used there, and the setup status page names how many are plain or can't be
+opened with the key. A backup of `/data` then holds only encrypted files,
+which are useless without the key, so keep the key out of that backup. Lose
+the key, and each person connects their mailbox again.
+
+Encrypting doesn't reach copies made before it: a backup, snapshot or
+deleted file from when the file was plain still holds a working token. If
+plain files existed, have each person revoke the app's access and connect
+again (or wait until those backups have expired). Likewise, to disconnect
+someone, they revoke the access in their Google or Microsoft account and
+you delete the file; deleting it alone leaves older copies usable.
+
 **Team members (optional).** Set `DELEGATION_TEAM_MEMBERS=true` and the owner
 gets **Let team members use it** in Delegate → Act as me. Once they turn it
 on, each team member connects their own Gmail or Outlook the same way (the script with
 their own address, one file each in the same directory) and turns it on for
 themselves. A team member's mail, drafts, reply cards and audit rows are
 theirs alone: the owner sees only who uses it and how much.
+
+**When someone leaves.** Archiving a person on the People page deletes their
+credential file from `DELEGATION_GOOGLE_CREDENTIALS_DIR` (each of their
+addresses). That stops the Executive using the grant, but the grant itself
+lives at Google or Microsoft: revoke it there too (the Google account's
+third-party access, or the Microsoft account's app permissions). The owner
+can't be archived; make someone else the owner first.
 
 ---
 
@@ -573,9 +620,17 @@ keeps people's words (the text of each turn, tool call, specialist consult,
 incoming message and knowledge search, and of the checks and passes over them)
 for `CHAT_TURN_TEXT_DAYS`, 90 days by default, and clears them at once when a
 conversation is deleted or a person is removed; the rows themselves stay, with
-their times, codes and counts. Records of decisions keep their wording: changed
-company facts, alert and approval cards, what was done from a card, goals and
-watches, document and workflow names, and the reason typed when pausing. The
+their times, codes and counts. Records of decisions keep their wording for 6
+months (183 days): changed company facts, alert and approval cards, what was
+done from a card, goals and watches, what a watched public source said,
+document and workflow names, and the reason typed when pausing. After that
+their words go too, from the audit log's rows (counted from each row's time),
+from cards that were decided, dismissed or closed (counted from when they
+closed; an open or snoozed card keeps its words), and from the stored text of
+watched sources' signals (counted from when they were dealt with; one held for
+a digest keeps its text until sent). Cards closed before the upgrade count from the
+upgrade unless they were approved and their approval's finishing time is
+known. A card whose words were cleared can't be reopened. The
 email address of whoever acted or signed in becomes their person number after
 the same period (never on a delete or a removal). An email from someone outside
 the team belongs to no conversation and no person here, so only the period
@@ -585,7 +640,8 @@ archived, in the live database and in every client slot's saved copy, then
 compacts the database file once. An installation that
 must keep these words, or needs time first, sets `CHAT_TURN_TEXT_DAYS=keep`
 **before upgrading**: the audit log then keeps them through the period, a
-delete and a removal, and the answer check's record of changed sentences keeps
+delete and a removal, decision records and closed cards keep theirs past 6
+months, and the answer check's record of changed sentences keeps
 its text past its 30 days. It holds the audit log alone, so it isn't a full
 legal hold. Two things it doesn't stop: deleting a conversation still deletes
 the conversation itself, and the nightly demo reset still deletes demo people's
@@ -1078,7 +1134,7 @@ The same list holds the stalled-approvals watch job: with
 `oe_connector_alert_readers` entry, `"approvers"`, on the site), each
 approval's own people get a notice of their own besides the principal's:
 those who may cover for someone away or a slow approval, the people it waits
-on, and whoever asked. Each sees only their own rows, can dismiss a row (from Home, once its control ships),
+on, and whoever asked. Each sees only their own rows, can dismiss a row through the API (Home has no button for it),
 and gets the notice's title alone in their own chat, outside their quiet
 hours. Until it is listed, the principal alone hears of stalled approvals;
 taking it off the list closes the readers' notices at the job's next run.
@@ -1712,7 +1768,7 @@ Then check:
 ### A customer's or supplier's story (optional)
 
 A person can ask what is going on with one customer or supplier ("What's
-going on with Metro before my call?"). Two reads answer it, each as the
+going on with Corlington before my call?"). Two reads answer it, each as the
 person asking: the ERP's `party_activity` (that party's open orders,
 deliveries, unpaid invoices, payments, reminders, quotations, projects,
 issues, feedback and contracts in one company), and `my_dealings_with`, their
@@ -2181,9 +2237,14 @@ docker compose exec -T api openexecutive draft-seals > seals.json
 bench --site <site> oe-connector-verify-drafts --expect seals.json
 ```
 
-`draft-seals` reads the API's ledger only and prints row hashes and their places
-in the chain. It exits 1 when the ledger holds no seals, so a wrong or empty
-ledger never passes.
+`draft-seals` reads the API's ledger and its private `watch_proposal` audit rows,
+and prints row hashes and their places in the chain: each draft card's, and each
+rule a watch job proposed (keyed `rule:<name>:propose`, the proposal's name in
+ERPNext). It exits 1 when there are no seals, so a wrong or empty ledger never
+passes. Listing a rule's proposal lets `--expect` excuse that rule's decision rows
+made in the desk (enable, dismiss, stale, withdraw) without a seal of their own;
+one after the last recorded row is not compared, so check the chain's tail too.
+A proposal that timed out but was written stays flagged for good (there is no way to record its seal afterwards), so look at it once.
 
 ### Stopping ERPNext access
 
@@ -2304,6 +2365,72 @@ undone by rolling the image back — check what changed under `*/store.py` befor
 relying on it. Additive column migrations (the common case — every column has a
 default and older builds name their columns explicitly) are safe to roll back
 over; a rolled-back build simply ignores the newer columns.
+
+**Erasing a former teammate's chats and notes.** On the client's written
+request, and only for someone already archived:
+
+```bash
+# 1. Dry run: lists what would go (ids, dates, counts; never what was said) and prints a code
+docker compose exec api openexecutive erase-former-teammate --person-id 42
+# 2. Erase exactly that list, naming the request (a reference, never its text)
+docker compose exec api openexecutive erase-former-teammate --person-id 42 \
+  --code <the dry run's code> --request-ref <the request's reference>
+```
+
+The person id is on their People page, or in `GET /people?include_archived=true`
+as the owner.
+
+What goes: their conversations, and with them the words of those
+conversations in the audit log (not under a legal hold,
+`CHAT_TURN_TEXT_DAYS=keep`). **A chat they shared goes for everyone it was
+shared with.** Also what peer memory (Honcho) holds of them and of those
+chats, their chat topics, their notes (pinned ones included), their "How I
+write" profile, the lessons drawn from their chats and the figures worked
+out in them.
+
+The command doesn't touch their Act as me credential file. Archiving deletes
+it now, but not for someone archived on an older version, so check for it, for
+each address they had, and delete it if it's there, unless someone on the team
+uses that address now (archiving frees it, and the file is then theirs):
+
+```bash
+docker compose exec api python -c "from openexecutive.delegation.gmail import credential_path as p; print(p('<their address>'))"
+```
+
+Then revoke the grant itself (**When someone leaves**, above). If someone on the
+team uses that address now, this can end their own connection too, and they then
+have to connect it again.
+
+What stays: their messages in chats other people own, and company facts
+recorded from their words, which are the company's. So do these, which the
+command counts when it lists and when it erases, for the answer to the client:
+
+- the approval cards they were the approver of, with their full text (a reply
+  drafted for their mailbox, for example), whether decided or passed to the
+  account owner when they were archived;
+- the account owner's Home notices about those cards and about their
+  workflows, which name them;
+- the workflows that passed to the account owner, whose steps can hold their
+  words. They are counted from the archive's audit row, so 0 can also mean
+  that the row is missing;
+- the workflow runs they started, with their output;
+- the documents they uploaded. An upload from before uploaders were recorded
+  isn't counted.
+
+Backups taken before
+still hold the data until they age out (14 days for a hosted install's
+nightly backups); the command says so, for the answer to the client.
+
+It writes a `person_data_erasure_started` audit row with the reference and
+everything planned before it deletes anything, and `person_data_erased`
+with the counts and peer memory's status when it's done. Then it rewrites
+the database file (`VACUUM`, and empties its write-ahead log), so the
+deleted words aren't readable in it. It can't be undone.
+
+- A changed list makes the code stale: run the dry run again.
+- If peer memory can't be reached, it stops before deleting anything here: run it again.
+- If it stops partway, it says so: run the dry run again and erase what it lists. The started row keeps the full plan.
+- If another connection (the running API) holds the file, it retries, then exits with "Not finished": the rows are gone, but deleted words may still be in the file. Run the dry run and the erase again when the API is quiet (stop it if need be); with nothing left to delete, it only rewrites the file.
 
 **Backups.** There is no snapshot cron in this repo. `/data/episodic_memory.db`
 is the irreplaceable part (Chroma rebuilds from source documents), so back it up

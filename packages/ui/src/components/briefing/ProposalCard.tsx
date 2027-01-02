@@ -1,6 +1,7 @@
 "use client";
 
 import { useProductName } from "@/components/embed/EmbedProvider";
+import { useErpnextRecord } from "@/components/useErpnextRecord";
 import Link from "next/link";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -167,6 +168,7 @@ export default function ProposalCard({
   emphasized?: boolean;
 }) {
   const product = useProductName();
+  const opensRecord = useErpnextRecord();
   // Local edit-mode state. Entering edit mode replaces the body with a
   // textarea pre-filled with the proposal body; the action row becomes
   // Cancel / Send approval. Send approval pipes the edited text up through
@@ -331,6 +333,14 @@ export default function ProposalCard({
       }
       case "discuss":
         return null;
+      // The ERP document the alert is about: in the host's desk, or a new tab.
+      case "open_record": {
+        const opens = opensRecord(proposal.record);
+        if (!opens) return null;
+        return opens.openInHost
+          ? { label: a.label, onSelect: opens.openInHost }
+          : { label: a.label, href: opens.href, external: true };
+      }
       default:
         return a.href ? { label: a.label, href: a.href, external: a.external } : null;
     }

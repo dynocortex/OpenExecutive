@@ -658,14 +658,14 @@ def _held_row(held: Sequence[Status], today: date) -> CardSpec:
     values = []
     for status in held:
         late = status.late
-        # The count and date first, the title shortened, so the line keeps
-        # them within its width.
+        # The project first, as the row's label says, its title shortened so
+        # the count and date after it stay within the line's width.
         said = (
             f"{_plural(len(late), 'overdue task')}, the oldest due {late[0].due.isoformat()}: "
             f"{_short(late[0].subject, SUBJECT_SHOWN)}"
             if late else "no overdue task"
         )
-        values.append(("Project", f"{said}; {_short(status.project.title, TITLE_SHOWN)}"))
+        values.append(("Project", f"{_short(status.project.title, TITLE_SHOWN)}, {said}"))
     return CardSpec(key=f"on-hold:{today.isoformat()}", summary="On hold", values=tuple(values))
 
 

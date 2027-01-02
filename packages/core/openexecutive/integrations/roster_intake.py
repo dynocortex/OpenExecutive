@@ -3,6 +3,11 @@
 An inbound adapter that meets a sender who is not on the roster — and is not
 one of the principal's contacts — calls ``intake``. That:
 
+0. drops it quietly when the sender's account is already someone's on the
+   roster, a suspended person's (``people.store.chat_id_holder`` /
+   ``address_holder``): no request, no card, no reply. A suspended person
+   is out of every access decision, and a card or a reply would only say
+   who they are;
 1. holds the message on the sender's pending request (opening one if needed);
 2. on a new request, puts a private card on the principal's /today and tells
    the principal on their preferred channel (a chat DM they can answer in
@@ -44,6 +49,17 @@ ACK_TEXT = (
     "waiting for confirmation before I can reply."
 )
 ACK_SUBJECT = "Your message was received"
+
+
+def chat_ack_text() -> str:
+    """``ACK_TEXT`` as a chat app sends it: with the AI line that names
+    nobody (``disclosure.BARE_MAIL_LINE``), as the email version gets from the
+    gateway, unless AI disclosure is off."""
+    from openexecutive.orchestrator import disclosure
+
+    if not disclosure.enabled():
+        return ACK_TEXT
+    return f"{ACK_TEXT}\n\n_{disclosure.BARE_MAIL_LINE}_"
 
 # How a chat adapter replays one held message. Returns True when the message
 # was handed to the Executive.
@@ -139,6 +155,17 @@ async def intake(
         return None
 
 
+def _holder(channel: str, channel_ref: str) -> int | None:
+    """Who on the roster already holds this sender's account, a suspended
+    person included (an active one never reaches intake); else None."""
+    from openexecutive.people import store
+
+    if channel == "email":
+        return store.address_holder(channel_ref)
+    field = rr.CHANNEL_FIELD.get(channel)
+    return store.chat_id_holder(field, channel_ref) if field else None
+
+
 async def _intake(
     channel: str,
     channel_ref: str,
@@ -152,6 +179,10 @@ async def _intake(
 ) -> rr.RosterRequest | None:
     from openexecutive.people.store import find_principal_person
 
+    holder = await asyncio.to_thread(_holder, channel, channel_ref)
+    if holder is not None:
+        logger.info("roster_intake: a message on %s from person %s, who is suspended, dropped", channel, holder)
+        return None
     principal = await asyncio.to_thread(find_principal_person)
     if principal is None:
         return None
@@ -209,7 +240,8 @@ async def _acknowledge(
         rr.claim_ack, channel, request.channel_ref, request_id=request.id
     ):
         try:
-            await send_ack(ACK_TEXT)
+            # The email path sends its own copy, which the gateway marks.
+            await send_ack(chat_ack_text())
             _audit(
                 "roster_ack_sent",
                 f"Told a new {rr.channel_label(channel)} sender their message is waiting",
@@ -732,6 +764,7 @@ async def _reply_to_principal(gateway: Any, to: str, request: rr.RosterRequest, 
 __all__ = [
     "ACK_SUBJECT",
     "ACK_TEXT",
+    "chat_ack_text",
     "after_roster_write",
     "answer",
     "default_kind",

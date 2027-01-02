@@ -8,7 +8,8 @@ import { SessionsProvider } from "@/components/sessions/SessionsContext";
 import AppShell from "@/components/shell/AppShell";
 import { WorkspaceProvider } from "@/components/workspace/WorkspaceContext";
 import { brandIconUrl, iconUrl } from "@/lib/brandIcon.server";
-import { HOST_ORIGINS, PRODUCT_NAME } from "@/lib/hostConfig";
+import { erpnextDeskRoot } from "@/lib/erpnextLinks";
+import { DESK_BASE, HOST_ORIGINS, PRODUCT_NAME } from "@/lib/hostConfig";
 import packageJson from "../../package.json";
 import "./globals.css";
 
@@ -57,6 +58,7 @@ export default async function RootLayout({
         <AuthProvider>
           <EmbedProvider
             hostOrigins={[...HOST_ORIGINS.origins]}
+            deskRoot={erpnextDeskRoot(DESK_BASE, HOST_ORIGINS.origins)}
             productName={PRODUCT_NAME}
             brandIconUrl={brandIconUrl()}
             version={packageJson.version}

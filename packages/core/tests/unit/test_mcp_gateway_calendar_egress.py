@@ -79,6 +79,20 @@ def test_roster_attendee_passes() -> None:
     assert json.loads(result).get("id") == "evt123"
 
 
+def test_the_invitation_that_goes_out_says_it_is_an_ai(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The line is added to what goes to the calendar only, after the gates."""
+    from openexecutive.orchestrator.disclosure import BARE_MAIL_LINE
+
+    monkeypatch.setenv("AI_DISCLOSURE", "true")
+    gateway, session_call = _make_gateway()
+    arguments = {"action": "create", "summary": "Sync", "start_time": "2025-06-01T10:00:00Z",
+                 "end_time": "2025-06-01T11:00:00Z", "attendees": ["alice@example.com"], "description": "Agenda"}
+    _call(gateway, arguments, ["alice@example.com"])
+    sent = session_call.await_args.args[1]["arguments"]
+    assert sent["description"] == f"Agenda\n\n---\n{BARE_MAIL_LINE}"
+    assert arguments["description"] == "Agenda"
+
+
 def test_non_roster_attendee_blocked() -> None:
     gateway, session_call = _make_gateway()
     result = _call(

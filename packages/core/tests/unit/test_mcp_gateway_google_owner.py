@@ -82,6 +82,9 @@ def test_a_write_to_its_own_file_runs() -> None:
     ("create_drive_file", {"file_name": "t", "content": "Q3", "folder_id": "d1"}),
     ("copy_drive_file", {"file_id": "own", "parent_folder_id": "d1"}),
     ("update_drive_file", {"file_id": "own", "add_parents": "own,d1"}),
+    ("create_sheet", {"spreadsheet_id": "own", "source_sheet_name": "Q3", "destination_spreadsheet_id": "d1"}),
+    ("create_sheet", {"spreadsheetId": "own", "sourceSheetName": "Q3", "destinationSpreadsheetId": "d1"}),
+    ("create_sheet", {"spreadsheet_id": "own", "source_sheet_name": "Q3", "Destination-Spreadsheet-ID": " d1 "}),
     # A name the read list doesn't know is checked as a write.
     ("replace_doc_text", {"document_id": "d1", "text": "Q3"}),
     ("get_and_clear_values", {"spreadsheet_id": "d1"}),
@@ -91,6 +94,33 @@ def test_a_write_into_someone_elses_file_or_folder_is_refused(tool: str, args: d
     error = json.loads(_call(gateway, tool, args))["error"]
     assert "Executive's own" in error
     assert not _ran(session_call, tool)
+
+
+@pytest.mark.usefixtures("_company")
+@pytest.mark.parametrize("destination", ["own", "ours"])
+def test_a_sheet_is_copied_into_its_own_or_a_company_spreadsheet(destination: str) -> None:
+    gateway, session_call = _gateway({"own": OWN, "ours": TEAM_OWNED.replace("ID: d1", "ID: ours")})
+    out = _call(gateway, "create_sheet", {
+        "spreadsheet_id": "own", "source_sheet_name": "Q3", "destination_spreadsheet_id": destination,
+    })
+    assert "error" not in json.loads(out) and _ran(session_call, "create_sheet")
+    looked_up = [c.args[1]["arguments"]["file_id"] for c in session_call.call_args_list
+                 if c.args[1]["tool_name"] == gw_module._GOOGLE_OWNER_LOOKUP_TOOL]
+    assert destination in looked_up
+
+
+def test_where_a_sheet_is_copied_is_checked_after_a_tap_too() -> None:
+    gateway, _ = _gateway({"own": OWN, "d1": THEIRS})
+    arguments = {"spreadsheet_id": "own", "source_sheet_name": "Q3", "destination_spreadsheet_id": "d1"}
+    with patch.object(gw_module, "get_settings", return_value=SimpleNamespace(exec_email_address=EXEC_ADDR)):
+        refused = asyncio.run(gw_module._check_google_file_write(
+            gateway._session, "google_workspace__create_sheet", arguments, tapped=True,
+        ))
+        assert refused is not None and "Executive's own" in refused
+        arguments["destination_spreadsheet_id"] = "own"
+        assert asyncio.run(gw_module._check_google_file_write(
+            gateway._session, "google_workspace__create_sheet", arguments, tapped=True,
+        )) is None
 
 
 def test_an_unreadable_owner_is_refused() -> None:
@@ -121,6 +151,7 @@ def test_reads_the_root_folder_and_a_plain_copy_need_no_lookup() -> None:
     for tool, args in [
         ("get_doc_content", {"document_id": "d1"}),
         ("read_sheet_values", {"spreadsheet_id": "d1", "range_name": "A1"}),
+        ("render_page_to_image", {"presentation_id": "d1", "page_object_id": "p1"}),
         ("create_doc", {"title": "t", "folder_id": "root"}),
         ("create_spreadsheet", {"title": "t"}),
         ("copy_drive_file", {"file_id": "d1"}),
