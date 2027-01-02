@@ -22,7 +22,11 @@ never anyone else), it:
    conversations, their kept ERP files, and what peer memory (Honcho) holds
    of them. On a row that is someone else's or the company's, only their
    number is emptied (``BLANKED``), or the row stays as it is and is counted
-   for a person to decide (``KEPT``, each with its reason). Rows that name
+   for a person to decide (``KEPT``, each with its reason). An approval card
+   they were the approver of goes unless it was decided: then its row stays
+   as the record of who decided what, when and with what result, without its
+   words (``CARD_WORDS``); an approval that stopped half way closes as failed.
+   Rows that name
    only the conversation they came from are found by it (``HANGING``,
    ``_from_their_chats``): what they sent or asked for goes, and a card
    someone else decides is kept and counted. Every column that can hold a
@@ -44,14 +48,16 @@ never anyone else), it:
    address, name or chat handle. The saved copies of other clients' databases
    (``_client_slots``) are searched the same way, never changed.
 
-It prints counts and table names only, never a name, address or text. With
-no ``--apply`` it changes nothing and prints what it would do: it reads the
-database and the search index's own SQLite file opened immutable, so no file
-beside them is made or touched, and never opens the search index's client. A
-file with changes still waiting beside it (a ``-wal`` or ``-journal`` that
-holds any), or an index with queued writes its segment hasn't applied, both
-left by a process that didn't stop cleanly, can't be read that way: the
-report refuses, and starting the API and stopping it again writes them in.
+It prints counts, table names and the numbers of decided cards
+(``decided_cards``: a person looks at each before ``--apply`` takes its words),
+never a name, address or text. With no ``--apply`` it changes nothing and
+prints what it would do: it reads the database and the search index's own
+SQLite file opened immutable, so no file beside them is made or touched, and
+never opens the search index's client. A file with changes still waiting beside
+it (a ``-wal`` or ``-journal`` that holds any), or an index with queued writes
+its segment hasn't applied, both left by a process that didn't stop cleanly,
+can't be read that way: the report refuses, and starting the API and stopping
+it again writes them in.
 
 **Before running it:** delete (or disable) their user in the identity
 provider, or the directory sync brings them back. Stop the API, so nothing
@@ -607,13 +613,30 @@ REWORDED: dict[Column, dict[str, str]] = {
     },
 }
 
+# A card that was decided: approved or refused, whatever came of it. One with
+# a resolver is decided too (a dismissal can be stored as "no answer"). The
+# rest waited, lapsed or was closed from outside, and says nothing of anyone.
+DECIDED_STATUSES: tuple[str, ...] = (
+    "approved_unchanged", "approved_with_edit", "executed", "executing", "failed", "rejected", "reversed",
+)
+# What takes the place of a decided card's words. "private" keeps the bare row
+# out of everyone's list but the account owner's. The conversation can be named
+# by a chat handle and the key by an address or a domain, so both go too. The
+# number of what it made (``external_event_id``) stays.
+CARD_WORDS: dict[str, str | None] = {
+    "proposed_payload_json": '{"private": true}', "final_payload_json": None, "reversal_reason": None,
+    "idempotency_key": None, "originating_session_id": None,
+}
+CARDS = Column("decision_instances", "approver_person_id")
+
 # Rows kept with their number, and why. Counted and printed, so a person can
 # decide on each; the number leads to a People row that is blank by then.
 KEPT: dict[Column, str] = {
     Column("audit_log", "private_to_person"): "emptied, others could read the row; its words are cleared",
     Column("alerts", "routed_to_person_id"): "someone else's alert; emptied, it would be shown to other people",
     Column("alert_approvals", "approved_by_person_id"): "who approved someone else's alert",
-    Column("decision_instances", "resolver_person_id"): "who decided someone else's card",
+    Column("decision_instances", "resolver_person_id"): "who decided a card",
+    CARDS: "the record of a decided card, without its words",
     Column("chat_messages", "sender_person_id"):
         "their message in someone else's chat; emptied, it would read as the chat owner's",
     Column("chat_messages", "feedback_by_person_id"): "their rating in someone else's chat",
@@ -662,10 +685,72 @@ KEPT_FROM_CHATS: dict[str, str] = {
 
 def own_columns() -> list[Column]:
     """Every column whose rows are theirs alone: the installed demo reset's
-    and THEIRS. The deletes and the read-back both go through this."""
+    and THEIRS. The deletes and the read-back both go through this. Not the
+    cards they approve, which the demo reset deletes: see ``_cards``."""
     from openexecutive.cli import demo_reset
 
-    return list(dict.fromkeys([*(Column(t, c) for t, c in demo_reset.PERSON_STATE), *THEIRS]))
+    own = dict.fromkeys([*(Column(t, c) for t, c in demo_reset.PERSON_STATE), *THEIRS])
+    own.pop(CARDS, None)
+    return list(own)
+
+
+def _cards(tables: dict[str, set[str]], person_id: int, *, decided: bool) -> tuple[str, list[Any]] | None:
+    """The WHERE for the cards they are the approver of: decided, or not."""
+    if not {CARDS.name, "status", "resolver_person_id"} <= tables.get(CARDS.table, set()):
+        return None
+    was = f"(status != 'proposed' AND (resolver_person_id IS NOT NULL OR status IN ({','.join('?' * len(DECIDED_STATUSES))})))"
+    return f"{CARDS.name} = ? AND {'' if decided else 'NOT '}{was}", [person_id, *DECIDED_STATUSES]
+
+
+def _count_cards(
+    conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int, *, decided: bool, with_words: bool = False
+) -> int:
+    where = _cards(tables, person_id, decided=decided)
+    if where is None:
+        return 0
+    sql, params = where
+    if with_words:
+        sql += f" AND ({' OR '.join(f'{c} IS NOT ?' for c in CARD_WORDS)})"
+        params = [*params, *CARD_WORDS.values()]
+    return int(conn.execute(f"SELECT COUNT(*) FROM {CARDS.table} WHERE {sql}", params).fetchone()[0])  # noqa: S608
+
+
+def decided_cards(conn: sqlite3.Connection, person_id: int) -> list[dict[str, Any]]:
+    """The cards whose row stays, by number, so each can be looked at before
+    its words go. Nothing a person wrote is in this."""
+    where = _cards(_tables(conn), person_id, decided=True)
+    if where is None:
+        return []
+    rows = conn.execute(
+        f"SELECT id, decision_class, status FROM {CARDS.table} WHERE {where[0]} ORDER BY id", where[1]  # noqa: S608
+    )
+    return [{"id": int(r[0]), "kind": r[1], "status": r[2]} for r in rows]
+
+
+def _delete_undecided_cards(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int) -> int:
+    where = _cards(tables, person_id, decided=False)
+    if where is None:
+        return 0
+    return conn.execute(f"DELETE FROM {CARDS.table} WHERE {where[0]}", where[1]).rowcount  # noqa: S608
+
+
+def _clear_decided_cards(conn: sqlite3.Connection, tables: dict[str, set[str]], person_id: int) -> int:
+    where = _cards(tables, person_id, decided=True)
+    if where is None:
+        return 0
+    cleared = conn.execute(
+        f"UPDATE {CARDS.table} SET {', '.join(f'{c} = ?' for c in CARD_WORDS)} WHERE {where[0]}",  # noqa: S608
+        [*CARD_WORDS.values(), *where[1]],
+    ).rowcount
+    # An approval that stopped half way. The app reads from the words whether
+    # it was tried, and without them would let the card wait again, so it
+    # closes as the app closes a tried one.
+    conn.execute(
+        f"UPDATE {CARDS.table} SET status = 'failed', resolved_at = COALESCE(resolved_at, ?)"  # noqa: S608
+        f" WHERE {CARDS.name} = ? AND status = 'executing'",
+        (datetime.now(UTC).isoformat(), person_id),
+    )
+    return cleared
 
 
 def _count_column(conn: sqlite3.Connection, tables: dict[str, set[str]], column: Column, person_id: int) -> int:
@@ -713,7 +798,10 @@ def kept_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> dic
     counts: dict[str, int] = {}
     for column in KEPT:
         name = f"{column.table}.{column.name}"
-        counts[name] = counts.get(name, 0) + _count_column(conn, tables, column, person.id)
+        counts[name] = counts.get(name, 0) + (
+            _count_cards(conn, tables, person.id, decided=True) if column == CARDS
+            else _count_column(conn, tables, column, person.id)
+        )
     cards: set[int] = set()
     if {"originating_session_id", "approver_person_id"} <= tables.get("decision_instances", set()):
         cards = set(_select_in(
@@ -987,6 +1075,8 @@ def table_counts(conn: sqlite3.Connection, person: Person, held: Holdings) -> di
         add(table, _count_in(conn, tables, table, column, getattr(held, which)))
     for own in own_columns():
         add(own.table, _count_column(conn, tables, own, person.id))
+    add(CARDS.table, _count_cards(conn, tables, person.id, decided=False))
+    add(f"{CARDS.table}.words", _count_cards(conn, tables, person.id, decided=True, with_words=True))
     for blanked in BLANKED:
         add(f"{blanked.table}.{blanked.name}", _count_column(conn, tables, blanked, person.id))
     add("scheduled_actions", _from_their_chats(conn, tables, person, held.sessions))
@@ -1253,8 +1343,9 @@ def unmatched_credential_files(conn: sqlite3.Connection) -> int:
 
 
 def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Holdings, dict[str, Any]]:
-    """What they have, counts only. ``at_rest`` (a report): every file read
-    as ``read_only`` opens it at rest, so none is touched."""
+    """What they have: counts, and the numbers of their decided cards.
+    ``at_rest`` (a report): every file read as ``read_only`` opens it at
+    rest, so none is touched."""
     if not paths.db.exists():
         raise Refused("there is no database there")
     conn = read_only(paths.db, at_rest=at_rest)
@@ -1264,6 +1355,7 @@ def survey(paths: Paths, person_id: int, *, at_rest: bool) -> tuple[Person, Hold
         report: dict[str, Any] = {
             "tables": table_counts(conn, person, held),
             "kept": kept_counts(conn, person, held),
+            "decided_cards": decided_cards(conn, person.id),
             "mentions": mention_counts(conn, person),
             "unlinked_sends": unlinked_sends(conn),
             "passed_workflows": passed_workflows(conn, person),
@@ -1399,6 +1491,8 @@ def clear_and_delete_rows(paths: Paths, person: Person, held: Holdings) -> dict[
             add(table, _delete_in(conn, tables, table, column, getattr(held, which)))
         for own in own_columns():
             add(own.table, _delete_column(conn, tables, own, person.id))
+        add(CARDS.table, _delete_undecided_cards(conn, tables, person.id))
+        done["cards_cleared"] = _clear_decided_cards(conn, tables, person.id)
         add("alerts", _delete_in(conn, tables, "alerts", "id", held.alerts))
         add("document_records", _delete_column(conn, tables, Column("document_records", "uploaded_by"), person.id))
         add("sessions", _delete_in(conn, tables, "sessions", "session_id", held.sessions))
@@ -1532,6 +1626,12 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     else:
         print("No audit row says that workflows of theirs went to the account owner. One can be missing, so this "
               "doesn't prove that none did.")
+    half_way = [str(c["id"]) for c in before["decided_cards"] if c["status"] == "executing"]
+    if half_way:
+        print(f"Approval(s) stopped half way, by card number: {', '.join(half_way)}. --apply closes each as failed, and "
+              "the oversight export then says it was not made. It may have been made all the same: look by hand, in "
+              "the ERP, the sent mail or the calendar, while the card still has its words (before --apply), and write "
+              "down what was found.")
     if person.blanked:
         print("Their People row was blank already, so their old name, address and handles can't be searched for: "
               "an empty text_hits proves nothing. Keep the output of the run that blanked it. If that run stopped "
