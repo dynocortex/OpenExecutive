@@ -559,6 +559,8 @@ def test_cli_exposes_sync_and_purge_notion() -> None:
 def test_retriever_labels_notion_below_company(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("NOTION_SYNC_ENABLED", "true")
+    monkeypatch.setenv("NOTION_API_KEY", "secret-test")  # gitleaks:allow
     from openexecutive.knowledge import retriever as retriever_mod
     from openexecutive.knowledge.review_store import ReviewStore
 

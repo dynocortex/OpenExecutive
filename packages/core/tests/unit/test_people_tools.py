@@ -11,6 +11,7 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -30,6 +31,7 @@ from openexecutive.orchestrator.schedule_tools import current_session
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
+from tests.legacy_rows import archive_the_principal
 
 
 @pytest.fixture(autouse=True)
@@ -478,7 +480,7 @@ def test_unlinked_web_user_is_told_how_to_prove_they_are_the_owner() -> None:
 
 
 def test_archived_owner_cannot_change_the_roster(owner_id: int) -> None:
-    people_store.archive_person(owner_id)
+    archive_the_principal(owner_id)
     result = _call(handle_upsert_person, {"full_name": "Cindy Lee"})
     assert result["status"] == "refused"
 
@@ -528,13 +530,15 @@ from openexecutive.orchestrator import people_tools as _people_tools_module  # n
 def _ask_call(
     input_dict: dict, answer: str = "synthesized answer", *, asker: object = "self", shared: bool = False,
     local: str = "",
+    session: object | None = None,
 ) -> dict:
     """Invoke handle_ask_about_person with directional_chat mocked.
 
     ``asker`` is the verified person asking: by default the person whose
     memory is asked about (their own), else an id or None. ``shared`` is
     whether that person shares their work style with the team. ``local``
-    is what our own stores know (``memory.person_recall``).
+    is what our own stores know (``memory.person_recall``). ``session`` is
+    this turn's conversation (default: the web chat, which only the asker reads).
 
     Returns the handler's JSON response merged with `_captured` so tests
     can assert both the wire shape and the values that flowed through
@@ -565,12 +569,14 @@ def _ask_call(
         patch.object(_people_tools_module, "_verified_asker_id", lambda: asker_id),
         patch.object(_people_tools_module, "_shares_work_style", lambda _pid: shared),
         patch.object(_people_tools_module, "_person_name", lambda _pid: "Alice"),
-        patch("openexecutive.memory.person_recall.own_memory", lambda _pid, _q: local and f"own:{local}"),
+        patch("openexecutive.memory.person_recall.own_memory", lambda _pid: local and f"own:{local}"),
         patch("openexecutive.memory.person_recall.work_style", lambda _pid: local and f"style:{local}"),
     ):
-        result_str = asyncio.run(
-            _people_tools_module.handle_ask_about_person(input_dict)
-        )
+        token = current_session.set(session if session is not None else SimpleNamespace(from_web_chat=True))
+        try:
+            result_str = asyncio.run(_people_tools_module.handle_ask_about_person(input_dict))
+        finally:
+            current_session.reset(token)
     parsed = json.loads(result_str)
     parsed["_captured"] = captured
     return parsed
@@ -638,7 +644,8 @@ def test_ask_handler_reports_empty_answer_as_not_found() -> None:
 
 
 def test_ask_handler_falls_back_to_our_own_memory() -> None:
-    """Peer memory off or empty: the person's own notes answer, and a
+    """Peer memory off or empty: the person gets how they like replies
+    (person_recall.own_memory, by id only, never their notes), and a
     teammate who shares gets how they work, never their notes."""
     mine = _ask_call({"person_id": 7, "question": "what did I promise?"}, answer="", local="notes")
     assert mine["answer"] == "own:notes" and mine["found"] is True
@@ -652,6 +659,30 @@ def test_ask_handler_falls_back_to_our_own_memory() -> None:
     # A question about their view of someone else isn't answered from notes.
     view = _ask_call({"person_id": 7, "question": "q", "target_person_id": 8}, answer="", local="x")
     assert view["found"] is False
+
+
+def test_ask_about_themselves_reads_peer_memory_only_in_a_private_conversation() -> None:
+    """Their own peer memory spans every channel, so a conversation others
+    can read (a channel, a shared web chat) gets how they like replies
+    alone, and peer memory isn't asked; a private DM asks it."""
+    channel = SimpleNamespace(
+        origin_channel="slack", session_id="slack-channel-C1", speaker_verified=True, private_chat=False,
+    )
+    shared_web = SimpleNamespace(from_web_chat=True, shared_chat=True)
+    for session in (channel, shared_web):
+        result = _ask_call({"person_id": 7, "question": "what did I promise?"}, local="n", session=session)
+        assert result["answer"] == "own:n" and result["_captured"] == {}
+        view = _ask_call({"person_id": 7, "question": "q", "target_person_id": 8}, session=session)
+        assert view["found"] is False and view["_captured"] == {}
+    dm = SimpleNamespace(origin_channel="slack", session_id="x", speaker_verified=True, private_chat=True)
+    asked = _ask_call({"person_id": 7, "question": "q"}, answer="peer", session=dm)
+    assert asked["answer"] == "peer" and asked["_captured"]["person_id"] == 7
+
+
+def test_ask_about_themselves_counts_a_failed_privacy_check_as_not_private() -> None:
+    with patch("openexecutive.memory.history_chat.private_chat", side_effect=RuntimeError("boom")):
+        result = _ask_call({"person_id": 7, "question": "q"}, answer="peer", local="n")
+    assert result["answer"] == "own:n" and result["_captured"] == {}
 
 
 def test_ask_handler_rejects_missing_person_id() -> None:

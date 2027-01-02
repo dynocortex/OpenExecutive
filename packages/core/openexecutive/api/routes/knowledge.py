@@ -686,14 +686,12 @@ async def search_knowledge(
     n_failures = max(1, min(body.n_failures, _MAX_RESULTS_PER_BUCKET))
     n_external = max(1, min(body.n_external, _MAX_RESULTS_PER_BUCKET))
 
-    def _query_collection(
-        collection: str, n: int, domains: list[str] | None = None
-    ) -> list[dict[str, object]]:
+    def _query_collection(collection: str, n: int) -> list[dict[str, object]]:
         try:
             return store.query(
                 query_text=body.query,
                 collection=collection,
-                domain_filter=effective_domains if domains is None else domains,
+                domain_filter=effective_domains,
                 n_results=n,
             )
         except Exception:
@@ -786,17 +784,16 @@ async def search_knowledge(
         # does retrieve them in chat — showing the very #114 symptom the
         # catch-all fixes.
         from openexecutive.knowledge.record_docs import without_tagged
+        from openexecutive.knowledge.retriever import query_company
 
-        # Never a document tagged to an ERP record (knowledge/record_docs.py).
-        company_hits = _hits_from_chroma(
-            without_tagged(
-                _query_collection(
-                    ChromaDBStore.COMPANY_COLLECTION,
-                    n_company,
-                    domains=_with_general(effective_domains),
-                )
+        try:
+            company_rows = query_company(
+                store, body.query, _with_general(effective_domains), n_company
             )
-        )
+        except Exception:
+            company_rows = []
+        # Never a document tagged to an ERP record (knowledge/record_docs.py).
+        company_hits = _hits_from_chroma(without_tagged(company_rows))
 
     failure_hits: list[SearchHit] = []
     if "failures" in include:

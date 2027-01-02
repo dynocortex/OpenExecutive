@@ -386,3 +386,22 @@ def test_search_company_bucket_is_never_review_filtered(
     data = client.post("/knowledge/search", json={"query": "strategy"}).json()
 
     assert [h["filename"] for h in data["company"]] == ["deck.pdf"]
+
+
+def test_search_company_bucket_never_shows_a_notion_page_left_there(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the chat would surface: ``retrieve()`` never quotes one either."""
+
+    def query(query_text: str, collection: str, **kw: object) -> list[dict[str, object]]:
+        if collection != "company_docs":
+            return []
+        old = {"text": "old wiki page", "metadata": {"filename": "old.md", "type": "notion"}, "distance": 0.1}
+        deck = {"text": "deck", "metadata": {"filename": "deck.pdf"}, "distance": 0.2}
+        return [deck] if kw.get("where") else [old]
+
+    store = MagicMock()
+    store.query.side_effect = query
+    monkeypatch.setattr("openexecutive.api.routes.knowledge._get_store", lambda _request: store)
+    data = client.post("/knowledge/search", json={"query": "renewal"}).json()
+    assert [h["filename"] for h in data["company"]] == ["deck.pdf"]

@@ -1747,19 +1747,29 @@ def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -
     from openexecutive.orchestrator.artifact_records import (
         ArtifactNotFound,
         MalformedArtifactId,
-        current_viewer,
         load_artifact,
+        load_for_turn,
         viewer_for_person,
     )
 
     try:
         # Only one the speaker may see themselves.
-        rec = load_artifact(artifact_id, viewer=current_viewer())
+        rec = load_for_turn(artifact_id)
     except (MalformedArtifactId, ArtifactNotFound) as exc:
         raise LookupError(str(exc)) from exc
     try:
         load_artifact(artifact_id, viewer=viewer_for_person(recipient_id))
     except ArtifactNotFound as exc:
+        from openexecutive.orchestrator.artifact_shares import built_on_erp
+
+        if built_on_erp(rec.id):
+            # Never "attach it to an email": that is refused too.
+            raise LookupError(
+                "its link would not open for this person, and a document made "
+                "from ERP data stays in the app: it is never emailed as a file. "
+                "Tell the person you are talking to that they can download it from their Documents page "
+                "and send it themselves; don't paste it into the message instead"
+            ) from exc
         raise LookupError(
             "its link would not open for this person: a document opens only "
             "for its owner, so attach it to an email or put what they need in "

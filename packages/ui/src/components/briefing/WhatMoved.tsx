@@ -1,12 +1,15 @@
 "use client";
 
+import { useErpnextRecord, type OpensRecord } from "@/components/useErpnextRecord";
 import type { EvidenceTable } from "@/lib/api";
-import { evidenceCellText } from "@/lib/evidenceCells";
+import { evidenceCellText, evidenceRecord } from "@/lib/evidenceCells";
 
 // What moved: the records behind an ERP alert, as ERPNext sent them
 // (GET /today's `evidence`), or behind a dispute card (GET /erpnext/drafts),
-// under its own title. Every cell is rendered as plain text.
+// under its own title. Every cell is rendered as plain text; a `doc` cell's
+// text is a link to the record when one can be made (lib/erpnextLinks.ts).
 export default function WhatMoved({ tables, title = "What moved" }: { tables: EvidenceTable[]; title?: string }) {
+  const opens = useErpnextRecord();
   if (tables.length === 0) return null;
   return (
     <div className="mt-3 space-y-3">
@@ -38,7 +41,10 @@ export default function WhatMoved({ tables, title = "What moved" }: { tables: Ev
                         c.type === "text" || c.type === "doc" ? "" : "text-right tabular-nums whitespace-nowrap"
                       }`}
                     >
-                      {evidenceCellText(c.type, row[c.key], table.currency)}
+                      <Cell
+                        text={evidenceCellText(c.type, row[c.key], table.currency)}
+                        opens={opens(evidenceRecord(c.type, row[c.key]))}
+                      />
                     </td>
                   ))}
                 </tr>
@@ -48,5 +54,27 @@ export default function WhatMoved({ tables, title = "What moved" }: { tables: Ev
         </div>
       ))}
     </div>
+  );
+}
+
+function Cell({ text, opens }: { text: string; opens: OpensRecord | null }) {
+  if (!opens) return <>{text}</>;
+  const { href, openInHost } = opens;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(event) => {
+        // A click asking for a new tab or window gets one.
+        if (!openInHost || event.button !== 0) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        openInHost();
+      }}
+      className="text-accent hover:underline"
+    >
+      {text}
+    </a>
   );
 }

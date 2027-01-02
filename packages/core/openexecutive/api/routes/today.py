@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from openexecutive.alerts.dispatcher import held_note
+from openexecutive.alerts.dispatcher import came_in_while_paused, held_note
 from openexecutive.api.zones import TzQuery, caller_zone
 from openexecutive.briefing.home_rules import (
     CardAction,
@@ -1365,6 +1365,19 @@ def _person_priority(
     return score
 
 
+def _shares_work_style_now(person: Any) -> bool:
+    """Whether ``person`` has "Share my work style with the team" on right
+    now, as a signal in their brief note's cache hash. Off when it can't be
+    read (fails closed)."""
+    try:
+        from openexecutive.memory import history
+
+        return history.can_share_work_style(person) and history.shares_work_style(person.id)
+    except Exception:
+        logger.warning("today: couldn't read work style sharing — treated as off", exc_info=True)
+        return False
+
+
 def _build_today(
     stale_out: list[StaleInsight] | None = None,
     *,
@@ -1538,6 +1551,7 @@ def _build_today(
         # Skip unsaved people (no stable id to key the cache on).
         insight: str | None = None
         if pid:
+            signals["shares_work_style"] = _shares_work_style_now(person)
             input_hash = insights.build_insight_input_hash(signals)
             cached = insights_cache.get(pid)
             if cached is not None and cached.input_hash == input_hash:
@@ -1922,6 +1936,7 @@ def _build_activity(
     include_alert_raised: bool = True,
     exclude_workflows: frozenset[str] = frozenset(),
     audience: ActivityAudience | None = None,
+    without_paused: bool = False,
 ) -> ActivityResponse:
     """Aggregate recent self-initiated Executive activity across sources.
 
@@ -1959,6 +1974,11 @@ def _build_activity(
     the header prompt forbids re-listing the cards. Dropping the source is also
     why this is not a post-pull filter: ``recent_alerts`` would otherwise burn
     the whole pool on closed rows and starve the live ones out of the feed.
+
+    ``without_paused`` leaves out the alerts that came in while paused
+    (``alerts.dispatcher.came_in_while_paused``): the briefs, the reflection
+    and the alert review message people, and nobody is messaged about those,
+    then or later.
 
     Sources, all pulled from the shared SQLite database:
       • scheduled_actions with status='done' — fired follow-ups, nudges,
@@ -2212,6 +2232,8 @@ def _build_activity(
     ) if include_alert_raised else []):
         if is_private_alert(alert) or not visible_alert(alert, None):
             continue  # the rail is shown to everyone
+        if without_paused and came_in_while_paused(alert):
+            continue
         routed = alert.routed_to_person_id
         theirs = viewer_id is not None and routed == viewer_id
         if not (everything or theirs or (teammate and routed is None)):
@@ -2278,6 +2300,10 @@ async def _regen_stale_insights(stale: list[StaleInsight]) -> None:
             logger.exception("today: insight regen failed for person_id=%s", person.id)
             return
         if text and person.id:
+            if _shares_work_style_now(person) != bool(signals.get("shares_work_style")):
+                # The switch changed while the note was written: it may not
+                # match the hash, so leave it for the next load to rebuild.
+                return
             insights_cache.put(insights_cache.PersonInsight(
                 person_id=person.id,
                 input_hash=input_hash,
@@ -2299,6 +2325,27 @@ def _viewer_for(
     if caller_person_id is None:
         return None
     return next((p for p in response.people if p.id == caller_person_id), None)
+
+
+def _cites_paused_alert(text: str, alert_of: dict[str, int]) -> set[str]:
+    """The ``right_now.point_key`` of each point of ``text`` that cites an
+    alert that came in while paused (``alerts.dispatcher.came_in_while_paused``;
+    ``alert_of`` is the header's tag → alert id, outside signals included). Nobody is messaged about those,
+    then or later, so the "Right now" ping leaves them out; Home still shows
+    them. A failed read counts every point that cites an alert."""
+    from openexecutive.alerts.store import paused_alert_ids
+    from openexecutive.briefing.header_context import point_citations
+    from openexecutive.briefing.right_now import point_key
+
+    if not alert_of:
+        return set()
+    try:
+        marked = paused_alert_ids(alert_of.values())
+    except Exception:
+        logger.exception("today: couldn't read the pause marks")
+        marked = set(alert_of.values())
+    held_tags = {tag for tag, aid in alert_of.items() if aid in marked}
+    return {point_key(point) for point, cited in point_citations(text) if cited & held_tags}
 
 
 def _action_proposals(
@@ -2570,6 +2617,7 @@ def _narrative_context(
     scope: str | None = None,
     reader: Reader | None | object = _LOOKUP,
     sources_out: dict[str, dict[str, Any]] | None = None,
+    alerts_out: dict[str, int] | None = None,
 ) -> tuple[str, list[dict[str, Any]] | None]:
     """``(context, activity)`` — the exact user turn the model would receive.
 
@@ -2597,7 +2645,7 @@ def _narrative_context(
     today_data = _with_due_soon(today_data, mode, viewer_desc, scope)
     resolved = _narrative_reader(scope, viewer) if reader is _LOOKUP else reader
     if viewer_desc is None:
-        return _header_context(today_data, viewer, mode, scope, resolved, sources_out)  # type: ignore[arg-type]
+        return _header_context(today_data, viewer, mode, scope, resolved, sources_out, alerts_out)  # type: ignore[arg-type]
     if _nothing_needs_attention(today_data, mode):
         return narrative_cache.QUIET_CONTEXT, None
     activity = _narrative_activity(viewer, viewer_desc)
@@ -2632,6 +2680,7 @@ def _header_context(
     scope: str | None,
     reader: Reader | None,
     sources_out: dict[str, dict[str, Any]] | None = None,
+    alerts_out: dict[str, int] | None = None,
 ) -> tuple[str, list[dict[str, Any]] | None]:
     """Right now's context for a whole-company scope
     (``briefing.header_context``). With nothing moved today it is one of the
@@ -2703,6 +2752,8 @@ def _header_context(
         return narrative_cache.NOTHING_MOVED_CONTEXT, None
     if sources_out is not None:
         sources_out.update(ctx.sources)
+    if alerts_out is not None:
+        alerts_out.update(ctx.alerts)
     return ctx.text, activity
 
 
@@ -3010,9 +3061,13 @@ async def _regen_briefing_narrative_locked(
     started = time.monotonic()
     # The new points that need the principal, by key (right_now_ping).
     important: set[str] = set()
+    # The points about an alert that came in while paused (never pinged).
+    held: set[str] = set()
     # Tag → item for the lines Home can open, and point key → item.
     sources: dict[str, dict[str, Any]] = {}
     pointed: dict[str, dict[str, Any]] = {}
+    # Tag → alert id for every line about an alert (the ping's pause check).
+    alert_tags: dict[str, int] = {}
 
     def prepare() -> tuple[Any, ...] | None:
         # The SQLite reads behind the context: seconds on a slow disk, so run
@@ -3040,6 +3095,7 @@ async def _regen_briefing_narrative_locked(
         reader = _narrative_reader(scope, viewer)
         context, activity = _narrative_context(
             today_data, viewer, viewer_desc, mode, scope, reader=reader, sources_out=sources,
+            alerts_out=alert_tags,
         )
         input_hash = narrative_cache.build_narrative_input_hash(context, scope=scope, mode=mode)
         cached = narrative_cache.get(scope)
@@ -3092,6 +3148,7 @@ async def _regen_briefing_narrative_locked(
 
                     needs_you = needs_you_tags(context)
                     important = {point_key(p) for p, cited in point_citations(text) if cited & needs_you}
+                    held = await asyncio.to_thread(_cites_paused_alert, text, alert_tags)
                 # Right now: a point must cite a line of what moved today.
                 # A draft with nothing left is still cached (as the fixed
                 # line), or every view would pay for the same draft again.
@@ -3117,7 +3174,10 @@ async def _regen_briefing_narrative_locked(
     if scope == narrative_cache.DEFAULT_SCOPE and recorded.new:
         from openexecutive.briefing.right_now_ping import maybe_ping
 
-        ping = await maybe_ping(recorded.new, important, earlier_today=_written_earlier_today(cached))
+        # Home shows these points; the ping, a message, never names an alert
+        # that came in while paused (``_cites_paused_alert``).
+        new_points = [p for p in recorded.new if right_now.point_key(p) not in held]
+        ping = await maybe_ping(new_points, important, earlier_today=_written_earlier_today(cached))
         logger.info("today: right now ping %s", ping.status)
     logger.info(
         "today: narrative regenerated scope=%s ms=%d quiet=%s context_chars=%d",

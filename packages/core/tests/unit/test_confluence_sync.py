@@ -689,6 +689,10 @@ async def test_scheduler_dispatches_and_chains(monkeypatch: pytest.MonkeyPatch) 
 def test_retriever_labels_confluence_below_company_and_records_the_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("CONFLUENCE_SYNC_ENABLED", "true")
+    monkeypatch.setenv("CONFLUENCE_URL", BASE)
+    monkeypatch.setenv("CONFLUENCE_PERSONAL_TOKEN", "token-test")  # gitleaks:allow
+    monkeypatch.setenv("CONFLUENCE_SYNC_SPACE_KEYS", "ENG")
     from openexecutive.knowledge import retriever as retriever_mod
     from openexecutive.knowledge.review_store import ReviewStore
 

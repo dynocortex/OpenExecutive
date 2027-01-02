@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -132,6 +133,21 @@ def _served_json(raw: str | None) -> str | None:
 
 
 def _served(instance: DecisionInstance, request: Request | None = None) -> DecisionInstance:
+    """``_served_body``, and for a card passed to the principal because its
+    approver left (``people.leaver_cards``), who it was waiting on and what
+    it says."""
+    served = _served_body(instance, request)
+    if not instance.passed_at:
+        return served
+    from openexecutive.people.leaver_cards import card_words
+    from openexecutive.people.store import get_person
+
+    leaver = get_person(instance.approver_person_id) if instance.approver_person_id is not None else None
+    name = (getattr(leaver, "full_name", "") or "").strip() or "someone who left"
+    return served.model_copy(update={"passed_from": name, "passed_text": card_words(instance)})
+
+
+def _served_body(instance: DecisionInstance, request: Request | None = None) -> DecisionInstance:
     """A held step as a page reads it: plain details, and no file's bytes
     (``orchestrator.card_details.served``), in what was proposed and in what
     was carried out (``final_payload_json`` copies the input). Approve reads
@@ -359,6 +375,26 @@ def _unsigned_teammates_erp_card(instance: DecisionInstance, request: Request) -
         return True
 
 
+# A card passed to the principal because its approver left is never carried
+# out, by anyone (people.leaver_cards).
+PASSED_REFUSAL = (
+    "This was waiting on someone who has left, so it can't be carried out as them. "
+    "Do it yourself if it still matters, then dismiss it."
+)
+
+
+def _passed_to_caller(instance: DecisionInstance, request: Request) -> bool:
+    """Whether ``instance`` was passed to the principal because its approver
+    was archived, and the caller is the principal. Fails closed."""
+    if not instance.passed_at:
+        return False
+    try:
+        return _approver_is_principal(request)
+    except Exception:
+        logger.exception("decisions: checking the principal failed — the passed card stays hidden")
+        return False
+
+
 def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     """The instance, or 404 — also for a private one when the caller is not
     the principal, and for one only its approver may see when the caller is
@@ -368,6 +404,8 @@ def _visible_instance(instance_id: int, request: Request) -> DecisionInstance:
     if instance is None:
         raise HTTPException(status_code=404, detail="Decision instance not found")
     if _approver_only(instance):
+        if _passed_to_caller(instance, request):
+            return instance
         if not _caller_is_approver(instance, request) or _unsigned_teammates_erp_card(instance, request):
             raise HTTPException(status_code=404, detail="Decision instance not found")
         return instance
@@ -417,8 +455,46 @@ def card_is_for(instance: DecisionInstance, caller: int | None) -> bool:
 
 
 def _card_routees(instance: DecisionInstance) -> set[int]:
-    """Who the card's companion alert was routed to (``decision:<id>`` or a
-    ``decision_instance:<id>`` tag)."""
+    """Who the card's companion alert was routed to.
+
+    A companion alert is one the code wrote (``calendar_tools``,
+    ``department_gate``, ``take_the_lead``): source ``DECISION_ALERT_SOURCE``,
+    with ``external_id`` ``decision:<id>`` or the exact tag
+    ``decision_instance:<id>``. The tag must be a whole element of the stored
+    JSON list, so a tag that only contains it (``re decision_instance:12``,
+    which the alert pipeline's strip of triage tags lets through) names
+    nobody. ``_routed_card_ids`` is the same rule for every card at once.
+    Only code writes this source: ``create_alert`` stores the model's use of
+    it as ``executive_decision_scheduling`` (``alert_tools.RESERVED_SOURCES``)."""
+    from openexecutive.alerts.store import _get_conn, _resolve_db_path
+    from openexecutive.memory.decision_ledger import (
+        decision_alert_external_id,
+        decision_instance_tag,
+    )
+
+    if not _resolve_db_path(None).exists():
+        return set()
+    # The tag must equal one element of the stored list exactly (case and
+    # all); a row whose tags aren't valid JSON matches by external_id only.
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT routed_to_person_id FROM alerts WHERE routed_to_person_id IS NOT NULL "
+            "AND source = ? AND (external_id = ? OR CASE WHEN json_valid(topic_tags) "
+            "THEN EXISTS (SELECT 1 FROM json_each(alerts.topic_tags) WHERE json_each.value = ?) "
+            "ELSE 0 END)",
+            (DECISION_ALERT_SOURCE, decision_alert_external_id(instance.id), decision_instance_tag(instance.id)),
+        ).fetchall()
+    return {int(r[0]) for r in rows}
+
+
+# A card id as the code writes it: no sign, no leading zero, and short
+# enough that int() never refuses it.
+_CARD_ID = re.compile(r"[1-9][0-9]{0,17}")
+
+
+def _routed_card_ids(caller: int) -> set[int]:
+    """The ids of every card whose companion alert was routed to ``caller``,
+    by ``_card_routees``'s rule, in one query (the list's batch form)."""
     from openexecutive.alerts.store import _get_conn, _resolve_db_path
     from openexecutive.memory.decision_ledger import (
         DECISION_INSTANCE_TAG_PREFIX,
@@ -427,14 +503,57 @@ def _card_routees(instance: DecisionInstance) -> set[int]:
 
     if not _resolve_db_path(None).exists():
         return set()
-    tag = f"%{DECISION_INSTANCE_TAG_PREFIX}{instance.id}\"%"
     with _get_conn() as conn:
         rows = conn.execute(
-            "SELECT routed_to_person_id FROM alerts WHERE routed_to_person_id IS NOT NULL "
-            "AND (external_id = ? OR topic_tags LIKE ?)",
-            (decision_alert_external_id(instance.id), tag),
+            "SELECT external_id, topic_tags FROM alerts WHERE source = ? AND routed_to_person_id = ?",
+            (DECISION_ALERT_SOURCE, caller),
         ).fetchall()
-    return {int(r[0]) for r in rows}
+    ids: set[int] = set()
+    for external_id, topic_tags in rows:
+        number = (external_id or "").rpartition(":")[2]
+        if _CARD_ID.fullmatch(number) and decision_alert_external_id(int(number)) == external_id:
+            ids.add(int(number))
+        try:
+            tags = json.loads(topic_tags or "[]")
+        except ValueError:
+            continue
+        for tag in tags if isinstance(tags, list) else []:
+            if isinstance(tag, str) and tag.startswith(DECISION_INSTANCE_TAG_PREFIX):
+                rest = tag[len(DECISION_INSTANCE_TAG_PREFIX):]
+                if _CARD_ID.fullmatch(rest):
+                    ids.add(int(rest))
+    return ids
+
+
+def _card_filter(request: Request) -> Callable[[DecisionInstance], bool]:
+    """``_may_see_card`` for many cards: the caller is resolved once, and
+    the cards routed to them and their own sessions are read in one query
+    each, so a list costs the same whatever its length. Fails closed."""
+    from openexecutive.api.principal_gate import caller_is_the_principal
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+    from openexecutive.memory.episodic import _resolve_db_path
+    from openexecutive.memory.session_store import sessions_owned_by
+
+    if _approver_is_principal(request) or caller_is_the_principal(request):
+        return lambda _instance: True
+    try:
+        caller = _resolve_caller_person_id(request)
+    except Exception:
+        logger.exception("decisions: caller lookup failed — the cards stay hidden")
+        return lambda _instance: False
+    if caller is None:
+        return lambda _instance: False
+    try:
+        routed = _routed_card_ids(caller)
+        own = sessions_owned_by(caller, db_path=_resolve_db_path(None))
+    except Exception:
+        logger.exception("decisions: reading whose cards these are failed — they stay hidden")
+        return lambda _instance: False
+    return lambda instance: (
+        instance.approver_person_id == caller
+        or instance.id in routed
+        or (bool(instance.originating_session_id) and instance.originating_session_id in own)
+    )
 
 
 def _card_creator(instance: DecisionInstance) -> int | None:
@@ -462,6 +581,10 @@ def _resolver(instance: DecisionInstance, request: Request) -> int | None:
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     caller = _resolve_caller_person_id(request)
+    if _approver_only(instance) and caller is not None and _passed_to_caller(instance, request):
+        # Passed to the principal: theirs to dismiss (never to approve,
+        # ``approve_decision``).
+        return caller
     if _approver_only(instance):
         # A card only its own person answers (an ERPNext draft they asked
         # for): a demo person may answer theirs too.
@@ -571,18 +694,19 @@ def get_decisions(
         instances = list_instances(decision_class, status=status, limit=500)
         return [
             _served(i, request) for i in instances
-            if i.approver_person_id == caller and not _unsigned_teammates_erp_card(i, request)
+            if (i.approver_person_id == caller and not _unsigned_teammates_erp_card(i, request))
+            or (spec.approver_only and _passed_to_caller(i, request))
         ][:limit]
     if _approver_is_principal(request):
         return [_served(i, request) for i in list_instances(decision_class, status=status, limit=limit)]
     spec = DECISION_CLASSES.get(decision_class)
     if spec is not None and spec.principal_only:
         return []
-    # Only the cards GET /decisions/{id} would open for them (`_may_see_card`).
+    # Only the cards GET /decisions/{id} would open for them (`_may_see_card`),
+    # read for the whole page at once (`_card_filter`).
     instances = list_instances(decision_class, status=status, limit=500)
-    return [
-        _served(i, request) for i in instances if not _is_private(i) and _may_see_card(i, request)
-    ][:limit]
+    theirs = _card_filter(request)
+    return [_served(i, request) for i in instances if not _is_private(i) and theirs(i)][:limit]
 
 
 @router.get("/decisions/{instance_id}", response_model=DecisionInstance)
@@ -1392,6 +1516,8 @@ async def approve_decision(
     instance = _visible_instance(instance_id, request)
     spec = _spec_for(instance)
     resolver = _resolver(instance, request)
+    if instance.passed_at:
+        raise HTTPException(status_code=409, detail=PASSED_REFUSAL)
     if instance.status != STATUS_PROPOSED:
         raise HTTPException(
             status_code=409,
@@ -1405,7 +1531,10 @@ async def reject_decision(instance_id: int, body: RejectBody, request: Request) 
     instance = _visible_instance(instance_id, request)
     spec = _spec_for(instance)
     resolver = _resolver(instance, request)
-    if spec.pre_reject is not None and not spec.pre_reject(instance, request):
+    # A passed card's own check would look for its approver, who has left:
+    # the principal check above stands in for it.
+    passed = _passed_to_caller(instance, request)
+    if not passed and spec.pre_reject is not None and not spec.pre_reject(instance, request):
         raise HTTPException(status_code=404, detail="Decision instance not found")
     return _served(await _reject(instance, spec, resolver), request)
 
@@ -1501,6 +1630,8 @@ async def resolve_in_chat(
         raise HTTPException(status_code=404, detail="This card is no longer there.")
     if not approve:
         return await _reject(instance, spec, person.id)
+    if instance.passed_at:
+        raise HTTPException(status_code=409, detail=PASSED_REFUSAL)
     if instance.status != STATUS_PROPOSED:
         raise HTTPException(status_code=409, detail="This card was already handled.")
     if instance.decision_class == _CALENDAR_CLASS:

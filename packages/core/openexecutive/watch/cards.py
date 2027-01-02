@@ -953,13 +953,13 @@ async def _leave_one(
     kept: dict[str, Any] | None = None
     amount = 0.0
     if spec.operation in ("match", "fill"):
-        from openexecutive.integrations import erpnext_fill, erpnext_match
+        from openexecutive.integrations import erpnext_fill, erpnext_match, erpnext_users
         from openexecutive.watch.settings import take_day_amount
 
         # A bank match's or an invoice fill's slice of the check, kept for
         # approval, and its amount against the day's cap.
         money = erpnext_match if spec.operation == "match" else erpnext_fill
-        kept = money.slice_of(checked.get("summary"))
+        kept = money.slice_of(checked.get("summary"), erpnext_users.table(checked))
         cap = money.amount_cap(job)
         found = money.card_amount(checked)
         if kept is None or cap is None or found is None:

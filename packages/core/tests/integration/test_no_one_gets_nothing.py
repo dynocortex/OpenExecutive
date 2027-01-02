@@ -16,6 +16,7 @@ import pytest
 from openexecutive.alerts import store as alerts_store
 from openexecutive.briefing.narrative import QUIET_PRINCIPAL
 from openexecutive.memory import episodic
+from tests.legacy_rows import archive_the_principal
 
 from .principal_gate_support import app_client, call, make_roster
 
@@ -117,9 +118,8 @@ def test_local_login_gets_the_roster_with_no_principal_on_it(
     ids: dict[str, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from openexecutive.people import registry as people_registry
-    from openexecutive.people import store as people_store
 
-    assert people_store.archive_person(ids["principal"])
+    assert archive_the_principal(ids["principal"])
     people_registry.invalidate()
     client = app_client(monkeypatch, signed=False)
     assert call(client, False, "unsigned", "GET", "/people").json()
