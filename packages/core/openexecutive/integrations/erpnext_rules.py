@@ -1288,8 +1288,12 @@ async def _carry_out(
 async def dismissed(instance: Any) -> None:
     """After a card was dismissed: the audit row (nothing was proposed)."""
     payload = _payload(instance)
-    audit("erpnext_rule_dismissed", f"Person {payload.get('person_id')} dismissed an approval-limit card", {
-        "person_id": payload.get("person_id"), "decision_id": instance.id,
+    # Who tapped Dismiss: the principal, for a card passed to them when its
+    # person left (people.leaver_cards).
+    by = getattr(instance, "resolver_person_id", None) or payload.get("person_id")
+    audit("erpnext_rule_dismissed", f"Person {by} dismissed an approval-limit card", {
+        "person_id": payload.get("person_id"), "dismissed_by": by,
+        "passed": bool(getattr(instance, "passed_at", None)), "decision_id": instance.id,
     })
 
 

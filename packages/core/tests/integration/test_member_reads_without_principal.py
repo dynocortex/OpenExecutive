@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+from tests.legacy_rows import archive_the_principal
+
 from .principal_gate_support import app_client, call, make_roster
 
 READS = ["/departments", "/goals", "/memories/decisions", "/memories/initiatives"]
@@ -24,7 +26,7 @@ def no_principal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     from openexecutive.people import store as people_store
 
     ids = make_roster(tmp_path, monkeypatch)
-    assert people_store.archive_person(ids["principal"])
+    assert archive_the_principal(ids["principal"])
     people_registry.invalidate()
     assert people_store.find_principal_person() is None
     ran: list[str] = []

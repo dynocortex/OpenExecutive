@@ -1,6 +1,8 @@
 // What moved: one cell of an ERP alert's evidence table as the text it shows
 // (integrations/erpnext_evidence.py). Every cell is ERPNext's data, partly
-// written by outsiders, so it is only ever text: never Markdown or HTML.
+// written by outsiders, so it is only ever text: never Markdown or HTML. A
+// `doc` cell's record may also be linked, under an address made from the
+// configuration (lib/erpnextLinks.ts), never one the event carried.
 
 export type EvidenceCellType = "text" | "money" | "number" | "percent" | "date" | "doc";
 
@@ -47,4 +49,13 @@ export function evidenceCellText(
     return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" }).format(day);
   }
   return value;
+}
+
+/** The record a `doc` cell names, or null for every other cell: text that
+ * happens to look like an address or a document is never linked. */
+export function evidenceRecord(
+  type: EvidenceCellType,
+  value: EvidenceCellValue,
+): { doctype: string; name: string } | null {
+  return type === "doc" && typeof value === "object" && value !== null ? value : null;
 }

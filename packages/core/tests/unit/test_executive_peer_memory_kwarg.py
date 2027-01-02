@@ -93,8 +93,8 @@ def test_stream_chat_skips_prefetch_when_peer_memory_context_provided() -> None:
 
 
 def test_stream_chat_still_prefetches_when_context_not_provided() -> None:
-    """Backward-compat: callers that don't pass the kwarg still get the
-    internal prefetch (so the email poller, Discord etc. continue working)."""
+    """Callers that don't pass the kwarg still get the internal prefetch in a
+    conversation only the speaker reads (here the web chat; a DM likewise)."""
     from openexecutive.orchestrator.executive import Executive
     from openexecutive.orchestrator.session import Session
 
@@ -112,7 +112,7 @@ def test_stream_chat_still_prefetches_when_context_not_provided() -> None:
     exec_ = Executive()
 
     async def _run() -> None:
-        session = Session(session_id="t-kwarg-2")
+        session = Session(session_id="t-kwarg-2", from_web_chat=True)
         async for _ in exec_.stream_chat("hello", session, person_id=42):
             pass
 
@@ -210,3 +210,57 @@ def test_chat_wrapper_forwards_peer_memory_context_kwarg() -> None:
 
     assert prefetch_calls == 0
     assert isinstance(result, str)  # didn't crash
+
+
+def _count_prefetches(session: object, *, committee: bool = False) -> int:
+    """Drive one turn with no pre-resolved context and count prefetches."""
+    from openexecutive.orchestrator.executive import Executive
+
+    calls = 0
+
+    async def fake_prefetch(*_args, **_kwargs) -> str:
+        nonlocal calls
+        calls += 1
+        return "x"
+
+    fake_provider = SimpleNamespace(
+        messages_stream=lambda **_kw: _make_stream_cm(_end_turn_msg()),
+        messages_create=AsyncMock(
+            return_value=SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")], stop_reason="end_turn")
+        ),
+    )
+    exec_ = Executive()
+    run = exec_.stream_chat_with_committee if committee else exec_.stream_chat
+
+    async def _run() -> None:
+        async for _ in run("hello", session, person_id=42):
+            pass
+
+    with patch("openexecutive.orchestrator.executive.get_provider", return_value=fake_provider), patch(
+        "openexecutive.memory.honcho_client.prefetch", new=fake_prefetch
+    ):
+        asyncio.run(_run())
+    return calls
+
+
+@pytest.mark.parametrize("committee", [False, True])
+def test_no_prefetch_in_a_conversation_others_read(committee: bool) -> None:
+    """The speaker's own peer memory spans every channel, so a channel turn
+    or a shared web chat reads none of it; a DM still does."""
+    from openexecutive.orchestrator.session import Session
+
+    channel = Session(
+        session_id="slack:C1:1700000000.0001", origin_channel="slack", speaker_verified=True,
+    )
+    shared_web = Session(session_id="t-shared", from_web_chat=True, shared_chat=True)
+    dm = Session(session_id="slack:dm:D1", origin_channel="slack", speaker_verified=True)
+    assert _count_prefetches(channel, committee=committee) == 0
+    assert _count_prefetches(shared_web, committee=committee) == 0
+    assert _count_prefetches(dm, committee=committee) == 1
+
+
+def test_no_prefetch_when_privacy_cannot_be_told() -> None:
+    from openexecutive.orchestrator.session import Session
+
+    with patch("openexecutive.memory.history_chat.private_chat", side_effect=RuntimeError("boom")):
+        assert _count_prefetches(Session(session_id="t-web", from_web_chat=True)) == 0

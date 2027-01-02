@@ -95,3 +95,32 @@ test("every panel the API can name has a page, and Home builds each one", () => 
     assert.match(briefing, new RegExp(`\\n\\s+${key}: \\{\\n?\\s*title:`), `Home builds the ${key} panel`);
   }
 });
+
+test("the chat home moves the address so usePathname follows it", () => {
+  // Next.js leaves usePathname on the old address when a history entry is
+  // handed state carrying its own marker, which window.history.state does;
+  // the chat home then reads the next chat-list refresh as a step Back.
+  const home = readFileSync(join(SRC, "components/home/ChatHome.tsx"), "utf8");
+  const calls = [...home.matchAll(/window\.history\.(pushState|replaceState)\(([^,]*),/g)];
+  assert.ok(calls.length >= 2, "the address effect pushes and replaces");
+  for (const [call, , state] of calls) assert.equal(state.trim(), "null", call);
+  // Until usePathname catches up with the address bar, it is no step Back.
+  assert.match(home, /if \(pathname !== window\.location\.pathname\) return;/);
+});
+
+test("Ask why and Discuss move the address the same way a typed chat does", () => {
+  // Both hand-offs, Home's own and the one a panel's page leaves, only set
+  // the view; the one address effect above then moves the address. A second
+  // way to move it would need the same care, so there is none.
+  const home = readFileSync(join(SRC, "components/home/ChatHome.tsx"), "utf8");
+  const start = home.indexOf("const handleContinueFromBriefing = useCallback(");
+  assert.ok(start > 0);
+  const handler = home.slice(start, home.indexOf("}, []);", start));
+  assert.match(handler, /setMode\("chat"\)/);
+  assert.match(handler, /setPendingPrompt\(prompt\)/);
+  assert.doesNotMatch(handler, /history|router|location/);
+  assert.match(home, /handleContinueFromBriefing\(handoff\.prompt, handoff\.memoryText\)/);
+  assert.match(home, /onContinue=\{handleContinueFromBriefing\}/);
+  assert.equal([...home.matchAll(/window\.history\.(?:pushState|replaceState)\(/g)].length, 2);
+  assert.doesNotMatch(home, /router\.(?:push|replace)\(/);
+});

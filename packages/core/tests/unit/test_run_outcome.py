@@ -7,7 +7,7 @@ import pytest
 
 from openexecutive.workflows import run_outcome
 from openexecutive.workflows.executive_research import _render_artifact
-from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT
+from openexecutive.workflows.persistence import OLD_PRIVATE_RUN_ARTIFACT, PRIVATE_RUN_ARTIFACT
 
 
 def _run(name: str, title: str = "", artifact: str = "", **inputs: Any) -> dict[str, Any]:
@@ -148,7 +148,9 @@ def test_other_runs_lead_with_their_first_sentence() -> None:
     )
 
 
-@pytest.mark.parametrize("artifact", ["", "(no artifact)", PRIVATE_RUN_ARTIFACT])
+@pytest.mark.parametrize(
+    "artifact", ["", "(no artifact)", PRIVATE_RUN_ARTIFACT, OLD_PRIVATE_RUN_ARTIFACT]
+)
 def test_no_write_up_means_no_line_and_no_link(artifact: str) -> None:
     assert run_outcome.outcome_line(_run("board_prep", artifact=artifact)) is None
     assert not run_outcome.has_write_up(artifact)

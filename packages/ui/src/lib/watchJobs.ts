@@ -200,13 +200,29 @@ export function bankAccountList(text: string): string[] {
   return out;
 }
 
-/** What to send: the job's own keys, exactly, with the form's company and
- * bank accounts in place; on/off and the reviewer beside them. */
-export function updateFor(job: WatchJob, form: WatchJobForm): {
+/** What PUT /watch/jobs/{id} takes: on/off, and the settings with the
+ * reviewer unless the job is only being turned off. */
+export interface WatchJobUpdate {
   enabled: boolean;
-  settings: Record<string, unknown>;
-  reviewer_person_id: number | null;
-} {
+  settings?: Record<string, unknown>;
+  reviewer_person_id?: number | null;
+}
+
+/** Whether the form turns the job off and changes nothing else. */
+function onlyTurnsOff(job: WatchJob, form: WatchJobForm): boolean {
+  const saved = formFor(job);
+  return job.enabled && !form.enabled
+    && form.company.trim() === saved.company.trim()
+    && bankAccountList(form.bankAccounts).join("\n") === bankAccountList(saved.bankAccounts).join("\n")
+    && form.reviewerId === saved.reviewerId;
+}
+
+/** What to send: the job's own keys, exactly, with the form's company and
+ * bank accounts in place; on/off and the reviewer beside them. A job only
+ * turned off is sent as that alone: the server always takes it, even while
+ * watch jobs are off there or a saved setting has since gone bad. */
+export function updateFor(job: WatchJob, form: WatchJobForm): WatchJobUpdate {
+  if (onlyTurnsOff(job, form)) return { enabled: false };
   const settings: Record<string, unknown> = {};
   for (const key of Object.keys(job.default_settings ?? {})) {
     settings[key] = Object.hasOwn(job.settings ?? {}, key) ? job.settings![key] : job.default_settings![key];
@@ -250,6 +266,8 @@ export const SAVE_REFUSALS: Record<string, string> = {
   no_principal: "Watch jobs need the account owner's entry in People, with their email.",
   caller_signing_required: "Setting up a watch job needs signed sign-ins on this server.",
   unknown_job: "This server doesn't know that job.",
+  // The server's own switch (ERPNEXT_WATCH_JOBS_ENABLED), not one in Settings.
+  master_off: "Watch jobs are off on this server. You can turn a job off, but not change anything else.",
 };
 
 export const SAVE_FALLBACK = "Couldn't save it. Try again.";

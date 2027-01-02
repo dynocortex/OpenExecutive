@@ -404,6 +404,9 @@ def test_heartbeat_bootstrap_and_chain(tmp_path: Path) -> None:
 def test_retriever_labels_drive_below_company_and_records_the_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("DRIVE_SYNC_ENABLED", "true")
+    monkeypatch.setenv("DRIVE_SYNC_SERVICE_ACCOUNT_FILE", "/nonexistent/key.json")
+    monkeypatch.setenv("DRIVE_SYNC_FOLDER_IDS", "folder1")
     from openexecutive.knowledge import retriever as retriever_mod
     from openexecutive.knowledge.review_store import ReviewStore
 
