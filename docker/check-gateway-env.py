@@ -62,7 +62,7 @@ EXACT = {"fastembed": "0.9.1"}
 # The workspace-mcp venv: the floors above for whichever of those packages it
 # has, these too, and exactly the pinned workspace-mcp.
 WORKSPACE_FLOORS = {"oauthlib": "4.0.1"}
-WORKSPACE_EXACT = {"workspace-mcp": "2.1.0"}
+WORKSPACE_EXACT = {"workspace-mcp": "2.4.2"}
 
 
 def _dists(site_packages: Path) -> dict[str, str]:

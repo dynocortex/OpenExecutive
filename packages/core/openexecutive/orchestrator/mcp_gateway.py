@@ -3861,14 +3861,14 @@ async def _check_m365_drive_write(
 # append company data there ("add the Q3 numbers to this sheet"), with
 # nothing shared and no roster check; a company file shared outside the
 # company is the same open door. Every Google write that names a file
-# (`_GOOGLE_WRITTEN_FILE_KEYS`) or a destination folder
-# (`_GOOGLE_DESTINATION_KEYS`) is checked; a write is any tool whose name
+# (`_GOOGLE_WRITTEN_FILE_KEYS`) or where something goes, a folder or the
+# spreadsheet a sheet is copied into (`_GOOGLE_DESTINATION_KEYS`), is checked; a write is any tool whose name
 # starts with a write verb (`outside_content.gateway_call_reads`). Sharing has
 # its own gate (`_GATED_DRIVE_TOOLS`), and mail and calendar name no file.
 # Reading what others shared stays open. A rename or move the person approved
 # on a card (`tapped_drive_call`) checks only where the file goes.
 _GOOGLE_WRITTEN_FILE_KEYS = frozenset({"documentid", "spreadsheetid", "presentationid", "formid", "fileid"})
-_GOOGLE_DESTINATION_KEYS = frozenset({"folderid", "parentfolderid", "addparents"})
+_GOOGLE_DESTINATION_KEYS = frozenset({"folderid", "parentfolderid", "addparents", "destinationspreadsheetid"})
 # Writes whose file argument is only read: the copy or PDF goes to the
 # destination folder, which is checked (and a copy with none stays beside its
 # source, owned by whoever owns that).
@@ -4095,7 +4095,7 @@ async def _google_company_items(
 # after it, only read; every other name is checked as a write (fail closed:
 # a new write verb is covered).
 _GOOGLE_READ_VERBS = frozenset({
-    "check", "debug", "get", "inspect", "list", "query", "read", "search",
+    "check", "debug", "get", "inspect", "list", "query", "read", "render", "search",
 })
 
 
@@ -4123,7 +4123,7 @@ async def _check_google_file_write(
     """Keep Google writes in files and folders the Executive's own account
     owns or the company's own (see `_GOOGLE_WRITTEN_FILE_KEYS`). Fail closed
     when an owner can't be read. ``tapped``: a rename or move the person
-    approved on a card, so only the folder it goes to is checked."""
+    approved on a card, so only where it goes is checked."""
     if _google_reads_only(tool) or tool in _GATED_DRIVE_TOOLS:
         return None
     files = [] if tool in _GOOGLE_SOURCE_ONLY_TOOLS or tapped else _google_ids(arguments, _GOOGLE_WRITTEN_FILE_KEYS)
