@@ -1450,6 +1450,32 @@ async def _handle_message(
             )
 
 
+def _use_standard_json() -> None:
+    """Have discord.py read and write JSON with Python's own ``json``.
+
+    It picks ``orjson`` whenever that is installed, and chromadb installs it.
+    These are the functions discord.py itself uses without ``orjson``
+    (``discord/utils.py``). Its modules look both up on ``discord.utils`` at
+    each call, so replacing them there covers the gateway, the HTTP client and
+    webhooks. They are private names: ``test_discord_json.py`` fails if a
+    discord.py release moves them or stops looking them up that way.
+    """
+    import json
+
+    from discord import utils
+
+    if not (hasattr(utils, "_to_json") and hasattr(utils, "_from_json")):
+        logger.warning("Discord: this discord.py has no JSON functions to replace; using its own")
+        return
+
+    def to_json(obj: Any) -> str:
+        return json.dumps(obj, separators=(",", ":"), ensure_ascii=True)
+
+    utils._to_json = to_json
+    # discord.py types this with orjson's wider input; it passes only text.
+    utils._from_json = json.loads  # type: ignore[assignment]
+
+
 def create_discord_bot():
     import discord
     from discord import app_commands
@@ -1461,6 +1487,8 @@ def create_discord_bot():
 
     if not settings.discord_bot_token:
         raise RuntimeError("DISCORD_BOT_TOKEN must be set to run the Discord bot")
+
+    _use_standard_json()
 
     intents = discord.Intents.default()
     intents.message_content = True
