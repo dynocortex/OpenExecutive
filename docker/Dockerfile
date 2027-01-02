@@ -127,6 +127,9 @@ RUN UV_PROJECT_ENVIRONMENT=/usr/local \
 # layer is reused unless pyproject/uv.lock change, and before the offline flags
 # (set further down) so the build itself can still reach the Hub.
 ENV HF_HOME=/opt/hf-cache
+# transformers turns on `kernels`, which can fetch and run code from the Hub when
+# a model loads. It has nothing for a CPU, and the image never needs it, so off.
+ENV USE_HUB_KERNELS=0
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
 
 # Bake the model the MCP gateway ACTUALLY loads at startup. The gateway proxies

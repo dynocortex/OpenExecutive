@@ -328,6 +328,9 @@ def test_stored_artifact_withholds_a_private_brief() -> None:
     assert stored_artifact("text", private_to_principal=False) == "text"
     assert stored_artifact("text", private_to_principal=True) == PRIVATE_RUN_ARTIFACT
     assert stored_artifact("", private_to_principal=True) == ""
+    # The principal's own run: nobody else can open it.
+    assert stored_artifact("text", private_to_principal=True, principals_own_run=True) == "text"
+    assert "principal" not in PRIVATE_RUN_ARTIFACT
 
 
 @pytest.mark.parametrize(

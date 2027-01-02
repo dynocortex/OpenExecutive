@@ -638,6 +638,8 @@ def test_the_agent_card_names_only_orders_and_invoices(a2a: SimpleNamespace) -> 
     assert card["securitySchemes"]["supplierSignature"]["name"] == ASSERTION_HEADER
     # Public: it names no supplier.
     assert SUPPLIER not in json.dumps(card) and "Southwind" not in json.dumps(card)
+    # It says it's an AI agent before anything else.
+    assert card["description"].startswith("An AI agent.")
 
 
 def test_the_route_runs_the_agent_as_the_signed_supplier(monkeypatch: pytest.MonkeyPatch) -> None:

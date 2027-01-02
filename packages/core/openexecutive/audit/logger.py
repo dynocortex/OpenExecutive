@@ -126,7 +126,12 @@ EVENT_TYPES: tuple[str, ...] = (
     "fact_confirmation",            # an emailed standing-fact change held, confirmed, cancelled or refused (integrations/fact_confirmation.py)
     # People (people/store.py) — private to the principal.
     "person_suspended",  # someone was taken out of every access decision, reversibly (details.by: principal | directory)
+    "person_data_erasure_started",  # an operator began that erasure (details: request_ref and the planned counts)
+    "person_data_erased",  # an operator erased a former teammate's chats and notes on the client's request (people.erasure; details: request_ref and counts, never content)
     "person_restored",   # a suspended person was brought back with everything they had
+    "delegation_credential_deleted",  # archiving someone deleted their Act as me credential file(s) (details.files)
+    "cards_passed_to_principal",  # archiving someone passed the cards only they could decide to the principal, to read and dismiss (people/leaver_cards.py)
+    "workflows_passed_to_principal",  # archiving someone moved their saved workflows to the principal, ones with tool steps switched off (workflows/leaver.py)
     "demo_person_archived",  # the demo admin console archived a demo person (integrations/erpnext_demo_people.py)
     "demo_person_archive_refused",  # it asked to archive someone it may not, or a non-principal signed it
     "demo_admin_refused",  # a demo admin console list request signed for someone other than the principal
@@ -152,7 +157,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "erpnext_a2a_exchange",  # a supplier's agent was answered: supplier, key id, tools called, lengths only
     "erpnext_a2a_refused",   # a request was refused: unknown key, bad signature, replay, rate limit (details.reason)
     # Watch jobs (watch/) — private to the principal.
-    "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), or "unknown" when unanswered
+    "watch_proposal",        # a watch job's proposal left in ERPNext (its name and seal), "unknown" when unanswered, "not_recorded" when its answer couldn't be right
     "watch_run",             # a job's daily run: status, a reason code and counts only, never ERPNext's figures
     "watch_job_configured",  # the principal turned a job on or off or changed it: before/after, setting keys, who
     "watch_job_run_notice",  # a change notice from ERPNext woke a job, or why not: the job and a code only
@@ -648,6 +653,30 @@ def redact_text_rows(conn: sqlite3.Connection, where: str, params: tuple[Any, ..
         "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
         (*KEPT_EVENT_TYPES, *params),
     ).fetchall()
+    return _clear_rows(conn, rows, why=why, reason=reason)
+
+
+def redact_decision_rows(conn: sqlite3.Connection, before: str, *, why: str, reason: str) -> int:
+    """Clear the words of the decision records (``kept_text.DECISION_RECORDS``)
+    written before ``before`` (the log's own time format), as
+    ``redact_text_rows`` clears the others: from
+    ``audit.decision_retention`` alone. ``CODES_ONLY`` rows, sealed drafts
+    among them, are never touched. Returns how many changed; the caller
+    commits. Raises on a database error."""
+    from openexecutive.audit.kept_text import DECISION_RECORDS
+
+    marks = ",".join("?" for _ in DECISION_RECORDS)
+    rows = conn.execute(
+        "SELECT id, event_type, summary, details_json FROM audit_log"
+        f" WHERE event_type IN ({marks}) AND ts < ?"
+        " AND (details_json IS NULL OR NOT json_valid(details_json)"
+        "      OR json_extract(details_json, '$.text_cleared') IS NULL)",
+        (*DECISION_RECORDS, before),
+    ).fetchall()
+    return _clear_rows(conn, rows, why=why, reason=reason)
+
+
+def _clear_rows(conn: sqlite3.Connection, rows: list[Any], *, why: str, reason: str) -> int:
     for row in rows:
         try:
             parsed = json.loads(row[3]) if row[3] else {}

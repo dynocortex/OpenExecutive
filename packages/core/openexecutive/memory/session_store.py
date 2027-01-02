@@ -555,9 +555,10 @@ def delete_session(session_id: str, db_path: Path = DB_PATH, *, clear_audit_text
 
     ``clear_audit_text`` also clears its words from the audit log, every
     speaker's since the conversation began, unless a legal hold is set
-    (audit/text_retention.py): only for
-    a person deleting their own chat (``DELETE /sessions/{id}``, after its
-    access check), never for a clean-up on an id a caller named. It runs
+    (audit/text_retention.py): only for a person deleting their own chat
+    (``DELETE /sessions/{id}``, after its access check) and the operator's
+    erasure of an archived teammate's chats (``people.erasure``), never for
+    a clean-up on an id a caller named. It runs
     first: a failure raises before anything is deleted, so the delete can be
     tried again rather than leave the words."""
     from openexecutive.orchestrator import conversation_files
@@ -631,6 +632,18 @@ def get_session_owner(session_id: str, db_path: Path = DB_PATH) -> tuple[bool, i
         return False, None
     owner = row["caller_person_id"]
     return True, (int(owner) if owner is not None else None)
+
+
+def sessions_owned_by(person_id: int, db_path: Path = DB_PATH) -> set[str]:
+    """The ids of every session ``person_id`` owns, in one query: the batch
+    form of ``get_session_owner`` for checking many sessions at once."""
+    if not db_path.exists():
+        return set()
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT session_id FROM sessions WHERE caller_person_id = ?", (person_id,)
+        ).fetchall()
+    return {str(r["session_id"]) for r in rows}
 
 
 def own_messages_since(

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   REREAD_DELAYS_MS,
@@ -156,6 +157,24 @@ test("a save carries exactly the job's keys, other settings as they are", () => 
   assert.equal(Object.hasOwn(updateFor(MATCHING, formFor(MATCHING)).settings, "toString"), false);
 });
 
+test("only turning a job off sends nothing else, so the server always takes it", () => {
+  const on = { ...MATCHING, enabled: true };
+  assert.deepEqual(updateFor(on, { ...formFor(on), enabled: false }), { enabled: false });
+  // Stray spaces and blank lines in the form are no change.
+  assert.deepEqual(
+    updateFor(on, { ...formFor(on), enabled: false, company: " Acme Ltd ", bankAccounts: "Main - ACME\n\n" }),
+    { enabled: false },
+  );
+  // Anything else changed with it is sent, never dropped.
+  for (const change of [{ company: "Acme GmbH" }, { bankAccounts: "Savings - ACME" }, { reviewerId: null }]) {
+    const sent = updateFor(on, { ...formFor(on), enabled: false, ...change });
+    assert.deepEqual(Object.keys(sent).sort(), ["enabled", "reviewer_person_id", "settings"], JSON.stringify(change));
+  }
+  // A job that stays on, or was off already, is sent whole.
+  assert.ok(updateFor(on, formFor(on)).settings);
+  assert.ok(updateFor(MATCHING, formFor(MATCHING)).settings);
+});
+
 test("bank accounts are one per line, trimmed, each once", () => {
   assert.deepEqual(bankAccountList(" A \r\nB\n\nA\n "), ["A", "B"]);
   assert.deepEqual(bankAccountList(""), []);
@@ -187,6 +206,24 @@ test("a refused save: our words by code, the API's own for a bad setting or revi
     [null, "x"], ["toString", "x"], ["__proto__", "x"]]) {
     assert.equal(saveRefusal(code, message), SAVE_FALLBACK, String(code));
   }
+});
+
+test("saving while the server's switch is off says so", () => {
+  assert.equal(
+    saveRefusal("master_off", "Watch jobs are turned off on this server."),
+    "Watch jobs are off on this server. You can turn a job off, but not change anything else.",
+  );
+});
+
+test("every code the save route can refuse with has a line of its own", () => {
+  const route = readFileSync(
+    new URL("../../core/openexecutive/api/routes/watch_jobs.py", import.meta.url),
+    "utf8",
+  );
+  const codes = new Set([...route.matchAll(/_refuse\(\s*\d{3},\s*"(\w+)"/g)].map((m) => m[1]));
+  codes.delete("run_now_unavailable"); // the run-now route's
+  assert.ok(codes.has("master_off") && codes.has("bad_reviewer"), "the route's refusals were found");
+  for (const code of codes) assert.notEqual(saveRefusal(code, "the API's words"), SAVE_FALLBACK, code);
 });
 
 test("a run woken by a change names ERPNext in the install's own words", () => {

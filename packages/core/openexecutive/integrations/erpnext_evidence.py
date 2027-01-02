@@ -10,9 +10,10 @@ oe_connector's ``tests/fixtures/openexecutive/alert_evidence_vector.json``).
 
 **Never a model's.** Evidence doesn't reach triage or any model call. It is
 kept by the event's ref, as ``erpnext_alert_drafts`` keeps a suggestion, and
-read back only to show it: Home's card renders every cell as text. Its
-strings are ERPNext's data, partly written by outsiders (a party's name), so
-they stay data.
+read back only to show it: Home's card renders every cell as text, and may
+link a ``doc`` cell to its record under the UI's own configured ERPNext
+address. Its strings are ERPNext's data, partly written by outsiders (a
+party's name), so they stay data: none is ever used as an address.
 
 **All or nothing.** Evidence that isn't in the shape, is over a cap, or
 holds text that isn't plain (control or direction characters, a lone

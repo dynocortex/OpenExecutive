@@ -1132,14 +1132,63 @@ def archive_demo_person(person_id: int, db_path: Path | None = None) -> bool:
     return True
 
 
-def archive_person(person_id: int, db_path: Path | None = None) -> bool:
-    """Soft-delete a person. Returns True if a row was found and archived."""
+def find_person_by_directory_subject_any(subject: str, db_path: Path | None = None) -> Person | None:
+    """The person linked to this directory identity, archived ones too, a
+    live row before an archived one; None when nobody is. For a caller that
+    must tell "nobody" from "archived already" (integrations.erpnext_demo_people)."""
+    if not subject or not _resolve_db_path(db_path).exists():
+        return None
+    with _get_conn(db_path) as conn:
+        if not _table_exists(conn, "people"):
+            return None
+        row = conn.execute(
+            "SELECT * FROM people WHERE directory_subject = ? ORDER BY archived ASC, id DESC LIMIT 1",
+            (subject,),
+        ).fetchone()
+        return _row_to_person(row, conn) if row is not None else None
+
+
+def archive_ended_demo_person(
+    person_id: int, *, suspended_before: datetime, db_path: Path | None = None
+) -> bool:
+    """Archive ``person_id`` only while they are a demo person the directory
+    manages, not the principal, not archived, and suspended since before
+    ``suspended_before``, all asserted in the UPDATE itself (the demo app's
+    hourly run, integrations/erpnext_demo_people.py). A missing or unreadable
+    ``suspended_at`` counts as too early. True when archived."""
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
-            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0",
+            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0"
+            " AND directory_demo = 1 AND directory_managed = 1 AND is_principal = 0 AND suspended = 1"
+            " AND julianday(suspended_at) IS NOT NULL AND julianday(suspended_at) <= julianday(?)",
+            (_now(), person_id, suspended_before.astimezone(UTC).isoformat()),
+        )
+        if cursor.rowcount == 0:
+            return False
+    _after_archive(person_id, db_path)
+    return True
+
+
+class PrincipalArchiveError(ValueError):
+    """Raised when asked to archive the principal: the install would be left
+    with no one who owns it."""
+
+
+def archive_person(person_id: int, db_path: Path | None = None) -> bool:
+    """Soft-delete a person. Returns True if a row was found and archived.
+    Raises ``PrincipalArchiveError`` for the principal, with nothing changed
+    (the principal moves to someone else first, ``transfer_principal``)."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0 AND is_principal = 0",
             (_now(), person_id),
         )
         archived = cursor.rowcount > 0
+        # The principal is never suspended, so the active one is the one there is.
+        if not archived and conn.execute(
+            "SELECT 1 FROM people WHERE id = ? AND is_principal = 1 AND " + ACTIVE_SQL, (person_id,)
+        ).fetchone():
+            raise PrincipalArchiveError(f"{ACCOUNT_OWNER} can't be archived")
     if archived:
         _after_archive(person_id, db_path)
     return archived
@@ -1200,6 +1249,13 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
         email_replies.forget(addresses, db_path=db_path)
     except Exception:
         logger.warning("archive_person: dropping the replies kept for them failed", exc_info=True)
+    if db_path is None:
+        # Their Act as me mailbox credential (a refresh token, one file per
+        # address, delegation.gmail.credential_path): of no use once they're
+        # gone, and a live grant at rest. Only on the live store, whose
+        # credential folder it is. The grant itself is revoked at Google or
+        # Microsoft (docs/deployment.md, Act as me).
+        _forget_mailbox_credentials(person_id, addresses)
     # Their promises from customers and suppliers, and what was proposed to
     # them: theirs alone, with no use once they're gone. After the archive's
     # own transaction, since each proposal's card is closed first. A failure
@@ -1259,8 +1315,57 @@ def _after_archive(person_id: int, db_path: Path | None) -> None:
             party_cards.forget(person_id)
         except Exception:
             logger.warning("archive_person: dropping the party link cards failed", exc_info=True)
+    # The cards only they could decide pass to the principal, to read and
+    # dismiss (people.leaver_cards). After the promise and party-link cards
+    # above are closed. Never a reason to fail the archive.
+    try:
+        from openexecutive.people.leaver_cards import pass_to_principal as pass_cards
+
+        pass_cards(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: passing their cards failed", exc_info=True)
+    # Their saved workflows move to the principal; one that reads their mail
+    # or writes email as them moves switched off (workflows.leaver). Never
+    # raises for one workflow; never a reason to fail the archive.
+    try:
+        from openexecutive.workflows.leaver import pass_to_principal
+
+        pass_to_principal(person_id, db_path)
+    except Exception:
+        logger.warning("archive_person: moving their workflows failed", exc_info=True)
 
 
+
+
+def _forget_mailbox_credentials(person_id: int, addresses: list[str]) -> None:
+    """Delete the Act as me credential file of each of ``addresses`` and
+    audit how many went. Each goes under ``credential_file.LOCK``, so a
+    rewrite in progress (a rotated token, encrypt-in-place) finishes first and
+    a later one finds no file. Never a reason to fail the archive."""
+    try:
+        from openexecutive.delegation import credential_file
+        from openexecutive.delegation.gmail import credential_path
+
+        deleted = 0
+        for path in {credential_path(a) for a in addresses}:
+            try:
+                with credential_file.LOCK:
+                    path.unlink()
+            except FileNotFoundError:
+                continue
+            deleted += 1
+        if deleted:
+            from openexecutive.audit import log_event
+
+            log_event(
+                "delegation_credential_deleted",
+                f"person #{person_id} archived: their mailbox credential deleted",
+                actor="system",
+                details={"person_id": person_id, "files": deleted},
+                private=True,
+            )
+    except Exception:
+        logger.warning("archive_person: deleting their mailbox credential failed", exc_info=True)
 
 
 def _grant_wildcard(conn: sqlite3.Connection, person_id: int) -> None:

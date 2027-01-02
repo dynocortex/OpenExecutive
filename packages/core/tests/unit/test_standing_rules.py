@@ -147,6 +147,113 @@ def test_only_the_owner_adds_a_standing_rule(upload_client: Any, monkeypatch: py
     assert listed == {"deals.md": False, "rules.md": True}
 
 
+def _as_owner(monkeypatch: pytest.MonkeyPatch, owner: bool) -> None:
+    monkeypatch.setattr("openexecutive.api.routes.people.caller_is_principal", lambda _r: owner)
+    # Deleting or replacing any document is its uploader's or the owner's.
+    monkeypatch.setattr("openexecutive.api.routes.documents._principal_or_unclaimed", lambda _r: owner)
+
+
+def _audited(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    rows: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        "openexecutive.audit.log_event",
+        lambda event, summary, **kw: rows.append((event, kw.get("details") or {})),
+    )
+    return rows
+
+
+def test_only_the_owner_deletes_a_standing_rule_and_it_is_audited(
+    upload_client: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A teammate could delete the owner's rules: the delete route checked
+    only documents tagged to an ERP record."""
+    client, docs_dir = upload_client
+    rows = _audited(monkeypatch)
+    _as_owner(monkeypatch, True)
+    assert _post(client, "rules.md", OWNERS).status_code == 200
+    assert _post(client, "deals.md", PLAIN).status_code == 200
+    _as_owner(monkeypatch, False)
+    refused = client.delete("/documents/rules.md")
+    assert refused.status_code == 403 and (docs_dir / "rules.md").exists()
+    # The owner's plain document is theirs to delete too.
+    assert client.delete("/documents/deals.md").status_code == 403
+    assert rows == []
+    _as_owner(monkeypatch, True)
+    assert client.delete("/documents/rules.md").status_code == 200
+    assert not (docs_dir / "rules.md").exists()
+    assert rows == [("standing_rule_deleted", {"filename": "rules.md"})]
+    # A plain one gets the plain row, not a rule's.
+    assert client.delete("/documents/deals.md").status_code == 200
+    assert [event for event, _ in rows] == ["standing_rule_deleted", "document_deleted"]
+
+
+def test_only_the_owner_replaces_a_standing_rule_and_it_is_audited(
+    upload_client: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uploading the same name without the front matter took the flag off,
+    and the uploader's words reached company search in its place."""
+    client, docs_dir = upload_client
+    rows = _audited(monkeypatch)
+    _as_owner(monkeypatch, True)
+    assert _post(client, "rules.md", OWNERS).status_code == 200
+    _as_owner(monkeypatch, False)
+    refused = _post(client, "rules.md", PLAIN)
+    assert refused.status_code == 403
+    assert (docs_dir / "rules.md").read_text(encoding="utf-8") == OWNERS
+    assert rows == []
+    _as_owner(monkeypatch, True)
+    assert _post(client, "rules.md", PLAIN).status_code == 200
+    assert rows == [("standing_rule_replaced", {"filename": "rules.md"})]
+    # No longer a rule: replacing it is a plain document's replacement, with
+    # no rule's row (and still its uploader's or the owner's).
+    assert _post(client, "rules.md", PLAIN + "More.\n").status_code == 200
+    assert [event for event, _ in rows] == ["standing_rule_replaced", "document_replaced"]
+
+
+def test_a_rule_left_out_of_turns_is_still_the_owners_to_delete(
+    upload_client: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Past the characters a turn gets, a rule is left out of every turn but
+    still says it is one: the owner may shorten it, a teammate may not drop it."""
+    client, docs_dir = upload_client
+    _audited(monkeypatch)
+    _as_owner(monkeypatch, True)
+    long_rule = OWNERS + "x" * (MAX_CHARS + 10)
+    assert _post(client, "long.md", long_rule).status_code == 200
+    _as_owner(monkeypatch, False)
+    listed = {d["filename"]: d for d in client.get("/documents").json()["documents"]}
+    assert listed["long.md"]["standing"] is False and listed["long.md"]["may_delete"] is False
+    assert client.delete("/documents/long.md").status_code == 403
+
+
+def test_the_list_offers_delete_on_a_rule_to_the_owner_only(
+    upload_client: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _docs_dir = upload_client
+    _audited(monkeypatch)
+    _as_owner(monkeypatch, True)
+    assert _post(client, "rules.md", OWNERS).status_code == 200
+    assert _post(client, "deals.md", PLAIN).status_code == 200
+
+    def may_delete() -> dict[str, bool]:
+        return {d["filename"]: d["may_delete"] for d in client.get("/documents").json()["documents"]}
+
+    assert may_delete() == {"deals.md": True, "rules.md": True}
+    _as_owner(monkeypatch, False)
+    # Neither is theirs: the owner uploaded both.
+    assert may_delete() == {"deals.md": False, "rules.md": False}
+
+
+def test_standing_file_reads_the_head_only_of_text_documents(tmp_path: Path) -> None:
+    (tmp_path / "a.md").write_text(OWNERS, encoding="utf-8")
+    (tmp_path / "b.pdf").write_text(OWNERS, encoding="utf-8")
+    (tmp_path / "c.txt").write_text(PLAIN, encoding="utf-8")
+    assert rules_mod.standing_file(tmp_path / "a.md") is True
+    assert rules_mod.standing_file(tmp_path / "b.pdf") is False
+    assert rules_mod.standing_file(tmp_path / "c.txt") is False
+    assert rules_mod.standing_file(tmp_path / "missing.md") is False
+
+
 def test_a_hidden_file_is_never_a_standing_rule(docs: Path) -> None:
     (docs / ".hidden.md").write_text(OWNERS, encoding="utf-8")
     assert ".hidden.md" not in [name for name, _ in standing_rules()]
@@ -180,3 +287,36 @@ def test_a_fence_across_the_head_is_read_the_same_whole_or_in_part(tmp_path: Pat
     assert strip_standing(text) == text
     materialize_to_dir({"docs_json": json.dumps({"stacked.md": text})}, tmp_path)
     assert standing_rules(tmp_path / "docs") == []
+
+
+@pytest.mark.parametrize("how", ["delete", "replace"])
+def test_a_rule_over_a_teammates_upload_is_still_the_owners_alone(
+    upload_client: Any, monkeypatch: pytest.MonkeyPatch, how: str,
+) -> None:
+    """A teammate uploads a document and the owner then uploads a standing
+    rule over it: the teammate is still its uploader, so only the rule's own
+    check keeps them from deleting or replacing it."""
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import documents
+    from openexecutive.knowledge import record_docs
+
+    client, docs_dir = upload_client
+    rows = _audited(monkeypatch)
+    db = docs_dir.parent.parent / "rule-over-upload.db"
+    db.touch()
+    monkeypatch.setattr(record_docs, "_db", lambda: db)
+    who = {"viewer": SimpleNamespace(person_id=7, principal=False)}
+    monkeypatch.setattr(documents, "_viewer", lambda _r: who["viewer"])
+    _as_owner(monkeypatch, False)
+    assert _post(client, "rules.md", PLAIN).status_code == 200
+    who["viewer"] = SimpleNamespace(person_id=1, principal=True)
+    _as_owner(monkeypatch, True)
+    assert _post(client, "rules.md", OWNERS).status_code == 200
+    who["viewer"] = SimpleNamespace(person_id=7, principal=False)
+    _as_owner(monkeypatch, False)
+    refused = client.delete("/documents/rules.md") if how == "delete" else _post(client, "rules.md", PLAIN)
+    assert refused.status_code == 403 and "standing rule" in refused.json()["detail"]
+    assert (docs_dir / "rules.md").read_text(encoding="utf-8") == OWNERS
+    # The owner's upload replaced a plain document; the refusal wrote nothing.
+    assert [event for event, _ in rows] == ["document_replaced"]

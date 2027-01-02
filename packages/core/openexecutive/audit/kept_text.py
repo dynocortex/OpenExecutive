@@ -16,10 +16,16 @@ Before leaving a type out, check that nothing reads its text back.
 from __future__ import annotations
 
 # A record of what was decided or set up: its wording stays, because it says
-# what that was. Each with what the wording is.
+# what that was, for 183 days (audit.decision_retention). Each with what the
+# wording is.
 DECISION_RECORDS: dict[str, str] = {
     **dict.fromkeys(
         ("fact_retired", "fact_edited", "fact_reviewed"), "a company fact's subject and statement"),
+    # An erasure's record must outlast the erasure: what was asked (the
+    # client's request reference) and how much went, never what was said.
+    **dict.fromkeys(
+        ("person_data_erasure_started", "person_data_erased"),
+        "the client's request reference and the counts planned or erased"),
     **dict.fromkeys(
         ("alert_answered", "alert_approval_done", "alert_approval_failed", "alert_approved", "alert_dismissed",
          "alert_review", "alert_review_changed",
@@ -44,9 +50,11 @@ DECISION_RECORDS: dict[str, str] = {
         ("external_monitor_poll", "external_signal_deferred", "external_signal_promoted",
          "external_signal_received", "external_signal_suppressed"),
         "what a watched public source said"),
-    **dict.fromkeys(("document_shared", "document_share_stopped", "record_tag_set"), "a document's name"),
+    **dict.fromkeys((
+        "document_deleted", "document_replaced", "document_shared", "document_share_stopped", "record_tag_set",
+        "standing_rule_deleted", "standing_rule_replaced"), "a document's name"),
     **dict.fromkeys(
-        ("dynamic_workflow", "workflow_rerun", "workflow_run_stopped", "saved_tool_changed"),
+        ("dynamic_workflow", "workflow_rerun", "workflow_run_skipped", "workflow_resume_skipped", "workflow_run_stopped", "saved_tool_changed"),
         "a workflow's or tool's name"),
     "watch_job_check": "the ERP's own reason for refusing a watch's card",
     "executive_paused": "the reason typed when pausing",
@@ -60,14 +68,14 @@ CODES_ONLY: frozenset[str] = frozenset("""
     alert_ack alert_dismissed_own_copy alert_reopened alert_reopened_own_copy alert_snoozed
     alert_snoozed_own_copy alert_sweep alert_unsnoozed alert_unsnoozed_own_copy alerts_bulk_ack
     answer_check approvals_offer_kept artifact_archived artifact_deleted artifact_restored audit_text_cleared
-    auth_login auth_logout cache_event chat_card_sent
+    auth_login auth_logout cache_event cards_passed_to_principal chat_card_sent
     contact_change_accepted contact_change_dismissed contact_change_undone contact_note_edited
     contact_note_removed contacts_kept cost_cap_reached decision_class_mode_changed
     delegation_actions_allowed delegation_actions_approved delegation_actions_dismissed
     delegation_actions_handled delegation_actions_held delegation_actions_proposed
     delegation_calendar_changed delegation_chat_draft_deleted delegation_chat_draft_edited
     delegation_chat_draft_sent delegation_disclosure_changed delegation_draft_replaced delegation_drafted
-    delegation_example_kept delegation_follow_up_drafted delegation_gmail_verified
+    delegation_credential_deleted delegation_example_kept delegation_follow_up_drafted delegation_gmail_verified
     delegation_handle_it_changed delegation_handle_it_kept_on delegation_inbox_changed
     delegation_inbox_scanned delegation_invite_answered delegation_invite_carded
     delegation_invite_dismissed delegation_invite_handled delegation_learned_removed
@@ -92,7 +100,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     history_note_changed history_note_forgotten history_notes_added history_reminder_sent
     history_settings_changed mcp_runtime_server_failed mcp_runtime_tools_approved mcp_url_tool_not_allowed
     meeting_brief_offered meeting_brief_prepared notification_settings_changed
-    open_loops_deleted outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
+    outside_content_mode_changed party_link_answered party_links_forgotten party_list_read
     person_restored person_suspended principal_set promise_checked promise_closed promise_forgotten
     promise_proposed promise_recorded promise_refused promise_reopened pushback_model python_job
     record_documents_read record_tag_removed review_bulk_approve review_curate right_now_ping
@@ -102,6 +110,7 @@ CODES_ONLY: frozenset[str] = frozenset("""
     watch_job_run_notice watch_job_run_now watch_proposal watch_row_dismissed watch_row_reopened watch_run
     watchlist_research_periodic_failed watchlist_research_periodic_ran watchlist_research_periodic_skipped
     worked_out_added worked_out_edited worked_out_forgotten workflow_resume workflow_run_deleted
+    workflows_passed_to_principal
     workspace_settings_changed
 """.split())  # noqa: SIM905
 

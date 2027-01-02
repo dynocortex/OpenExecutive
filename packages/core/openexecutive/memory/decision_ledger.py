@@ -106,6 +106,14 @@ class DecisionInstance(BaseModel):
     external_event_id: str | None
     reversal_reason: str | None
     severity: str
+    # Passed to the principal because its approver was archived
+    # (people.leaver_cards): the principal may see and dismiss it, never
+    # approve it.
+    passed_at: str | None = None
+    # Served only (api/routes/decisions._served), never stored: who it was
+    # waiting on, and the card as a chat shows it.
+    passed_from: str | None = None
+    passed_text: str | None = None
 
 
 class CalibrationBucket(BaseModel):
@@ -257,11 +265,13 @@ def claim_for_execution(
     db_path: Path | None = None,
 ) -> bool:
     """proposed → executing, compare-and-set. True for the one caller that
-    claimed it; everyone else gets False and must not act."""
+    claimed it; everyone else gets False and must not act. A card passed to
+    the principal because its approver left (``passed_at``) is never
+    claimed: nothing carries it out, a tap or a path that acts on its own."""
     with _get_conn(db_path or _db_path()) as conn:
         result = conn.execute(
             "UPDATE decision_instances SET status = ?, resolver_person_id = ? "
-            "WHERE id = ? AND status = ?",
+            "WHERE id = ? AND status = ? AND passed_at IS NULL",
             (STATUS_EXECUTING, resolver_person_id, instance_id, STATUS_PROPOSED),
         )
         return result.rowcount == 1
@@ -447,6 +457,25 @@ def record_high_severity_miss(
             "UPDATE decision_instances SET severity = ? WHERE id = ?",
             (SEVERITY_HIGH, instance_id),
         )
+
+
+def pass_waiting(
+    approver_person_id: int, decision_classes: list[str], db_path: Path | None = None,
+) -> list[int]:
+    """Mark the cards of ``decision_classes`` still waiting on
+    ``approver_person_id`` (status proposed) as passed to the principal, and
+    return their ids. The approver is left as it was (``passed_at``)."""
+    if not decision_classes:
+        return []
+    marks = ",".join("?" for _ in decision_classes)
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(db_path or _db_path()) as conn:
+        rows = conn.execute(
+            f"UPDATE decision_instances SET passed_at = ? WHERE approver_person_id = ? AND status = ? "
+            f"AND passed_at IS NULL AND decision_class IN ({marks}) RETURNING id",
+            (now, approver_person_id, STATUS_PROPOSED, *decision_classes),
+        ).fetchall()
+    return sorted(int(r[0]) for r in rows)
 
 
 def list_instances(
