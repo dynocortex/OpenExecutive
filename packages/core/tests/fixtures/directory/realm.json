@@ -1,5 +1,5 @@
 {
- "_comment": "The directory contract's fixed test vector (docs/directory-sync-plan.md), in Keycloak's realm export shape: the groups and the users with their group paths. oe_connector's tests read it, and OpenExecutive's read the same file; change both together.",
+ "_comment": "The directory contract's fixed test vector, in Keycloak's realm export shape: the groups and the users with their group paths. oe_connector's tests read it, and OpenExecutive's read the same file; change both together.",
  "realm": "dynocortex",
  "groups": [
   {"name": "dynocortex", "path": "/dynocortex", "subGroups": []},
