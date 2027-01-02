@@ -1626,6 +1626,12 @@ def run(args: argparse.Namespace, paths: Paths) -> int:
     else:
         print("No audit row says that workflows of theirs went to the account owner. One can be missing, so this "
               "doesn't prove that none did.")
+    half_way = [str(c["id"]) for c in before["decided_cards"] if c["status"] == "executing"]
+    if half_way:
+        print(f"Approval(s) stopped half way, by card number: {', '.join(half_way)}. --apply closes each as failed, and "
+              "the oversight export then says it was not made. It may have been made all the same: look by hand, in "
+              "the ERP, the sent mail or the calendar, while the card still has its words (before --apply), and write "
+              "down what was found.")
     if person.blanked:
         print("Their People row was blank already, so their old name, address and handles can't be searched for: "
               "an empty text_hits proves nothing. Keep the output of the run that blanked it. If that run stopped "

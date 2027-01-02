@@ -1387,7 +1387,9 @@ def test_a_decided_card_keeps_its_row_without_its_words_and_an_undecided_one_goe
     ) == [(n, '{"body": "words"}', f"key-words-{n}") for n in (9, 10)]
 
 
-def test_an_approval_that_stopped_half_way_never_waits_again(world: SimpleNamespace) -> None:
+def test_an_approval_that_stopped_half_way_never_waits_again(
+    world: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Its words say whether it was tried; without them it must not reopen."""
     from openexecutive.memory import decision_ledger
 
@@ -1399,7 +1401,12 @@ def test_an_approval_that_stopped_half_way_never_waits_again(world: SimpleNamesp
     )
     conn.commit()
     conn.close()
+    # Whether it was made can't be known here, so a person is told to look.
+    look = "Approval(s) stopped half way, by card number: 1. "
+    assert erase.main(["--person-id", str(world.dana)]) == 0
+    assert look in capsys.readouterr().out
     assert _apply(world) == 0
+    assert look in capsys.readouterr().out
     (status, resolved, payload), others = _rows(
         world.db, "SELECT status, resolved_at, proposed_payload_json FROM decision_instances ORDER BY id",
     )
@@ -1407,6 +1414,8 @@ def test_an_approval_that_stopped_half_way_never_waits_again(world: SimpleNamesp
     # Someone else's approval under way is left to finish.
     assert others == ("executing", None, '{"tried": true}')
     assert not decision_ledger.release_claim(1, db_path=world.db)
+    assert _apply(world, "b2") == 0  # closed by now, so there is nothing to look for
+    assert "stopped half way" not in capsys.readouterr().out
 
 
 def test_the_decided_statuses_are_the_ledgers() -> None:
