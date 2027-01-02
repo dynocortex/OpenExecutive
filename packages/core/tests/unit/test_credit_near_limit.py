@@ -72,12 +72,73 @@ def test_it_names_at_most_five_readers_only_where_this_install_lists_it(monkeypa
     """Like every kind, it names readers only where ERPNEXT_NAMED_KINDS lists
     it (default credit_hold alone), and then at most five."""
     users = [f"u{i}@co.com" for i in range(8)]
+    described = [{"id": u, "email": u, "full_name": "x"} for u in users]
+    event = {**DAILY, "for_users": users, "users": described}
     monkeypatch.setattr(erpnext_events, "named_kinds", lambda: frozenset({"credit_hold"}))
-    [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "for_users": users}]})
+    [parsed] = erpnext_events.parse_events({"events": [event]})
     assert parsed["for_users"] == []
     monkeypatch.setattr(erpnext_events, "named_kinds", lambda: frozenset({"credit_hold", "credit_near_limit"}))
-    [parsed] = erpnext_events.parse_events({"events": [{**DAILY, "for_users": users}]})
+    [parsed] = erpnext_events.parse_events({"events": [event]})
     assert len(parsed["for_users"]) == erpnext_events.MAX_NAMED == 5
+
+
+def _named(event: dict[str, Any]) -> list[str]:
+    [parsed] = erpnext_events.parse_events({"events": [event]})
+    return list(parsed["for_users"])
+
+
+def test_ids_are_read_through_users_by_address() -> None:
+    """With random User IDs an ID is no address: each is read through its
+    ``users`` row, and the full name is never kept."""
+    event = {
+        **DAILY,
+        "for_users": ["7f3a9c1e2b", "a0b1c2d3e4"],
+        "users": [
+            {"id": "7f3a9c1e2b", "email": "Controller@Example.com", "full_name": "C***r"},
+            {"id": "a0b1c2d3e4", "email": "clerk@example.com", "full_name": "C***k"},
+        ],
+    }
+    assert _named(event) == ["controller@example.com", "clerk@example.com"]
+    [parsed] = erpnext_events.parse_events({"events": [event]})
+    assert "users" not in parsed and "C***r" not in repr(parsed)
+
+
+def test_an_id_without_a_row_or_an_address_names_no_one() -> None:
+    event = {
+        **DAILY,
+        "for_users": ["7f3a9c1e2b", "no-row", "a0b1c2d3e4"],
+        "users": [
+            {"id": "7f3a9c1e2b", "email": None, "full_name": "C***r"},
+            {"id": "a0b1c2d3e4", "email": "clerk@example.com", "full_name": "C***k"},
+        ],
+    }
+    assert _named(event) == ["clerk@example.com"]
+    # An ID that looks like an address is still read through users, never as one.
+    assert _named({**DAILY, "for_users": ["boss@example.com"], "users": []}) == []
+
+
+@pytest.mark.parametrize("users", [
+    None, "controller@example.com", {"id": "x"},
+    [{"id": "controller@example.com", "email": "controller@example.com"}],
+    [{"id": "controller@example.com", "email": "controller@example.com", "full_name": "x", "role": "y"}],
+    [{"id": 7, "email": "controller@example.com", "full_name": "x"}],
+    [{"id": "controller@example.com", "email": 7, "full_name": "x"}],
+    [{"id": "controller@example.com", "email": "a@example.com", "full_name": "x"},
+     {"id": "controller@example.com", "email": "b@example.com", "full_name": "x"}],
+    [{"id": f"u{i}", "email": None, "full_name": "x"} for i in range(51)],
+], ids=["null", "string", "object", "short-row", "extra-key", "int-id", "int-email", "repeated-id", "too-many"])
+def test_users_not_in_its_shape_names_no_one(users: Any) -> None:
+    """Never a guess: the principal's event keeps no reader, and a reader
+    group's is dropped whole."""
+    assert _named({**DAILY, "users": users}) == []
+    group = {**DAILY, "users": users, "readers_only": True}
+    assert erpnext_events.parse_events({"events": [group]}) == []
+
+
+def test_without_users_an_id_is_the_address() -> None:
+    """oe_connector before it sent ``users``: the ID is the address."""
+    old = {k: v for k, v in DAILY.items() if k != "users"}
+    assert _named(old) == ["controller@example.com"]
 
 
 def test_it_opens_no_record() -> None:
@@ -179,7 +240,9 @@ def _through_the_pipeline(
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *_a, **_k: None)
     monkeypatch.setattr(pipeline, "_recent_event_ts", deque(maxlen=pipeline._RATE_LIMIT_PER_MIN))
     for raw in events:
-        [parsed] = erpnext_events.parse_events({"events": [{**raw, "for_users": ["sara@co.com", "ben@co.com"]}]})
+        readers = ["sara@co.com", "ben@co.com"]
+        described = [{"id": u, "email": u, "full_name": "x"} for u in readers]
+        [parsed] = erpnext_events.parse_events({"events": [{**raw, "for_users": readers, "users": described}]})
         erpnext_events._schedule(parsed)
     alerts = []
     for event in scheduled:
